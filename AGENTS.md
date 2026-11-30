@@ -483,6 +483,8 @@ Because multi-phase builds may span multiple agent sessions (e.g., network disco
 
   * **Never commit broken code**: only commit after `npm run typecheck`, `npm run build`, and relevant tests pass.
 
+  * **Mandatory Test Runner Watchdog**: ALWAYS run unit tests via `npm test` (or `node scripts/run-tests-with-timeout.mjs <args>`), **never** bare `vitest`, so synchronous infinite loops fail fast within 45s instead of hanging the agent session.
+
   * If a complex refactor breaks the build or tests and cannot be resolved quickly, roll back cleanly to the last working commit (`git checkout -- .` or `git reset --hard HEAD`) instead of piling up speculative fixes.
 
 ## 11. Future Tauri v2 Native Compatibility & CI/CD Releases

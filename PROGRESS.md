@@ -34,8 +34,8 @@
 
 ## Last Verified State
 
-- **Last Commit**: `fd8d95c` (Reader UI polish) -> Shared Rust core spec, desktop exit-fullscreen top-right, mobile scroll-linked collapsible top chrome, and full-viewport desktop width slider
-- **Passing Commands**: `npm run typecheck`, `npm test` (6 files, 35 tests — including `computeNextHeaderOffset` proportional scroll-chrome clamping, live mobile `--mobile-chrome-offset` scroll updates, and `clampColumnWidthPx` + Auto-checkbox / dynamic viewport width slider up to 2560px+), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `8e95a0c` (Mobile scroll-linked collapsible top chrome, full-viewport width slider, Rust core spec) -> Cross-platform Vitest timeout watchdog (`scripts/run-tests-with-timeout.mjs`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 6 files, 35 tests in 1.68s; verified watchdog terminates simulated infinite loops with exit code `124`), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800`, `1000x800`, & `390x844`): 0 console errors; verified `01_Devyat_printsev_Ambera.fb2` (13 TOC entries, jump to `Глава 3`), desktop wheel paging (`[1/24] -> [2/24] -> [1/24]` with 280ms cooldown), left/right 30% click paging (`[1/24] -> [2/24] -> [1/24]`, center no-op), mode-switch anchor round-trip (`Paginated [3/24] -> ChapterScroll -> ContinuousScroll -> Paginated [3/24]`), adaptive column width (`760px` at `1280px`, `650px` at `1000px`, full-width `378px` frame / `docScrollWidth: 390` on `390x844` mobile), zero pagination overflow (`528/528`), and Device-Local Settings section.
   - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`, Phase 3): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence across reload.

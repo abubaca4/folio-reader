@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
-    "test": "vitest run",
+    "test": "node scripts/run-tests-with-timeout.mjs",
+    "test:raw": "vitest run",
     "test:watch": "vitest",
     "gen:test-books": "node scripts/generate-test-books.mjs"
   },
