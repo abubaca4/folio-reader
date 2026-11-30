@@ -1,0 +1,459 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useI18n } from '@/i18n';
+import {
+  buildAnchorFromBlock,
+  captureVerticalAnchor,
+  measureAnchorRect,
+  resolveAnchorInContainer,
+} from '@/reader/anchor';
+import {
+  hydrateChapterImages,
+  loadBookChapter,
+  prefetchAdjacentChapters,
+} from '@/reader/chapterLoader';
+import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
+import type { ReaderLocationUpdate } from '@/types/reader';
+import type { PaginatedTarget } from './PaginatedView';
+
+export interface ContinuousScrollViewProps {
+  book: BookMetadata;
+  initialChapterIndex: number;
+  metrics: BookChapterMetrics;
+  fontSize: number;
+  initialTarget: PaginatedTarget;
+  turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
+  onLocationChange: (loc: ReaderLocationUpdate) => void;
+  onOpenFootnote: (noteId: string) => void;
+}
+
+const DEFAULT_PX_PER_1500_CHARS = 780;
+
+function estimateChapterHeight(metrics: BookChapterMetrics, index: number): number {
+  const weight = metrics.weights[index] ?? 1500;
+  return Math.max(360, Math.round((weight / 1500) * DEFAULT_PX_PER_1500_CHARS));
+}
+
+function MountedChapterSection({
+  book,
+  chapter,
+  onHeightMeasured,
+  registerRef,
+}: {
+  book: BookMetadata;
+  chapter: ChapterRecord | undefined;
+  chapterIndex: number;
+  onHeightMeasured: (chapterIndex: number, height: number) => void;
+  registerRef: (el: HTMLElement | null) => void;
+}) {
+  const { t } = useI18n();
+  const sectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    registerRef(sectionRef.current);
+    return () => registerRef(null);
+  }, [registerRef]);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || !chapter) return;
+
+    const cleanupImages = hydrateChapterImages(el, book.pathHash, () => {
+      if (sectionRef.current) {
+        onHeightMeasured(chapter.chapterIndex, sectionRef.current.offsetHeight);
+      }
+    });
+
+    onHeightMeasured(chapter.chapterIndex, el.offsetHeight);
+    if (typeof ResizeObserver === 'undefined') {
+      return cleanupImages;
+    }
+
+    const ro = new ResizeObserver(() => {
+      if (sectionRef.current) {
+        onHeightMeasured(chapter.chapterIndex, sectionRef.current.offsetHeight);
+      }
+    });
+    ro.observe(el);
+
+    return () => {
+      cleanupImages();
+      ro.disconnect();
+    };
+  }, [book.pathHash, chapter, onHeightMeasured]);
+
+  if (!chapter) {
+    return (
+      <section ref={sectionRef} class="continuous-chapter continuous-chapter-loading">
+        <p class="muted">{t('reader.loadingChapter')}</p>
+      </section>
+    );
+  }
+
+  return (
+    <section
+      ref={sectionRef}
+      class="continuous-chapter"
+      data-continuous-chapter={chapter.chapterIndex}
+    >
+      <div
+        class="reader-prose"
+        data-testid={chapter.chapterIndex !== undefined ? `continuous-prose-${chapter.chapterIndex}` : undefined}
+        dangerouslySetInnerHTML={{
+          __html: chapter.html || `<p data-block="0">${t('reader.emptyChapter')}</p>`,
+        }}
+      />
+    </section>
+  );
+}
+
+export function ContinuousScrollView({
+  book,
+  initialChapterIndex,
+  metrics,
+  fontSize,
+  initialTarget,
+  turnRequest,
+  onLocationChange,
+  onOpenFootnote,
+}: ContinuousScrollViewProps) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [activeChapterIndex, setActiveChapterIndex] = useState(initialChapterIndex);
+  const [loadedChapters, setLoadedChapters] = useState<Map<number, ChapterRecord>>(() => new Map());
+
+  const measuredHeightsRef = useRef<Map<number, number>>(new Map());
+  const sectionRefs = useRef<Map<number, HTMLElement>>(new Map());
+  const loadedChaptersRef = useRef<Map<number, ChapterRecord>>(new Map());
+  const appliedRevisionRef = useRef(-1);
+  const pendingScrollTargetRef = useRef<PaginatedTarget | null>(null);
+  const anchorStabilizeRef = useRef<{ chapterIndex: number; prevTop: number } | null>(null);
+  const rafPendingRef = useRef<number | null>(null);
+  const loadingSetRef = useRef<Set<number>>(new Set());
+
+  loadedChaptersRef.current = loadedChapters;
+
+  // Synchronously register pending target revision during render so no frame or scroll event
+  // can overwrite activeChapterIndex while chapters are loading asynchronously.
+  let effectiveActiveChapter = activeChapterIndex;
+  if (appliedRevisionRef.current !== initialTarget.revision) {
+    appliedRevisionRef.current = initialTarget.revision;
+    pendingScrollTargetRef.current = initialTarget;
+    anchorStabilizeRef.current = null;
+    effectiveActiveChapter = initialChapterIndex;
+    if (activeChapterIndex !== initialChapterIndex) {
+      setActiveChapterIndex(initialChapterIndex);
+    }
+  }
+
+  const windowStart = Math.max(0, effectiveActiveChapter - 1);
+  const windowEnd = Math.min(Math.max(0, book.chapterCount - 1), effectiveActiveChapter + 1);
+
+  const getChapterHeight = useCallback(
+    (idx: number) => measuredHeightsRef.current.get(idx) ?? estimateChapterHeight(metrics, idx),
+    [metrics]
+  );
+
+  // Sum heights cleanly for spacer divs outside [windowStart .. windowEnd].
+  let topSpacerHeight = 0;
+  for (let i = 0; i < windowStart; i++) {
+    topSpacerHeight += getChapterHeight(i);
+  }
+  let bottomSpacerHeight = 0;
+  for (let i = windowEnd + 1; i < book.chapterCount; i++) {
+    bottomSpacerHeight += getChapterHeight(i);
+  }
+
+  // Reset per-book measurement caches when book changes.
+  useEffect(() => {
+    measuredHeightsRef.current.clear();
+    sectionRefs.current.clear();
+    loadingSetRef.current.clear();
+    loadedChaptersRef.current = new Map();
+    setLoadedChapters(new Map());
+  }, [book.pathHash]);
+
+  // Load window chapters [windowStart .. windowEnd] and evict distant chapters from React state.
+  useEffect(() => {
+    let active = true;
+    for (let idx = windowStart; idx <= windowEnd; idx++) {
+      if (loadedChaptersRef.current.has(idx) || loadingSetRef.current.has(idx)) {
+        continue;
+      }
+      loadingSetRef.current.add(idx);
+      void loadBookChapter(book, idx)
+        .then((rec) => {
+          loadingSetRef.current.delete(idx);
+          if (!active || !rec) return;
+          setLoadedChapters((prev) => {
+            const next = new Map<number, ChapterRecord>();
+            for (const [k, v] of prev.entries()) {
+              if (Math.abs(k - effectiveActiveChapter) <= 3) {
+                next.set(k, v);
+              }
+            }
+            next.set(idx, rec);
+            loadedChaptersRef.current = next;
+            return next;
+          });
+        })
+        .catch(() => {
+          loadingSetRef.current.delete(idx);
+        });
+    }
+
+    prefetchAdjacentChapters(book, effectiveActiveChapter);
+
+    return () => {
+      active = false;
+      // Clear pending loading flags for unmounted/cancelled requests so retries succeed cleanly.
+      loadingSetRef.current.clear();
+    };
+  }, [book, effectiveActiveChapter, windowStart, windowEnd]);
+
+  const emitLocation = useCallback(
+    (targetIdx: number) => {
+      const scroller = scrollerRef.current;
+      const sectionEl = sectionRefs.current.get(targetIdx);
+      const chapter = loadedChapters.get(targetIdx);
+      if (!scroller || !chapter) return;
+
+      const scrollerRect = scroller.getBoundingClientRect();
+      let fraction = 0;
+      if (sectionEl) {
+        const sRect = sectionEl.getBoundingClientRect();
+        const scrollable = Math.max(1, sRect.height);
+        fraction = Math.max(0, Math.min(1, (scrollerRect.top - sRect.top) / scrollable));
+      }
+
+      const globalPercent = computeGlobalPercent(metrics, targetIdx, fraction);
+      const anchor: ReadingAnchor = sectionEl
+        ? captureVerticalAnchor(sectionEl, scrollerRect.top, chapter, globalPercent)
+        : buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
+
+      onLocationChange({
+        chapterIndex: targetIdx,
+        chapterTitle: chapter.title,
+        chapterFraction: fraction,
+        globalPercent,
+        pageInChapter: 1,
+        totalPagesInChapter: 1,
+        anchor,
+      });
+    },
+    [loadedChapters, metrics, onLocationChange]
+  );
+
+  // Scroll stabilization & target positioning after window/chapter DOM updates.
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+
+    const pending = pendingScrollTargetRef.current;
+    if (pending) {
+      const targetChapter = loadedChapters.get(activeChapterIndex);
+      const sectionEl = sectionRefs.current.get(activeChapterIndex);
+      if (targetChapter && sectionEl) {
+        pendingScrollTargetRef.current = null;
+        anchorStabilizeRef.current = null;
+        const scrollerRect = scroller.getBoundingClientRect();
+        if (pending.kind === 'end') {
+          const sRect = sectionEl.getBoundingClientRect();
+          scroller.scrollTop = Math.max(
+            0,
+            scroller.scrollTop + (sRect.bottom - scrollerRect.bottom)
+          );
+        } else if (pending.kind === 'fraction') {
+          const sRect = sectionEl.getBoundingClientRect();
+          const frac = Math.max(0, Math.min(1, pending.fraction ?? 0));
+          const offset = frac * Math.max(0, sRect.height - scroller.clientHeight * 0.5);
+          scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top) + offset);
+        } else if (pending.kind === 'anchor' && pending.anchor) {
+          const res = resolveAnchorInContainer(sectionEl, pending.anchor);
+          const rect = measureAnchorRect(res);
+          if (rect) {
+            scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - scrollerRect.top) - 12);
+          } else {
+            const sRect = sectionEl.getBoundingClientRect();
+            scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top));
+          }
+        } else {
+          const sRect = sectionEl.getBoundingClientRect();
+          scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top));
+        }
+        emitLocation(activeChapterIndex);
+      }
+      return;
+    }
+
+    // Keep the user's current active section pinned visually when chapters/heights change above it.
+    const stab = anchorStabilizeRef.current;
+    if (stab) {
+      anchorStabilizeRef.current = null;
+      const el = sectionRefs.current.get(stab.chapterIndex);
+      if (el) {
+        const newTop = el.getBoundingClientRect().top;
+        const delta = newTop - stab.prevTop;
+        if (Math.abs(delta) > 1) {
+          scroller.scrollTop += delta;
+        }
+      }
+    }
+  });
+
+  const handleHeightMeasured = useCallback(
+    (idx: number, height: number) => {
+      const prev = measuredHeightsRef.current.get(idx);
+      if (prev === height || height <= 0) return;
+      if (pendingScrollTargetRef.current === null && idx < activeChapterIndex) {
+        const activeEl = sectionRefs.current.get(activeChapterIndex);
+        if (activeEl) {
+          anchorStabilizeRef.current = {
+            chapterIndex: activeChapterIndex,
+            prevTop: activeEl.getBoundingClientRect().top,
+          };
+        }
+      }
+      measuredHeightsRef.current.set(idx, height);
+    },
+    [activeChapterIndex]
+  );
+
+  const handleScroll = () => {
+    if (pendingScrollTargetRef.current !== null) return;
+    if (rafPendingRef.current !== null) return;
+    rafPendingRef.current = requestAnimationFrame(() => {
+      rafPendingRef.current = null;
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+
+      const scrollerRect = scroller.getBoundingClientRect();
+      const probeY = scrollerRect.top + Math.min(80, scroller.clientHeight * 0.2);
+
+      // Check if user is inside mounted window sections
+      let matchedIdx: number | null = null;
+      for (let i = windowStart; i <= windowEnd; i++) {
+        const el = sectionRefs.current.get(i);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.top <= probeY && r.bottom >= probeY) {
+          matchedIdx = i;
+          break;
+        }
+      }
+
+      if (matchedIdx !== null) {
+        if (matchedIdx !== activeChapterIndex) {
+          const el = sectionRefs.current.get(matchedIdx);
+          if (el) {
+            anchorStabilizeRef.current = {
+              chapterIndex: matchedIdx,
+              prevTop: el.getBoundingClientRect().top,
+            };
+          }
+          setActiveChapterIndex(matchedIdx);
+        }
+        emitLocation(matchedIdx);
+        return;
+      }
+
+      // If user dragged scrollbar outside mounted window into spacers, map scrollTop -> chapterIndex.
+      const scrollMid = scroller.scrollTop + Math.min(80, scroller.clientHeight * 0.2);
+      let acc = 0;
+      let targetIdx = activeChapterIndex;
+      for (let i = 0; i < book.chapterCount; i++) {
+        const h = getChapterHeight(i);
+        if (scrollMid < acc + h || i === book.chapterCount - 1) {
+          targetIdx = i;
+          break;
+        }
+        acc += h;
+      }
+
+      if (targetIdx !== activeChapterIndex) {
+        anchorStabilizeRef.current = null;
+        setActiveChapterIndex(targetIdx);
+      }
+      emitLocation(targetIdx);
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (rafPendingRef.current !== null) {
+        cancelAnimationFrame(rafPendingRef.current);
+      }
+    };
+  }, []);
+
+  const handledTurnSeqRef = useRef(0);
+  useEffect(() => {
+    if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
+    handledTurnSeqRef.current = turnRequest.seq;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const step = Math.round(scroller.clientHeight * 0.85);
+    scroller.scrollBy({
+      top: turnRequest.direction === 'next' ? step : -step,
+      behavior: 'smooth',
+    });
+  }, [turnRequest]);
+
+  const handleClick = (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    const fnLink = target?.closest('a[data-footnote]') as HTMLAnchorElement | null;
+    if (!fnLink) return;
+    e.preventDefault();
+    const rawId = fnLink.getAttribute('data-footnote') ?? '';
+    if (rawId) onOpenFootnote(rawId);
+  };
+
+  const mountedIndices: number[] = [];
+  for (let i = windowStart; i <= windowEnd; i++) {
+    mountedIndices.push(i);
+  }
+
+  return (
+    <div
+      ref={scrollerRef}
+      class="chapter-scroll-viewport continuous-scroll-viewport"
+      data-testid="continuous-scroll-reader"
+      style={{ '--reader-font-size': `${fontSize}px` }}
+      onScroll={handleScroll}
+      onClick={handleClick}
+    >
+      <div class="chapter-scroll-inner">
+        {topSpacerHeight > 0 && (
+          <div
+            class="continuous-spacer"
+            data-testid="continuous-top-spacer"
+            style={{ height: `${topSpacerHeight}px` }}
+            aria-hidden="true"
+          />
+        )}
+
+        {mountedIndices.map((idx) => (
+          <MountedChapterSection
+            key={idx}
+            book={book}
+            chapter={loadedChapters.get(idx)}
+            chapterIndex={idx}
+            onHeightMeasured={handleHeightMeasured}
+            registerRef={(el) => {
+              if (el) sectionRefs.current.set(idx, el);
+              else sectionRefs.current.delete(idx);
+            }}
+          />
+        ))}
+
+        {bottomSpacerHeight > 0 && (
+          <div
+            class="continuous-spacer"
+            data-testid="continuous-bottom-spacer"
+            style={{ height: `${bottomSpacerHeight}px` }}
+            aria-hidden="true"
+          />
+        )}
+      </div>
+    </div>
+  );
+}

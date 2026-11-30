@@ -115,6 +115,8 @@ export class Fb2Parser implements BookFormatParser {
 
     const tocRoot: TocItem[] = [];
     const sectionStack: SectionFrame[] = [];
+    const chapterWeights: number[] = [];
+    const chapterIds: string[] = [];
     let chapterIndexCounter = 0;
     let totalChars = 0;
     let tocIdCounter = 0;
@@ -165,6 +167,8 @@ export class Fb2Parser implements BookFormatParser {
         blockCount: frame.blockCount,
       };
       totalChars += frame.charCount;
+      chapterWeights.push(Math.max(1, frame.charCount));
+      chapterIds.push(chapterId);
       chaptersBatch.push(record);
       frame.htmlParts = [];
       frame.charCount = 0;
@@ -904,6 +908,8 @@ export class Fb2Parser implements BookFormatParser {
       opfsKey,
       archiveInnerPath,
       zipCodepage,
+      chapterWeights,
+      chapterIds,
       toc: tocRoot,
     };
 

@@ -1,0 +1,533 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useI18n } from '@/i18n';
+import {
+  buildAnchorFromBlock,
+  capturePaginatedAnchor,
+  measureAnchorRect,
+  resolveAnchorInContainer,
+} from '@/reader/anchor';
+import { hydrateChapterImages } from '@/reader/chapterLoader';
+import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import { getFootnote } from '@/storage';
+import type { BookMetadata, ChapterRecord, FootnoteRecord, ReadingAnchor } from '@/types/book';
+import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
+
+const COLUMN_GAP = 32;
+
+export interface PaginatedTarget {
+  kind: 'start' | 'end' | 'fraction' | 'anchor';
+  chapterIndex: number;
+  fraction?: number;
+  anchor?: ReadingAnchor;
+  revision: number;
+}
+
+export interface PaginatedViewProps {
+  book: BookMetadata;
+  chapter: ChapterRecord;
+  metrics: BookChapterMetrics;
+  animation: PageTurnAnimation;
+  fontSize: number;
+  initialTarget: PaginatedTarget;
+  turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
+  enableTapZones: boolean;
+  enableSwipe: boolean;
+  enablePinchZoom: boolean;
+  onRequestChapter: (targetChapterIndex: number, targetEnd: boolean) => void;
+  onLocationChange: (loc: ReaderLocationUpdate) => void;
+  onOpenFootnote: (noteId: string) => void;
+  onTapZone: (zone: TapZoneKey) => void;
+  onFontSizeChange: (nextFontSize: number) => void;
+}
+
+interface PreviewFootnoteItem {
+  id: string;
+  label: string;
+  previewText: string;
+}
+
+function stripHtmlTags(html: string): string {
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function PaginatedView({
+  book,
+  chapter,
+  metrics,
+  animation,
+  fontSize,
+  initialTarget,
+  turnRequest,
+  enableTapZones,
+  enableSwipe,
+  enablePinchZoom,
+  onRequestChapter,
+  onLocationChange,
+  onOpenFootnote,
+  onTapZone,
+  onFontSizeChange,
+}: PaginatedViewProps) {
+  const { t } = useI18n();
+  const stageRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const proseRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLSpanElement>(null);
+
+  const [layout, setLayout] = useState({ pageWidth: 640, pageHeight: 520 });
+  const [pageIndex, setPageIndex] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [animateSlide, setAnimateSlide] = useState(false);
+  const [fadeKey, setFadeKey] = useState(0);
+  const [previewFootnotes, setPreviewFootnotes] = useState<PreviewFootnoteItem[]>([]);
+
+  const pageIndexRef = useRef(0);
+  const totalPagesRef = useRef(1);
+  const appliedRevisionRef = useRef(-1);
+  const latchedPreviewKeyRef = useRef('');
+  const touchStateRef = useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    pinchDist: number | null;
+    pinchFont: number;
+  }>({
+    startX: 0,
+    startY: 0,
+    startTime: 0,
+    pinchDist: null,
+    pinchFont: fontSize,
+  });
+  const justSwipedRef = useRef(false);
+
+  pageIndexRef.current = pageIndex;
+  totalPagesRef.current = totalPages;
+
+  const measureStage = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const cs = getComputedStyle(stage);
+    const padX = Number.parseFloat(cs.paddingLeft) + Number.parseFloat(cs.paddingRight);
+    const padY = Number.parseFloat(cs.paddingTop) + Number.parseFloat(cs.paddingBottom);
+    const nextW = Math.max(240, Math.floor(rect.width - padX));
+    const nextH = Math.max(180, Math.floor(rect.height - padY));
+    setLayout((prev) =>
+      prev.pageWidth === nextW && prev.pageHeight === nextH
+        ? prev
+        : { pageWidth: nextW, pageHeight: nextH }
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    measureStage();
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      measureStage();
+    });
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [measureStage]);
+
+  const computePageCount = useCallback((): number => {
+    const cols = columnsRef.current;
+    const sentinel = sentinelRef.current;
+    if (!cols) return 1;
+    const stride = layout.pageWidth + COLUMN_GAP;
+    let fromSentinel = 1;
+    if (sentinel) {
+      const colsRect = cols.getBoundingClientRect();
+      const sentRect = sentinel.getBoundingClientRect();
+      const relX = sentRect.left - colsRect.left;
+      if (Number.isFinite(relX) && relX >= 0) {
+        fromSentinel = Math.max(1, Math.floor(relX / stride) + 1);
+      }
+    }
+    const fromScroll = Math.max(1, Math.round((cols.scrollWidth + COLUMN_GAP - 4) / stride));
+    return Math.max(fromSentinel, fromScroll);
+  }, [layout.pageWidth]);
+
+  const resolvePageForAnchor = useCallback(
+    (anchor: ReadingAnchor): number | null => {
+      const prose = proseRef.current;
+      const cols = columnsRef.current;
+      if (!prose || !cols) return null;
+      const res = resolveAnchorInContainer(prose, anchor);
+      const colsRect = cols.getBoundingClientRect();
+      const stride = layout.pageWidth + COLUMN_GAP;
+      const rect = measureAnchorRect(res);
+      if (!rect) {
+        return null;
+      }
+      const relLeft = rect.left - colsRect.left;
+      return Math.max(0, Math.floor((relLeft + 2) / stride));
+    },
+    [layout.pageWidth]
+  );
+
+  // Measure pages & apply target position when chapter, layout, font size, or navigation target changes.
+  useLayoutEffect(() => {
+    const count = computePageCount();
+    setTotalPages(count);
+    totalPagesRef.current = count;
+
+    let nextPage = Math.min(pageIndexRef.current, count - 1);
+    if (
+      initialTarget.chapterIndex === chapter.chapterIndex &&
+      appliedRevisionRef.current !== initialTarget.revision
+    ) {
+      appliedRevisionRef.current = initialTarget.revision;
+      setAnimateSlide(false);
+      if (initialTarget.kind === 'end') {
+        nextPage = Math.max(0, count - 1);
+      } else if (initialTarget.kind === 'fraction') {
+        const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
+        nextPage = count <= 1 ? 0 : Math.min(count - 1, Math.round(frac * (count - 1)));
+      } else if (initialTarget.kind === 'anchor' && initialTarget.anchor) {
+        const resolved = resolvePageForAnchor(initialTarget.anchor);
+        if (resolved !== null) {
+          nextPage = Math.min(count - 1, resolved);
+        } else {
+          nextPage = 0;
+        }
+      } else {
+        nextPage = 0;
+      }
+    }
+
+    setPageIndex(nextPage);
+    pageIndexRef.current = nextPage;
+  }, [chapter, layout.pageWidth, layout.pageHeight, fontSize, initialTarget, computePageCount, resolvePageForAnchor]);
+
+  // Hydrate inline images and re-measure totalPages once images finish loading.
+  useEffect(() => {
+    const prose = proseRef.current;
+    if (!prose) return;
+    return hydrateChapterImages(prose, book.pathHash, () => {
+      const count = computePageCount();
+      setTotalPages(count);
+      totalPagesRef.current = count;
+      if (pageIndexRef.current >= count) {
+        setPageIndex(Math.max(0, count - 1));
+      }
+    });
+  }, [book.pathHash, chapter, computePageCount]);
+
+  // Detect footnotes visible on the current page for the bottom preview bar (Paginated Mode ONLY).
+  useEffect(() => {
+    const prose = proseRef.current;
+    const cols = columnsRef.current;
+    if (!prose || !cols) {
+      setPreviewFootnotes([]);
+      return;
+    }
+
+    const previewKey = `${chapter.chapterIndex}:${pageIndex}:${layout.pageWidth}:${fontSize}`;
+    const stride = layout.pageWidth + COLUMN_GAP;
+    const colsRect = cols.getBoundingClientRect();
+    const links = prose.querySelectorAll<HTMLAnchorElement>('a[data-footnote]');
+    const visibleIds: Array<{ id: string; label: string }> = [];
+    const seen = new Set<string>();
+
+    links.forEach((link) => {
+      const rects = link.getClientRects();
+      const firstRect = rects[0] ?? link.getBoundingClientRect();
+      if (!firstRect || (firstRect.width === 0 && firstRect.height === 0)) return;
+      const colIdx = Math.floor((firstRect.left - colsRect.left + 2) / stride);
+      if (colIdx === pageIndex) {
+        const rawId = link.getAttribute('data-footnote') ?? '';
+        if (rawId && !seen.has(rawId)) {
+          seen.add(rawId);
+          visibleIds.push({
+            id: rawId,
+            label: (link.textContent ?? '').trim() || rawId,
+          });
+        }
+      }
+    });
+
+    if (visibleIds.length === 0) {
+      // If we already latched footnotes for this exact page/width (to avoid layout oscillation
+      // if the preview strip nudged a bottom-line ref onto page+1), keep it until page changes.
+      if (latchedPreviewKeyRef.current === previewKey) {
+        return;
+      }
+      setPreviewFootnotes([]);
+      return;
+    }
+
+    latchedPreviewKeyRef.current = previewKey;
+    let active = true;
+    void (async () => {
+      const items: PreviewFootnoteItem[] = [];
+      for (const entry of visibleIds.slice(0, 3)) {
+        const hashFrag = entry.id.includes('#') ? entry.id.split('#')[1] ?? entry.id : entry.id;
+        const rec: FootnoteRecord | undefined =
+          (await getFootnote(book.pathHash, entry.id)) ??
+          (await getFootnote(book.pathHash, hashFrag));
+        if (!active) return;
+        const text = rec ? stripHtmlTags(rec.html) : '';
+        if (text) {
+          items.push({
+            id: entry.id,
+            label: rec?.title || entry.label,
+            previewText: text,
+          });
+        }
+      }
+      if (active) {
+        setPreviewFootnotes(items);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [book.pathHash, chapter, pageIndex, layout.pageWidth, fontSize]);
+
+  // Emit location update & capture ReadingAnchor on settled page change.
+  useEffect(() => {
+    const prose = proseRef.current;
+    const viewport = viewportRef.current;
+    const fraction = totalPages <= 1 ? 0 : pageIndex / (totalPages - 1);
+    const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
+
+    let anchor: ReadingAnchor;
+    if (prose && viewport) {
+      anchor = capturePaginatedAnchor(
+        prose,
+        viewport.getBoundingClientRect(),
+        chapter,
+        globalPercent
+      );
+    } else {
+      const dummy = document.createElement('div');
+      anchor = buildAnchorFromBlock(chapter, dummy, 0, globalPercent);
+    }
+
+    onLocationChange({
+      chapterIndex: chapter.chapterIndex,
+      chapterTitle: chapter.title,
+      chapterFraction: fraction,
+      globalPercent,
+      pageInChapter: pageIndex + 1,
+      totalPagesInChapter: totalPages,
+      anchor,
+    });
+  }, [chapter, metrics, pageIndex, totalPages, onLocationChange]);
+
+  const turnPage = useCallback(
+    (direction: 'prev' | 'next') => {
+      if (direction === 'next') {
+        if (pageIndexRef.current < totalPagesRef.current - 1) {
+          setAnimateSlide(animation === 'slide');
+          if (animation === 'fade') setFadeKey((k) => k + 1);
+          setPageIndex((p) => Math.min(totalPagesRef.current - 1, p + 1));
+        } else if (chapter.chapterIndex < book.chapterCount - 1) {
+          onRequestChapter(chapter.chapterIndex + 1, false);
+        }
+      } else {
+        if (pageIndexRef.current > 0) {
+          setAnimateSlide(animation === 'slide');
+          if (animation === 'fade') setFadeKey((k) => k + 1);
+          setPageIndex((p) => Math.max(0, p - 1));
+        } else if (chapter.chapterIndex > 0) {
+          onRequestChapter(chapter.chapterIndex - 1, true);
+        }
+      }
+    },
+    [animation, book.chapterCount, chapter.chapterIndex, onRequestChapter]
+  );
+
+  // Handle imperative page turn requests (keyboard shortcuts / toolbar / tap zones).
+  const handledTurnSeqRef = useRef(0);
+  useEffect(() => {
+    if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
+    handledTurnSeqRef.current = turnRequest.seq;
+    turnPage(turnRequest.direction);
+  }, [turnRequest, turnPage]);
+
+  const handleStageClick = (e: MouseEvent) => {
+    if (justSwipedRef.current) {
+      justSwipedRef.current = false;
+      return;
+    }
+
+    const target = e.target as HTMLElement | null;
+    // Priority 1: Footnote link
+    const fnLink = target?.closest('a[data-footnote]') as HTMLAnchorElement | null;
+    if (fnLink) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rawId = fnLink.getAttribute('data-footnote') ?? '';
+      if (rawId) onOpenFootnote(rawId);
+      return;
+    }
+
+    // Priority 2: External/internal anchor links
+    const normalLink = target?.closest('a[href]') as HTMLAnchorElement | null;
+    if (normalLink) {
+      return;
+    }
+
+    // Priority 3: Active text selection
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+      return;
+    }
+
+    // Priority 4: Invisible 9-zone tap grid (mobile / touch viewports or explicit setting)
+    if (!enableTapZones) return;
+    const isTouchOrMobileViewport =
+      window.innerWidth < 768 ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+    if (!isTouchOrMobileViewport) return;
+
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    const relY = e.clientY - rect.top;
+    if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) return;
+
+    const col =
+      relX < rect.width / 3 ? 'Left' : relX > (rect.width * 2) / 3 ? 'Right' : 'Center';
+    const row =
+      relY < rect.height / 3 ? 'top' : relY > (rect.height * 2) / 3 ? 'bottom' : 'middle';
+    const zone = `${row}${col}` as TapZoneKey;
+    onTapZone(zone);
+  };
+
+  const handleTouchStart = (e: TouchEvent) => {
+    if (e.touches.length === 2 && enablePinchZoom) {
+      const t0 = e.touches[0]!;
+      const t1 = e.touches[1]!;
+      touchStateRef.current.pinchDist = Math.hypot(
+        t1.clientX - t0.clientX,
+        t1.clientY - t0.clientY
+      );
+      touchStateRef.current.pinchFont = fontSize;
+      return;
+    }
+    if (e.touches.length === 1) {
+      const t0 = e.touches[0]!;
+      touchStateRef.current.startX = t0.clientX;
+      touchStateRef.current.startY = t0.clientY;
+      touchStateRef.current.startTime = Date.now();
+      touchStateRef.current.pinchDist = null;
+    }
+  };
+
+  const handleTouchMove = (e: TouchEvent) => {
+    if (e.touches.length === 2 && enablePinchZoom && touchStateRef.current.pinchDist) {
+      const t0 = e.touches[0]!;
+      const t1 = e.touches[1]!;
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      const ratio = dist / touchStateRef.current.pinchDist;
+      if (Math.abs(ratio - 1) > 0.08) {
+        const next = Math.max(12, Math.min(36, Math.round(touchStateRef.current.pinchFont * ratio)));
+        if (next !== fontSize) {
+          onFontSizeChange(next);
+        }
+      }
+    }
+  };
+
+  const handleTouchEnd = (e: TouchEvent) => {
+    if (touchStateRef.current.pinchDist !== null) {
+      touchStateRef.current.pinchDist = null;
+      return;
+    }
+    if (!enableSwipe || e.changedTouches.length !== 1) return;
+    const t0 = e.changedTouches[0]!;
+    const dx = t0.clientX - touchStateRef.current.startX;
+    const dy = t0.clientY - touchStateRef.current.startY;
+    const dt = Date.now() - touchStateRef.current.startTime;
+
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.35 && dt < 650) {
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+        return;
+      }
+      justSwipedRef.current = true;
+      window.setTimeout(() => {
+        justSwipedRef.current = false;
+      }, 300);
+      turnPage(dx < 0 ? 'next' : 'prev');
+    }
+  };
+
+  const stride = layout.pageWidth + COLUMN_GAP;
+  const fadeClass = animation === 'fade' && fadeKey > 0 ? 'paginated-fade-enter' : '';
+
+  return (
+    <div class="paginated-shell" data-testid="paginated-reader">
+      <div
+        ref={stageRef}
+        class="paginated-stage"
+        onClick={handleStageClick}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        <div
+          key={fadeClass ? fadeKey : 'static'}
+          ref={viewportRef}
+          class={`paginated-viewport ${fadeClass}`}
+          data-testid="paginated-viewport"
+          style={{
+            width: `${layout.pageWidth}px`,
+            height: `${layout.pageHeight}px`,
+            '--paginated-col-height': `${layout.pageHeight}px`,
+            '--reader-font-size': `${fontSize}px`,
+          }}
+        >
+          <div
+            ref={columnsRef}
+            class={`paginated-columns ${animateSlide && animation === 'slide' ? 'paginated-slide-transition' : ''}`}
+            data-testid="paginated-columns"
+            style={{
+              width: `${layout.pageWidth}px`,
+              height: `${layout.pageHeight}px`,
+              columnWidth: `${layout.pageWidth}px`,
+              columnGap: `${COLUMN_GAP}px`,
+              transform: `translate3d(-${pageIndex * stride}px, 0, 0)`,
+            }}
+          >
+            <div
+              ref={proseRef}
+              class="reader-prose paginated-prose"
+              data-testid="reader-chapter-content"
+              dangerouslySetInnerHTML={{
+                __html: chapter.html || `<p data-block="0">${t('reader.emptyChapter')}</p>`,
+              }}
+            />
+            <span ref={sentinelRef} class="paginated-end-sentinel" aria-hidden="true">
+              &#8203;
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {previewFootnotes.length > 0 && (
+        <div class="paginated-footnote-preview" data-testid="paginated-footnote-preview">
+          {previewFootnotes.map((fn) => (
+            <button
+              key={fn.id}
+              type="button"
+              class="paginated-footnote-item"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenFootnote(fn.id);
+              }}
+            >
+              <span class="paginated-footnote-badge">{fn.label}</span>
+              <span class="paginated-footnote-snippet">{fn.previewText}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

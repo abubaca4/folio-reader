@@ -1,0 +1,147 @@
+import { useEffect, useState } from 'preact/hooks';
+import { useI18n } from '@/i18n';
+import { getAsset } from '@/storage';
+import type { BookMetadata } from '@/types/book';
+import { formatBytes } from '@/utils/formatBytes';
+
+export interface BookPropertiesModalProps {
+  book: BookMetadata;
+  onTogglePin: () => void;
+  onClose: () => void;
+}
+
+export function BookPropertiesModal({
+  book,
+  onTogglePin,
+  onClose,
+}: BookPropertiesModalProps) {
+  const { t } = useI18n();
+  const [coverUrl, setCoverUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let url: string | null = null;
+    if (book.coverAssetId) {
+      void getAsset(book.pathHash, book.coverAssetId).then((asset) => {
+        if (!active || !asset) return;
+        url = URL.createObjectURL(asset.blob);
+        setCoverUrl(url);
+      });
+    }
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [book.pathHash, book.coverAssetId]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose]);
+
+  return (
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('reader.metadata')}
+      data-testid="book-info-panel"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div class="modal-dialog card properties-modal-dialog">
+        <div class="modal-header-row">
+          <strong>{t('reader.metadata')}</strong>
+          <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onClose}>
+            ×
+          </button>
+        </div>
+
+        <div class="modal-scroll-body">
+          <div class="properties-hero">
+            {coverUrl ? (
+              <img src={coverUrl} alt={book.title} class="properties-cover" />
+            ) : (
+              <div class="book-cover-placeholder properties-cover">
+                {book.format.toUpperCase()}
+              </div>
+            )}
+            <div class="properties-hero-meta">
+              <h2 style={{ margin: '0 0 6px' }}>{book.title}</h2>
+              <p class="muted" style={{ margin: '0 0 8px' }}>
+                {book.authors.length > 0 ? book.authors.join(', ') : t('reader.authorUnknown')}
+              </p>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="properties-pin-btn"
+                onClick={onTogglePin}
+              >
+                {book.isPinned ? t('library.unpin') : t('library.pin')}
+              </button>
+            </div>
+          </div>
+
+          <dl class="properties-dl">
+            <dt>{t('reader.format')}</dt>
+            <dd>{book.format.toUpperCase()}</dd>
+
+            <dt>{t('reader.fileSize')}</dt>
+            <dd>{formatBytes(book.fileSize)}</dd>
+
+            <dt>{t('reader.filePath')}</dt>
+            <dd>{book.relativePath}</dd>
+
+            <dt>{t('reader.cacheStatus')}</dt>
+            <dd>{book.isPinned ? t('library.pinned') : t('library.cached')}</dd>
+
+            {book.language && (
+              <>
+                <dt>{t('reader.language')}</dt>
+                <dd>{book.language}</dd>
+              </>
+            )}
+
+            {book.year && (
+              <>
+                <dt>{t('reader.year')}</dt>
+                <dd>{book.year}</dd>
+              </>
+            )}
+
+            {book.series && (
+              <>
+                <dt>{t('reader.series')}</dt>
+                <dd>
+                  {book.series}
+                  {book.seriesNumber ? ` #${book.seriesNumber}` : ''}
+                </dd>
+              </>
+            )}
+
+            {book.genres.length > 0 && (
+              <>
+                <dt>{t('reader.genres')}</dt>
+                <dd>{book.genres.join(', ')}</dd>
+              </>
+            )}
+          </dl>
+
+          {book.annotation && (
+            <div class="properties-annotation">
+              <strong>{t('reader.annotation')}</strong>
+              <div dangerouslySetInnerHTML={{ __html: book.annotation }} />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

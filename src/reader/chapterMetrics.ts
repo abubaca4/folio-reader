@@ -1,0 +1,140 @@
+import type { BookMetadata, ChapterRecord } from '@/types/book';
+
+export const VIRTUAL_CHARS_PER_PAGE = 1500;
+
+export interface BookChapterMetrics {
+  chapterCount: number;
+  weights: number[];
+  cumulativeStarts: number[];
+  totalWeight: number;
+  totalVirtualPages: number;
+}
+
+export function buildChapterMetrics(
+  book: BookMetadata,
+  cachedChapters?: ChapterRecord[]
+): BookChapterMetrics {
+  const count = Math.max(1, book.chapterCount);
+  const weights: number[] = new Array<number>(count);
+
+  if (book.chapterWeights && book.chapterWeights.length === count) {
+    for (let i = 0; i < count; i++) {
+      weights[i] = Math.max(1, book.chapterWeights[i] ?? VIRTUAL_CHARS_PER_PAGE);
+    }
+  } else if (cachedChapters && cachedChapters.length === count) {
+    for (let i = 0; i < count; i++) {
+      weights[i] = Math.max(1, cachedChapters[i]?.charCount ?? VIRTUAL_CHARS_PER_PAGE);
+    }
+  } else {
+    const cachedMap = new Map<number, number>();
+    if (cachedChapters) {
+      for (const ch of cachedChapters) {
+        cachedMap.set(ch.chapterIndex, Math.max(1, ch.charCount));
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      weights[i] = cachedMap.get(i) ?? VIRTUAL_CHARS_PER_PAGE;
+    }
+  }
+
+  const cumulativeStarts: number[] = new Array<number>(count);
+  let running = 0;
+  for (let i = 0; i < count; i++) {
+    cumulativeStarts[i] = running;
+    running += weights[i] ?? 1;
+  }
+
+  const totalWeight = Math.max(1, running);
+  const totalVirtualPages = Math.max(1, Math.ceil(totalWeight / VIRTUAL_CHARS_PER_PAGE));
+
+  return {
+    chapterCount: count,
+    weights,
+    cumulativeStarts,
+    totalWeight,
+    totalVirtualPages,
+  };
+}
+
+export function computeGlobalPercent(
+  metrics: BookChapterMetrics,
+  chapterIndex: number,
+  chapterFraction: number
+): number {
+  const clampedIdx = Math.max(0, Math.min(metrics.chapterCount - 1, chapterIndex));
+  const clampedFrac = Math.max(0, Math.min(1, chapterFraction));
+  const start = metrics.cumulativeStarts[clampedIdx] ?? 0;
+  const weight = metrics.weights[clampedIdx] ?? 1;
+  const raw = ((start + weight * clampedFrac) / metrics.totalWeight) * 100;
+  return Math.max(0, Math.min(100, Math.round(raw * 100) / 100));
+}
+
+export function globalPercentToLocation(
+  metrics: BookChapterMetrics,
+  percent: number
+): { chapterIndex: number; chapterFraction: number } {
+  const clampedPct = Math.max(0, Math.min(100, percent));
+  if (clampedPct >= 100) {
+    return { chapterIndex: metrics.chapterCount - 1, chapterFraction: 1 };
+  }
+  const targetChar = (clampedPct / 100) * metrics.totalWeight;
+  for (let i = 0; i < metrics.chapterCount; i++) {
+    const start = metrics.cumulativeStarts[i] ?? 0;
+    const weight = metrics.weights[i] ?? 1;
+    if (targetChar <= start + weight || i === metrics.chapterCount - 1) {
+      const frac = Math.max(0, Math.min(1, (targetChar - start) / weight));
+      return { chapterIndex: i, chapterFraction: frac };
+    }
+  }
+  return { chapterIndex: 0, chapterFraction: 0 };
+}
+
+export function getVirtualPageNumber(metrics: BookChapterMetrics, globalPercent: number): number {
+  const clamped = Math.max(0, Math.min(100, globalPercent));
+  const page = Math.floor((clamped / 100) * (metrics.totalVirtualPages - 1)) + 1;
+  return Math.max(1, Math.min(metrics.totalVirtualPages, page));
+}
+
+export function virtualPageToLocation(
+  metrics: BookChapterMetrics,
+  oneBasedPage: number
+): { chapterIndex: number; chapterFraction: number; globalPercent: number } {
+  const clampedPage = Math.max(1, Math.min(metrics.totalVirtualPages, Math.round(oneBasedPage)));
+  const percent =
+    metrics.totalVirtualPages <= 1
+      ? 0
+      : ((clampedPage - 1) / (metrics.totalVirtualPages - 1)) * 100;
+  const loc = globalPercentToLocation(metrics, percent);
+  return {
+    ...loc,
+    globalPercent: Math.round(percent * 100) / 100,
+  };
+}
+
+export function getChapterTocStats(
+  metrics: BookChapterMetrics,
+  chapterIndex: number
+): { startPercent: number; startPage: number; pageLength: number } {
+  const idx = Math.max(0, Math.min(metrics.chapterCount - 1, chapterIndex));
+  const start = metrics.cumulativeStarts[idx] ?? 0;
+  const weight = metrics.weights[idx] ?? 1;
+  const startPercent = Math.round(((start / metrics.totalWeight) * 100) * 10) / 10;
+  const startPage = Math.max(1, Math.floor(start / VIRTUAL_CHARS_PER_PAGE) + 1);
+  const pageLength = Math.max(1, Math.round(weight / VIRTUAL_CHARS_PER_PAGE));
+  return { startPercent, startPage, pageLength };
+}
+
+export function getChapterTickPercents(metrics: BookChapterMetrics, maxTicks = 120): number[] {
+  if (metrics.chapterCount <= 1) return [];
+  const boundaries = metrics.chapterCount - 1;
+  const step = boundaries <= maxTicks ? 1 : Math.ceil(boundaries / maxTicks);
+  const ticks: number[] = [];
+  for (let i = 1; i < metrics.chapterCount; i += step) {
+    const start = metrics.cumulativeStarts[i] ?? 0;
+    const pct = (start / metrics.totalWeight) * 100;
+    if (pct > 0.2 && pct < 99.8) {
+      ticks.push(pct);
+    }
+  }
+  return ticks;
+}

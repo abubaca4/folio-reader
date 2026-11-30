@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'preact/hooks';
 import { LibraryView } from './components/LibraryView';
-import { ReaderPreviewView } from './components/ReaderPreviewView';
+import { ReaderView } from './components/reader/ReaderView';
+import { SettingsView } from './components/SettingsView';
 import { type LanguagePreference, useI18n } from './i18n';
 import { type AppRoute, navigateTo, parseHashRoute } from './router/hashRouter';
 
 type ThemeMode = 'light' | 'dark' | 'auto';
+
+function nextThemeMode(current: ThemeMode): ThemeMode {
+  if (current === 'light') return 'dark';
+  if (current === 'dark') return 'auto';
+  return 'light';
+}
 
 function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
   if (mode === 'auto') {
@@ -29,10 +36,15 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
   );
   const [themeMode, setThemeMode] = useState<ThemeMode>('auto');
   const [dismissOfflineBanner, setDismissOfflineBanner] = useState(false);
+  const [isReaderFullscreen, setIsReaderFullscreen] = useState(false);
 
   useEffect(() => {
     const onHashChange = () => {
-      setRoute(parseHashRoute(window.location.hash));
+      const nextRoute = parseHashRoute(window.location.hash);
+      setRoute(nextRoute);
+      if (nextRoute.name !== 'reader') {
+        setIsReaderFullscreen(false);
+      }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -51,9 +63,13 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
     return () => mq.removeEventListener('change', apply);
   }, [themeMode]);
 
+  const isReaderRoute = route.name === 'reader';
+  const hideAppChrome = isReaderRoute && isReaderFullscreen;
+
   return (
-    <div class="app-shell">
-      <header class="topbar">
+    <div class={`app-shell ${isReaderRoute ? 'app-shell-reader' : ''}`}>
+      {!hideAppChrome && (
+        <header class="topbar">
         <div class="topbar-brand">
           <img src="./icons/icon-192.svg" alt="" width={24} height={24} />
           <span>{t('app.name')}</span>
@@ -118,8 +134,9 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
           </select>
         </div>
       </header>
+      )}
 
-      {needRefresh && (
+      {!hideAppChrome && needRefresh && (
         <div class="pwa-banner" role="status">
           <span>{t('pwa.updateAvailable')}</span>
           <button type="button" class="nav-btn" onClick={onReloadPwa}>
@@ -128,7 +145,7 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
         </div>
       )}
 
-      {!needRefresh && offlineReady && !dismissOfflineBanner && (
+      {!hideAppChrome && !needRefresh && offlineReady && !dismissOfflineBanner && (
         <div class="pwa-banner" role="status">
           <span>{t('pwa.offlineReady')}</span>
           <button type="button" class="nav-btn" onClick={() => setDismissOfflineBanner(true)}>
@@ -137,22 +154,20 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
         </div>
       )}
 
-      <main class="main-content">
+      <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${hideAppChrome ? 'main-content-fullscreen' : ''}`}>
         {route.name === 'library' && <LibraryView />}
 
-        {route.name === 'reader' && <ReaderPreviewView pathHash={route.pathHash} />}
-
-        {route.name === 'settings' && (
-          <section class="card" data-testid="settings-view">
-            <h1 style={{ marginTop: 0 }}>{t('nav.settings')}</h1>
-            <p>
-              {t('language.label')}: {t(`language.${preference}`)}
-            </p>
-            <p>
-              {t('theme.label')}: {t(`theme.${themeMode}`)}
-            </p>
-          </section>
+        {route.name === 'reader' && (
+          <ReaderView
+            pathHash={route.pathHash}
+            themeMode={themeMode}
+            onCycleTheme={() => setThemeMode((prev) => nextThemeMode(prev))}
+            isFullscreen={isReaderFullscreen}
+            onFullscreenChange={setIsReaderFullscreen}
+          />
         )}
+
+        {route.name === 'settings' && <SettingsView themeMode={themeMode} />}
       </main>
     </div>
   );

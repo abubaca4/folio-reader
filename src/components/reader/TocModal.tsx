@@ -1,0 +1,285 @@
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useI18n } from '@/i18n';
+import { type BookChapterMetrics, getChapterTocStats } from '@/reader/chapterMetrics';
+import type { BookmarkItem, BookMetadata, TocItem } from '@/types/book';
+
+export interface TocModalProps {
+  book: BookMetadata;
+  metrics: BookChapterMetrics;
+  currentChapterIndex: number;
+  bookmarks: BookmarkItem[];
+  onSelectChapter: (chapterIndex: number) => void;
+  onSelectBookmark: (bookmark: BookmarkItem) => void;
+  onDeleteBookmark: (bookmarkId: string) => void;
+  onClose: () => void;
+}
+
+function collectExpandableIds(items: TocItem[], out: Set<string>): void {
+  for (const item of items) {
+    if (item.children.length > 0) {
+      out.add(item.id);
+      collectExpandableIds(item.children, out);
+    }
+  }
+}
+
+function collectAncestorIdsForChapter(items: TocItem[], targetIdx: number, path: string[]): string[] | null {
+  for (const item of items) {
+    if (item.chapterIndex === targetIdx) {
+      return path;
+    }
+    if (item.children.length > 0) {
+      const found = collectAncestorIdsForChapter(item.children, targetIdx, [...path, item.id]);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function TocBranch({
+  items,
+  metrics,
+  currentChapterIndex,
+  expandedIds,
+  onToggleExpand,
+  onSelect,
+}: {
+  items: TocItem[];
+  metrics: BookChapterMetrics;
+  currentChapterIndex: number;
+  expandedIds: Set<string>;
+  onToggleExpand: (id: string) => void;
+  onSelect: (chapterIndex: number) => void;
+}) {
+  const { t } = useI18n();
+  if (items.length === 0) return null;
+
+  return (
+    <ul class="toc-list">
+      {items.map((item) => {
+        const hasChildren = item.children.length > 0;
+        const isExpanded = expandedIds.has(item.id);
+        const isActive = item.chapterIndex === currentChapterIndex;
+        const stats = getChapterTocStats(metrics, item.chapterIndex);
+
+        return (
+          <li key={item.id} class="toc-node">
+            <div class="toc-row">
+              {hasChildren ? (
+                <button
+                  type="button"
+                  class="toc-toggle-btn"
+                  aria-expanded={isExpanded}
+                  aria-label={isExpanded ? t('reader.collapseAll') : t('reader.expandAll')}
+                  onClick={() => onToggleExpand(item.id)}
+                >
+                  {isExpanded ? '▾' : '▸'}
+                </button>
+              ) : (
+                <span class="toc-toggle-spacer" aria-hidden="true" />
+              )}
+
+              <button
+                type="button"
+                class={`toc-item-btn ${isActive ? 'toc-item-active' : ''}`}
+                onClick={() => onSelect(item.chapterIndex)}
+              >
+                <span class="toc-item-title">{item.title}</span>
+                <span class="toc-item-meta">
+                  {t('reader.tocEntryStats', {
+                    page: stats.startPage,
+                    percent: stats.startPercent.toFixed(1),
+                    length: stats.pageLength,
+                  })}
+                </span>
+              </button>
+            </div>
+
+            {hasChildren && isExpanded && (
+              <TocBranch
+                items={item.children}
+                metrics={metrics}
+                currentChapterIndex={currentChapterIndex}
+                expandedIds={expandedIds}
+                onToggleExpand={onToggleExpand}
+                onSelect={onSelect}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function TocModal({
+  book,
+  metrics,
+  currentChapterIndex,
+  bookmarks,
+  onSelectChapter,
+  onSelectBookmark,
+  onDeleteBookmark,
+  onClose,
+}: TocModalProps) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<'toc' | 'bookmarks'>('toc');
+
+  const allExpandableIds = useMemo(() => {
+    const s = new Set<string>();
+    collectExpandableIds(book.toc, s);
+    return s;
+  }, [book.toc]);
+
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    const path = collectAncestorIdsForChapter(book.toc, currentChapterIndex, []);
+    if (path) {
+      for (const id of path) initial.add(id);
+    } else {
+      for (const item of book.toc) {
+        if (item.children.length > 0) initial.add(item.id);
+      }
+    }
+    return initial;
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose]);
+
+  const toggleExpand = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  return (
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('reader.toc')}
+      data-testid="toc-panel"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div class="modal-dialog card toc-modal-dialog">
+        <div class="modal-header-row">
+          <div class="modal-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'toc'}
+              class={`nav-btn ${tab === 'toc' ? 'nav-btn-active' : ''}`}
+              onClick={() => setTab('toc')}
+            >
+              {t('reader.toc')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'bookmarks'}
+              class={`nav-btn ${tab === 'bookmarks' ? 'nav-btn-active' : ''}`}
+              data-testid="toc-bookmarks-tab"
+              onClick={() => setTab('bookmarks')}
+            >
+              {t('reader.bookmarks')} ({bookmarks.length})
+            </button>
+          </div>
+          <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onClose}>
+            ×
+          </button>
+        </div>
+
+        {tab === 'toc' ? (
+          <>
+            {allExpandableIds.size > 0 && (
+              <div class="toc-controls-row">
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="toc-expand-all-btn"
+                  onClick={() => setExpandedIds(new Set(allExpandableIds))}
+                >
+                  {t('reader.expandAll')}
+                </button>
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="toc-collapse-all-btn"
+                  onClick={() => setExpandedIds(new Set())}
+                >
+                  {t('reader.collapseAll')}
+                </button>
+              </div>
+            )}
+
+            <div class="modal-scroll-body">
+              {book.toc.length === 0 ? (
+                <p class="muted">{t('reader.tocEmpty')}</p>
+              ) : (
+                <div class="toc-root">
+                  <TocBranch
+                    items={book.toc}
+                    metrics={metrics}
+                    currentChapterIndex={currentChapterIndex}
+                    expandedIds={expandedIds}
+                    onToggleExpand={toggleExpand}
+                    onSelect={(idx) => {
+                      onSelectChapter(idx);
+                      onClose();
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <div class="modal-scroll-body">
+            {bookmarks.length === 0 ? (
+              <p class="muted">{t('reader.bookmarksEmpty')}</p>
+            ) : (
+              <ul class="bookmark-list">
+                {bookmarks.map((bm) => (
+                  <li key={bm.id} class="bookmark-row">
+                    <button
+                      type="button"
+                      class="toc-item-btn"
+                      onClick={() => {
+                        onSelectBookmark(bm);
+                        onClose();
+                      }}
+                    >
+                      <span class="toc-item-title">{bm.label}</span>
+                      <span class="toc-item-meta">{bm.anchor.globalPercent.toFixed(2)}%</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      aria-label={t('common.delete')}
+                      onClick={() => onDeleteBookmark(bm.id)}
+                    >
+                      {t('common.delete')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

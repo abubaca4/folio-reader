@@ -1,0 +1,400 @@
+import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
+
+export interface AnchorResolutionResult {
+  blockEl: HTMLElement | null;
+  range: Range | null;
+  blockIndex: number;
+  charOffset: number;
+  matchQuality: 'exact' | 'fuzzy' | 'block-fallback' | 'chapter-start';
+}
+
+export function measureAnchorRect(res: AnchorResolutionResult): DOMRect | null {
+  if (res.range) {
+    const r = res.range.getBoundingClientRect();
+    if (r.width > 0 || r.height > 0) {
+      return r;
+    }
+    // Collapsed ranges at offset 0 of text nodes can report 0x0; measure 1 character cleanly.
+    const node = res.range.startContainer;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const len = node.nodeValue?.length ?? 0;
+      if (len > 0) {
+        const probe = res.range.cloneRange();
+        const start = Math.min(res.range.startOffset, len - 1);
+        probe.setStart(node, start);
+        probe.setEnd(node, Math.min(len, start + 1));
+        const pr = probe.getBoundingClientRect();
+        if (pr.width > 0 || pr.height > 0) {
+          return pr;
+        }
+      }
+    }
+  }
+  if (res.blockEl) {
+    const br = res.blockEl.getBoundingClientRect();
+    if (br.width > 0 || br.height > 0) {
+      return br;
+    }
+  }
+  return null;
+}
+
+export function resolveChapterIndexForAnchor(
+  book: BookMetadata,
+  anchor: Pick<ReadingAnchor, 'chapterId' | 'chapterIndex'>
+): number {
+  const count = Math.max(1, book.chapterCount);
+  const ids = book.chapterIds ?? book.spineHrefs;
+  if (ids && anchor.chapterId) {
+    const exactIdx = ids.indexOf(anchor.chapterId);
+    if (exactIdx >= 0 && exactIdx < count) {
+      return exactIdx;
+    }
+    const lowerTarget = anchor.chapterId.toLowerCase();
+    const ciIdx = ids.findIndex((id) => id.toLowerCase() === lowerTarget);
+    if (ciIdx >= 0 && ciIdx < count) {
+      return ciIdx;
+    }
+  }
+  return Math.max(0, Math.min(count - 1, Math.round(anchor.chapterIndex)));
+}
+
+export function createRangeAtCharOffset(element: Element, charOffset: number): Range | null {
+  if (typeof document === 'undefined') return null;
+  const doc = element.ownerDocument;
+  const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let remaining = Math.max(0, charOffset);
+  let lastTextNode: Text | null = null;
+  let node = walker.nextNode() as Text | null;
+
+  while (node) {
+    lastTextNode = node;
+    const len = node.nodeValue?.length ?? 0;
+    if (remaining <= len) {
+      const range = doc.createRange();
+      range.setStart(node, remaining);
+      range.setEnd(node, remaining);
+      return range;
+    }
+    remaining -= len;
+    node = walker.nextNode() as Text | null;
+  }
+
+  const range = doc.createRange();
+  if (lastTextNode) {
+    const len = lastTextNode.nodeValue?.length ?? 0;
+    range.setStart(lastTextNode, len);
+    range.setEnd(lastTextNode, len);
+  } else {
+    range.selectNodeContents(element);
+    range.collapse(true);
+  }
+  return range;
+}
+
+function getCharOffsetWithinBlock(blockEl: Element, targetNode: Node, targetOffset: number): number {
+  if (!blockEl.contains(targetNode)) return 0;
+  const doc = blockEl.ownerDocument;
+  const walker = doc.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
+  let total = 0;
+  let current = walker.nextNode();
+  while (current) {
+    if (current === targetNode) {
+      return total + Math.max(0, Math.min(targetNode.nodeValue?.length ?? 0, targetOffset));
+    }
+    total += current.nodeValue?.length ?? 0;
+    current = walker.nextNode();
+  }
+  return total;
+}
+
+function caretOffsetFromPoint(
+  doc: Document,
+  x: number,
+  y: number
+): { node: Node; offset: number } | null {
+  const docWithFirefoxCaret = doc as Document & {
+    caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node; offset: number } | null;
+  };
+  if (typeof docWithFirefoxCaret.caretPositionFromPoint === 'function') {
+    const pos = docWithFirefoxCaret.caretPositionFromPoint(x, y);
+    if (pos?.offsetNode) {
+      return { node: pos.offsetNode, offset: pos.offset };
+    }
+  }
+  if (typeof doc.caretRangeFromPoint === 'function') {
+    const range = doc.caretRangeFromPoint(x, y);
+    if (range?.startContainer) {
+      return { node: range.startContainer, offset: range.startOffset };
+    }
+  }
+  return null;
+}
+
+export function buildAnchorFromBlock(
+  chapter: Pick<ChapterRecord, 'chapterId' | 'chapterIndex'>,
+  blockEl: Element,
+  charOffset: number,
+  globalPercent: number
+): ReadingAnchor {
+  const text = blockEl.textContent ?? '';
+  const clampedOffset = Math.max(0, Math.min(text.length, Math.round(charOffset)));
+  const blockIdxAttr = blockEl.getAttribute('data-block');
+  const parsedIdx = blockIdxAttr !== null ? Number.parseInt(blockIdxAttr, 10) : 0;
+
+  return {
+    chapterId: chapter.chapterId,
+    chapterIndex: chapter.chapterIndex,
+    blockIndex: Number.isFinite(parsedIdx) ? Math.max(0, parsedIdx) : 0,
+    charOffset: clampedOffset,
+    contextBefore: text.slice(Math.max(0, clampedOffset - 20), clampedOffset),
+    contextAfter: text.slice(clampedOffset, Math.min(text.length, clampedOffset + 20)),
+    globalPercent: Math.max(0, Math.min(100, Math.round(globalPercent * 100) / 100)),
+    updatedAt: Date.now(),
+  };
+}
+
+export function capturePaginatedAnchor(
+  container: HTMLElement,
+  viewportRect: DOMRect,
+  chapter: Pick<ChapterRecord, 'chapterId' | 'chapterIndex'>,
+  globalPercent: number
+): ReadingAnchor {
+  const doc = container.ownerDocument;
+  // Probe top-left lines of current visible page with caret APIs for sub-paragraph accuracy.
+  for (let dy = 12; dy <= Math.min(96, viewportRect.height - 8); dy += 20) {
+    const probeX = viewportRect.left + Math.min(36, viewportRect.width * 0.15);
+    const probeY = viewportRect.top + dy;
+    const caret = caretOffsetFromPoint(doc, probeX, probeY);
+    if (caret && container.contains(caret.node)) {
+      const parentEl =
+        caret.node.nodeType === Node.ELEMENT_NODE
+          ? (caret.node as Element)
+          : caret.node.parentElement;
+      const blockEl = parentEl?.closest('[data-block]');
+      if (blockEl && container.contains(blockEl)) {
+        const offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
+        return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
+      }
+    }
+  }
+
+  // Fallback: first [data-block] overlapping viewport horizontal bounds.
+  const blocks = container.querySelectorAll<HTMLElement>('[data-block]');
+  for (const block of blocks) {
+    const rect = block.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+    if (rect.right > viewportRect.left + 4 && rect.left < viewportRect.right - 4) {
+      return buildAnchorFromBlock(chapter, block, 0, globalPercent);
+    }
+  }
+
+  return {
+    chapterId: chapter.chapterId,
+    chapterIndex: chapter.chapterIndex,
+    blockIndex: 0,
+    charOffset: 0,
+    contextBefore: '',
+    contextAfter: '',
+    globalPercent: Math.max(0, Math.min(100, Math.round(globalPercent * 100) / 100)),
+    updatedAt: Date.now(),
+  };
+}
+
+export function captureVerticalAnchor(
+  container: HTMLElement,
+  topBoundaryY: number,
+  chapter: Pick<ChapterRecord, 'chapterId' | 'chapterIndex'>,
+  globalPercent: number
+): ReadingAnchor {
+  const doc = container.ownerDocument;
+  const containerRect = container.getBoundingClientRect();
+  const probeX = containerRect.left + Math.min(48, Math.max(12, containerRect.width * 0.2));
+  const caret = caretOffsetFromPoint(doc, probeX, topBoundaryY + 14);
+  if (caret && container.contains(caret.node)) {
+    const parentEl =
+      caret.node.nodeType === Node.ELEMENT_NODE
+        ? (caret.node as Element)
+        : caret.node.parentElement;
+    const blockEl = parentEl?.closest('[data-block]');
+    if (blockEl && container.contains(blockEl)) {
+      const offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
+      return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
+    }
+  }
+
+  const blocks = container.querySelectorAll<HTMLElement>('[data-block]');
+  for (const block of blocks) {
+    const rect = block.getBoundingClientRect();
+    if (rect.height === 0 && block.tagName !== 'HR') continue;
+    if (rect.bottom > topBoundaryY + 4) {
+      const text = block.textContent ?? '';
+      let approxOffset = 0;
+      if (rect.top < topBoundaryY && rect.height > 8 && text.length > 0) {
+        const clippedFrac = Math.max(0, Math.min(1, (topBoundaryY - rect.top) / rect.height));
+        approxOffset = Math.floor(clippedFrac * text.length);
+      }
+      return buildAnchorFromBlock(chapter, block, approxOffset, globalPercent);
+    }
+  }
+
+  return {
+    chapterId: chapter.chapterId,
+    chapterIndex: chapter.chapterIndex,
+    blockIndex: 0,
+    charOffset: 0,
+    contextBefore: '',
+    contextAfter: '',
+    globalPercent: Math.max(0, Math.min(100, Math.round(globalPercent * 100) / 100)),
+    updatedAt: Date.now(),
+  };
+}
+
+function normalizeWs(str: string): string {
+  return str.replace(/\s+/g, ' ');
+}
+
+function verifyContextAtOffset(text: string, offset: number, anchor: ReadingAnchor): boolean {
+  const beforeLen = anchor.contextBefore.length;
+  const afterLen = anchor.contextAfter.length;
+  if (beforeLen === 0 && afterLen === 0) {
+    return offset <= text.length;
+  }
+
+  const actualBefore = text.slice(Math.max(0, offset - beforeLen), offset);
+  const actualAfter = text.slice(offset, Math.min(text.length, offset + afterLen));
+
+  const beforeOk =
+    beforeLen === 0 || normalizeWs(actualBefore) === normalizeWs(anchor.contextBefore);
+  const afterOk =
+    afterLen === 0 || normalizeWs(actualAfter) === normalizeWs(anchor.contextAfter);
+
+  return beforeOk && afterOk;
+}
+
+/**
+ * Resolves a ReadingAnchor within a rendered chapter DOM container:
+ * 1. Exact blockIndex + charOffset + verified surrounding context.
+ * 2. Local fuzzy search across chapter blocks for contextBefore + contextAfter.
+ * 3. Block index fallback or chapter start.
+ */
+export function resolveAnchorInContainer(
+  container: HTMLElement,
+  anchor: ReadingAnchor
+): AnchorResolutionResult {
+  const targetBlock = container.querySelector<HTMLElement>(
+    `[data-block="${anchor.blockIndex}"]`
+  );
+
+  if (targetBlock) {
+    const text = targetBlock.textContent ?? '';
+    const clamped = Math.max(0, Math.min(text.length, anchor.charOffset));
+    if (verifyContextAtOffset(text, clamped, anchor)) {
+      return {
+        blockEl: targetBlock,
+        range: createRangeAtCharOffset(targetBlock, clamped),
+        blockIndex: anchor.blockIndex,
+        charOffset: clamped,
+        matchQuality: 'exact',
+      };
+    }
+  }
+
+  // Fuzzy context search across all blocks in the chapter.
+  const combinedNeedle = `${anchor.contextBefore}${anchor.contextAfter}`;
+  const blocks = Array.from(container.querySelectorAll<HTMLElement>('[data-block]'));
+
+  if (combinedNeedle.length >= 4) {
+    for (const block of blocks) {
+      const text = block.textContent ?? '';
+      const exactCombinedIdx = text.indexOf(combinedNeedle);
+      if (exactCombinedIdx >= 0) {
+        const offset = exactCombinedIdx + anchor.contextBefore.length;
+        const bIdx = Number.parseInt(block.getAttribute('data-block') ?? '0', 10) || 0;
+        return {
+          blockEl: block,
+          range: createRangeAtCharOffset(block, offset),
+          blockIndex: bIdx,
+          charOffset: offset,
+          matchQuality: 'fuzzy',
+        };
+      }
+    }
+
+    // Secondary fuzzy search: match contextAfter or contextBefore independently with best snippet overlap.
+    const candidates: Array<{ block: HTMLElement; offset: number; score: number }> = [];
+    const probeAfter = anchor.contextAfter.trim();
+    const probeBefore = anchor.contextBefore.trim();
+
+    for (const block of blocks) {
+      const text = block.textContent ?? '';
+      if (!text) continue;
+
+      if (probeAfter.length >= 4) {
+        let idx = text.indexOf(probeAfter);
+        while (idx >= 0) {
+          let score = probeAfter.length * 2;
+          if (probeBefore.length > 0) {
+            const actualBefore = text.slice(Math.max(0, idx - anchor.contextBefore.length), idx);
+            for (let k = 1; k <= Math.min(actualBefore.length, anchor.contextBefore.length); k++) {
+              if (
+                actualBefore[actualBefore.length - k] ===
+                anchor.contextBefore[anchor.contextBefore.length - k]
+              ) {
+                score += 1;
+              } else {
+                break;
+              }
+            }
+          }
+          candidates.push({ block, offset: idx, score });
+          idx = text.indexOf(probeAfter, idx + 1);
+        }
+      }
+
+      if (probeBefore.length >= 4 && candidates.length === 0) {
+        const idx = text.indexOf(probeBefore);
+        if (idx >= 0) {
+          candidates.push({
+            block,
+            offset: idx + probeBefore.length,
+            score: probeBefore.length,
+          });
+        }
+      }
+    }
+
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.score - a.score);
+      const best = candidates[0]!;
+      const bIdx = Number.parseInt(best.block.getAttribute('data-block') ?? '0', 10) || 0;
+      return {
+        blockEl: best.block,
+        range: createRangeAtCharOffset(best.block, best.offset),
+        blockIndex: bIdx,
+        charOffset: best.offset,
+        matchQuality: 'fuzzy',
+      };
+    }
+  }
+
+  if (targetBlock) {
+    const text = targetBlock.textContent ?? '';
+    const clamped = Math.max(0, Math.min(text.length, anchor.charOffset));
+    return {
+      blockEl: targetBlock,
+      range: createRangeAtCharOffset(targetBlock, clamped),
+      blockIndex: anchor.blockIndex,
+      charOffset: clamped,
+      matchQuality: 'block-fallback',
+    };
+  }
+
+  return {
+    blockEl: blocks[0] ?? null,
+    range: blocks[0] ? createRangeAtCharOffset(blocks[0], 0) : null,
+    blockIndex: 0,
+    charOffset: 0,
+    matchQuality: 'chapter-start',
+  };
+}

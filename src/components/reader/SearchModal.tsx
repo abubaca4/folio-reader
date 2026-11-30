@@ -1,0 +1,200 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { useI18n } from '@/i18n';
+import { searchBook } from '@/reader/bookSearch';
+import type { BookChapterMetrics } from '@/reader/chapterMetrics';
+import type { BookMetadata } from '@/types/book';
+import type { SearchMatch } from '@/types/reader';
+
+export interface SearchModalProps {
+  book: BookMetadata;
+  metrics: BookChapterMetrics;
+  currentChapterIndex: number;
+  matches: SearchMatch[];
+  activeMatchIndex: number;
+  query: string;
+  onResultsChange: (query: string, matches: SearchMatch[], activeIndex: number) => void;
+  onSelectMatch: (match: SearchMatch, index: number) => void;
+  onClose: () => void;
+}
+
+export function SearchModal({
+  book,
+  metrics,
+  currentChapterIndex,
+  matches,
+  activeMatchIndex,
+  query: initialQuery,
+  onResultsChange,
+  onSelectMatch,
+  onClose,
+}: SearchModalProps) {
+  const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const [query, setQuery] = useState(initialQuery);
+  const [fromBeginning, setFromBeginning] = useState(true);
+  const [searching, setSearching] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      abortRef.current?.abort();
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [onClose]);
+
+  const handleSearchSubmit = async (e: Event) => {
+    e.preventDefault();
+    const trimmed = query.trim();
+    if (!trimmed) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setSearching(true);
+    setProgress({ done: 0, total: book.chapterCount });
+
+    try {
+      const found = await searchBook({
+        book,
+        metrics,
+        query: trimmed,
+        fromBeginning,
+        currentChapterIndex,
+        signal: controller.signal,
+        onProgress: (done, total) => setProgress({ done, total }),
+      });
+      if (!controller.signal.aborted) {
+        onResultsChange(trimmed, found, found.length > 0 ? 0 : -1);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setSearching(false);
+      }
+    }
+  };
+
+  const stepMatch = (delta: number) => {
+    if (matches.length === 0) return;
+    const nextIdx = (activeMatchIndex + delta + matches.length) % matches.length;
+    const target = matches[nextIdx];
+    if (target) {
+      onSelectMatch(target, nextIdx);
+    }
+  };
+
+  return (
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('reader.searchTitle')}
+      data-testid="search-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div class="modal-dialog card search-modal-dialog">
+        <div class="modal-header-row">
+          <strong>{t('reader.searchTitle')}</strong>
+          <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onClose}>
+            ×
+          </button>
+        </div>
+
+        <form class="search-form" onSubmit={(e) => void handleSearchSubmit(e)}>
+          <div class="search-input-row">
+            <input
+              ref={inputRef}
+              type="search"
+              class="text-input"
+              data-testid="search-input"
+              value={query}
+              placeholder={t('reader.searchPlaceholder')}
+              onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+            />
+            <button
+              type="submit"
+              class="primary-btn"
+              data-testid="search-submit-btn"
+              disabled={searching || !query.trim()}
+            >
+              {t('reader.searchButton')}
+            </button>
+          </div>
+
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              checked={fromBeginning}
+              onChange={(e) => setFromBeginning((e.target as HTMLInputElement).checked)}
+            />
+            <span>{t('reader.searchFromBeginning')}</span>
+          </label>
+        </form>
+
+        <div class="search-results-toolbar">
+          <span class="muted" data-testid="search-count">
+            {searching && progress
+              ? t('reader.searchingProgress', { done: progress.done, total: progress.total })
+              : t('reader.searchResultsCount', { count: matches.length })}
+          </span>
+          {matches.length > 0 && (
+            <div class="search-nav-btns">
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="search-prev-match"
+                onClick={() => stepMatch(-1)}
+              >
+                ↑ {t('reader.searchPrev')}
+              </button>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="search-next-match"
+                onClick={() => stepMatch(1)}
+              >
+                {t('reader.searchNext')} ↓
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div class="modal-scroll-body">
+          {matches.length === 0 && !searching ? (
+            <p class="muted">{initialQuery ? t('reader.searchNoMatches') : ''}</p>
+          ) : (
+            <ul class="search-results-list">
+              {matches.map((m, idx) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    class={`search-match-btn ${idx === activeMatchIndex ? 'search-match-active' : ''}`}
+                    data-testid={`search-match-${idx}`}
+                    onClick={() => onSelectMatch(m, idx)}
+                  >
+                    <div class="search-match-header">
+                      <span>{m.chapterTitle}</span>
+                      <span class="muted">{m.globalPercent.toFixed(1)}%</span>
+                    </div>
+                    <div class="search-match-snippet">{m.snippet}</div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

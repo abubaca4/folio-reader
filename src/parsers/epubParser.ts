@@ -817,6 +817,12 @@ export class EpubParser implements BookFormatParser {
         }
       }
 
+      const chapterWeights = opf.spineHrefs.map((href) => {
+        const entry = findEntry(lookup, href);
+        return Math.max(400, Math.round((entry?.uncompressedSize ?? 1500) * 0.55));
+      });
+      const totalChars = chapterWeights.reduce((acc, w) => acc + w, 0);
+
       const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
       const now = Date.now();
       const metadata: BookMetadata = {
@@ -833,7 +839,7 @@ export class EpubParser implements BookFormatParser {
         annotation: opf.annotation,
         coverAssetId,
         chapterCount: opf.spineHrefs.length,
-        totalChars: 0,
+        totalChars,
         fileSize,
         isPinned: false,
         lastOpenedAt: now,
@@ -843,6 +849,8 @@ export class EpubParser implements BookFormatParser {
         zipCodepage,
         epubOpfDir: opfDir,
         spineHrefs: opf.spineHrefs,
+        chapterWeights,
+        chapterIds: opf.spineHrefs,
         toc,
       };
 
@@ -939,6 +947,73 @@ export async function loadEpubChapter(
 
     await putChaptersBatch([record]);
     return record;
+  } finally {
+    await reader.close();
+  }
+}
+
+/**
+ * Streams EPUB spine chapters in memory-safe sequence for full-book text search
+ * without extracting images or mutating IndexedDB caches.
+ */
+export async function scanEpubChaptersForSearch(
+  book: BookMetadata,
+  startChapterIndex: number,
+  onChapter: (chapter: ChapterRecord) => boolean | void,
+  signal?: AbortSignal,
+  fileStore: LocalFileStore = getPlatform().fileStore
+): Promise<void> {
+  const spineHrefs = book.spineHrefs ?? [];
+  if (spineHrefs.length === 0 || !book.opfsKey) return;
+
+  let archiveBlob = await fileStore.getFile(book.opfsKey);
+  if (!archiveBlob) return;
+
+  if (book.archiveInnerPath) {
+    const entries = await inspectZipArchive(archiveBlob, book.zipCodepage ?? 'auto');
+    const inner = entries.find((e) => e.decodedPath === book.archiveInnerPath);
+    if (!inner) return;
+    archiveBlob = await extractZipEntryBlob(archiveBlob, inner.entryIndex);
+  }
+
+  ensureZipConfigured();
+  const reader = new ZipReader(new BlobReader(archiveBlob), { useWebWorkers: false });
+  try {
+    const entries = await reader.getEntries();
+    const lookup = buildEntryLookup(entries);
+    const total = spineHrefs.length;
+
+    for (let step = 0; step < total; step++) {
+      if (signal?.aborted) break;
+      const chapterIndex = (startChapterIndex + step) % total;
+      const cached = await getChapter(book.pathHash, chapterIndex);
+      if (cached) {
+        const shouldContinue = onChapter(cached);
+        if (shouldContinue === false) break;
+        continue;
+      }
+
+      const spineHref = spineHrefs[chapterIndex];
+      if (!spineHref) continue;
+      const entry = findEntry(lookup, spineHref);
+      if (!entry) continue;
+
+      const xhtml = await readEntryText(entry);
+      const parsed = sanitizeEpubXhtml(xhtml, spineHref, book.pathHash);
+      const record: ChapterRecord = {
+        pathHash: book.pathHash,
+        chapterIndex,
+        chapterId: spineHref,
+        title: parsed.title || `Chapter ${chapterIndex + 1}`,
+        html: parsed.html,
+        charCount: parsed.charCount,
+        cumulativeCharOffset: 0,
+        blockCount: parsed.blockCount,
+      };
+
+      const shouldContinue = onChapter(record);
+      if (shouldContinue === false) break;
+    }
   } finally {
     await reader.close();
   }

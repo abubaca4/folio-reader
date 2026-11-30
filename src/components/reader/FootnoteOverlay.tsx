@@ -1,0 +1,93 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { useI18n } from '@/i18n';
+import type { FootnoteRecord } from '@/types/book';
+
+export interface FootnoteOverlayProps {
+  footnote: { id: string; record: FootnoteRecord | null };
+  onClose: () => void;
+}
+
+export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
+  const { t } = useI18n();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [scrollStats, setScrollStats] = useState({ page: 1, totalPages: 1, percent: 100 });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose]);
+
+  const measureScroll = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const ch = Math.max(1, el.clientHeight);
+    const sh = Math.max(ch, el.scrollHeight);
+    const maxScroll = Math.max(0, sh - ch);
+    if (maxScroll <= 2) {
+      setScrollStats({ page: 1, totalPages: 1, percent: 100 });
+      return;
+    }
+    const totalPages = Math.max(1, Math.ceil(sh / ch));
+    const ratio = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
+    const page = Math.min(totalPages, Math.floor(ratio * (totalPages - 1)) + 1);
+    const percent = Math.round(ratio * 100);
+    setScrollStats({ page, totalPages, percent });
+  };
+
+  useEffect(() => {
+    const id = requestAnimationFrame(measureScroll);
+    return () => cancelAnimationFrame(id);
+  }, [footnote]);
+
+  return (
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('reader.footnotes')}
+      data-testid="footnote-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div class="modal-dialog card footnote-modal-dialog">
+        <div class="modal-header-row">
+          <div class="modal-title-group">
+            <strong>{footnote.record?.title || t('reader.footnotes')}</strong>
+            <span class="muted footnote-counter" data-testid="footnote-scroll-counter">
+              {scrollStats.totalPages > 1
+                ? `${scrollStats.page}/${scrollStats.totalPages} (${scrollStats.percent}%)`
+                : '1/1'}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="nav-btn"
+            data-testid="footnote-close-btn"
+            aria-label={t('reader.footnoteClose')}
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+        <div
+          ref={bodyRef}
+          class="footnote-modal-body"
+          onScroll={measureScroll}
+        >
+          {footnote.record ? (
+            <div dangerouslySetInnerHTML={{ __html: footnote.record.html }} />
+          ) : (
+            <p>{t('reader.footnoteNotFound', { id: footnote.id })}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

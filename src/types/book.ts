@@ -38,6 +38,8 @@ export interface BookMetadata {
   zipCodepage?: ZipCodepage;
   epubOpfDir?: string;
   spineHrefs?: string[];
+  chapterWeights?: number[];
+  chapterIds?: string[];
   toc: TocItem[];
 }
 
@@ -67,11 +69,30 @@ export interface AssetRecord {
   data?: ArrayBuffer;
 }
 
+export interface ReadingAnchor {
+  chapterId: string;
+  chapterIndex: number;
+  blockIndex: number;
+  charOffset: number;
+  contextBefore: string;
+  contextAfter: string;
+  globalPercent: number;
+  updatedAt: number;
+}
+
+export interface BookmarkItem {
+  id: string;
+  label: string;
+  anchor: ReadingAnchor;
+  createdAt: number;
+}
+
 export interface BookStateRecord {
   pathHash: string;
   updatedAt: number;
   percent: number;
-  anchor?: unknown;
+  anchor?: ReadingAnchor;
+  bookmarks?: BookmarkItem[];
 }
 
 export interface SyncQueueItem {

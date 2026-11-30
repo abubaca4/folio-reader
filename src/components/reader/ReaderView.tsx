@@ -1,0 +1,1031 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useI18n } from '@/i18n';
+import { resolveChapterIndexForAnchor } from '@/reader/anchor';
+import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
+import {
+  type BookChapterMetrics,
+  buildChapterMetrics,
+  globalPercentToLocation,
+  virtualPageToLocation,
+} from '@/reader/chapterMetrics';
+import { navigateTo } from '@/router/hashRouter';
+import {
+  CacheManager,
+  getBookChapters,
+  getBookMetadata,
+  getBookState,
+  getFootnote,
+  listBooks,
+  loadReaderSettings,
+  putBookState,
+  saveReaderSettings,
+} from '@/storage';
+import type {
+  BookmarkItem,
+  BookMetadata,
+  ChapterRecord,
+  FootnoteRecord,
+  ReadingAnchor,
+} from '@/types/book';
+import type {
+  PageTurnAnimation,
+  ReaderLocationUpdate,
+  ReaderSettings,
+  ReadingMode,
+  SearchMatch,
+  TapZoneKey,
+} from '@/types/reader';
+import { BookPropertiesModal } from './BookPropertiesModal';
+import { ChapterScrollView } from './ChapterScrollView';
+import { ContinuousScrollView } from './ContinuousScrollView';
+import { FootnoteOverlay } from './FootnoteOverlay';
+import { JumpToModal } from './JumpToModal';
+import { type PaginatedTarget, PaginatedView } from './PaginatedView';
+import { ChapterTickProgressBar, ReaderStatusBar } from './ReaderBars';
+import { SearchModal } from './SearchModal';
+import { TocModal } from './TocModal';
+
+export type ThemeCycleMode = 'light' | 'dark' | 'auto';
+
+export interface ReaderViewProps {
+  pathHash?: string;
+  themeMode: ThemeCycleMode;
+  onCycleTheme: () => void;
+  isFullscreen: boolean;
+  onFullscreenChange: (fullscreen: boolean) => void;
+}
+
+export function ReaderView({
+  pathHash,
+  themeMode,
+  onCycleTheme,
+  isFullscreen,
+  onFullscreenChange,
+}: ReaderViewProps) {
+  const { t } = useI18n();
+
+  const [settings, setSettings] = useState<ReaderSettings>(() => loadReaderSettings());
+  const [book, setBook] = useState<BookMetadata | null>(null);
+  const [metricsChapters, setMetricsChapters] = useState<ChapterRecord[] | undefined>(undefined);
+  const [chapterIndex, setChapterIndex] = useState(0);
+  const [chapter, setChapter] = useState<ChapterRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [navTarget, setNavTarget] = useState<PaginatedTarget>({
+    kind: 'start',
+    chapterIndex: 0,
+    revision: 0,
+  });
+  const targetRevisionRef = useRef(0);
+  const [continuousBaseChapter, setContinuousBaseChapter] = useState(0);
+
+  const [turnRequest, setTurnRequest] = useState<{ direction: 'prev' | 'next'; seq: number } | null>(
+    null
+  );
+  const turnSeqRef = useRef(0);
+
+  const [location, setLocation] = useState<ReaderLocationUpdate | null>(null);
+  const locationRef = useRef<ReaderLocationUpdate | null>(null);
+  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
+  const [navHistory, setNavHistory] = useState<ReadingAnchor[]>([]);
+
+  const [showDrawer, setShowDrawer] = useState(false);
+  const [showToc, setShowToc] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [showJump, setShowJump] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+  const [activeFootnote, setActiveFootnote] = useState<{
+    id: string;
+    record: FootnoteRecord | null;
+  } | null>(null);
+
+  const [searchState, setSearchState] = useState<{
+    query: string;
+    matches: SearchMatch[];
+    activeIndex: number;
+  }>({ query: '', matches: [], activeIndex: -1 });
+
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const saveTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const bookRef = useRef<BookMetadata | null>(null);
+  const bookmarksRef = useRef<BookmarkItem[]>([]);
+
+  bookRef.current = book;
+  bookmarksRef.current = bookmarks;
+
+  const metrics: BookChapterMetrics = useMemo(
+    () =>
+      book
+        ? buildChapterMetrics(book, metricsChapters)
+        : {
+            chapterCount: 1,
+            weights: [1500],
+            cumulativeStarts: [0],
+            totalWeight: 1500,
+            totalVirtualPages: 1,
+          },
+    [book, metricsChapters]
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMsg(null);
+    }, 2200);
+  }, []);
+
+  const updateSettings = useCallback((updater: (prev: ReaderSettings) => ReaderSettings) => {
+    setSettings((prev) => {
+      const next = updater(prev);
+      saveReaderSettings(next);
+      return next;
+    });
+  }, []);
+
+  const persistBookStateNow = useCallback(
+    async (explicitBookmarks?: BookmarkItem[]) => {
+      const activeBook = bookRef.current;
+      const loc = locationRef.current;
+      if (!activeBook) return;
+      const bms = explicitBookmarks ?? bookmarksRef.current;
+      await putBookState({
+        pathHash: activeBook.pathHash,
+        updatedAt: Date.now(),
+        percent: loc?.globalPercent ?? 0,
+        anchor: loc?.anchor,
+        bookmarks: bms,
+      });
+    },
+    []
+  );
+
+  // Load selected book + saved state/anchor on pathHash change.
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setErrorMsg(null);
+    setChapter(null);
+    setMetricsChapters(undefined);
+    setShowDrawer(false);
+    setShowToc(false);
+    setShowSearch(false);
+    setShowJump(false);
+    setShowInfo(false);
+    setActiveFootnote(null);
+    setSearchState({ query: '', matches: [], activeIndex: -1 });
+    setNavHistory([]);
+    locationRef.current = null;
+    setLocation(null);
+
+    void (async () => {
+      try {
+        let meta: BookMetadata | undefined;
+        if (pathHash) {
+          meta = await getBookMetadata(pathHash);
+        } else {
+          const all = await listBooks();
+          meta = all[0];
+        }
+        if (!active) return;
+        if (!meta) {
+          setBook(null);
+          setLoading(false);
+          return;
+        }
+
+        const [savedState, legacyChapters] = await Promise.all([
+          getBookState(meta.pathHash),
+          meta.format === 'fb2' && !meta.chapterWeights
+            ? getBookChapters(meta.pathHash)
+            : Promise.resolve(undefined),
+        ]);
+        if (!active) return;
+
+        setMetricsChapters(legacyChapters);
+        setBookmarks(savedState?.bookmarks ?? []);
+
+        let startChapter = 0;
+        let initial: PaginatedTarget = {
+          kind: 'start',
+          chapterIndex: 0,
+          revision: ++targetRevisionRef.current,
+        };
+        if (savedState?.anchor) {
+          startChapter = resolveChapterIndexForAnchor(meta, savedState.anchor);
+          initial = {
+            kind: 'anchor',
+            chapterIndex: startChapter,
+            anchor: savedState.anchor,
+            revision: targetRevisionRef.current,
+          };
+        }
+
+        setBook(meta);
+        setChapterIndex(startChapter);
+        setContinuousBaseChapter(startChapter);
+        setNavTarget(initial);
+        await new CacheManager().touchBookOpened(meta.pathHash);
+      } catch (err) {
+        if (active) {
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      void persistBookStateNow();
+    };
+  }, [pathHash, persistBookStateNow]);
+
+  // Load current chapter for Paginated and Chapter Scroll modes.
+  useEffect(() => {
+    if (!book) return;
+    if (settings.readingMode === 'continuous-scroll') {
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
+    setLoading(true);
+    setErrorMsg(null);
+
+    void (async () => {
+      try {
+        const ch = await loadBookChapter(book, chapterIndex);
+        if (!active) return;
+        setChapter(ch ?? null);
+        prefetchAdjacentChapters(book, chapterIndex);
+      } catch (err) {
+        if (active) {
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [book, chapterIndex, settings.readingMode]);
+
+  // Ensure visibilitychange & unmount flush current reading state.
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        void persistBookStateNow();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      void persistBookStateNow();
+    };
+  }, [persistBookStateNow]);
+
+  const handleLocationChange = useCallback(
+    (loc: ReaderLocationUpdate) => {
+      locationRef.current = loc;
+      setLocation(loc);
+      if (loc.chapterIndex !== chapterIndex && settings.readingMode === 'continuous-scroll') {
+        setChapterIndex(loc.chapterIndex);
+      }
+
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        void persistBookStateNow();
+      }, 450);
+    },
+    [chapterIndex, settings.readingMode, persistBookStateNow]
+  );
+
+  const navigateToTarget = useCallback(
+    (
+      targetIdx: number,
+      target: Omit<PaginatedTarget, 'revision' | 'chapterIndex'>,
+      pushHistory = true
+    ) => {
+      if (!book) return;
+      if (pushHistory && locationRef.current?.anchor) {
+        const prevAnchor = locationRef.current.anchor;
+        setNavHistory((prev) => [...prev.slice(-24), prevAnchor]);
+      }
+      const clamped = Math.max(0, Math.min(book.chapterCount - 1, targetIdx));
+      const nextTarget: PaginatedTarget = {
+        ...target,
+        chapterIndex: clamped,
+        revision: ++targetRevisionRef.current,
+      };
+      setChapterIndex(clamped);
+      setContinuousBaseChapter(clamped);
+      setNavTarget(nextTarget);
+    },
+    [book]
+  );
+
+  const handleRequestChapter = useCallback(
+    (targetIdx: number, targetEnd: boolean) => {
+      navigateToTarget(
+        targetIdx,
+        { kind: targetEnd ? 'end' : 'start' },
+        false
+      );
+    },
+    [navigateToTarget]
+  );
+
+  const handleNavBack = useCallback(() => {
+    if (!book || navHistory.length === 0) return;
+    const prevAnchor = navHistory[navHistory.length - 1]!;
+    setNavHistory((prev) => prev.slice(0, -1));
+    const idx = resolveChapterIndexForAnchor(book, prevAnchor);
+    navigateToTarget(idx, { kind: 'anchor', anchor: prevAnchor }, false);
+  }, [book, navHistory, navigateToTarget]);
+
+  const handleOpenFootnote = useCallback(
+    async (rawId: string) => {
+      if (!book) return;
+      const hashFrag = rawId.includes('#') ? rawId.split('#')[1] ?? rawId : rawId;
+      const record =
+        (await getFootnote(book.pathHash, rawId)) ??
+        (await getFootnote(book.pathHash, hashFrag)) ??
+        null;
+      setActiveFootnote({ id: rawId, record });
+    },
+    [book]
+  );
+
+  const handleToggleBookmark = useCallback(() => {
+    const loc = locationRef.current;
+    if (!loc) return;
+    const existingIdx = bookmarks.findIndex(
+      (b) =>
+        b.anchor.chapterIndex === loc.chapterIndex &&
+        Math.abs(b.anchor.globalPercent - loc.globalPercent) < 0.25
+    );
+    let next: BookmarkItem[];
+    if (existingIdx >= 0) {
+      next = bookmarks.filter((_, i) => i !== existingIdx);
+      showToast(t('reader.bookmarkRemoved'));
+    } else {
+      const bm: BookmarkItem = {
+        id: `bm-${Date.now()}`,
+        label: loc.chapterTitle || t('reader.chapterOf', { current: loc.chapterIndex + 1, total: book?.chapterCount ?? 1 }),
+        anchor: loc.anchor,
+        createdAt: Date.now(),
+      };
+      next = [bm, ...bookmarks];
+      showToast(t('reader.bookmarkAdded'));
+    }
+    setBookmarks(next);
+    void persistBookStateNow(next);
+  }, [bookmarks, book?.chapterCount, persistBookStateNow, showToast, t]);
+
+  const handleDeleteBookmark = useCallback(
+    (bmId: string) => {
+      const next = bookmarks.filter((b) => b.id !== bmId);
+      setBookmarks(next);
+      void persistBookStateNow(next);
+    },
+    [bookmarks, persistBookStateNow]
+  );
+
+  const handleManualSync = useCallback(() => {
+    void persistBookStateNow();
+    setLastSyncAt(Date.now());
+    showToast(t('reader.syncSavedLocal'));
+  }, [persistBookStateNow, showToast, t]);
+
+  const handleModeSwitch = useCallback(
+    (nextMode: ReadingMode) => {
+      if (nextMode === settings.readingMode) return;
+      const currentAnchor = locationRef.current?.anchor;
+      updateSettings((prev) => ({ ...prev, readingMode: nextMode }));
+      if (currentAnchor) {
+        const idx = book ? resolveChapterIndexForAnchor(book, currentAnchor) : chapterIndex;
+        setChapterIndex(idx);
+        setContinuousBaseChapter(idx);
+        setNavTarget({
+          kind: 'anchor',
+          chapterIndex: idx,
+          anchor: currentAnchor,
+          revision: ++targetRevisionRef.current,
+        });
+      }
+    },
+    [book, chapterIndex, settings.readingMode, updateSettings]
+  );
+
+  const requestPageTurn = useCallback((direction: 'prev' | 'next') => {
+    turnSeqRef.current += 1;
+    setTurnRequest({ direction, seq: turnSeqRef.current });
+  }, []);
+
+  const handleTapZone = useCallback(
+    (zone: TapZoneKey) => {
+      const action = settings.tapZones[zone];
+      switch (action) {
+        case 'nextPage':
+          requestPageTurn('next');
+          break;
+        case 'prevPage':
+          requestPageTurn('prev');
+          break;
+        case 'toggleChrome':
+          onFullscreenChange(!isFullscreen);
+          break;
+        case 'navBack':
+          handleNavBack();
+          break;
+        case 'toc':
+          setShowToc(true);
+          break;
+        case 'search':
+          setShowSearch(true);
+          break;
+        case 'bookmark':
+          handleToggleBookmark();
+          break;
+        case 'none':
+        default:
+          break;
+      }
+    },
+    [
+      settings.tapZones,
+      requestPageTurn,
+      onFullscreenChange,
+      isFullscreen,
+      handleNavBack,
+      handleToggleBookmark,
+    ]
+  );
+
+  const handleTogglePin = useCallback(async () => {
+    if (!book) return;
+    const nextPinned = !book.isPinned;
+    await new CacheManager().setPinned(book.pathHash, nextPinned);
+    setBook({ ...book, isPinned: nextPinned });
+  }, [book]);
+
+  // Desktop keyboard controls (Section 6.6)
+  useEffect(() => {
+    if (!book) return;
+    const anyModalOpen = Boolean(
+      activeFootnote || showToc || showSearch || showJump || showInfo || showDrawer
+    );
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inTextInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setShowSearch(true);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (showDrawer) {
+          setShowDrawer(false);
+          return;
+        }
+        if (!anyModalOpen && isFullscreen) {
+          onFullscreenChange(false);
+          return;
+        }
+      }
+
+      if (anyModalOpen || inTextInput) return;
+
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault();
+        requestPageTurn('next');
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        requestPageTurn('prev');
+      } else if (e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setShowToc((v) => !v);
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        onFullscreenChange(!isFullscreen);
+      } else if (e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleManualSync();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    book,
+    activeFootnote,
+    showToc,
+    showSearch,
+    showJump,
+    showInfo,
+    showDrawer,
+    isFullscreen,
+    onFullscreenChange,
+    requestPageTurn,
+    handleManualSync,
+  ]);
+
+  if (!book && !loading) {
+    return (
+      <section class="card" data-testid="reader-view">
+        <h1>{t('nav.reader')}</h1>
+        <p>{t('reader.noBookSelected')}</p>
+        <button type="button" class="primary-btn" onClick={() => navigateTo({ name: 'library' })}>
+          {t('reader.backToLibrary')}
+        </button>
+      </section>
+    );
+  }
+
+  const currentPercent = location?.globalPercent ?? 0;
+  const activeBookmark = bookmarks.some(
+    (b) =>
+      b.anchor.chapterIndex === chapterIndex &&
+      Math.abs(b.anchor.globalPercent - currentPercent) < 0.25
+  );
+  const currentChapterTitle =
+    location?.chapterTitle ||
+    chapter?.title ||
+    book?.toc.find((entry) => entry.chapterIndex === chapterIndex)?.title ||
+    t('reader.chapterOf', { current: chapterIndex + 1, total: Math.max(1, book?.chapterCount ?? 1) });
+
+  const headerIndicator =
+    settings.readingMode === 'paginated' && location
+      ? `[${location.pageInChapter}/${location.totalPagesInChapter}] ${currentChapterTitle}`
+      : `[${chapterIndex + 1}/${Math.max(1, book?.chapterCount ?? 1)}] ${currentChapterTitle}`;
+
+  return (
+    <div
+      class={`reader-shell ${isFullscreen ? 'reader-shell-fullscreen' : ''}`}
+      data-testid="reader-view"
+      lang={book?.language || undefined}
+    >
+      {book && !isFullscreen && (
+        <div class="reader-action-bar" data-testid="reader-action-bar">
+          <div class="reader-action-left">
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="reader-menu-btn"
+              onClick={() => setShowDrawer((v) => !v)}
+            >
+              ☰ {t('reader.menu')}
+            </button>
+            {navHistory.length > 0 && (
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="reader-back-history-btn"
+                title={t('reader.navBack')}
+                onClick={handleNavBack}
+              >
+                ←
+              </button>
+            )}
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="reader-theme-cycle-btn"
+              onClick={onCycleTheme}
+            >
+              {t(`theme.${themeMode}`)}
+            </button>
+          </div>
+
+          <div class="reader-action-center">
+            <label class="sr-only" for="reading-mode-select">
+              {t('reader.modeLabel')}
+            </label>
+            <select
+              id="reading-mode-select"
+              class="select-control"
+              data-testid="reading-mode-select"
+              value={settings.readingMode}
+              onChange={(e) =>
+                handleModeSwitch((e.target as HTMLSelectElement).value as ReadingMode)
+              }
+            >
+              <option value="paginated">{t('reader.modePaginated')}</option>
+              <option value="chapter-scroll">{t('reader.modeChapterScroll')}</option>
+              <option value="continuous-scroll">{t('reader.modeContinuousScroll')}</option>
+            </select>
+
+            {settings.readingMode === 'paginated' && (
+              <select
+                class="select-control"
+                data-testid="page-animation-select"
+                aria-label={t('reader.animationLabel')}
+                value={settings.pageTurnAnimation}
+                onChange={(e) =>
+                  updateSettings((prev) => ({
+                    ...prev,
+                    pageTurnAnimation: (e.target as HTMLSelectElement).value as PageTurnAnimation,
+                  }))
+                }
+              >
+                <option value="slide">{t('reader.animationSlide')}</option>
+                <option value="fade">{t('reader.animationFade')}</option>
+                <option value="none">{t('reader.animationNone')}</option>
+              </select>
+            )}
+          </div>
+
+          <div class="reader-action-right">
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="toggle-toc-btn"
+              onClick={() => setShowToc(true)}
+            >
+              {t('reader.tocShort')}
+            </button>
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="reader-search-btn"
+              onClick={() => setShowSearch(true)}
+            >
+              {t('reader.searchShort')}
+            </button>
+            <button
+              type="button"
+              class={`nav-btn ${activeBookmark ? 'nav-btn-active' : ''}`}
+              data-testid="reader-bookmark-btn"
+              aria-pressed={activeBookmark}
+              onClick={handleToggleBookmark}
+            >
+              {activeBookmark ? '★' : '☆'}
+            </button>
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="reader-fullscreen-btn"
+              onClick={() => onFullscreenChange(true)}
+            >
+              {t('reader.fullscreen')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isFullscreen && (
+        <button
+          type="button"
+          class="fullscreen-exit-pill"
+          data-testid="exit-fullscreen-btn"
+          onClick={() => onFullscreenChange(false)}
+        >
+          {t('reader.exitFullscreen')}
+        </button>
+      )}
+
+      <div class="reader-article-frame">
+        {book && (
+          <div class="reader-compact-header" data-testid="reader-compact-header">
+            <span class="reader-compact-header-text">{headerIndicator}</span>
+          </div>
+        )}
+
+        {loading && <p class="reader-loading-state">{t('reader.loadingChapter')}</p>}
+        {errorMsg && <div class="error-banner">{errorMsg}</div>}
+
+        {book && !errorMsg && settings.readingMode === 'paginated' && chapter && (
+          <PaginatedView
+            book={book}
+            chapter={chapter}
+            metrics={metrics}
+            animation={settings.pageTurnAnimation}
+            fontSize={settings.fontSize}
+            initialTarget={navTarget}
+            turnRequest={turnRequest}
+            enableTapZones={settings.enableTapZones}
+            enableSwipe={settings.enableSwipe}
+            enablePinchZoom={settings.enablePinchZoom}
+            onRequestChapter={handleRequestChapter}
+            onLocationChange={handleLocationChange}
+            onOpenFootnote={(id) => void handleOpenFootnote(id)}
+            onTapZone={handleTapZone}
+            onFontSizeChange={(nextSize) =>
+              updateSettings((prev) => ({ ...prev, fontSize: nextSize }))
+            }
+          />
+        )}
+
+        {book && !errorMsg && settings.readingMode === 'chapter-scroll' && chapter && (
+          <ChapterScrollView
+            book={book}
+            chapter={chapter}
+            metrics={metrics}
+            fontSize={settings.fontSize}
+            initialTarget={navTarget}
+            turnRequest={turnRequest}
+            onRequestChapter={handleRequestChapter}
+            onLocationChange={handleLocationChange}
+            onOpenFootnote={(id) => void handleOpenFootnote(id)}
+          />
+        )}
+
+        {book && !errorMsg && settings.readingMode === 'continuous-scroll' && (
+          <ContinuousScrollView
+            book={book}
+            initialChapterIndex={continuousBaseChapter}
+            metrics={metrics}
+            fontSize={settings.fontSize}
+            initialTarget={navTarget}
+            turnRequest={turnRequest}
+            onLocationChange={handleLocationChange}
+            onOpenFootnote={(id) => void handleOpenFootnote(id)}
+          />
+        )}
+      </div>
+
+      {book && (
+        <div class="reader-bottom-chrome">
+          {(!isFullscreen || settings.showProgressBarInFullscreen) && (
+            <ChapterTickProgressBar
+              metrics={metrics}
+              globalPercent={currentPercent}
+              onClick={() => setShowJump(true)}
+            />
+          )}
+
+          {!isFullscreen && (
+            <ReaderStatusBar
+              book={book}
+              metrics={metrics}
+              globalPercent={currentPercent}
+              lastSyncAt={lastSyncAt}
+              onManualSync={handleManualSync}
+              onOpenJumpTo={() => setShowJump(true)}
+            />
+          )}
+        </div>
+      )}
+
+      {toastMsg && (
+        <div class="reader-toast" role="status" data-testid="reader-toast">
+          {toastMsg}
+        </div>
+      )}
+
+      {book && showDrawer && (
+        <div
+          class="drawer-backdrop"
+          data-testid="reader-drawer-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDrawer(false);
+          }}
+        >
+          <aside class="reader-drawer card" data-testid="reader-drawer">
+            <div class="modal-header-row">
+              <strong>{book.title}</strong>
+              <button
+                type="button"
+                class="nav-btn"
+                aria-label={t('common.close')}
+                onClick={() => setShowDrawer(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div class="drawer-actions-col">
+              <button
+                type="button"
+                class="nav-btn"
+                onClick={() => {
+                  setShowDrawer(false);
+                  navigateTo({ name: 'library' });
+                }}
+              >
+                {t('reader.backToLibrary')}
+              </button>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="drawer-toc-btn"
+                onClick={() => {
+                  setShowDrawer(false);
+                  setShowToc(true);
+                }}
+              >
+                {t('reader.toc')}
+              </button>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="drawer-search-btn"
+                onClick={() => {
+                  setShowDrawer(false);
+                  setShowSearch(true);
+                }}
+              >
+                {t('reader.searchTitle')}
+              </button>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="drawer-jump-btn"
+                onClick={() => {
+                  setShowDrawer(false);
+                  setShowJump(true);
+                }}
+              >
+                {t('reader.jumpToTitle')}
+              </button>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="toggle-info-btn"
+                onClick={() => {
+                  setShowDrawer(false);
+                  setShowInfo(true);
+                }}
+              >
+                {t('reader.metadata')}
+              </button>
+
+              <hr class="drawer-divider" />
+
+              <div class="drawer-inline-row">
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="prev-chapter-btn"
+                  disabled={chapterIndex <= 0}
+                  onClick={() => {
+                    setShowDrawer(false);
+                    navigateToTarget(chapterIndex - 1, { kind: 'start' });
+                  }}
+                >
+                  {t('reader.prevChapter')}
+                </button>
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="next-chapter-btn"
+                  disabled={chapterIndex >= book.chapterCount - 1}
+                  onClick={() => {
+                    setShowDrawer(false);
+                    navigateToTarget(chapterIndex + 1, { kind: 'start' });
+                  }}
+                >
+                  {t('reader.nextChapter')}
+                </button>
+              </div>
+
+              <div class="drawer-inline-row">
+                <span>{t('reader.fontSizeLabel')}: {settings.fontSize}px</span>
+                <div class="search-nav-btns">
+                  <button
+                    type="button"
+                    class="nav-btn"
+                    onClick={() =>
+                      updateSettings((prev) => ({
+                        ...prev,
+                        fontSize: Math.max(12, prev.fontSize - 1),
+                      }))
+                    }
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    class="nav-btn"
+                    onClick={() =>
+                      updateSettings((prev) => ({
+                        ...prev,
+                        fontSize: Math.min(36, prev.fontSize + 1),
+                      }))
+                    }
+                  >
+                    A+
+                  </button>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {book && showToc && (
+        <TocModal
+          book={book}
+          metrics={metrics}
+          currentChapterIndex={chapterIndex}
+          bookmarks={bookmarks}
+          onSelectChapter={(idx) => navigateToTarget(idx, { kind: 'start' })}
+          onSelectBookmark={(bm) => {
+            const idx = resolveChapterIndexForAnchor(book, bm.anchor);
+            navigateToTarget(idx, { kind: 'anchor', anchor: bm.anchor });
+          }}
+          onDeleteBookmark={handleDeleteBookmark}
+          onClose={() => setShowToc(false)}
+        />
+      )}
+
+      {book && showSearch && (
+        <SearchModal
+          book={book}
+          metrics={metrics}
+          currentChapterIndex={chapterIndex}
+          matches={searchState.matches}
+          activeMatchIndex={searchState.activeIndex}
+          query={searchState.query}
+          onResultsChange={(query, matches, activeIndex) =>
+            setSearchState({ query, matches, activeIndex })
+          }
+          onSelectMatch={(match, idx) => {
+            setSearchState((prev) => ({ ...prev, activeIndex: idx }));
+            const chId =
+              book.chapterIds?.[match.chapterIndex] ??
+              book.spineHrefs?.[match.chapterIndex] ??
+              `sec-${match.chapterIndex}`;
+            const anchor: ReadingAnchor = {
+              chapterId: chId,
+              chapterIndex: match.chapterIndex,
+              blockIndex: match.blockIndex,
+              charOffset: match.charOffset,
+              contextBefore: match.contextBefore,
+              contextAfter: match.contextAfter,
+              globalPercent: match.globalPercent,
+              updatedAt: Date.now(),
+            };
+            navigateToTarget(match.chapterIndex, { kind: 'anchor', anchor });
+            setShowSearch(false);
+          }}
+          onClose={() => setShowSearch(false)}
+        />
+      )}
+
+      {book && showJump && (
+        <JumpToModal
+          metrics={metrics}
+          currentPercent={currentPercent}
+          onJumpToPercent={(pct) => {
+            const loc = globalPercentToLocation(metrics, pct);
+            navigateToTarget(loc.chapterIndex, {
+              kind: 'fraction',
+              fraction: loc.chapterFraction,
+            });
+          }}
+          onJumpToPage={(pageOneBased) => {
+            const loc = virtualPageToLocation(metrics, pageOneBased);
+            navigateToTarget(loc.chapterIndex, {
+              kind: 'fraction',
+              fraction: loc.chapterFraction,
+            });
+          }}
+          onClose={() => setShowJump(false)}
+        />
+      )}
+
+      {book && showInfo && (
+        <BookPropertiesModal
+          book={book}
+          onTogglePin={() => void handleTogglePin()}
+          onClose={() => setShowInfo(false)}
+        />
+      )}
+
+      {activeFootnote && (
+        <FootnoteOverlay
+          footnote={activeFootnote}
+          onClose={() => setActiveFootnote(null)}
+        />
+      )}
+    </div>
+  );
+}

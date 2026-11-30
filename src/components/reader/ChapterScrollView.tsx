@@ -1,0 +1,212 @@
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
+import { useI18n } from '@/i18n';
+import {
+  buildAnchorFromBlock,
+  captureVerticalAnchor,
+  measureAnchorRect,
+  resolveAnchorInContainer,
+} from '@/reader/anchor';
+import { hydrateChapterImages } from '@/reader/chapterLoader';
+import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
+import type { ReaderLocationUpdate } from '@/types/reader';
+import type { PaginatedTarget } from './PaginatedView';
+
+export interface ChapterScrollViewProps {
+  book: BookMetadata;
+  chapter: ChapterRecord;
+  metrics: BookChapterMetrics;
+  fontSize: number;
+  initialTarget: PaginatedTarget;
+  turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
+  onRequestChapter: (targetChapterIndex: number, targetEnd: boolean) => void;
+  onLocationChange: (loc: ReaderLocationUpdate) => void;
+  onOpenFootnote: (noteId: string) => void;
+}
+
+export function ChapterScrollView({
+  book,
+  chapter,
+  metrics,
+  fontSize,
+  initialTarget,
+  turnRequest,
+  onRequestChapter,
+  onLocationChange,
+  onOpenFootnote,
+}: ChapterScrollViewProps) {
+  const { t } = useI18n();
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const proseRef = useRef<HTMLDivElement>(null);
+  const appliedRevisionRef = useRef(-1);
+  const rafPendingRef = useRef<number | null>(null);
+
+  const emitCurrentLocation = useCallback(() => {
+    const scroller = scrollerRef.current;
+    const prose = proseRef.current;
+    if (!scroller) return;
+
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const fraction = maxScroll <= 2 ? 0 : Math.max(0, Math.min(1, scroller.scrollTop / maxScroll));
+    const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
+
+    let anchor: ReadingAnchor;
+    if (prose) {
+      const topY = scroller.getBoundingClientRect().top;
+      anchor = captureVerticalAnchor(prose, topY, chapter, globalPercent);
+    } else {
+      anchor = buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
+    }
+
+    onLocationChange({
+      chapterIndex: chapter.chapterIndex,
+      chapterTitle: chapter.title,
+      chapterFraction: fraction,
+      globalPercent,
+      pageInChapter: 1,
+      totalPagesInChapter: 1,
+      anchor,
+    });
+  }, [chapter, metrics, onLocationChange]);
+
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const prose = proseRef.current;
+    if (!scroller) return;
+
+    if (
+      initialTarget.chapterIndex === chapter.chapterIndex &&
+      appliedRevisionRef.current !== initialTarget.revision
+    ) {
+      appliedRevisionRef.current = initialTarget.revision;
+      if (initialTarget.kind === 'end') {
+        scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      } else if (initialTarget.kind === 'fraction') {
+        const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
+        scroller.scrollTop = Math.round(
+          frac * Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+        );
+      } else if (initialTarget.kind === 'anchor' && initialTarget.anchor && prose) {
+        const resolved = resolveAnchorInContainer(prose, initialTarget.anchor);
+        const rect = measureAnchorRect(resolved);
+        const scrollerRect = scroller.getBoundingClientRect();
+        if (rect) {
+          scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - scrollerRect.top) - 12);
+        } else {
+          scroller.scrollTop = 0;
+        }
+      } else {
+        scroller.scrollTop = 0;
+      }
+    }
+
+    emitCurrentLocation();
+  }, [chapter, initialTarget, fontSize, emitCurrentLocation]);
+
+  useEffect(() => {
+    const prose = proseRef.current;
+    if (!prose) return;
+    return hydrateChapterImages(prose, book.pathHash, () => {
+      emitCurrentLocation();
+    });
+  }, [book.pathHash, chapter, emitCurrentLocation]);
+
+  useEffect(() => {
+    return () => {
+      if (rafPendingRef.current !== null) {
+        cancelAnimationFrame(rafPendingRef.current);
+      }
+    };
+  }, []);
+
+  const handledTurnSeqRef = useRef(0);
+  useEffect(() => {
+    if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
+    handledTurnSeqRef.current = turnRequest.seq;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const step = Math.round(scroller.clientHeight * 0.85);
+    if (turnRequest.direction === 'next') {
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4) {
+        if (chapter.chapterIndex < book.chapterCount - 1) {
+          onRequestChapter(chapter.chapterIndex + 1, false);
+        }
+      } else {
+        scroller.scrollBy({ top: step, behavior: 'smooth' });
+      }
+    } else {
+      if (scroller.scrollTop <= 4) {
+        if (chapter.chapterIndex > 0) {
+          onRequestChapter(chapter.chapterIndex - 1, true);
+        }
+      } else {
+        scroller.scrollBy({ top: -step, behavior: 'smooth' });
+      }
+    }
+  }, [turnRequest, book.chapterCount, chapter.chapterIndex, onRequestChapter]);
+
+  const handleScroll = () => {
+    if (rafPendingRef.current !== null) return;
+    rafPendingRef.current = requestAnimationFrame(() => {
+      rafPendingRef.current = null;
+      emitCurrentLocation();
+    });
+  };
+
+  const handleClick = (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    const fnLink = target?.closest('a[data-footnote]') as HTMLAnchorElement | null;
+    if (!fnLink) return;
+    e.preventDefault();
+    const rawId = fnLink.getAttribute('data-footnote') ?? '';
+    if (rawId) onOpenFootnote(rawId);
+  };
+
+  return (
+    <div
+      ref={scrollerRef}
+      class="chapter-scroll-viewport"
+      data-testid="chapter-scroll-reader"
+      style={{ '--reader-font-size': `${fontSize}px` }}
+      onScroll={handleScroll}
+      onClick={handleClick}
+    >
+      <div class="chapter-scroll-inner">
+        {chapter.chapterIndex > 0 && (
+          <div class="chapter-nav-strip">
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="scroll-prev-chapter-btn"
+              onClick={() => onRequestChapter(chapter.chapterIndex - 1, true)}
+            >
+              ← {t('reader.prevChapter')}
+            </button>
+          </div>
+        )}
+
+        <div
+          ref={proseRef}
+          class="reader-prose"
+          data-testid="reader-chapter-content"
+          dangerouslySetInnerHTML={{
+            __html: chapter.html || `<p data-block="0">${t('reader.emptyChapter')}</p>`,
+          }}
+        />
+
+        {chapter.chapterIndex < book.chapterCount - 1 && (
+          <div class="chapter-nav-strip chapter-nav-strip-bottom">
+            <button
+              type="button"
+              class="primary-btn"
+              data-testid="scroll-next-chapter-btn"
+              onClick={() => onRequestChapter(chapter.chapterIndex + 1, false)}
+            >
+              {t('reader.nextChapter')} →
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -2,8 +2,8 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 1 Complete — Ready for Phase 2 (Reader Engine, Navigation & Ergonomics)
-- **Active Task**: Phase 2 / Milestone 2.1 — Paginated, Chapter Scroll, and Virtualized Continuous Scroll reading modes
+- **Current Phase**: Phase 2 Complete — Ready for Phase 3 (Theming, Custom Assets & i18n)
+- **Active Task**: Phase 3 / Milestone 3.1 — 3-state theme selector (`Light`/`Dark`/`Auto`), independent customizable Light & Dark profiles, Day/Sepia/Night/AMOLED Black presets
 
 ## Phase Checklist
 
@@ -14,10 +14,10 @@
 - [x] **1.4 Local Loader UI, Synthetic Generator & Phase 1 Verification**: Local drag-and-drop / file picker / dev `test-books/` loader, cache status/pinning/quota UI, basic chapter/metadata inspection view, `scripts/generate-test-books.mjs`, full Playwright verification in Firefox & Edge (desktop `1280x800` & mobile `390x844`) including `test-books/`
 
 ### Phase 2 — Reader Engine, Navigation & Ergonomics
-- [ ] **2.1 Three Reading Modes**: Paginated (Slide/Fade/None, zero vertical overflow), Chapter Scroll, Virtualized Continuous Book Scroll
-- [ ] **2.2 Anchoring & Interactions**: Composite `ReadingAnchor` + fuzzy resolution, invisible 9-zone tap grid, swipe/keyboard navigation
-- [ ] **2.3 Footnotes & Chrome**: Inline blue superscript markers, paginated bottom-of-page preview, responsive footnote overlay, top/bottom bars, compact chapter header, chapter-tick progress bar
-- [ ] **2.4 Navigation Tools**: Hierarchical TOC (Expand/Collapse All, chapter stats), in-book search, Jump to %/Page dialog, Book Properties dialog
+- [x] **2.1 Three Reading Modes**: Paginated (`Slide`/`Fade`/`None` transitions, zero vertical overflow), Chapter Scroll (`Prev`/`Next` chapter navigation), and Virtualized Continuous Book Scroll (`active ± 1` mounted chapters + estimated spacers)
+- [x] **2.2 Anchoring & Interactions**: Composite `ReadingAnchor` (`chapterId`, `chapterIndex`, `blockIndex`, `charOffset`, `contextBefore`/`contextAfter`, `globalPercent`) + fuzzy context resolution, invisible 9-zone tap grid (configurable in Settings), horizontal swipe, pinch-to-zoom, desktop keyboard controls
+- [x] **2.3 Footnotes & Chrome**: Inline blue superscript markers, paginated-only bottom-of-page footnote preview bar, responsive footnote overlay with scroll progress counter, Top Action Bar, Compact Chapter Header, Chapter-Tick Progress Bar, Bottom Status Bar (`%`, virtual page, title/author, sync status, clock), fullscreen mode
+- [x] **2.4 Navigation Tools**: Hierarchical TOC with `Expand All` / `Collapse All`, current chapter highlight & stats (`page`, `%`, `length`), bookmarks list & toggle, in-book search (FB2 + streaming EPUB ZIP scan) with match jump, Jump to `%`/Page dialog with slider, Book Properties modal with cover & pin toggle
 
 ### Phase 3 — Theming, Custom Assets & i18n
 - [ ] **3.1 Theme Profiles**: 3-state selector (`Light`/`Dark`/`Auto`), independent customizable Light & Dark profiles, Day/Sepia/Night/AMOLED Black presets
@@ -34,13 +34,13 @@
 
 ## Last Verified State
 
-- **Last Commit**: `5d1c8bb` (Milestone 1.3) -> Milestone 1.4 commit (pending)
-- **Passing Commands**: `npm run typecheck`, `npm test` (4 files, 13 tests), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `e77d9fd` (Milestone 1.4) -> Phase 2 commit (pending below)
+- **Passing Commands**: `npm run typecheck`, `npm test` (5 files, 18 tests), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
-  - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`): 0 console errors; verified `-cherie-_dni_maroderov_46765.zip` (30 chapters), `Властелин колец(1-3).fb2` (66 chapters), `synthetic-large-8mb.fb2` (10.0 MB, 120 chapters + footnote modal & `Esc` close), `synthetic-multi-chapter.epub` (40 chapters), zero horizontal overflow on mobile.
-  - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified `01_Devyat_printsev_Ambera.fb2` (13 chapters), `SWvsWH40K.epub` (88 chapters + lazy chapter 2 load), `Michael Sisa - Легенда об Архимаге (Новелла).epub` (655.1 MB, 334 chapters + lazy chapter 2 load + cover render), book pinning & unpinned cache eviction, zero horizontal overflow on mobile.
+  - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified `synthetic-large-8mb.fb2` (10.0 MB, 120 chapters) across Paginated (`scrollHeight === clientHeight`, zero overflow at 584 px / 553 px / 517 px), Chapter Scroll, and Continuous Scroll (`active ± 1` virtualization with spacers), bottom footnote preview ONLY in Paginated mode, inline footnote overlay + `Esc`, TOC stats + chapter jump + history back, bookmark save, in-book search (`[25.10]` -> exact page `[3/80]`), Jump-To `65%`, Book Properties, fullscreen (`f` / `Esc`), and mobile 9-zone tap grid (next page & fullscreen toggle, `scrollWidth === 390`).
+  - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`): 0 console errors; verified `synthetic-multi-chapter.epub` (40 chapters) across Paginated (`scrollHeight === clientHeight` at 553 px / 551 px), footnote preview on chapter 1, uncached EPUB streaming search (`[20.2]`), Continuous Scroll `active ± 1` virtualization (`[18, 19, 20]`, spacers, `scrollTop = 91989`), zero mobile horizontal overflow (`390`), and `en`/`ru` Settings & 9-zone tap grid localization.
 
 ## Known Issues & Exact Next Step
 
-- **Known Issues**: None. (Note: `WebPlatformAdapter.requestPersistence()` uses a 300 ms timeout around `navigator.storage.persist()` so Firefox's permission doorhanger never blocks book imports.)
-- **Exact Next Step**: Begin Phase 2 / Milestone 2.1 — implement the three reading modes (`Paginated` with Slide/Fade/None transitions and zero vertical overflow, `Chapter Scroll`, and `Virtualized Continuous Book Scroll`).
+- **Known Issues**: None.
+- **Exact Next Step**: Begin Phase 3 / Milestone 3.1 — implement 3-state theme selector (`Light`/`Dark`/`Auto`), independent Light & Dark customizable profiles, and Day / Sepia / Night / AMOLED Black presets wired through CSS custom properties.
