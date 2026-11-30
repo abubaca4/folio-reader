@@ -257,6 +257,7 @@
 }
 
 .app-shell-reader {
+  position: relative;
   height: 100dvh;
   overflow: hidden;
 }
@@ -314,9 +315,16 @@
   font-weight: 600;
 }
 
+.fullscreen-exit-anchor {
+  position: relative;
+  width: 100%;
+  height: 0;
+  z-index: 30;
+}
+
 .fullscreen-exit-pill {
-  position: fixed;
-  top: 8px;
+  position: absolute;
+  top: 4px;
   right: 12px;
   z-index: 30;
   padding: 5px 12px;
@@ -325,7 +333,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-text);
-  opacity: 0.8;
+  opacity: 0.85;
   cursor: pointer;
 }
 
@@ -334,6 +342,7 @@
 }
 
 .reader-article-frame {
+  position: relative;
   box-sizing: border-box;
   flex: 1;
   min-height: 0;
@@ -619,9 +628,23 @@
   gap: 4px;
 }
 
-.reader-shell-collapsible .reader-action-bar {
+.app-shell-collapsible .topbar {
   position: absolute;
   top: 0;
+  left: 0;
+  right: 0;
+  z-index: 18;
+  will-change: transform;
+  transform: translate3d(0, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
+}
+
+.app-shell-collapsible .main-content-reader {
+  padding-top: 0;
+}
+
+.reader-shell-collapsible .reader-action-bar {
+  position: absolute;
+  top: var(--mobile-action-top, 0px);
   left: 0;
   right: 0;
   z-index: 16;
@@ -629,19 +652,21 @@
   transform: translate3d(0, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
 }
 
-.reader-shell-collapsible .reader-article-frame {
-  position: relative;
-}
-
 .reader-shell-collapsible .reader-compact-header {
   position: absolute;
-  top: var(--mobile-action-bar-h, 46px);
+  top: var(--mobile-compact-top, var(--mobile-action-bar-h, 46px));
   left: 0;
   right: 0;
   z-index: 15;
   background: var(--color-surface);
   will-change: transform;
   transform: translate3d(0, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
+}
+
+.mobile-chrome-hidden .topbar,
+.mobile-chrome-hidden .reader-action-bar,
+.mobile-chrome-hidden .reader-compact-header {
+  pointer-events: none;
 }
 
 .reader-shell-collapsible .chapter-scroll-viewport {
@@ -1244,12 +1269,6 @@
   .reader-article-frame,
   .reader-bottom-chrome {
     max-width: 100%;
-  }
-
-  .fullscreen-exit-pill {
-    top: auto;
-    bottom: 26px;
-    right: 12px;
   }
 
   .reader-action-bar {

@@ -8,8 +8,13 @@ import {
 } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import {
+  isInteractiveOrSelectionTap,
+  isTouchOrMobileViewport,
+  resolveTapZoneFromPoint,
+} from '@/reader/tapZones';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
-import type { ReaderLocationUpdate } from '@/types/reader';
+import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import type { PaginatedTarget } from './PaginatedView';
 
 export interface ChapterScrollViewProps {
@@ -17,11 +22,14 @@ export interface ChapterScrollViewProps {
   chapter: ChapterRecord;
   metrics: BookChapterMetrics;
   fontSize: number;
+  animation?: PageTurnAnimation;
+  enableTapZones?: boolean;
   initialTarget: PaginatedTarget;
   turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
   onRequestChapter: (targetChapterIndex: number, targetEnd: boolean) => void;
   onLocationChange: (loc: ReaderLocationUpdate) => void;
   onOpenFootnote: (noteId: string) => void;
+  onTapZone?: (zone: TapZoneKey) => void;
   anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
   onScrollDelta?: (deltaY: number, scrollTop: number) => void;
   getTopChromeInset?: () => number;
@@ -32,11 +40,14 @@ export function ChapterScrollView({
   chapter,
   metrics,
   fontSize,
+  animation = 'slide',
+  enableTapZones = true,
   initialTarget,
   turnRequest,
   onRequestChapter,
   onLocationChange,
   onOpenFootnote,
+  onTapZone,
   anchorCaptureRef,
   onScrollDelta,
   getTopChromeInset,
@@ -47,6 +58,8 @@ export function ChapterScrollView({
   const appliedRevisionRef = useRef(-1);
   const rafPendingRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
+  const touchTapRef = useRef({ x: 0, y: 0, moved: false, multi: false });
+  const suppressClickUntilRef = useRef(0);
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const scroller = scrollerRef.current;
@@ -158,14 +171,15 @@ export function ChapterScrollView({
     handledTurnSeqRef.current = turnRequest.seq;
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const step = Math.round(scroller.clientHeight * 0.85);
+    const step = Math.round(scroller.clientHeight * 0.9);
+    const behavior: ScrollBehavior = animation === 'none' ? 'auto' : 'smooth';
     if (turnRequest.direction === 'next') {
       if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4) {
         if (chapter.chapterIndex < book.chapterCount - 1) {
           onRequestChapter(chapter.chapterIndex + 1, false);
         }
       } else {
-        scroller.scrollBy({ top: step, behavior: 'smooth' });
+        scroller.scrollBy({ top: step, behavior });
       }
     } else {
       if (scroller.scrollTop <= 4) {
@@ -173,10 +187,10 @@ export function ChapterScrollView({
           onRequestChapter(chapter.chapterIndex - 1, true);
         }
       } else {
-        scroller.scrollBy({ top: -step, behavior: 'smooth' });
+        scroller.scrollBy({ top: -step, behavior });
       }
     }
-  }, [turnRequest, book.chapterCount, chapter.chapterIndex, onRequestChapter]);
+  }, [turnRequest, animation, book.chapterCount, chapter.chapterIndex, onRequestChapter]);
 
   const handleScroll = () => {
     const scroller = scrollerRef.current;
@@ -195,13 +209,48 @@ export function ChapterScrollView({
     });
   };
 
+  const handleTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1) {
+      touchTapRef.current.multi = true;
+      return;
+    }
+    const t0 = e.touches[0]!;
+    touchTapRef.current = { x: t0.clientX, y: t0.clientY, moved: false, multi: false };
+  };
+
+  const handleTouchMove = (e: TouchEvent) => {
+    if (touchTapRef.current.moved || e.touches.length !== 1) return;
+    const t0 = e.touches[0]!;
+    if (Math.hypot(t0.clientX - touchTapRef.current.x, t0.clientY - touchTapRef.current.y) > 10) {
+      touchTapRef.current.moved = true;
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (touchTapRef.current.moved || touchTapRef.current.multi) {
+      suppressClickUntilRef.current = Date.now() + 350;
+    }
+  };
+
   const handleClick = (e: MouseEvent) => {
+    if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     const fnLink = target?.closest('a[data-footnote]') as HTMLAnchorElement | null;
-    if (!fnLink) return;
-    e.preventDefault();
-    const rawId = fnLink.getAttribute('data-footnote') ?? '';
-    if (rawId) onOpenFootnote(rawId);
+    if (fnLink) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rawId = fnLink.getAttribute('data-footnote') ?? '';
+      if (rawId) onOpenFootnote(rawId);
+      return;
+    }
+    if (Date.now() < suppressClickUntilRef.current) return;
+    if (isInteractiveOrSelectionTap(target)) return;
+    if (!enableTapZones || !onTapZone || !isTouchOrMobileViewport()) return;
+
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const zone = resolveTapZoneFromPoint(scroller.getBoundingClientRect(), e.clientX, e.clientY);
+    if (zone) onTapZone(zone);
   };
 
   return (
@@ -211,6 +260,9 @@ export function ChapterScrollView({
       data-testid="chapter-scroll-reader"
       style={{ '--reader-font-size': `${fontSize}px` }}
       onScroll={handleScroll}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
       onClick={handleClick}
     >
       <div class="chapter-scroll-inner">

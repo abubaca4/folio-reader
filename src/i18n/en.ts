@@ -116,6 +116,7 @@ export const en = {
   'reader.syncJustNow': 'Just now',
   'reader.syncSavedLocal': 'Reading position saved locally',
   'settings.readerSection': 'Reader & Tap Zones',
+  'settings.charsPerPage': 'Virtual Page Size ({value} chars/page)',
   'settings.showProgressFullscreen': 'Show chapter-tick progress bar in fullscreen',
   'settings.enableTapZones': 'Enable invisible 9-zone tap navigation (mobile paginated)',
   'settings.enableSwipe': 'Enable horizontal swipe page turns',

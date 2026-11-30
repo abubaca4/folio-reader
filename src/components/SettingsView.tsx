@@ -342,6 +342,24 @@ export function SettingsView() {
               ))}
             </div>
           </div>
+
+          <label class="settings-field">
+            <span>{t('settings.charsPerPage', { value: settings.charsPerPage })}</span>
+            <input
+              type="range"
+              min={512}
+              max={4096}
+              step={128}
+              data-testid="settings-chars-per-page"
+              value={settings.charsPerPage}
+              onInput={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  charsPerPage: Number((e.target as HTMLInputElement).value),
+                }))
+              }
+            />
+          </label>
         </div>
       </section>
 

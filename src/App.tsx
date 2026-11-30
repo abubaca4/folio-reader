@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { LibraryView } from './components/LibraryView';
 import { ReaderView } from './components/reader/ReaderView';
 import { SettingsView } from './components/SettingsView';
@@ -32,6 +32,9 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
   );
   const [dismissOfflineBanner, setDismissOfflineBanner] = useState(false);
   const [isReaderFullscreen, setIsReaderFullscreen] = useState(false);
+  const [isMobileCollapsible, setIsMobileCollapsible] = useState(false);
+  const appShellRef = useRef<HTMLDivElement>(null);
+  const topbarRef = useRef<HTMLElement>(null);
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
   );
@@ -102,10 +105,27 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
   const isReaderRoute = route.name === 'reader';
   const hideAppChrome = isReaderRoute && isReaderFullscreen;
 
+  useEffect(() => {
+    if (!isReaderRoute) {
+      setIsMobileCollapsible(false);
+      const shell = appShellRef.current;
+      if (shell) {
+        shell.classList.remove('mobile-chrome-hidden');
+        shell.style.removeProperty('--mobile-action-top');
+        shell.style.removeProperty('--mobile-compact-top');
+        shell.style.removeProperty('--mobile-chrome-h');
+        shell.style.removeProperty('--mobile-chrome-offset');
+      }
+    }
+  }, [isReaderRoute]);
+
   return (
-    <div class={`app-shell ${isReaderRoute ? 'app-shell-reader' : ''}`}>
+    <div
+      ref={appShellRef}
+      class={`app-shell ${isReaderRoute ? 'app-shell-reader' : ''} ${isReaderRoute && isMobileCollapsible ? 'app-shell-collapsible' : ''}`}
+    >
       {!hideAppChrome && (
-        <header class="topbar">
+        <header ref={topbarRef} class="topbar">
         <div class="topbar-brand">
           <img src="./icons/icon-192.svg" alt="" width={24} height={24} />
           <span>{t('app.name')}</span>
@@ -225,6 +245,9 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
             }
             isFullscreen={isReaderFullscreen}
             onFullscreenChange={setIsReaderFullscreen}
+            appShellRef={appShellRef}
+            topbarRef={topbarRef}
+            onMobileCollapsibleChange={setIsMobileCollapsible}
           />
         )}
 

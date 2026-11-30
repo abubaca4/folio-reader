@@ -11,6 +11,7 @@ import {
   virtualPageToLocation,
 } from '@/reader/chapterMetrics';
 import { computeNextHeaderOffset } from '@/reader/scrollChrome';
+import { isTouchOrMobileViewport } from '@/reader/tapZones';
 import { createWakeLockController } from '@/reader/wakeLock';
 import { navigateTo } from '@/router/hashRouter';
 import {
@@ -56,6 +57,9 @@ export interface ReaderViewProps {
   onCycleTheme: () => void;
   isFullscreen: boolean;
   onFullscreenChange: (fullscreen: boolean) => void;
+  appShellRef?: { current: HTMLDivElement | null };
+  topbarRef?: { current: HTMLElement | null };
+  onMobileCollapsibleChange?: (collapsible: boolean) => void;
 }
 
 function findTocTitle(items: TocItem[], targetIndex: number): string | undefined {
@@ -77,6 +81,9 @@ export function ReaderView({
   onCycleTheme,
   isFullscreen,
   onFullscreenChange,
+  appShellRef,
+  topbarRef,
+  onMobileCollapsibleChange,
 }: ReaderViewProps) {
   const { t, locale } = useI18n();
 
@@ -125,20 +132,12 @@ export function ReaderView({
 
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' &&
-    (window.innerWidth < 768 ||
-      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches))
-  );
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => isTouchOrMobileViewport());
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const updateViewport = () => {
-      setIsMobileViewport(
-        window.innerWidth < 768 ||
-          (typeof window.matchMedia === 'function' &&
-            window.matchMedia('(pointer: coarse)').matches)
-      );
+      setIsMobileViewport(isTouchOrMobileViewport());
     };
     window.addEventListener('resize', updateViewport);
     return () => window.removeEventListener('resize', updateViewport);
@@ -163,43 +162,63 @@ export function ReaderView({
     book && isMobileViewport && !isFullscreen && settings.readingMode !== 'paginated'
   );
 
+  useEffect(() => {
+    onMobileCollapsibleChange?.(isMobileCollapsible);
+  }, [isMobileCollapsible, onMobileCollapsibleChange]);
+
   useLayoutEffect(() => {
-    const shell = readerShellRef.current;
-    if (!shell) return;
+    const target = appShellRef?.current ?? readerShellRef.current;
+    if (!target) return;
     if (!isMobileCollapsible) {
       chromeMaxOffsetRef.current = 0;
       chromeOffsetRef.current = 0;
-      shell.style.setProperty('--mobile-action-bar-h', '0px');
-      shell.style.setProperty('--mobile-chrome-h', '0px');
-      shell.style.setProperty('--mobile-chrome-offset', '0px');
+      target.style.setProperty('--mobile-action-top', '0px');
+      target.style.setProperty('--mobile-compact-top', '0px');
+      target.style.setProperty('--mobile-action-bar-h', '0px');
+      target.style.setProperty('--mobile-chrome-h', '0px');
+      target.style.setProperty('--mobile-chrome-offset', '0px');
+      target.classList.remove('mobile-chrome-hidden');
       return;
     }
 
     const measure = () => {
+      const topbarH = topbarRef?.current?.offsetHeight ?? 0;
+      const topbarGap = topbarH > 0 ? 4 : 0;
+      const actionTop = topbarH + topbarGap;
       const actionH = actionBarRef.current?.offsetHeight ?? 0;
+      const actionGap = actionH > 0 ? 6 : 0;
+      const compactTop = actionTop + actionH + actionGap;
       const headerH = compactHeaderRef.current?.offsetHeight ?? 0;
-      const gap = actionH > 0 ? 6 : 0;
-      const combined = actionH + gap + headerH;
+      const combined = compactTop + headerH;
       chromeMaxOffsetRef.current = combined;
       chromeOffsetRef.current = Math.min(chromeOffsetRef.current, combined);
-      shell.style.setProperty('--mobile-action-bar-h', `${actionH + gap}px`);
-      shell.style.setProperty('--mobile-chrome-h', `${combined}px`);
-      shell.style.setProperty('--mobile-chrome-offset', `${chromeOffsetRef.current}px`);
+      target.style.setProperty('--mobile-action-top', `${actionTop}px`);
+      target.style.setProperty('--mobile-compact-top', `${compactTop}px`);
+      target.style.setProperty('--mobile-action-bar-h', `${actionH + actionGap}px`);
+      target.style.setProperty('--mobile-chrome-h', `${combined}px`);
+      target.style.setProperty('--mobile-chrome-offset', `${chromeOffsetRef.current}px`);
+      target.classList.toggle(
+        'mobile-chrome-hidden',
+        chromeOffsetRef.current >= combined && combined > 0
+      );
     };
 
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
+    if (topbarRef?.current) ro.observe(topbarRef.current);
     if (actionBarRef.current) ro.observe(actionBarRef.current);
     if (compactHeaderRef.current) ro.observe(compactHeaderRef.current);
     return () => ro.disconnect();
-  }, [isMobileCollapsible, book?.pathHash]);
+  }, [isMobileCollapsible, book?.pathHash, appShellRef, topbarRef]);
 
   useEffect(() => {
     if (!isMobileCollapsible) return;
     chromeOffsetRef.current = 0;
-    readerShellRef.current?.style.setProperty('--mobile-chrome-offset', '0px');
-  }, [isMobileCollapsible, chapterIndex, navTarget.revision]);
+    const target = appShellRef?.current ?? readerShellRef.current;
+    target?.style.setProperty('--mobile-chrome-offset', '0px');
+    target?.classList.remove('mobile-chrome-hidden');
+  }, [isMobileCollapsible, chapterIndex, navTarget.revision, appShellRef]);
 
   const handleScrollChromeDelta = useCallback(
     (deltaY: number, scrollTop: number) => {
@@ -212,10 +231,15 @@ export function ReaderView({
       );
       if (next !== chromeOffsetRef.current) {
         chromeOffsetRef.current = next;
-        readerShellRef.current?.style.setProperty('--mobile-chrome-offset', `${next}px`);
+        const target = appShellRef?.current ?? readerShellRef.current;
+        target?.style.setProperty('--mobile-chrome-offset', `${next}px`);
+        target?.classList.toggle(
+          'mobile-chrome-hidden',
+          next >= chromeMaxOffsetRef.current && chromeMaxOffsetRef.current > 0
+        );
       }
     },
-    [isMobileCollapsible]
+    [isMobileCollapsible, appShellRef]
   );
 
   const getTopChromeInset = useCallback(() => {
@@ -226,15 +250,16 @@ export function ReaderView({
   const metrics: BookChapterMetrics = useMemo(
     () =>
       book
-        ? buildChapterMetrics(book, metricsChapters)
+        ? buildChapterMetrics(book, metricsChapters, settings.charsPerPage)
         : {
             chapterCount: 1,
-            weights: [1500],
+            weights: [1024],
             cumulativeStarts: [0],
-            totalWeight: 1500,
+            totalWeight: 1024,
             totalVirtualPages: 1,
+            charsPerPage: settings.charsPerPage,
           },
-    [book, metricsChapters]
+    [book, metricsChapters, settings.charsPerPage]
   );
 
   useEffect(() => {
@@ -721,7 +746,6 @@ export function ReaderView({
   ].join('|');
 
   const hasFullscreenTapZone =
-    settings.readingMode === 'paginated' &&
     settings.enableTapZones &&
     Object.values(settings.tapZones).includes('toggleChrome');
   const showExitFullscreenButton = isFullscreen && !(isMobileViewport && hasFullscreenTapZone);
@@ -866,24 +890,26 @@ export function ReaderView({
         </div>
       )}
 
-      {showExitFullscreenButton && (
-        <button
-          type="button"
-          class="fullscreen-exit-pill"
-          data-testid="exit-fullscreen-btn"
-          onClick={(e) => {
-            (e.currentTarget as HTMLButtonElement).blur();
-            onFullscreenChange(false);
-          }}
-        >
-          {t('reader.exitFullscreen')}
-        </button>
-      )}
-
       <div class="reader-article-frame">
         {book && (
           <div ref={compactHeaderRef} class="reader-compact-header" data-testid="reader-compact-header">
             <span class="reader-compact-header-text">{headerIndicator}</span>
+          </div>
+        )}
+
+        {showExitFullscreenButton && (
+          <div class="fullscreen-exit-anchor">
+            <button
+              type="button"
+              class="fullscreen-exit-pill"
+              data-testid="exit-fullscreen-btn"
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                onFullscreenChange(false);
+              }}
+            >
+              {t('reader.exitFullscreen')}
+            </button>
           </div>
         )}
 
@@ -927,11 +953,14 @@ export function ReaderView({
             chapter={chapter}
             metrics={metrics}
             fontSize={settings.typography.body.sizePx}
+            animation={settings.pageTurnAnimation}
+            enableTapZones={settings.enableTapZones}
             initialTarget={navTarget}
             turnRequest={turnRequest}
             onRequestChapter={handleRequestChapter}
             onLocationChange={handleLocationChange}
             onOpenFootnote={(id) => void handleOpenFootnote(id)}
+            onTapZone={handleTapZone}
             anchorCaptureRef={anchorCaptureRef}
             onScrollDelta={handleScrollChromeDelta}
             getTopChromeInset={getTopChromeInset}
@@ -944,10 +973,13 @@ export function ReaderView({
             initialChapterIndex={continuousBaseChapter}
             metrics={metrics}
             fontSize={settings.typography.body.sizePx}
+            animation={settings.pageTurnAnimation}
+            enableTapZones={settings.enableTapZones}
             initialTarget={navTarget}
             turnRequest={turnRequest}
             onLocationChange={handleLocationChange}
             onOpenFootnote={(id) => void handleOpenFootnote(id)}
+            onTapZone={handleTapZone}
             anchorCaptureRef={anchorCaptureRef}
             onScrollDelta={handleScrollChromeDelta}
             getTopChromeInset={getTopChromeInset}

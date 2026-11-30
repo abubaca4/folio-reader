@@ -56,6 +56,7 @@ export interface SyncedReaderSettings {
   readingMode: ReadingMode;
   pageTurnAnimation: PageTurnAnimation;
   showProgressBarInFullscreen: boolean;
+  charsPerPage: number;
   fontSize: number;
   tapZones: TapZoneGrid;
   themeMode: ThemeMode;

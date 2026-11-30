@@ -118,6 +118,7 @@ export const ru: Record<TranslationKey, string> = {
   'reader.syncJustNow': 'Только что',
   'reader.syncSavedLocal': 'Позиция чтения сохранена локально',
   'settings.readerSection': 'Чтение и зоны нажатия',
+  'settings.charsPerPage': 'Размер условной страницы ({value} симв./стр.)',
   'settings.showProgressFullscreen': 'Показывать полосу прогресса с метками глав в полноэкранном режиме',
   'settings.enableTapZones': 'Включить 9-зонную сетку нажатий (мобильный постраничный режим)',
   'settings.enableSwipe': 'Перелистывание горизонтальным свайпом',

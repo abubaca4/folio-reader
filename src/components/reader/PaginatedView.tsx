@@ -9,6 +9,11 @@ import {
 } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import {
+  isInteractiveOrSelectionTap,
+  isTouchOrMobileViewport,
+  resolveTapZoneFromPoint,
+} from '@/reader/tapZones';
 import { getFootnote } from '@/storage';
 import type { BookMetadata, ChapterRecord, FootnoteRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
@@ -436,18 +441,8 @@ export function PaginatedView({
       return;
     }
 
-    // Priority 2: Links and interactive UI controls
-    if (
-      target?.closest(
-        'a[href], button, input, select, textarea, label, [role="button"], [role="link"]'
-      )
-    ) {
-      return;
-    }
-
-    // Priority 3: Active text selection
-    const sel = window.getSelection();
-    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+    // Priority 2: Links, interactive UI controls, and active text selection
+    if (isInteractiveOrSelectionTap(target)) {
       return;
     }
 
@@ -458,11 +453,7 @@ export function PaginatedView({
     const relY = e.clientY - rect.top;
     if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) return;
 
-    const isTouchOrMobileViewport =
-      window.innerWidth < 768 ||
-      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
-
-    if (!isTouchOrMobileViewport) {
+    if (!isTouchOrMobileViewport()) {
       // Desktop Paginated mode: left 30% = prev page, right 30% = next page.
       if (relX < rect.width * 0.3) {
         turnPage('prev');
@@ -474,13 +465,8 @@ export function PaginatedView({
 
     // Priority 4: Invisible 9-zone tap grid (mobile / touch viewports)
     if (!enableTapZones) return;
-
-    const col =
-      relX < rect.width / 3 ? 'Left' : relX > (rect.width * 2) / 3 ? 'Right' : 'Center';
-    const row =
-      relY < rect.height / 3 ? 'top' : relY > (rect.height * 2) / 3 ? 'bottom' : 'middle';
-    const zone = `${row}${col}` as TapZoneKey;
-    onTapZone(zone);
+    const zone = resolveTapZoneFromPoint(rect, e.clientX, e.clientY);
+    if (zone) onTapZone(zone);
   };
 
   const handleWheel = (e: WheelEvent) => {

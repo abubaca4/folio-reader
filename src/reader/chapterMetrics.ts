@@ -1,6 +1,6 @@
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 
-export const VIRTUAL_CHARS_PER_PAGE = 1500;
+export const VIRTUAL_CHARS_PER_PAGE = 1024;
 
 export interface BookChapterMetrics {
   chapterCount: number;
@@ -8,22 +8,25 @@ export interface BookChapterMetrics {
   cumulativeStarts: number[];
   totalWeight: number;
   totalVirtualPages: number;
+  charsPerPage: number;
 }
 
 export function buildChapterMetrics(
   book: BookMetadata,
-  cachedChapters?: ChapterRecord[]
+  cachedChapters?: ChapterRecord[],
+  charsPerPage: number = VIRTUAL_CHARS_PER_PAGE
 ): BookChapterMetrics {
+  const pageChars = Math.max(256, Math.round(Number.isFinite(charsPerPage) ? charsPerPage : VIRTUAL_CHARS_PER_PAGE));
   const count = Math.max(1, book.chapterCount);
   const weights: number[] = new Array<number>(count);
 
   if (book.chapterWeights && book.chapterWeights.length === count) {
     for (let i = 0; i < count; i++) {
-      weights[i] = Math.max(1, book.chapterWeights[i] ?? VIRTUAL_CHARS_PER_PAGE);
+      weights[i] = Math.max(1, book.chapterWeights[i] ?? pageChars);
     }
   } else if (cachedChapters && cachedChapters.length === count) {
     for (let i = 0; i < count; i++) {
-      weights[i] = Math.max(1, cachedChapters[i]?.charCount ?? VIRTUAL_CHARS_PER_PAGE);
+      weights[i] = Math.max(1, cachedChapters[i]?.charCount ?? pageChars);
     }
   } else {
     const cachedMap = new Map<number, number>();
@@ -33,7 +36,7 @@ export function buildChapterMetrics(
       }
     }
     for (let i = 0; i < count; i++) {
-      weights[i] = cachedMap.get(i) ?? VIRTUAL_CHARS_PER_PAGE;
+      weights[i] = cachedMap.get(i) ?? pageChars;
     }
   }
 
@@ -45,7 +48,7 @@ export function buildChapterMetrics(
   }
 
   const totalWeight = Math.max(1, running);
-  const totalVirtualPages = Math.max(1, Math.ceil(totalWeight / VIRTUAL_CHARS_PER_PAGE));
+  const totalVirtualPages = Math.max(1, Math.ceil(totalWeight / pageChars));
 
   return {
     chapterCount: count,
@@ -53,6 +56,7 @@ export function buildChapterMetrics(
     cumulativeStarts,
     totalWeight,
     totalVirtualPages,
+    charsPerPage: pageChars,
   };
 }
 
@@ -118,9 +122,10 @@ export function getChapterTocStats(
   const idx = Math.max(0, Math.min(metrics.chapterCount - 1, chapterIndex));
   const start = metrics.cumulativeStarts[idx] ?? 0;
   const weight = metrics.weights[idx] ?? 1;
+  const pageChars = Math.max(1, metrics.charsPerPage || VIRTUAL_CHARS_PER_PAGE);
   const startPercent = Math.round(((start / metrics.totalWeight) * 100) * 10) / 10;
-  const startPage = Math.max(1, Math.floor(start / VIRTUAL_CHARS_PER_PAGE) + 1);
-  const pageLength = Math.max(1, Math.round(weight / VIRTUAL_CHARS_PER_PAGE));
+  const startPage = Math.max(1, Math.floor(start / pageChars) + 1);
+  const pageLength = Math.max(1, Math.round(weight / pageChars));
   return { startPercent, startPage, pageLength };
 }
 

@@ -2,13 +2,17 @@ import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { h, render } from 'preact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
 import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
+import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
+import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
 import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
 import { PaginatedView } from '@/components/reader/PaginatedView';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { SettingsView } from '@/components/SettingsView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
 import {
+  applyRemoteSyncedSettings,
   DEFAULT_TAP_ZONES,
   IndexedDBFallbackFileStore,
   loadReaderSettings,
@@ -82,7 +86,7 @@ describe('reader metrics, anchoring, search & settings', () => {
 
   it('computes chapter metrics, virtual pages, ticks, and round-trips percent locations', () => {
     const meta = makeMeta();
-    const metrics = buildChapterMetrics(meta);
+    const metrics = buildChapterMetrics(meta, undefined, 1500);
     expect(metrics.totalWeight).toBe(6000);
     expect(metrics.totalVirtualPages).toBe(4);
     expect(metrics.cumulativeStarts).toEqual([0, 1500, 4500]);
@@ -925,6 +929,385 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(null, host);
       host.remove();
       Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+    }
+  });
+
+  it('supports synced configurable charsPerPage (default 1024) for virtual pages and TOC stats', async () => {
+    expect(loadReaderSettings().charsPerPage).toBe(1024);
+
+    const meta = makeMeta(); // weights [1500, 3000, 1500], total 6000
+    const defaultMetrics = buildChapterMetrics(meta);
+    expect(defaultMetrics.charsPerPage).toBe(1024);
+    expect(defaultMetrics.totalVirtualPages).toBe(Math.ceil(6000 / 1024));
+
+    const denseMetrics = buildChapterMetrics(meta, undefined, 2048);
+    expect(denseMetrics.totalVirtualPages).toBe(3);
+    expect(getChapterTocStats(denseMetrics, 1)).toEqual({
+      startPercent: 25,
+      startPage: 1,
+      pageLength: 1,
+    });
+
+    const sparseMetrics = buildChapterMetrics(meta, undefined, 512);
+    expect(sparseMetrics.totalVirtualPages).toBe(12);
+    expect(getChapterTocStats(sparseMetrics, 1)).toEqual({
+      startPercent: 25,
+      startPage: 3,
+      pageLength: 6,
+    });
+
+    const synced = applyRemoteSyncedSettings({
+      ...loadReaderSettings(),
+      charsPerPage: 2048,
+    });
+    expect(synced.charsPerPage).toBe(2048);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      render(h(SettingsView, {}), host);
+      await new Promise((r) => setTimeout(r, 20));
+      const slider = host.querySelector('[data-testid="settings-chars-per-page"]') as HTMLInputElement;
+      expect(slider).not.toBeNull();
+      expect(slider.min).toBe('512');
+      expect(slider.max).toBe('4096');
+      expect(slider.step).toBe('128');
+
+      slider.value = '512';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(loadReaderSettings().charsPerPage).toBe(512);
+    } finally {
+      render(null, host);
+      host.remove();
+    }
+  });
+
+  it('handles 9-zone tap grid in mobile scroll modes, ignores drags/controls, and scrolls 90% viewport on turns', async () => {
+    const meta = makeMeta({ pathHash: 'scroll-tap-book', chapterCount: 2, chapterWeights: [1024, 1024] });
+    const chapters: ChapterRecord[] = [
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Chapter 0',
+        html: '<p data-block="0">Word <a href="#fn1" data-footnote="fn1">[1]</a> text.</p>',
+        charCount: 1024,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 1,
+        chapterId: 'ch-1',
+        title: 'Chapter 1',
+        html: '<p data-block="0">Second chapter text.</p>',
+        charCount: 1024,
+        cumulativeCharOffset: 1024,
+        blockCount: 1,
+      },
+    ];
+    await putBookMetadata(meta);
+    await putChaptersBatch(chapters);
+
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    const metrics = buildChapterMetrics(meta, chapters, 1024);
+
+    // 1) ChapterScrollView tap zones + turnRequest
+    const host1 = document.createElement('div');
+    document.body.appendChild(host1);
+    const onTapZone1 = vi.fn();
+    const onOpenFootnote1 = vi.fn();
+    const onReqChapter = vi.fn();
+
+    try {
+      const renderChapterScroll = (turnReq: { direction: 'prev' | 'next'; seq: number } | null, anim: 'slide' | 'none' = 'slide') =>
+        render(
+          h(ChapterScrollView, {
+            book: meta,
+            chapter: chapters[0]!,
+            metrics,
+            fontSize: 18,
+            animation: anim,
+            enableTapZones: true,
+            initialTarget: { kind: 'start', chapterIndex: 0, revision: 1 },
+            turnRequest: turnReq,
+            onRequestChapter: onReqChapter,
+            onLocationChange: () => {},
+            onOpenFootnote: onOpenFootnote1,
+            onTapZone: onTapZone1,
+          }),
+          host1
+        );
+
+      renderChapterScroll(null);
+      await new Promise((r) => setTimeout(r, 20));
+
+      const scroller1 = host1.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      scroller1.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 300, height: 600, right: 300, bottom: 600 } as DOMRect);
+      Object.defineProperty(scroller1, 'clientHeight', { value: 600, configurable: true });
+      Object.defineProperty(scroller1, 'scrollHeight', { value: 2000, configurable: true });
+      const scrollBySpy = vi.fn();
+      scroller1.scrollBy = scrollBySpy as unknown as typeof scroller1.scrollBy;
+
+      // Right-middle tap -> middleRight
+      scroller1.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      expect(onTapZone1).toHaveBeenLastCalledWith('middleRight');
+
+      // Center tap -> middleCenter
+      scroller1.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 150, clientY: 300 }));
+      expect(onTapZone1).toHaveBeenLastCalledWith('middleCenter');
+
+      // Footnote link wins over tap zone
+      const fnLink = host1.querySelector('a[data-footnote="fn1"]') as HTMLElement;
+      fnLink.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      expect(onOpenFootnote1).toHaveBeenCalledWith('fn1');
+      expect(onTapZone1).toHaveBeenCalledTimes(2);
+
+      // Next chapter button wins over tap zone
+      const nextBtn = host1.querySelector('[data-testid="scroll-next-chapter-btn"]') as HTMLButtonElement;
+      nextBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      expect(onReqChapter).toHaveBeenCalledWith(1, false);
+      expect(onTapZone1).toHaveBeenCalledTimes(2);
+
+      // Non-empty text selection suppresses tap zone
+      const origGetSelection = window.getSelection;
+      window.getSelection = (() => ({ toString: () => 'selected text' })) as unknown as typeof window.getSelection;
+      scroller1.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      window.getSelection = origGetSelection;
+      expect(onTapZone1).toHaveBeenCalledTimes(2);
+
+      // Touch drag >10px suppresses following click
+      const touchDragEvent = (type: string, x: number, y: number) => {
+        const ev = new Event(type, { bubbles: true }) as Event & { touches: Array<{ clientX: number; clientY: number }> };
+        Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [{ clientX: x, clientY: y }] });
+        return ev;
+      };
+      scroller1.dispatchEvent(touchDragEvent('touchstart', 250, 300));
+      scroller1.dispatchEvent(touchDragEvent('touchmove', 250, 340));
+      scroller1.dispatchEvent(touchDragEvent('touchend', 250, 340));
+      scroller1.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      expect(onTapZone1).toHaveBeenCalledTimes(2);
+
+      // Scroll turns step ~90% of viewport height (smooth vs instant)
+      renderChapterScroll({ direction: 'next', seq: 1 }, 'slide');
+      await new Promise((r) => setTimeout(r, 15));
+      expect(scrollBySpy).toHaveBeenLastCalledWith({ top: 540, behavior: 'smooth' });
+      scroller1.scrollTop = 600;
+      renderChapterScroll({ direction: 'prev', seq: 2 }, 'none');
+      await new Promise((r) => setTimeout(r, 15));
+      expect(scrollBySpy).toHaveBeenLastCalledWith({ top: -540, behavior: 'auto' });
+    } finally {
+      render(null, host1);
+      host1.remove();
+    }
+
+    // 2) ContinuousScrollView tap zones + turnRequest
+    const host2 = document.createElement('div');
+    document.body.appendChild(host2);
+    const onTapZone2 = vi.fn();
+
+    try {
+      const renderContinuous = (turnReq: { direction: 'prev' | 'next'; seq: number } | null) =>
+        render(
+          h(ContinuousScrollView, {
+            book: meta,
+            initialChapterIndex: 0,
+            metrics,
+            fontSize: 18,
+            animation: 'fade',
+            enableTapZones: true,
+            initialTarget: { kind: 'start', chapterIndex: 0, revision: 1 },
+            turnRequest: turnReq,
+            onLocationChange: () => {},
+            onOpenFootnote: () => {},
+            onTapZone: onTapZone2,
+          }),
+          host2
+        );
+
+      renderContinuous(null);
+      await new Promise((r) => setTimeout(r, 30));
+
+      const scroller2 = host2.querySelector('[data-testid="continuous-scroll-reader"]') as HTMLElement;
+      scroller2.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 300, height: 500, right: 300, bottom: 500 } as DOMRect);
+      Object.defineProperty(scroller2, 'clientHeight', { value: 500, configurable: true });
+      const scrollBySpy2 = vi.fn();
+      scroller2.scrollBy = scrollBySpy2 as unknown as typeof scroller2.scrollBy;
+
+      scroller2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 40, clientY: 250 }));
+      expect(onTapZone2).toHaveBeenLastCalledWith('middleLeft');
+
+      renderContinuous({ direction: 'next', seq: 1 });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(scrollBySpy2).toHaveBeenLastCalledWith({ top: 450, behavior: 'smooth' });
+    } finally {
+      render(null, host2);
+      host2.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+    }
+  });
+
+  it('hides Exit Fullscreen button on mobile across all modes when toggleChrome tap zone is mapped and shows top-right when unmapped', async () => {
+    const meta = makeMeta({ pathHash: 'fullscreen-pill-book', chapterCount: 1, chapterWeights: [1024] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Chapter 0',
+        html: '<p data-block="0">Body</p>',
+        charCount: 100,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    try {
+      // Chapter-scroll on mobile with default tapZones (center = toggleChrome) -> hidden
+      saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll', enableTapZones: true });
+      render(
+        h(ReaderView, {
+          pathHash: meta.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen: true,
+          onFullscreenChange: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
+
+      // Continuous-scroll on mobile with default tapZones -> hidden
+      render(null, host);
+      saveReaderSettings({ ...loadReaderSettings(), readingMode: 'continuous-scroll', enableTapZones: true });
+      render(
+        h(ReaderView, {
+          pathHash: meta.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen: true,
+          onFullscreenChange: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
+
+      // Remove toggleChrome from all tap zones -> shown inside .reader-article-frame right after compact header
+      render(null, host);
+      saveReaderSettings({
+        ...loadReaderSettings(),
+        readingMode: 'chapter-scroll',
+        tapZones: {
+          ...DEFAULT_TAP_ZONES,
+          middleCenter: 'nextPage',
+        },
+      });
+      render(
+        h(ReaderView, {
+          pathHash: meta.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen: true,
+          onFullscreenChange: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      const exitBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLElement | null;
+      expect(exitBtn).not.toBeNull();
+      expect(exitBtn?.closest('.reader-article-frame .fullscreen-exit-anchor')).not.toBeNull();
+    } finally {
+      render(null, host);
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+    }
+  });
+
+  it('collapses full App topbar + reader chrome on mobile scroll and hides pointer events when fully retracted', async () => {
+    const meta = makeMeta({ pathHash: 'full-app-chrome-book', chapterCount: 1, chapterWeights: [1200] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Full Chrome',
+        html: '<p data-block="0">Paragraph 0</p>',
+        charCount: 120,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+
+    const origInnerWidth = window.innerWidth;
+    const origHash = window.location.hash;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
+    window.location.hash = `#/reader/${meta.pathHash}`;
+
+    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        const el = this as HTMLElement;
+        if (el.classList?.contains('topbar')) return 52;
+        const testId = el.getAttribute?.('data-testid');
+        if (testId === 'reader-action-bar') return 44;
+        if (testId === 'reader-compact-header') return 26;
+        return 0;
+      },
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    try {
+      render(h(App, { offlineReady: false, needRefresh: false }), host);
+      await new Promise((r) => setTimeout(r, 60));
+
+      const appShell = host.querySelector('.app-shell') as HTMLElement;
+      expect(appShell.classList.contains('app-shell-collapsible')).toBe(true);
+      // 52 + 4 (topbarGap) + 44 + 6 (actionGap) + 26 = 132px
+      expect(appShell.style.getPropertyValue('--mobile-action-top')).toBe('56px');
+      expect(appShell.style.getPropertyValue('--mobile-compact-top')).toBe('106px');
+      expect(appShell.style.getPropertyValue('--mobile-chrome-h')).toBe('132px');
+
+      const scroller = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      scroller.scrollTop = 60;
+      scroller.dispatchEvent(new Event('scroll'));
+      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('60px');
+      expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+
+      scroller.scrollTop = 180;
+      scroller.dispatchEvent(new Event('scroll'));
+      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('132px');
+      expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(true);
+
+      scroller.scrollTop = 100;
+      scroller.dispatchEvent(new Event('scroll'));
+      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('52px');
+      expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+    } finally {
+      render(null, host);
+      host.remove();
+      window.location.hash = origHash;
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+      if (origOffsetH) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetH);
+      }
     }
   });
 });

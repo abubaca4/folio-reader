@@ -75,6 +75,7 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   readingMode: 'paginated',
   pageTurnAnimation: 'slide',
   showProgressBarInFullscreen: true,
+  charsPerPage: 1024,
   fontSize: DEFAULT_BODY_FONT.sizePx,
   tapZones: { ...DEFAULT_TAP_ZONES },
   themeMode: 'auto',
@@ -231,6 +232,10 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
       typeof raw.showProgressBarInFullscreen === 'boolean'
         ? raw.showProgressBarInFullscreen
         : DEFAULT_SYNCED_SETTINGS.showProgressBarInFullscreen,
+    charsPerPage:
+      typeof raw.charsPerPage === 'number' && Number.isFinite(raw.charsPerPage)
+        ? Math.max(512, Math.min(4096, Math.round(raw.charsPerPage)))
+        : DEFAULT_SYNCED_SETTINGS.charsPerPage,
     fontSize: typography.body.sizePx,
     tapZones: {
       ...DEFAULT_TAP_ZONES,
@@ -464,6 +469,7 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     readingMode: settings.readingMode,
     pageTurnAnimation: settings.pageTurnAnimation,
     showProgressBarInFullscreen: settings.showProgressBarInFullscreen,
+    charsPerPage: settings.charsPerPage,
     fontSize: effectiveBodySize,
     tapZones: settings.tapZones,
     themeMode: settings.themeMode,
