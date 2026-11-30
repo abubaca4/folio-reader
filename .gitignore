@@ -5,3 +5,4 @@ test-books/
 .env.*
 playwright-report/
 test-results/
+.playwright-mcp/

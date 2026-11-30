@@ -1,0 +1,89 @@
+import { useEffect, useState } from 'preact/hooks';
+import { en, type TranslationKey } from './en';
+import { ru } from './ru';
+
+export type Locale = 'en' | 'ru';
+export type LanguagePreference = 'auto' | Locale;
+export type { TranslationKey };
+
+const DICTIONARIES: Record<Locale, Record<TranslationKey, string>> = {
+  en,
+  ru,
+};
+
+let currentPreference: LanguagePreference = 'auto';
+const listeners = new Set<() => void>();
+
+export function detectBrowserLocale(): Locale {
+  if (typeof navigator === 'undefined') {
+    return 'en';
+  }
+  const langs = navigator.languages?.length ? navigator.languages : [navigator.language];
+  for (const lang of langs) {
+    if (lang?.toLowerCase().startsWith('ru')) {
+      return 'ru';
+    }
+  }
+  return 'en';
+}
+
+export function getEffectiveLocale(pref: LanguagePreference = currentPreference): Locale {
+  if (pref === 'auto') {
+    return detectBrowserLocale();
+  }
+  return pref;
+}
+
+export function getLanguagePreference(): LanguagePreference {
+  return currentPreference;
+}
+
+export function setLanguagePreference(pref: LanguagePreference): void {
+  currentPreference = pref;
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = getEffectiveLocale(pref);
+  }
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+export function t(
+  key: TranslationKey,
+  params?: Record<string, string | number>,
+  localeOverride?: Locale
+): string {
+  const locale = localeOverride ?? getEffectiveLocale();
+  const template = DICTIONARIES[locale][key] ?? DICTIONARIES.en[key] ?? key;
+  if (!params) {
+    return template;
+  }
+  return template.replace(/\{(\w+)\}/g, (_match, name: string) => {
+    const val = params[name];
+    return val === undefined ? `{${name}}` : String(val);
+  });
+}
+
+export function useI18n(): {
+  locale: Locale;
+  preference: LanguagePreference;
+  setPreference: (pref: LanguagePreference) => void;
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
+} {
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const onChange = () => setTick((n) => n + 1);
+    listeners.add(onChange);
+    return () => {
+      listeners.delete(onChange);
+    };
+  }, []);
+
+  return {
+    locale: getEffectiveLocale(),
+    preference: currentPreference,
+    setPreference: setLanguagePreference,
+    t: (key, params) => t(key, params),
+  };
+}

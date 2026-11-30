@@ -1,0 +1,154 @@
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import preact from '@preact/preset-vite';
+import { defineConfig, type Plugin } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Dev/preview-only plugin exposing `test-books/` over HTTP streaming for local
+ * testing without bundling test books into `dist/`.
+ */
+function devTestBooksPlugin(): Plugin {
+  const testBooksDir = path.resolve(__dirname, 'test-books');
+  const prefix = '/__dev-test-books/';
+
+  const attachMiddleware = (middlewares: {
+    use: (
+      path: string,
+      handler: (
+        req: { url?: string; method?: string },
+        res: {
+          statusCode: number;
+          setHeader: (name: string, value: string | number) => void;
+          end: (body?: string) => void;
+        } & NodeJS.WritableStream,
+        next: () => void
+      ) => void
+    ) => void;
+  }) => {
+    middlewares.use(prefix, (req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      if (!existsSync(testBooksDir)) {
+        res.statusCode = 404;
+        res.end('No test-books directory');
+        return;
+      }
+
+      const rawUrl = (req.url ?? '/').split('?')[0] ?? '/';
+      const decoded = decodeURIComponent(rawUrl).replace(/^\/+/, '');
+
+      if (decoded === '' || decoded === 'manifest.json') {
+        const entries = readdirSync(testBooksDir, { withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => {
+            const fullPath = path.join(testBooksDir, entry.name);
+            const stats = statSync(fullPath);
+            return {
+              name: entry.name,
+              size: stats.size,
+              mtime: stats.mtimeMs,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ files: entries }));
+        return;
+      }
+
+      const resolved = path.resolve(testBooksDir, decoded);
+      if (!resolved.startsWith(testBooksDir + path.sep) || !existsSync(resolved)) {
+        res.statusCode = 404;
+        res.end('Not found');
+        return;
+      }
+
+      const stats = statSync(resolved);
+      if (!stats.isFile()) {
+        res.statusCode = 404;
+        res.end('Not a file');
+        return;
+      }
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Length', stats.size);
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      createReadStream(resolved).pipe(res);
+    });
+  };
+
+  return {
+    name: 'folio-dev-test-books',
+    configureServer(server) {
+      attachMiddleware(server.middlewares);
+    },
+    configurePreviewServer(server) {
+      attachMiddleware(server.middlewares);
+    },
+  };
+}
+
+export default defineConfig({
+  base: './',
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
+  worker: {
+    format: 'es',
+  },
+  plugins: [
+    preact(),
+    devTestBooksPlugin(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['icons/icon-192.svg', 'icons/icon-512.svg', 'icons/icon-192.png', 'icons/icon-512.png'],
+      manifest: {
+        name: 'Folio Reader',
+        short_name: 'Folio',
+        description: 'Offline-first cloud-synced e-book reader PWA',
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        background_color: '#faf8f5',
+        theme_color: '#1e293b',
+        icons: [
+          {
+            src: './icons/icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: './icons/icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any maskable',
+          },
+          {
+            src: './icons/icon-192.svg',
+            sizes: '192x192',
+            type: 'image/svg+xml',
+            purpose: 'any',
+          },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'],
+        navigateFallback: null,
+      },
+    }),
+  ],
+});
