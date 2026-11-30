@@ -20,6 +20,7 @@ import {
   isTouchOrMobileViewport,
   resolveScrollViewportTapZone,
 } from '@/reader/tapZones';
+import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import type { PaginatedTarget } from './PaginatedView';
@@ -69,6 +70,7 @@ export function ChapterScrollView({
   const lastScrollTopRef = useRef(0);
   const touchTapRef = useRef({ x: 0, y: 0, moved: false, multi: false });
   const suppressClickUntilRef = useRef(0);
+  const longPress = useTouchLongPressSelection(proseRef);
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const prose = proseRef.current;
@@ -221,6 +223,7 @@ export function ChapterScrollView({
   }, []);
 
   const handleTouchStart = (e: TouchEvent) => {
+    longPress.handleTouchStart(e);
     if (e.touches.length !== 1) {
       touchTapRef.current.multi = true;
       return;
@@ -230,6 +233,7 @@ export function ChapterScrollView({
   };
 
   const handleTouchMove = (e: TouchEvent) => {
+    longPress.handleTouchMove(e);
     if (touchTapRef.current.moved || e.touches.length !== 1) return;
     const t0 = e.touches[0]!;
     if (Math.hypot(t0.clientX - touchTapRef.current.x, t0.clientY - touchTapRef.current.y) > 10) {
@@ -238,6 +242,7 @@ export function ChapterScrollView({
   };
 
   const handleTouchEnd = () => {
+    longPress.handleTouchEnd();
     if (touchTapRef.current.moved || touchTapRef.current.multi) {
       suppressClickUntilRef.current = Date.now() + 350;
     }
@@ -254,6 +259,7 @@ export function ChapterScrollView({
       if (rawId) onOpenFootnote(rawId);
       return;
     }
+    if (longPress.shouldSuppressTap()) return;
     if (Date.now() < suppressClickUntilRef.current) return;
     if (isInteractiveOrSelectionTap(target)) return;
     if (!enableTapZones || !onTapZone || !isTouchOrMobileViewport()) return;
@@ -280,6 +286,7 @@ export function ChapterScrollView({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={longPress.handleTouchEnd}
       onClick={handleClick}
     >
       <div class="chapter-scroll-inner">
@@ -298,7 +305,7 @@ export function ChapterScrollView({
 
         <div
           ref={proseRef}
-          class="reader-prose"
+          class={`reader-prose reader-touch-selectable ${longPress.selectionActive ? 'touch-selection-active' : ''}`}
           data-testid="reader-chapter-content"
           dangerouslySetInnerHTML={{
             __html: chapter.html || `<p data-block="0">${t('reader.emptyChapter')}</p>`,

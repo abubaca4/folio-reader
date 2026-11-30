@@ -14,6 +14,7 @@ import {
   isTouchOrMobileViewport,
   resolveTapZoneFromPoint,
 } from '@/reader/tapZones';
+import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
 import { getFootnote } from '@/storage';
 import type { BookMetadata, ChapterRecord, FootnoteRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
@@ -112,6 +113,7 @@ export function PaginatedView({
     pinchFont: fontSize,
   });
   const justSwipedRef = useRef(false);
+  const longPress = useTouchLongPressSelection(stageRef);
 
   pageIndexRef.current = pageIndex;
   totalPagesRef.current = totalPages;
@@ -430,9 +432,32 @@ export function PaginatedView({
     turnPage(turnRequest.direction);
   }, [turnRequest, turnPage]);
 
+  const handleStageMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0 || isTouchOrMobileViewport() || e.detail < 2) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'a[href], a[data-footnote], button, input, select, textarea, label, [role="button"], [role="link"]'
+      )
+    ) {
+      return;
+    }
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    // Prevent double/triple-click word selection in desktop left/right 30% page-turn zones.
+    if (rect.width > 0 && (relX < rect.width * 0.3 || relX > rect.width * 0.7)) {
+      e.preventDefault();
+    }
+  };
+
   const handleStageClick = (e: MouseEvent) => {
     if (justSwipedRef.current) {
       justSwipedRef.current = false;
+      return;
+    }
+    if (longPress.shouldSuppressTap()) {
       return;
     }
     if (e.button !== 0) return;
@@ -498,6 +523,7 @@ export function PaginatedView({
   };
 
   const handleTouchStart = (e: TouchEvent) => {
+    longPress.handleTouchStart(e);
     const pinchActive = enablePinchZoom && isTauri();
     if (e.touches.length === 2 && pinchActive) {
       const t0 = e.touches[0]!;
@@ -519,6 +545,7 @@ export function PaginatedView({
   };
 
   const handleTouchMove = (e: TouchEvent) => {
+    longPress.handleTouchMove(e);
     if (e.touches.length === 2 && enablePinchZoom && isTauri() && touchStateRef.current.pinchDist) {
       const t0 = e.touches[0]!;
       const t1 = e.touches[1]!;
@@ -534,6 +561,11 @@ export function PaginatedView({
   };
 
   const handleTouchEnd = (e: TouchEvent) => {
+    longPress.handleTouchEnd();
+    if (longPress.shouldSuppressTap()) {
+      touchStateRef.current.pinchDist = null;
+      return;
+    }
     if (touchStateRef.current.pinchDist !== null) {
       touchStateRef.current.pinchDist = null;
       return;
@@ -564,12 +596,14 @@ export function PaginatedView({
     <div class="paginated-shell" data-testid="paginated-reader">
       <div
         ref={stageRef}
-        class="paginated-stage"
+        class={`paginated-stage reader-touch-selectable ${longPress.selectionActive ? 'touch-selection-active' : ''}`}
+        onMouseDown={handleStageMouseDown}
         onClick={handleStageClick}
         onWheel={handleWheel}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={longPress.handleTouchEnd}
       >
         <div
           key={fadeClass ? fadeKey : 'static'}

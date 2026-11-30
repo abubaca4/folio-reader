@@ -7,7 +7,6 @@ import {
   FullscreenIcon,
   GlobeIcon,
   InfoIcon,
-  JumpIcon,
   LibraryIcon,
   MenuIcon,
   NextChapterIcon,
@@ -1024,20 +1023,6 @@ export function ReaderView({
                 <button
                   type="button"
                   class="nav-btn bar-icon-btn"
-                  data-testid="reader-menu-btn"
-                  aria-label={t('reader.menu')}
-                  title={t('reader.menu')}
-                  onClick={(e) => {
-                    (e.currentTarget as HTMLButtonElement).blur();
-                    setShowDrawer((v) => !v);
-                  }}
-                >
-                  <MenuIcon className="bar-icon" />
-                  <span class="bottom-bar-label">{t('reader.menu')}</span>
-                </button>
-                <button
-                  type="button"
-                  class="nav-btn bar-icon-btn"
                   data-testid="reader-library-btn"
                   aria-label={t('nav.library')}
                   title={t('nav.library')}
@@ -1048,6 +1033,20 @@ export function ReaderView({
                 >
                   <LibraryIcon className="bar-icon" />
                   <span class="bottom-bar-label">{t('nav.library')}</span>
+                </button>
+                <button
+                  type="button"
+                  class="nav-btn bar-icon-btn"
+                  data-testid="reader-menu-btn"
+                  aria-label={t('reader.menu')}
+                  title={t('reader.menu')}
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLButtonElement).blur();
+                    setShowDrawer((v) => !v);
+                  }}
+                >
+                  <MenuIcon className="bar-icon" />
+                  <span class="bottom-bar-label">{t('reader.menu')}</span>
                 </button>
                 <button
                   type="button"
@@ -1241,18 +1240,6 @@ export function ReaderView({
               >
                 <SearchIcon className="bar-icon" />
                 <span>{t('reader.searchTitle')}</span>
-              </button>
-              <button
-                type="button"
-                class="nav-btn drawer-action-btn"
-                data-testid="drawer-jump-btn"
-                onClick={() => {
-                  setShowDrawer(false);
-                  setShowJump(true);
-                }}
-              >
-                <JumpIcon className="bar-icon" />
-                <span>{t('reader.jumpToTitle')}</span>
               </button>
               <button
                 type="button"

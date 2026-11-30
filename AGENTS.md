@@ -290,7 +290,7 @@ export interface ReadingAnchor {
 
   * **Bottom-Left**: Previous Page | **Bottom-Center**: Next Page | **Bottom-Right**: Next Page
 
-* Also support optional horizontal swipe for page turns and long-press for text selection. **Pinch-to-zoom font scaling** is **disabled in the Web PWA build** (due to conflicts with native browser/accessibility zoom in mobile Firefox, iOS Safari, and Chrome; font size remains adjustable via Settings / Quick Settings) and is reserved for the future Tauri v2 Android build (Section 11).
+* Also support optional horizontal swipe for page turns and long-press (~400ms stationary hold) for text selection. Rapid taps/double-taps disable accidental text selection on touch viewports (`user-select: none`) until a long-press unlocks selection cleanly, and desktop Paginated left/right 30% click-turn zones suppress double-click word selection (`detail >= 2`) while allowing drag selection. **Pinch-to-zoom font scaling** is **disabled in the Web PWA build** (due to conflicts with native browser/accessibility zoom in mobile Firefox, iOS Safari, and Chrome; font size remains adjustable via Settings / Quick Settings) and is reserved for the future Tauri v2 Android build (Section 11).
 
 ### 6.3 Footnotes
 
@@ -321,7 +321,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
   * **Library & Settings Bar**: **Left**: Tab buttons (`Library`, `Reader` enabled when a book is cached/open, `Settings`) with inline SVG icons (supports horizontal touch swipe to switch views). **Right**: **Theme** switcher and adaptive **Language** switcher (with upward popover menu when `> 2` locales are registered).
 
   * **Reader Bottom Control Bar** (pinned full-width at the bottom edge in Scroll modes and docked full-width below the stage in Paginated mode; hidden in fullscreen):
-    * **Left**: **Menu** button (opens the Side Drawer), **Library**, **Settings**, and optional Back-in-history button.
+    * **Left**: **`[Library]`**, **`[Menu]`** (middle slot aligned with the `Reader` tab in Library/Settings, opens the Side Drawer), **`[Settings]`**, and optional Back-in-history button.
     * **Right**: **Theme** cycle switcher (**Light → Dark → Auto**), **TOC**, **Fullscreen** toggle, and **Bookmark**.
     * Seamlessly stacked with the full-width **Chapter-Tick Progress Bar** (optionally kept visible in fullscreen) and **Bottom Status Bar** (`%`, virtual page count, Book Title • Author, **Last Sync Time / Sync Status**, clock).
 
@@ -329,7 +329,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Compact Chapter Header (Reader)**: Right-aligned subtle line above book text showing chapter progress and title, e.g., `[7/16] Chapter 423`.
 
-* **Side Drawer (Secondary Reader Tools)**: Opens from the bottom-bar Menu button and provides strictly non-duplicated icon-equipped reader controls (without duplicating bottom-bar Library, Settings, Theme, TOC, or Fullscreen controls): Search, Jump to % / Page, Book Properties, Reading Mode, Animation (`min-width: 0; flex: 1` with short label so `<select>` text fits without clipping), Language switcher, Prev/Next Chapter, and Font Size (`A-` / `A+`).
+* **Side Drawer (Secondary Reader Tools)**: Opens from the bottom-bar Menu button and provides strictly non-duplicated icon-equipped reader controls (without duplicating bottom-bar Library, Settings, Theme, TOC, Fullscreen, or status-bar/progress-bar Jump to % / Page controls): Search, Book Properties, Reading Mode, Animation (`min-width: 0; flex: 1` with short label so `<select>` text fits without clipping), Language switcher, Prev/Next Chapter, and Font Size (`A-` / `A+`).
 
 * **Table of Contents (TOC)**:
 
@@ -520,6 +520,8 @@ Start and complete the initial implementation as a **web PWA** (Phases 1–5). D
     * **Shared Rust Core Crate (Native + `wasm32`)**: When implementing Tauri v2, extract heavy processing (FB2/EPUB streaming parsing, archive extraction, catalog indexing, and full-text search) into a single shared Rust core crate: compiled natively for Tauri Desktop/Android builds and compiled to `wasm32` (`wasm-bindgen` in Web Workers) for the Web PWA so both targets share one parser and indexing codebase.
 
     * **Touch Gestures (`isTauri()`)**: Pinch-to-zoom font scaling is disabled in the Web PWA solely because mobile browsers (Firefox, iOS Safari, Chrome) intercept two-finger pinch for native/accessibility page zoom. Re-enable pinch-to-zoom font scaling in the Tauri v2 Android build (gated via `isTauri()`), where native WebView pinch-zoom can be disabled cleanly.
+
+    * **Hardware Volume Button Page-Turning (Android)**: Mobile web browsers do not expose physical volume buttons to PWAs. In the future Tauri v2 Android build, intercept `KEYCODE_VOLUME_UP` (previous page) and `KEYCODE_VOLUME_DOWN` (next page) natively in Android `MainActivity` (`onKeyDown` / `dispatchKeyEvent` when the Reader is active and configured) and forward those events to the WebView reader engine.
 
 * **Tauri Local-First Mode (Offline Reader + Optional Cloud Backup)**:
 

@@ -23,6 +23,7 @@ import {
   isTouchOrMobileViewport,
   resolveScrollViewportTapZone,
 } from '@/reader/tapZones';
+import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import type { PaginatedTarget } from './PaginatedView';
@@ -163,6 +164,7 @@ export function ContinuousScrollView({
     multi: false,
   });
   const suppressClickUntilRef = useRef(0);
+  const longPress = useTouchLongPressSelection(scrollerRef);
 
   loadedChaptersRef.current = loadedChapters;
 
@@ -520,6 +522,7 @@ export function ContinuousScrollView({
   }, [turnRequest, animation]);
 
   const handleTouchStart = (e: TouchEvent) => {
+    longPress.handleTouchStart(e);
     if (e.touches.length !== 1) {
       touchTapRef.current.multi = true;
       return;
@@ -529,6 +532,7 @@ export function ContinuousScrollView({
   };
 
   const handleTouchMove = (e: TouchEvent) => {
+    longPress.handleTouchMove(e);
     if (touchTapRef.current.moved || e.touches.length !== 1) return;
     const t0 = e.touches[0]!;
     if (Math.hypot(t0.clientX - touchTapRef.current.x, t0.clientY - touchTapRef.current.y) > 10) {
@@ -537,6 +541,7 @@ export function ContinuousScrollView({
   };
 
   const handleTouchEnd = () => {
+    longPress.handleTouchEnd();
     if (touchTapRef.current.moved || touchTapRef.current.multi) {
       suppressClickUntilRef.current = Date.now() + 350;
     }
@@ -553,6 +558,7 @@ export function ContinuousScrollView({
       if (rawId) onOpenFootnote(rawId);
       return;
     }
+    if (longPress.shouldSuppressTap()) return;
     if (Date.now() < suppressClickUntilRef.current) return;
     if (isInteractiveOrSelectionTap(target)) return;
     if (!enableTapZones || !onTapZone || !isTouchOrMobileViewport()) return;
@@ -578,12 +584,13 @@ export function ContinuousScrollView({
   return (
     <div
       ref={scrollerRef}
-      class="chapter-scroll-viewport continuous-scroll-viewport"
+      class={`chapter-scroll-viewport continuous-scroll-viewport reader-touch-selectable ${longPress.selectionActive ? 'touch-selection-active' : ''}`}
       data-testid="continuous-scroll-reader"
       style={{ '--reader-font-size': `${fontSize}px` }}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={longPress.handleTouchEnd}
       onClick={handleClick}
     >
       <div class="chapter-scroll-inner">

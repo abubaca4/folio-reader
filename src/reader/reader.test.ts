@@ -51,6 +51,7 @@ import {
   setDocumentScrollY,
 } from './scrollChrome';
 import { getVisibleReadingRect, resolveTapZoneFromPoint } from './tapZones';
+import { LONG_PRESS_DURATION_MS, selectWordAtPoint } from './useTouchLongPressSelection';
 
 function makeMeta(overrides?: Partial<BookMetadata>): BookMetadata {
   return {
@@ -580,6 +581,41 @@ describe('reader metrics, anchoring, search & settings', () => {
       stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 15));
       expect(getTx()).toContain('translate3d(-792px');
+
+      // Double-click (detail >= 2) on desktop left/right 30% click zones suppresses accidental word selection;
+      // single click-drag and center double-click still remain selectable.
+      const rightDoubleDown = new MouseEvent('mousedown', {
+        clientX: 700,
+        clientY: 200,
+        button: 0,
+        detail: 2,
+        bubbles: true,
+        cancelable: true,
+      });
+      stage.dispatchEvent(rightDoubleDown);
+      expect(rightDoubleDown.defaultPrevented).toBe(true);
+
+      const leftSingleDown = new MouseEvent('mousedown', {
+        clientX: 100,
+        clientY: 200,
+        button: 0,
+        detail: 1,
+        bubbles: true,
+        cancelable: true,
+      });
+      stage.dispatchEvent(leftSingleDown);
+      expect(leftSingleDown.defaultPrevented).toBe(false);
+
+      const centerDoubleDown = new MouseEvent('mousedown', {
+        clientX: 380,
+        clientY: 200,
+        button: 0,
+        detail: 2,
+        bubbles: true,
+        cancelable: true,
+      });
+      stage.dispatchEvent(centerDoubleDown);
+      expect(centerDoubleDown.defaultPrevented).toBe(false);
 
       // Middle 40% click (clientX = 380 of 760) does NOT turn page.
       stage.dispatchEvent(new MouseEvent('click', { clientX: 380, clientY: 200, button: 0, bubbles: true }));
@@ -1962,13 +1998,17 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(readerEl?.classList.contains('reader-shell-fullscreen')).toBe(false);
       expect(hostWithBook.querySelector('[data-testid="app-bottom-bar"]')).toBeNull();
 
-      // Single unified bottom control bar with Menu/Library/Settings on left and Theme/TOC/Fullscreen/Bookmark on right
+      // Single unified bottom control bar with [Library] [Menu] [Settings] on left and Theme/TOC/Fullscreen/Bookmark on right
       const bottomBar = hostWithBook.querySelector('[data-testid="reader-bottom-bar"]') as HTMLElement;
       expect(bottomBar).not.toBeNull();
       expect(bottomBar.querySelector('[data-testid="reader-search-btn"]')).toBeNull();
+      const leftOrder = Array.from(
+        bottomBar.querySelectorAll('.reader-bottom-bar-left > button[data-testid]')
+      ).map((el) => el.getAttribute('data-testid'));
+      expect(leftOrder).toEqual(['reader-library-btn', 'reader-menu-btn', 'reader-settings-btn']);
       for (const id of [
-        'reader-menu-btn',
         'reader-library-btn',
+        'reader-menu-btn',
         'reader-settings-btn',
         'reader-theme-cycle-btn',
         'toggle-toc-btn',
@@ -1980,7 +2020,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         expect(btn?.querySelector('svg')).not.toBeNull();
       }
 
-      // Open Side Drawer: strictly non-duplicated reader tools (no Library, TOC, Settings, Theme, or Fullscreen duplicates)
+      // Open Side Drawer: strictly non-duplicated reader tools (no Library, TOC, Settings, Jump, Theme, or Fullscreen duplicates)
       (bottomBar.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
       const drawer = hostWithBook.querySelector('[data-testid="reader-drawer"]') as HTMLElement;
@@ -1989,6 +2029,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         'drawer-library-btn',
         'drawer-toc-btn',
         'drawer-settings-btn',
+        'drawer-jump-btn',
         'reader-library-btn',
         'reader-settings-btn',
         'reader-theme-cycle-btn',
@@ -1998,7 +2039,6 @@ describe('reader metrics, anchoring, search & settings', () => {
       }
       for (const id of [
         'drawer-search-btn',
-        'drawer-jump-btn',
         'toggle-info-btn',
         'prev-chapter-btn',
         'next-chapter-btn',
@@ -2104,6 +2144,107 @@ describe('reader metrics, anchoring, search & settings', () => {
       host.remove();
       HTMLElement.prototype.getBoundingClientRect = origGetBCR;
       HTMLElement.prototype.getClientRects = origGetClientRects;
+    }
+  });
+
+  it('unlocks touch text selection on stationary ~400ms long-press and ignores rapid double-taps', async () => {
+    const meta = makeMeta({ pathHash: 'longpress-select-book', chapterCount: 1, chapterWeights: [900] });
+    const chapter: ChapterRecord = {
+      pathHash: meta.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Selection Chapter',
+      html: '<p data-block="0">Alpha remarkable paragraph word here.</p>',
+      charCount: 38,
+      cumulativeCharOffset: 0,
+      blockCount: 1,
+    };
+
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    const origCaretPos = (document as Document & { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onTapZone = vi.fn();
+
+    try {
+      render(
+        h(ChapterScrollView, {
+          book: meta,
+          chapter,
+          metrics: buildChapterMetrics(meta),
+          fontSize: 18,
+          enableTapZones: true,
+          initialTarget: { kind: 'start', chapterIndex: 0, revision: 1 },
+          turnRequest: null,
+          onRequestChapter: () => {},
+          onLocationChange: () => {},
+          onOpenFootnote: () => {},
+          onTapZone,
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 30));
+
+      const prose = host.querySelector('[data-testid="reader-chapter-content"]') as HTMLElement;
+      expect(prose.classList.contains('reader-touch-selectable')).toBe(true);
+      expect(prose.classList.contains('touch-selection-active')).toBe(false);
+
+      const textNode = prose.querySelector('p')?.firstChild as Text;
+      expect(textNode?.textContent).toContain('remarkable');
+
+      // Direct selectWordAtPoint selects whole word cleanly.
+      (document as unknown as Record<string, unknown>).caretPositionFromPoint = () => ({
+        offsetNode: textNode,
+        offset: 8,
+        getClientRect: () => null,
+      });
+      const selected = selectWordAtPoint(100, 100, prose);
+      expect(selected).toBe(true);
+      expect(window.getSelection()?.toString()).toBe('remarkable');
+      window.getSelection()?.removeAllRanges();
+
+      // Rapid tap does NOT trigger touch-selection-active.
+      const touchEvt = (type: string, x: number, y: number) => {
+        const ev = new Event(type, { bubbles: true });
+        Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [{ clientX: x, clientY: y }] });
+        return ev;
+      };
+      prose.dispatchEvent(touchEvt('touchstart', 100, 100));
+      await new Promise((r) => setTimeout(r, 40));
+      prose.dispatchEvent(touchEvt('touchend', 100, 100));
+      expect(prose.classList.contains('touch-selection-active')).toBe(false);
+
+      // Dragging finger > 10px cancels long-press activation.
+      prose.dispatchEvent(touchEvt('touchstart', 100, 100));
+      prose.dispatchEvent(touchEvt('touchmove', 130, 100));
+      await new Promise((r) => setTimeout(r, LONG_PRESS_DURATION_MS + 40));
+      prose.dispatchEvent(touchEvt('touchend', 130, 100));
+      expect(prose.classList.contains('touch-selection-active')).toBe(false);
+
+      // Stationary hold >= 400ms unlocks touch-selection-active, selects word, and suppresses tap-zone click.
+      prose.dispatchEvent(touchEvt('touchstart', 100, 100));
+      await new Promise((r) => setTimeout(r, LONG_PRESS_DURATION_MS + 40));
+      expect(prose.classList.contains('touch-selection-active')).toBe(true);
+      expect(window.getSelection()?.toString()).toBe('remarkable');
+
+      prose.dispatchEvent(touchEvt('touchend', 100, 100));
+      prose.dispatchEvent(new MouseEvent('click', { clientX: 100, clientY: 100, button: 0, bubbles: true }));
+      expect(onTapZone).not.toHaveBeenCalled();
+
+      // Clearing selection returns viewport to rapid-tap safe mode (removes touch-selection-active).
+      await new Promise((r) => setTimeout(r, 140));
+      window.getSelection()?.removeAllRanges();
+      document.dispatchEvent(new Event('selectionchange'));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(prose.classList.contains('touch-selection-active')).toBe(false);
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      render(null, host);
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+      (document as Document & { caretPositionFromPoint?: unknown }).caretPositionFromPoint = origCaretPos;
     }
   });
 });

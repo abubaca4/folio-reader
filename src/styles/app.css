@@ -448,7 +448,7 @@
 }
 
 .paginated-slide-transition {
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes paginatedFadeIn {
@@ -461,7 +461,7 @@
 }
 
 .paginated-fade-enter {
-  animation: paginatedFadeIn 190ms ease-out;
+  animation: paginatedFadeIn 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes paginatedCoverNext {
@@ -497,12 +497,26 @@
 
 .paginated-cover-flap-next {
   box-shadow: 10px 0 26px rgba(0, 0, 0, 0.22);
-  animation: paginatedCoverNext 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: paginatedCoverNext 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .paginated-cover-flap-prev {
   box-shadow: -10px 0 26px rgba(0, 0, 0, 0.22);
-  animation: paginatedCoverPrev 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: paginatedCoverPrev 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .reader-touch-selectable:not(.touch-selection-active) {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+
+.reader-touch-selectable.touch-selection-active {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .sync-conflict-banner {
