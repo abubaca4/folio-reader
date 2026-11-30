@@ -31,7 +31,15 @@ export class WebPlatformAdapter implements PlatformAdapter {
       return false;
     }
     try {
-      return await navigator.storage.persist();
+      if (navigator.storage.persisted && (await navigator.storage.persisted())) {
+        return true;
+      }
+      // Firefox prompts a doorhanger that can leave persist() pending indefinitely
+      // if ignored or running headless, so never block book operations on it.
+      return await Promise.race([
+        navigator.storage.persist(),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 300)),
+      ]);
     } catch {
       return false;
     }

@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "gen:test-books": "node scripts/generate-test-books.mjs"
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.7.57",

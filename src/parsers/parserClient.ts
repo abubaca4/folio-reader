@@ -75,7 +75,7 @@ export async function importBookStream(options: {
 }): Promise<IngestResult> {
   const platform = getPlatform();
   const cache = new CacheManager(platform.fileStore);
-  await cache.ensurePersistentStorage();
+  void cache.ensurePersistentStorage();
 
   const baseHash = await computePathHash(options.relativePath);
   const opfsKey = `raw_${baseHash}_${options.fileName}`;
