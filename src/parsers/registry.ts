@@ -1,6 +1,12 @@
 import type { BookFormat, BookMetadata, ZipCodepage } from '@/types/book';
 import type { ZipBookEntry } from './zipArchive';
 
+/**
+ * Incremented whenever parser output schema/TOC/HTML generation changes so
+ * previously cached books with an OPFS raw copy re-parse automatically on open.
+ */
+export const PARSER_VERSION = 2;
+
 export interface ParseProgress {
   stage: 'reading' | 'parsing' | 'saving';
   percent: number;

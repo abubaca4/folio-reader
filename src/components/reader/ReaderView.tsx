@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
+import { PARSER_VERSION } from '@/parsers';
+import { ensureLatestParserVersion } from '@/parsers/parserClient';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
 import {
@@ -26,6 +28,7 @@ import type {
   ChapterRecord,
   FootnoteRecord,
   ReadingAnchor,
+  TocItem,
 } from '@/types/book';
 import type {
   PageTurnAnimation,
@@ -52,6 +55,19 @@ export interface ReaderViewProps {
   onCycleTheme: () => void;
   isFullscreen: boolean;
   onFullscreenChange: (fullscreen: boolean) => void;
+}
+
+function findTocTitle(items: TocItem[], targetIndex: number): string | undefined {
+  for (const item of items) {
+    if (item.children.length > 0) {
+      const nested = findTocTitle(item.children, targetIndex);
+      if (nested) return nested;
+    }
+    if (item.chapterIndex === targetIndex) {
+      return item.title;
+    }
+  }
+  return undefined;
 }
 
 export function ReaderView({
@@ -197,6 +213,15 @@ export function ReaderView({
           setBook(null);
           setLoading(false);
           return;
+        }
+
+        if (meta.parserVersion !== PARSER_VERSION) {
+          try {
+            meta = await ensureLatestParserVersion(meta);
+          } catch (reparseErr) {
+            console.warn('Auto re-parse failed, opening existing cached book:', reparseErr);
+          }
+          if (!active) return;
         }
 
         const [savedState, legacyChapters] = await Promise.all([
@@ -577,7 +602,7 @@ export function ReaderView({
   const currentChapterTitle =
     location?.chapterTitle ||
     chapter?.title ||
-    book?.toc.find((entry) => entry.chapterIndex === chapterIndex)?.title ||
+    (book ? findTocTitle(book.toc, chapterIndex) : undefined) ||
     t('reader.chapterOf', { current: chapterIndex + 1, total: Math.max(1, book?.chapterCount ?? 1) });
 
   const headerIndicator =

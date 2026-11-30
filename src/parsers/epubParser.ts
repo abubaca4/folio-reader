@@ -17,7 +17,7 @@ import type {
   TocItem,
 } from '@/types/book';
 import { escapeAttr, escapeHtml, resolvePosixPath } from '@/utils/xmlSanitize';
-import type { BookFormatParser, ParseContext } from './registry';
+import { type BookFormatParser, PARSER_VERSION, type ParseContext } from './registry';
 import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
 
 let zipConfigured = false;
@@ -841,6 +841,7 @@ export class EpubParser implements BookFormatParser {
         chapterCount: opf.spineHrefs.length,
         totalChars,
         fileSize,
+        parserVersion: PARSER_VERSION,
         isPinned: false,
         lastOpenedAt: now,
         addedAt: now,

@@ -169,6 +169,20 @@ export async function getBookChapters(pathHash: string): Promise<ChapterRecord[]
   return list.sort((a, b) => a.chapterIndex - b.chapterIndex);
 }
 
+export async function deleteChaptersFrom(pathHash: string, fromChapterIndex: number): Promise<void> {
+  const db = await getFolioDB();
+  const tx = db.transaction('chapters', 'readwrite');
+  const index = tx.store.index('by-pathHash');
+  let cursor = await index.openCursor(pathHash);
+  while (cursor) {
+    if (cursor.value.chapterIndex >= fromChapterIndex) {
+      await cursor.delete();
+    }
+    cursor = await cursor.continue();
+  }
+  await tx.done;
+}
+
 export async function putFootnotesBatch(footnotes: FootnoteRecord[]): Promise<void> {
   if (footnotes.length === 0) return;
   const db = await getFolioDB();

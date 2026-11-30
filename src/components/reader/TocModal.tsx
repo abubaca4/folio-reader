@@ -25,15 +25,24 @@ function collectExpandableIds(items: TocItem[], out: Set<string>): void {
 
 function collectAncestorIdsForChapter(items: TocItem[], targetIdx: number, path: string[]): string[] | null {
   for (const item of items) {
-    if (item.chapterIndex === targetIdx) {
-      return path;
-    }
     if (item.children.length > 0) {
       const found = collectAncestorIdsForChapter(item.children, targetIdx, [...path, item.id]);
       if (found) return found;
     }
+    if (item.chapterIndex === targetIdx) {
+      return path;
+    }
   }
   return null;
+}
+
+function hasChapterInSubtree(items: TocItem[], targetIdx: number): boolean {
+  for (const item of items) {
+    if (item.chapterIndex === targetIdx || hasChapterInSubtree(item.children, targetIdx)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function TocBranch({
@@ -59,7 +68,9 @@ function TocBranch({
       {items.map((item) => {
         const hasChildren = item.children.length > 0;
         const isExpanded = expandedIds.has(item.id);
-        const isActive = item.chapterIndex === currentChapterIndex;
+        const isActive =
+          item.chapterIndex === currentChapterIndex &&
+          !hasChapterInSubtree(item.children, currentChapterIndex);
         const stats = getChapterTocStats(metrics, item.chapterIndex);
 
         return (

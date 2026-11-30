@@ -12,7 +12,7 @@ import type {
   TocItem,
 } from '@/types/book';
 import { detectXmlEncoding, escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import type { BookFormatParser, ParseContext } from './registry';
+import { type BookFormatParser, PARSER_VERSION, type ParseContext } from './registry';
 import { TolerantXmlStreamParser } from './tolerantXmlStream';
 
 interface SectionFrame {
@@ -25,6 +25,8 @@ interface SectionFrame {
   blockCount: number;
   hasBodyContent: boolean;
   inTitle: boolean;
+  hasCapturedTitle: boolean;
+  isImplicitBodyIntro: boolean;
   titleParts: string[];
 }
 
@@ -368,7 +370,21 @@ export class Fb2Parser implements BookFormatParser {
 
       if (bodyMode === 'main' && name === 'section') {
         const parent = sectionStack[sectionStack.length - 1];
-        if (parent && parent.hasBodyContent) {
+        if (parent?.isImplicitBodyIntro) {
+          // Close the implicit body-level intro before starting the first real <section>
+          // so top-level sections are never trapped as children of an un-emitted intro frame.
+          sectionStack.pop();
+          if (parent.hasBodyContent) {
+            emitSectionChapter(parent);
+            tocRoot.push({
+              id: `toc-${tocIdCounter++}`,
+              title: parent.title || title,
+              chapterIndex: parent.firstChapterIndex ?? 0,
+              anchorId: parent.id || undefined,
+              children: parent.tocChildren,
+            });
+          }
+        } else if (parent && parent.hasBodyContent) {
           emitSectionChapter(parent);
         }
         const frame: SectionFrame = {
@@ -381,6 +397,8 @@ export class Fb2Parser implements BookFormatParser {
           blockCount: 0,
           hasBodyContent: false,
           inTitle: false,
+          hasCapturedTitle: false,
+          isImplicitBodyIntro: false,
           titleParts: [],
         };
         sectionStack.push(frame);
@@ -393,7 +411,7 @@ export class Fb2Parser implements BookFormatParser {
         if (!top) {
           // Content directly inside <body> before any <section>: create implicit section.
           sectionStack.push({
-            id: 'intro',
+            id: chapterIndexCounter === 0 ? 'intro' : `intro-${chapterIndexCounter}`,
             title: '',
             firstChapterIndex: null,
             tocChildren: [],
@@ -402,11 +420,18 @@ export class Fb2Parser implements BookFormatParser {
             blockCount: 0,
             hasBodyContent: false,
             inTitle: false,
+            hasCapturedTitle: false,
+            isImplicitBodyIntro: true,
             titleParts: [],
           });
         }
         const activeFrame = sectionStack[sectionStack.length - 1]!;
-        if (name === 'title') {
+        if (
+          name === 'title' &&
+          blockDepth === 0 &&
+          !activeFrame.inTitle &&
+          !activeFrame.hasCapturedTitle
+        ) {
           activeFrame.inTitle = true;
           activeFrame.titleParts = [];
           updateActiveTarget();
@@ -450,6 +475,10 @@ export class Fb2Parser implements BookFormatParser {
         }
         case 'subtitle':
           appendHtml(`<h3 class="fb2-subtitle"${blockAttr()}>`);
+          blockDepth += 1;
+          break;
+        case 'title':
+          appendHtml(`<div class="fb2-poem-title"${blockAttr()}>`);
           blockDepth += 1;
           break;
         case 'epigraph':
@@ -693,11 +722,40 @@ export class Fb2Parser implements BookFormatParser {
       if (name === 'body') {
         bodyDepth = Math.max(0, bodyDepth - 1);
         if (bodyMode === 'main' && sectionStack.length > 0) {
-          // Close any implicit body-level section if present.
+          // Flush any remaining implicit body-level intro or unclosed sections into chapters & TOC.
           while (sectionStack.length > 0) {
             const frame = sectionStack.pop()!;
-            if (frame.hasBodyContent) {
-              emitSectionChapter(frame);
+            if (frame.isImplicitBodyIntro) {
+              if (frame.hasBodyContent || (chapterIndexCounter === 0 && frame.title)) {
+                emitSectionChapter(frame);
+                tocRoot.push({
+                  id: `toc-${tocIdCounter++}`,
+                  title: frame.title || title,
+                  chapterIndex: frame.firstChapterIndex ?? 0,
+                  anchorId: frame.id || undefined,
+                  children: frame.tocChildren,
+                });
+              }
+            } else {
+              if (frame.hasBodyContent || frame.tocChildren.length === 0) {
+                emitSectionChapter(frame);
+              }
+              const tocItem: TocItem = {
+                id: `toc-${tocIdCounter++}`,
+                title: frame.title || `Section ${(frame.firstChapterIndex ?? 0) + 1}`,
+                chapterIndex: frame.firstChapterIndex ?? Math.max(0, chapterIndexCounter - 1),
+                anchorId: frame.id || undefined,
+                children: frame.tocChildren,
+              };
+              const parent = sectionStack[sectionStack.length - 1];
+              if (parent && !parent.isImplicitBodyIntro) {
+                if (parent.firstChapterIndex === null) {
+                  parent.firstChapterIndex = tocItem.chapterIndex;
+                }
+                parent.tocChildren.push(tocItem);
+              } else {
+                tocRoot.push(tocItem);
+              }
             }
           }
         }
@@ -739,6 +797,7 @@ export class Fb2Parser implements BookFormatParser {
         const top = sectionStack[sectionStack.length - 1];
         if (name === 'title' && top?.inTitle) {
           top.inTitle = false;
+          top.hasCapturedTitle = true;
           top.title = top.titleParts.join('').replace(/\s+/g, ' ').trim();
           if (top.title) {
             const idx = top.blockCount++;
@@ -799,6 +858,7 @@ export class Fb2Parser implements BookFormatParser {
           break;
         case 'poem':
         case 'stanza':
+        case 'title':
           appendHtml('</div>');
           blockDepth = Math.max(0, blockDepth - 1);
           break;
@@ -905,6 +965,7 @@ export class Fb2Parser implements BookFormatParser {
       chapterCount: chapterIndexCounter,
       totalChars,
       fileSize,
+      parserVersion: PARSER_VERSION,
       isPinned: false,
       lastOpenedAt: now,
       addedAt: now,

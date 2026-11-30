@@ -1,6 +1,7 @@
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
-import type { ZipCodepage } from '@/types/book';
+import { deleteChaptersFrom, getBookMetadata, putBookMetadata } from '@/storage/db';
+import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { ensureDefaultParsersRegistered, parserRegistry } from './index';
 import type { IngestResult, ParseProgress } from './registry';
@@ -12,7 +13,34 @@ export interface IngestRequest {
   fileName: string;
   zipCodepage?: ZipCodepage;
   archiveEntryIndex?: number;
+  archiveInnerPath?: string;
   onProgress?: (progress: ParseProgress) => void;
+}
+
+async function preserveExistingMetadataAndCleanChapters(
+  metadata: BookMetadata,
+  existing: BookMetadata | undefined
+): Promise<BookMetadata> {
+  if (!existing) {
+    return metadata;
+  }
+
+  if (existing.format === 'epub') {
+    await deleteChaptersFrom(metadata.pathHash, 0);
+  } else if (existing.chapterCount > metadata.chapterCount) {
+    await deleteChaptersFrom(metadata.pathHash, metadata.chapterCount);
+  }
+
+  const merged: BookMetadata = {
+    ...metadata,
+    isPinned: existing.isPinned,
+    addedAt: existing.addedAt,
+    remoteEtag: existing.remoteEtag,
+    remoteSize: existing.remoteSize,
+    remoteMtime: existing.remoteMtime,
+  };
+  await putBookMetadata(merged);
+  return merged;
 }
 
 export async function ingestFromOpfs(
@@ -27,7 +55,7 @@ export async function ingestFromOpfs(
   }
 
   const lower = req.fileName.toLowerCase();
-  const isZip = lower.endsWith('.zip');
+  const isZip = lower.endsWith('.zip') || Boolean(req.archiveInnerPath);
 
   if (isZip) {
     const codepage = req.zipCodepage ?? 'auto';
@@ -37,11 +65,15 @@ export async function ingestFromOpfs(
       throw new Error(`Archive "${req.fileName}" contains no supported FB2 or EPUB books`);
     }
 
-    if (entries.length > 1 && req.archiveEntryIndex === undefined) {
+    const baseArchivePath = req.relativePath.includes('::')
+      ? req.relativePath.slice(0, req.relativePath.indexOf('::'))
+      : req.relativePath;
+
+    if (entries.length > 1 && req.archiveEntryIndex === undefined && !req.archiveInnerPath) {
       return {
         kind: 'archive-directory',
         opfsKey: req.opfsKey,
-        archivePath: req.relativePath,
+        archivePath: baseArchivePath,
         archiveName: req.fileName,
         entries,
       };
@@ -50,14 +82,20 @@ export async function ingestFromOpfs(
     const chosen =
       req.archiveEntryIndex !== undefined
         ? entries.find((e) => e.entryIndex === req.archiveEntryIndex)
-        : entries[0];
+        : req.archiveInnerPath
+          ? (entries.find((e) => e.decodedPath === req.archiveInnerPath) ??
+            (entries.length === 1 ? entries[0] : undefined))
+          : entries[0];
 
     if (!chosen) {
-      throw new Error(`Requested archive entry index ${req.archiveEntryIndex} not found`);
+      throw new Error(
+        `Requested archive entry ${req.archiveInnerPath ?? req.archiveEntryIndex} not found`
+      );
     }
 
-    const virtualPath = `${req.relativePath}::${chosen.decodedPath}`;
+    const virtualPath = `${baseArchivePath}::${chosen.decodedPath}`;
     const pathHash = await computePathHash(virtualPath);
+    const existing = await getBookMetadata(pathHash);
     const parser = parserRegistry.getByFormat(chosen.format);
     if (!parser) {
       throw new Error(`No parser registered for format: ${chosen.format}`);
@@ -75,7 +113,10 @@ export async function ingestFromOpfs(
       zipCodepage: codepage,
       onProgress: req.onProgress,
     });
-    return { kind: 'book', metadata };
+    return {
+      kind: 'book',
+      metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing),
+    };
   }
 
   const parser = parserRegistry.findForFileName(req.fileName);
@@ -84,6 +125,7 @@ export async function ingestFromOpfs(
   }
 
   const pathHash = await computePathHash(req.relativePath);
+  const existing = await getBookMetadata(pathHash);
   const metadata = await parser.ingest({
     blob: rawBlob,
     pathHash,
@@ -95,5 +137,8 @@ export async function ingestFromOpfs(
     onProgress: req.onProgress,
   });
 
-  return { kind: 'book', metadata };
+  return {
+    kind: 'book',
+    metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing),
+  };
 }

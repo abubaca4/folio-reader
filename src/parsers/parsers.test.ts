@@ -8,13 +8,20 @@ import {
   getBookChapters,
   getBookFootnotes,
   getBookMetadata,
+  getBookState,
   getChapter,
   IndexedDBFallbackFileStore,
+  putBookMetadata,
+  putBookState,
   resetFolioDBForTests,
 } from '@/storage/db';
+import { getPlatform } from '@/platform';
+import type { ReadingAnchor, TocItem } from '@/types/book';
 import { computePathHash, normalizeRelativePath } from '@/utils/pathHash';
 import { loadEpubChapter } from './epubParser';
 import { ingestFromOpfs } from './ingestService';
+import { ensureLatestParserVersion } from './parserClient';
+import { PARSER_VERSION } from './registry';
 import { TolerantXmlStreamParser } from './tolerantXmlStream';
 import { decodeZipFilename } from './zipArchive';
 
@@ -379,6 +386,13 @@ describe('parsers & archive pipeline', () => {
 
     expect(result.metadata.chapterCount).toBe(104);
     expect(result.metadata.totalChars).toBeGreaterThan(4_500_000);
+    expect(result.metadata.parserVersion).toBe(PARSER_VERSION);
+    expect(result.metadata.toc).toHaveLength(104);
+    expect(result.metadata.toc[0]?.title).toBe('Анотация');
+    expect(result.metadata.toc[29]?.title).toBe('I Hate Everything About You');
+    expect(result.metadata.toc[29]?.chapterIndex).toBe(29);
+    expect(result.metadata.toc[103]?.title).toBe('КОНЕЦ');
+    expect(result.metadata.toc[103]?.chapterIndex).toBe(103);
 
     const allChapters = await getBookChapters(result.metadata.pathHash);
     expect(allChapters).toHaveLength(104);
@@ -424,5 +438,195 @@ describe('parsers & archive pipeline', () => {
       .join('');
     expect(allText).toContain('Ch & 1');
     expect(allText).toContain('Before  a < b & c after');
+  });
+
+  it('extracts FB2 TOC accurately when <body> has top-level <title>/<epigraph>, missing section ids, nested sections, and <poem><title>', async () => {
+    const fb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><first-name>Test</first-name><last-name>Author</last-name></author>
+      <book-title>Body Intro &amp; Poem Title</book-title>
+      <lang>ru</lang>
+    </title-info>
+  </description>
+  <body>
+    <title><p>Test Author</p><p>Body Intro &amp; Poem Title</p></title>
+    <section>
+      <title><p>Глава 1</p><p>Начало</p></title>
+      <p>Первый абзац главы.</p>
+      <poem>
+        <title><p>Баллада внутри главы</p></title>
+        <stanza><v>Строка первая</v></stanza>
+      </poem>
+    </section>
+    <section>
+      <title><p>Часть II</p></title>
+      <section>
+        <title><p>Глава 2</p></title>
+        <p>Вторая глава.</p>
+      </section>
+    </section>
+  </body>
+</FictionBook>`;
+
+    const store = new IndexedDBFallbackFileStore();
+    await store.writeBytes('raw_body_title_fb2', new TextEncoder().encode(fb2));
+
+    const result = await ingestFromOpfs(
+      {
+        opfsKey: 'raw_body_title_fb2',
+        relativePath: 'local/body-title.fb2',
+        fileName: 'body-title.fb2',
+      },
+      store
+    );
+
+    expect(result.kind).toBe('book');
+    if (result.kind !== 'book') return;
+
+    const meta = result.metadata;
+    expect(meta.parserVersion).toBe(PARSER_VERSION);
+    expect(meta.chapterCount).toBe(2);
+    expect(meta.toc.map((item) => item.title)).toEqual(['Глава 1 Начало', 'Часть II']);
+    expect(meta.toc[0]?.chapterIndex).toBe(0);
+    expect(meta.toc[1]?.chapterIndex).toBe(1);
+    expect(meta.toc[1]?.children.map((c) => c.title)).toEqual(['Глава 2']);
+    expect(meta.toc[1]?.children[0]?.chapterIndex).toBe(1);
+
+    const ch0 = await getChapter(meta.pathHash, 0);
+    expect(ch0?.title).toBe('Глава 1 Начало');
+    expect(ch0?.html).toContain('Баллада внутри главы');
+  });
+
+  it('extracts valid non-empty TOC for real FB2 files in test-books/ (Amber and LOTR)', async () => {
+    const amberPath = path.resolve(process.cwd(), 'test-books/01_Devyat_printsev_Ambera.fb2');
+    if (fs.existsSync(amberPath)) {
+      const store = new IndexedDBFallbackFileStore();
+      await store.writeBytes('raw_amber', new Uint8Array(fs.readFileSync(amberPath)));
+      const res = await ingestFromOpfs(
+        {
+          opfsKey: 'raw_amber',
+          relativePath: 'test-books/01_Devyat_printsev_Ambera.fb2',
+          fileName: '01_Devyat_printsev_Ambera.fb2',
+        },
+        store
+      );
+      expect(res.kind).toBe('book');
+      if (res.kind === 'book') {
+        expect(res.metadata.chapterCount).toBe(13);
+        expect(res.metadata.toc).toHaveLength(13);
+        expect(res.metadata.toc[0]).toMatchObject({ title: 'Глава 1', chapterIndex: 0 });
+        expect(res.metadata.toc[12]).toMatchObject({ title: 'Глава 13', chapterIndex: 12 });
+      }
+    }
+
+    const lotrPath = path.resolve(process.cwd(), 'test-books/Властелин колец(1-3).fb2');
+    if (fs.existsSync(lotrPath)) {
+      const store = new IndexedDBFallbackFileStore();
+      await store.writeBytes('raw_lotr', new Uint8Array(fs.readFileSync(lotrPath)));
+      const res = await ingestFromOpfs(
+        {
+          opfsKey: 'raw_lotr',
+          relativePath: 'test-books/Властелин колец(1-3).fb2',
+          fileName: 'Властелин колец(1-3).fb2',
+        },
+        store
+      );
+      expect(res.kind).toBe('book');
+      if (res.kind === 'book') {
+        const meta = res.metadata;
+        expect(meta.toc.length).toBeGreaterThanOrEqual(7);
+        expect(meta.toc[0]?.title).toBe('ВЛАСТЕЛИН КОЛЕЦ');
+        expect(meta.toc[0]?.chapterIndex).toBe(0);
+
+        const guardians = meta.toc.find((t) => t.title === 'ХРАНИТЕЛИ');
+        expect(guardians).toBeDefined();
+        expect(guardians?.children.map((c) => c.title)).toEqual(['КНИГА I', 'КНИГА II']);
+        expect(guardians?.children[0]?.children.length).toBe(12);
+        expect(guardians?.children[0]?.children[0]?.title).toBe('Глава I ДОЛГОЖДАННОЕ УГОЩЕНИЕ');
+
+        const flatten = (items: TocItem[]): TocItem[] =>
+          items.flatMap((it) => [it, ...flatten(it.children)]);
+        const flatToc = flatten(meta.toc);
+        for (const item of flatToc) {
+          expect(item.chapterIndex).toBeGreaterThanOrEqual(0);
+          expect(item.chapterIndex).toBeLessThan(meta.chapterCount);
+        }
+      }
+    }
+  });
+
+  it('auto re-parses stale parserVersion books when raw file exists in OPFS and preserves ReadingAnchor', async () => {
+    const fb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <book-title>Upgrade Test</book-title>
+      <lang>en</lang>
+    </title-info>
+  </description>
+  <body>
+    <title><p>Upgrade Test</p></title>
+    <section><title><p>One</p></title><p>Alpha text</p></section>
+    <section><title><p>Two</p></title><p>Target sentence here</p></section>
+  </body>
+</FictionBook>`;
+
+    const platform = getPlatform();
+    const opfsKey = 'raw_upgrade_test.fb2';
+    await platform.fileStore.writeBytes(opfsKey, new TextEncoder().encode(fb2));
+
+    const initial = await ingestFromOpfs(
+      {
+        opfsKey,
+        relativePath: 'local/upgrade-test.fb2',
+        fileName: 'upgrade-test.fb2',
+      },
+      platform.fileStore
+    );
+    expect(initial.kind).toBe('book');
+    if (initial.kind !== 'book') return;
+
+    const anchor: ReadingAnchor = {
+      chapterId: 'sec-1',
+      chapterIndex: 1,
+      blockIndex: 1,
+      charOffset: 7,
+      contextBefore: 'Target ',
+      contextAfter: 'sentence here',
+      globalPercent: 60,
+      updatedAt: 123456789,
+    };
+    await putBookState({
+      pathHash: initial.metadata.pathHash,
+      updatedAt: 123456789,
+      percent: 60,
+      anchor,
+      bookmarks: [{ id: 'bm-1', label: 'Two', anchor, createdAt: 123456789 }],
+    });
+
+    // Simulate legacy cached entry from an older parser version with empty TOC and pinned state.
+    const staleMeta = {
+      ...initial.metadata,
+      parserVersion: undefined,
+      isPinned: true,
+      toc: [],
+    };
+    await putBookMetadata(staleMeta);
+
+    const upgraded = await ensureLatestParserVersion(staleMeta);
+    expect(upgraded.parserVersion).toBe(PARSER_VERSION);
+    expect(upgraded.isPinned).toBe(true);
+    expect(upgraded.toc.map((t) => t.title)).toEqual(['One', 'Two']);
+
+    const savedState = await getBookState(upgraded.pathHash);
+    expect(savedState?.anchor).toEqual(anchor);
+    expect(savedState?.bookmarks).toHaveLength(1);
+
+    // If raw file is missing from OPFS, returns cached metadata gracefully without throwing.
+    const missingRawMeta = { ...upgraded, parserVersion: 0, opfsKey: 'missing_opfs_key' };
+    const untouched = await ensureLatestParserVersion(missingRawMeta);
+    expect(untouched.parserVersion).toBe(0);
   });
 });

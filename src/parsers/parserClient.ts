@@ -1,10 +1,10 @@
 import { getPlatform } from '@/platform';
 import { CacheManager } from '@/storage/cacheManager';
-import type { ZipCodepage } from '@/types/book';
+import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parser.worker';
 import { ingestFromOpfs } from './ingestService';
-import type { IngestResult, ParseProgress } from './registry';
+import { type IngestResult, PARSER_VERSION, type ParseProgress } from './registry';
 
 let workerInstance: Worker | null = null;
 let msgCounter = 0;
@@ -139,4 +139,45 @@ export async function importArchiveEntryFromOpfs(options: {
     await cache.enforceSoftLimit('auto', result.metadata.pathHash);
   }
   return result;
+}
+
+/**
+ * Re-parses a cached book inside the Parser Web Worker when `cached.parserVersion !== PARSER_VERSION`
+ * and its raw source file is still present in OPFS. Preserves `states` (ReadingAnchor & bookmarks)
+ * and existing pinning/sync metadata.
+ */
+export async function ensureLatestParserVersion(
+  meta: BookMetadata,
+  onProgress?: (progress: ParseProgress) => void
+): Promise<BookMetadata> {
+  if (meta.parserVersion === PARSER_VERSION || !meta.opfsKey) {
+    return meta;
+  }
+
+  const platform = getPlatform();
+  const hasRaw = await platform.fileStore.exists(meta.opfsKey);
+  if (!hasRaw) {
+    return meta;
+  }
+
+  const archiveBasePath =
+    meta.archiveInnerPath && meta.relativePath.includes('::')
+      ? meta.relativePath.slice(0, meta.relativePath.indexOf('::'))
+      : meta.relativePath;
+  const fileName = meta.archiveInnerPath
+    ? archiveBasePath.split('/').pop() || meta.opfsKey
+    : meta.fileName;
+
+  const result = await runWorkerIngest(
+    {
+      opfsKey: meta.opfsKey,
+      relativePath: archiveBasePath,
+      fileName,
+      zipCodepage: meta.zipCodepage,
+      archiveInnerPath: meta.archiveInnerPath,
+    },
+    onProgress
+  );
+
+  return result.kind === 'book' ? result.metadata : meta;
 }

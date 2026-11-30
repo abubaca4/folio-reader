@@ -27,6 +27,7 @@ export interface BookMetadata {
   chapterCount: number;
   totalChars: number;
   fileSize: number;
+  parserVersion?: number;
   isPinned: boolean;
   lastOpenedAt: number;
   addedAt: number;
