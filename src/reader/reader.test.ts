@@ -1962,12 +1962,14 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(readerEl?.classList.contains('reader-shell-fullscreen')).toBe(false);
       expect(hostWithBook.querySelector('[data-testid="app-bottom-bar"]')).toBeNull();
 
-      // Single unified bottom control bar with Menu on left and Theme/TOC/Fullscreen/Bookmark with SVG icons on right
+      // Single unified bottom control bar with Menu/Library/Settings on left and Theme/TOC/Fullscreen/Bookmark on right
       const bottomBar = hostWithBook.querySelector('[data-testid="reader-bottom-bar"]') as HTMLElement;
       expect(bottomBar).not.toBeNull();
       expect(bottomBar.querySelector('[data-testid="reader-search-btn"]')).toBeNull();
       for (const id of [
         'reader-menu-btn',
+        'reader-library-btn',
+        'reader-settings-btn',
         'reader-theme-cycle-btn',
         'toggle-toc-btn',
         'reader-fullscreen-btn',
@@ -1978,20 +1980,26 @@ describe('reader metrics, anchoring, search & settings', () => {
         expect(btn?.querySelector('svg')).not.toBeNull();
       }
 
-      // Open Side Drawer: Search is inside drawer, and Theme & Fullscreen are not duplicated inside drawer
+      // Open Side Drawer: strictly non-duplicated reader tools (no Library, TOC, Settings, Theme, or Fullscreen duplicates)
       (bottomBar.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
       const drawer = hostWithBook.querySelector('[data-testid="reader-drawer"]') as HTMLElement;
       expect(drawer).not.toBeNull();
-      expect(drawer.querySelector('[data-testid="reader-theme-cycle-btn"]')).toBeNull();
-      expect(drawer.querySelector('[data-testid="reader-fullscreen-btn"]')).toBeNull();
-      for (const id of [
+      for (const dupId of [
         'drawer-library-btn',
         'drawer-toc-btn',
+        'drawer-settings-btn',
+        'reader-library-btn',
+        'reader-settings-btn',
+        'reader-theme-cycle-btn',
+        'reader-fullscreen-btn',
+      ]) {
+        expect(drawer.querySelector(`[data-testid="${dupId}"]`)).toBeNull();
+      }
+      for (const id of [
         'drawer-search-btn',
         'drawer-jump-btn',
         'toggle-info-btn',
-        'drawer-settings-btn',
         'prev-chapter-btn',
         'next-chapter-btn',
       ]) {
@@ -2003,6 +2011,17 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(drawer.querySelector('[data-testid="drawer-lang-select"]')).not.toBeNull();
       expect(drawer.querySelector('[data-testid="drawer-font-dec-btn"]')).not.toBeNull();
       expect(drawer.querySelector('[data-testid="drawer-font-inc-btn"]')).not.toBeNull();
+
+      // Switch to paginated mode inside drawer to verify short Animation label without clipping
+      const modeSelect = drawer.querySelector('[data-testid="reading-mode-select"]') as HTMLSelectElement;
+      modeSelect.value = 'paginated';
+      modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      const animSelect = drawer.querySelector('[data-testid="page-animation-select"]') as HTMLSelectElement;
+      expect(animSelect).not.toBeNull();
+      expect(animSelect.closest('.drawer-control-row')?.querySelector('.drawer-control-label')?.textContent).toBe(
+        'Animation'
+      );
     } finally {
       render(null, hostWithBook);
       hostWithBook.remove();

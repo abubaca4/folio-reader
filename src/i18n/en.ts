@@ -78,6 +78,7 @@ export const en = {
   'reader.modeChapterScroll': 'Chapter Scroll',
   'reader.modeContinuousScroll': 'Continuous Scroll',
   'reader.animationLabel': 'Page turn animation',
+  'reader.animationShort': 'Animation',
   'reader.animationSlide': 'Slide',
   'reader.animationFade': 'Fade',
   'reader.animationCover': 'Page Flip (Cover)',

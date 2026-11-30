@@ -321,15 +321,15 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
   * **Library & Settings Bar**: **Left**: Tab buttons (`Library`, `Reader` enabled when a book is cached/open, `Settings`) with inline SVG icons (supports horizontal touch swipe to switch views). **Right**: **Theme** switcher and adaptive **Language** switcher (with upward popover menu when `> 2` locales are registered).
 
   * **Reader Bottom Control Bar** (pinned full-width at the bottom edge in Scroll modes and docked full-width below the stage in Paginated mode; hidden in fullscreen):
-    * **Left**: **Menu** button (opens the Side Drawer) and optional Back-in-history button.
+    * **Left**: **Menu** button (opens the Side Drawer), **Library**, **Settings**, and optional Back-in-history button.
     * **Right**: **Theme** cycle switcher (**Light → Dark → Auto**), **TOC**, **Fullscreen** toggle, and **Bookmark**.
     * Seamlessly stacked with the full-width **Chapter-Tick Progress Bar** (optionally kept visible in fullscreen) and **Bottom Status Bar** (`%`, virtual page count, Book Title • Author, **Last Sync Time / Sync Status**, clock).
 
-  * Displays crisp inline SVG icons + text labels on wide screens, collapsing cleanly to **icons only** at `@media (max-width: 640px)` (preserving full `aria-label`/`title`). In mobile Scroll modes, smoothly retracts downward (`transform: translateY(+offsetPx)`) on scroll down and reveals on scroll up while keeping `window` scrolling intact.
+  * Displays crisp inline SVG icons + text labels on wide screens, collapsing cleanly to **icons only** at `@media (max-width: 640px)` (with compact spacing so all 7 icons fit comfortably on 360px+ screens, preserving full `aria-label`/`title`). In mobile Scroll modes, smoothly retracts downward (`transform: translateY(+offsetPx)`) on scroll down and reveals on scroll up while keeping `window` scrolling intact.
 
 * **Compact Chapter Header (Reader)**: Right-aligned subtle line above book text showing chapter progress and title, e.g., `[7/16] Chapter 423`.
 
-* **Side Drawer (Secondary Reader & App Controls)**: Opens from the bottom-bar Menu button and provides icon-equipped entries without duplicating bottom-bar Theme or Fullscreen controls: Search, Library, TOC, Jump to % / Page, Book Properties, Settings, Language switcher, Reading Mode, Page Animation (`min-width: 0; flex: 1` within drawer bounds), Prev/Next Chapter, and Font Size (`A-` / `A+`).
+* **Side Drawer (Secondary Reader Tools)**: Opens from the bottom-bar Menu button and provides strictly non-duplicated icon-equipped reader controls (without duplicating bottom-bar Library, Settings, Theme, TOC, or Fullscreen controls): Search, Jump to % / Page, Book Properties, Reading Mode, Animation (`min-width: 0; flex: 1` with short label so `<select>` text fits without clipping), Language switcher, Prev/Next Chapter, and Font Size (`A-` / `A+`).
 
 * **Table of Contents (TOC)**:
 

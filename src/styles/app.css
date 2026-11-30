@@ -1578,8 +1578,18 @@
     display: none;
   }
 
+  .reader-bottom-bar {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+
+  .reader-bottom-bar-left,
+  .reader-bottom-bar-right {
+    gap: 4px;
+  }
+
   .bar-icon-btn {
-    padding: 6px 8px;
+    padding: 6px 7px;
   }
 }
 

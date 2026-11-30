@@ -80,6 +80,7 @@ export const ru: Record<TranslationKey, string> = {
   'reader.modeChapterScroll': 'Свиток главы',
   'reader.modeContinuousScroll': 'Непрерывный свиток',
   'reader.animationLabel': 'Анимация перелистывания',
+  'reader.animationShort': 'Анимация',
   'reader.animationSlide': 'Сдвиг',
   'reader.animationFade': 'Затухание',
   'reader.animationCover': 'Листание (покрытие)',

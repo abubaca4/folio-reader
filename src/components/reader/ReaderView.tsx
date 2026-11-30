@@ -1035,6 +1035,34 @@ export function ReaderView({
                   <MenuIcon className="bar-icon" />
                   <span class="bottom-bar-label">{t('reader.menu')}</span>
                 </button>
+                <button
+                  type="button"
+                  class="nav-btn bar-icon-btn"
+                  data-testid="reader-library-btn"
+                  aria-label={t('nav.library')}
+                  title={t('nav.library')}
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLButtonElement).blur();
+                    navigateTo({ name: 'library' });
+                  }}
+                >
+                  <LibraryIcon className="bar-icon" />
+                  <span class="bottom-bar-label">{t('nav.library')}</span>
+                </button>
+                <button
+                  type="button"
+                  class="nav-btn bar-icon-btn"
+                  data-testid="reader-settings-btn"
+                  aria-label={t('nav.settings')}
+                  title={t('nav.settings')}
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLButtonElement).blur();
+                    navigateTo({ name: 'settings' });
+                  }}
+                >
+                  <SettingsIcon className="bar-icon" />
+                  <span class="bottom-bar-label">{t('nav.settings')}</span>
+                </button>
                 {navHistory.length > 0 && (
                   <button
                     type="button"
@@ -1205,30 +1233,6 @@ export function ReaderView({
               <button
                 type="button"
                 class="nav-btn drawer-action-btn"
-                data-testid="drawer-library-btn"
-                onClick={() => {
-                  setShowDrawer(false);
-                  navigateTo({ name: 'library' });
-                }}
-              >
-                <LibraryIcon className="bar-icon" />
-                <span>{t('reader.backToLibrary')}</span>
-              </button>
-              <button
-                type="button"
-                class="nav-btn drawer-action-btn"
-                data-testid="drawer-toc-btn"
-                onClick={() => {
-                  setShowDrawer(false);
-                  setShowToc(true);
-                }}
-              >
-                <TocIcon className="bar-icon" />
-                <span>{t('reader.toc')}</span>
-              </button>
-              <button
-                type="button"
-                class="nav-btn drawer-action-btn"
                 data-testid="drawer-search-btn"
                 onClick={() => {
                   setShowDrawer(false);
@@ -1262,18 +1266,6 @@ export function ReaderView({
                 <InfoIcon className="bar-icon" />
                 <span>{t('reader.metadata')}</span>
               </button>
-              <button
-                type="button"
-                class="nav-btn drawer-action-btn"
-                data-testid="drawer-settings-btn"
-                onClick={() => {
-                  setShowDrawer(false);
-                  navigateTo({ name: 'settings' });
-                }}
-              >
-                <SettingsIcon className="bar-icon" />
-                <span>{t('nav.settings')}</span>
-              </button>
 
               <hr class="drawer-divider" />
 
@@ -1303,7 +1295,7 @@ export function ReaderView({
                 <label class="drawer-control-row">
                   <span class="drawer-control-label">
                     <AnimationIcon className="bar-icon" />
-                    <span>{t('reader.animationLabel')}</span>
+                    <span>{t('reader.animationShort')}</span>
                   </span>
                   <select
                     class="select-control"
