@@ -279,7 +279,7 @@ function sanitizeDeviceSettings(
 
   return {
     desktopMaxWidthMode: mode,
-    desktopMaxWidthPx: Math.max(600, Math.min(1000, Math.round(rawMaxWidthPx))),
+    desktopMaxWidthPx: Math.max(400, Math.min(8192, Math.round(rawMaxWidthPx))),
     cacheLimitPreset: sanitizeCacheLimitPreset(raw?.cacheLimitPreset),
     marginHorizontalPx:
       typeof raw?.marginHorizontalPx === 'number' && Number.isFinite(raw.marginHorizontalPx)

@@ -210,10 +210,10 @@ export function applyReaderVisualTokens(
   s.setProperty('--reader-indent', `${typo.paragraphIndentEm}em`);
   s.setProperty('--reader-text-align', typo.textAlign);
   s.setProperty('--reader-hyphens', typo.hyphenation ? 'auto' : 'none');
-  s.setProperty(
-    '--reader-max-width',
+  const columnWidthCss =
     settings.desktopMaxWidthMode === 'custom'
       ? `${settings.desktopMaxWidthPx}px`
-      : 'min(760px, 65vw)'
-  );
+      : 'min(760px, 65vw)';
+  s.setProperty('--reader-column-width', columnWidthCss);
+  s.setProperty('--reader-max-width', columnWidthCss);
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { type LanguagePreference, useI18n } from '@/i18n';
 import { isTauri } from '@/platform/env';
+import { clampColumnWidthPx } from '@/reader/scrollChrome';
 import { createWakeLockController } from '@/reader/wakeLock';
 import {
   DEFAULT_DEVICE_SETTINGS,
@@ -23,7 +24,6 @@ import {
 import type {
   CacheLimitPreset,
   CustomAssetRecord,
-  DesktopMaxWidthMode,
   FontStyleSettings,
   TapZoneAction,
   TapZoneKey,
@@ -186,6 +186,18 @@ export function SettingsView() {
   const [customFonts, setCustomFonts] = useState<CustomAssetRecord[]>([]);
   const [customBgs, setCustomBgs] = useState<CustomAssetRecord[]>([]);
   const [assetError, setAssetError] = useState<string | null>(null);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.max(480, Math.floor(window.innerWidth)) : 1280
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      setViewportWidth(Math.max(480, Math.floor(window.innerWidth)));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const fontInputRef = useRef<HTMLInputElement>(null);
   const bgInputRef = useRef<HTMLInputElement>(null);
@@ -631,44 +643,54 @@ export function SettingsView() {
         </p>
 
         <div class="settings-section-grid">
-          <label class="settings-field">
-            <span>{t('settings.desktopWidthMode')}</span>
-            <select
-              class="select-control"
-              data-testid="desktop-width-mode"
-              value={deviceSettings.desktopMaxWidthMode}
-              onChange={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  desktopMaxWidthMode: (e.target as HTMLSelectElement).value as DesktopMaxWidthMode,
-                }))
-              }
-            >
-              <option value="auto">{t('settings.desktopWidthAuto')}</option>
-              <option value="custom">
-                {t('settings.desktopWidthCustom', { value: deviceSettings.desktopMaxWidthPx })}
-              </option>
-            </select>
-          </label>
-
-          <label class="settings-field">
-            <span>{t('settings.maxWidthPx', { value: deviceSettings.desktopMaxWidthPx })}</span>
+          <div class="settings-field">
+            <div class="settings-inline-controls" style={{ justifyContent: 'space-between' }}>
+              <span>
+                {deviceSettings.desktopMaxWidthMode === 'auto'
+                  ? `${t('settings.desktopWidthMode')}: ${t('settings.desktopWidthAuto')}`
+                  : t('settings.maxWidthPx', {
+                      value: clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, viewportWidth),
+                    })}
+              </span>
+              <label class="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="desktop-width-auto-checkbox"
+                  checked={deviceSettings.desktopMaxWidthMode === 'auto'}
+                  onChange={(e) => {
+                    const isAuto = (e.target as HTMLInputElement).checked;
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      desktopMaxWidthMode: isAuto ? 'auto' : 'custom',
+                      desktopMaxWidthPx: isAuto
+                        ? prev.desktopMaxWidthPx
+                        : clampColumnWidthPx(prev.desktopMaxWidthPx, viewportWidth),
+                    }));
+                  }}
+                />
+                <span>{t('settings.desktopWidthAutoLabel')}</span>
+              </label>
+            </div>
             <input
               type="range"
-              min={600}
-              max={1000}
+              min={400}
+              max={viewportWidth}
               step={10}
+              disabled={deviceSettings.desktopMaxWidthMode === 'auto'}
               data-testid="typography-max-width"
-              value={deviceSettings.desktopMaxWidthPx}
+              value={clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, viewportWidth)}
               onInput={(e) =>
                 updateDeviceSettings((prev) => ({
                   ...prev,
                   desktopMaxWidthMode: 'custom',
-                  desktopMaxWidthPx: Number((e.target as HTMLInputElement).value),
+                  desktopMaxWidthPx: clampColumnWidthPx(
+                    Number((e.target as HTMLInputElement).value),
+                    viewportWidth
+                  ),
                 }))
               }
             />
-          </label>
+          </div>
 
           <label class="settings-field">
             <span>{t('settings.cacheQuotaLimit')}</span>

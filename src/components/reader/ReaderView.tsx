@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { PARSER_VERSION } from '@/parsers';
 import { ensureLatestParserVersion } from '@/parsers/parserClient';
@@ -10,6 +10,7 @@ import {
   globalPercentToLocation,
   virtualPageToLocation,
 } from '@/reader/chapterMetrics';
+import { computeNextHeaderOffset } from '@/reader/scrollChrome';
 import { createWakeLockController } from '@/reader/wakeLock';
 import { navigateTo } from '@/router/hashRouter';
 import {
@@ -148,10 +149,79 @@ export function ReaderView({
   const bookRef = useRef<BookMetadata | null>(null);
   const bookmarksRef = useRef<BookmarkItem[]>([]);
   const chapterIndexRef = useRef(0);
+  const readerShellRef = useRef<HTMLDivElement>(null);
+  const actionBarRef = useRef<HTMLDivElement>(null);
+  const compactHeaderRef = useRef<HTMLDivElement>(null);
+  const chromeOffsetRef = useRef(0);
+  const chromeMaxOffsetRef = useRef(0);
 
   bookRef.current = book;
   bookmarksRef.current = bookmarks;
   chapterIndexRef.current = chapterIndex;
+
+  const isMobileCollapsible = Boolean(
+    book && isMobileViewport && !isFullscreen && settings.readingMode !== 'paginated'
+  );
+
+  useLayoutEffect(() => {
+    const shell = readerShellRef.current;
+    if (!shell) return;
+    if (!isMobileCollapsible) {
+      chromeMaxOffsetRef.current = 0;
+      chromeOffsetRef.current = 0;
+      shell.style.setProperty('--mobile-action-bar-h', '0px');
+      shell.style.setProperty('--mobile-chrome-h', '0px');
+      shell.style.setProperty('--mobile-chrome-offset', '0px');
+      return;
+    }
+
+    const measure = () => {
+      const actionH = actionBarRef.current?.offsetHeight ?? 0;
+      const headerH = compactHeaderRef.current?.offsetHeight ?? 0;
+      const gap = actionH > 0 ? 6 : 0;
+      const combined = actionH + gap + headerH;
+      chromeMaxOffsetRef.current = combined;
+      chromeOffsetRef.current = Math.min(chromeOffsetRef.current, combined);
+      shell.style.setProperty('--mobile-action-bar-h', `${actionH + gap}px`);
+      shell.style.setProperty('--mobile-chrome-h', `${combined}px`);
+      shell.style.setProperty('--mobile-chrome-offset', `${chromeOffsetRef.current}px`);
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    if (actionBarRef.current) ro.observe(actionBarRef.current);
+    if (compactHeaderRef.current) ro.observe(compactHeaderRef.current);
+    return () => ro.disconnect();
+  }, [isMobileCollapsible, book?.pathHash]);
+
+  useEffect(() => {
+    if (!isMobileCollapsible) return;
+    chromeOffsetRef.current = 0;
+    readerShellRef.current?.style.setProperty('--mobile-chrome-offset', '0px');
+  }, [isMobileCollapsible, chapterIndex, navTarget.revision]);
+
+  const handleScrollChromeDelta = useCallback(
+    (deltaY: number, scrollTop: number) => {
+      if (!isMobileCollapsible) return;
+      const next = computeNextHeaderOffset(
+        chromeOffsetRef.current,
+        deltaY,
+        chromeMaxOffsetRef.current,
+        scrollTop
+      );
+      if (next !== chromeOffsetRef.current) {
+        chromeOffsetRef.current = next;
+        readerShellRef.current?.style.setProperty('--mobile-chrome-offset', `${next}px`);
+      }
+    },
+    [isMobileCollapsible]
+  );
+
+  const getTopChromeInset = useCallback(() => {
+    if (!isMobileCollapsible) return 0;
+    return Math.max(0, chromeMaxOffsetRef.current - chromeOffsetRef.current);
+  }, [isMobileCollapsible]);
 
   const metrics: BookChapterMetrics = useMemo(
     () =>
@@ -658,12 +728,13 @@ export function ReaderView({
 
   return (
     <div
-      class={`reader-shell ${isFullscreen ? 'reader-shell-fullscreen' : ''}`}
+      ref={readerShellRef}
+      class={`reader-shell ${isFullscreen ? 'reader-shell-fullscreen' : ''} ${isMobileCollapsible ? 'reader-shell-collapsible' : ''}`}
       data-testid="reader-view"
       lang={book?.language || locale}
     >
       {book && !isFullscreen && (
-        <div class="reader-action-bar" data-testid="reader-action-bar">
+        <div ref={actionBarRef} class="reader-action-bar" data-testid="reader-action-bar">
           <div class="reader-action-left">
             <button
               type="button"
@@ -811,7 +882,7 @@ export function ReaderView({
 
       <div class="reader-article-frame">
         {book && (
-          <div class="reader-compact-header" data-testid="reader-compact-header">
+          <div ref={compactHeaderRef} class="reader-compact-header" data-testid="reader-compact-header">
             <span class="reader-compact-header-text">{headerIndicator}</span>
           </div>
         )}
@@ -862,6 +933,8 @@ export function ReaderView({
             onLocationChange={handleLocationChange}
             onOpenFootnote={(id) => void handleOpenFootnote(id)}
             anchorCaptureRef={anchorCaptureRef}
+            onScrollDelta={handleScrollChromeDelta}
+            getTopChromeInset={getTopChromeInset}
           />
         )}
 
@@ -876,6 +949,8 @@ export function ReaderView({
             onLocationChange={handleLocationChange}
             onOpenFootnote={(id) => void handleOpenFootnote(id)}
             anchorCaptureRef={anchorCaptureRef}
+            onScrollDelta={handleScrollChromeDelta}
+            getTopChromeInset={getTopChromeInset}
           />
         )}
       </div>

@@ -6,6 +6,7 @@ import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
 import { PaginatedView } from '@/components/reader/PaginatedView';
 import { ReaderView } from '@/components/reader/ReaderView';
+import { SettingsView } from '@/components/SettingsView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
 import {
   DEFAULT_TAP_ZONES,
@@ -35,6 +36,7 @@ import {
   globalPercentToLocation,
   virtualPageToLocation,
 } from './chapterMetrics';
+import { clampColumnWidthPx, computeNextHeaderOffset } from './scrollChrome';
 
 function makeMeta(overrides?: Partial<BookMetadata>): BookMetadata {
   return {
@@ -797,6 +799,132 @@ describe('reader metrics, anchoring, search & settings', () => {
       host.remove();
       URL.createObjectURL = origCreateUrl;
       URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  it('clamps mobile scroll-linked header offset proportionally and updates --mobile-chrome-offset on scroll', async () => {
+    // Pure clamping checks
+    expect(computeNextHeaderOffset(0, 30, 80, 30)).toBe(30);
+    expect(computeNextHeaderOffset(30, 70, 80, 100)).toBe(80);
+    expect(computeNextHeaderOffset(80, -25, 80, 75)).toBe(55);
+    expect(computeNextHeaderOffset(55, -90, 80, 10)).toBe(0);
+    expect(computeNextHeaderOffset(60, 10, 80, 0)).toBe(0);
+
+    // Live mobile Chapter Scroll integration
+    const meta = makeMeta({ pathHash: 'scroll-chrome-book', chapterCount: 1, chapterWeights: [1200] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Scroll Chrome',
+        html: '<p data-block="0">Paragraph 0</p>',
+        charCount: 120,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
+
+    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        const testId = (this as HTMLElement).getAttribute?.('data-testid');
+        if (testId === 'reader-action-bar') return 44;
+        if (testId === 'reader-compact-header') return 26;
+        return 0;
+      },
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    try {
+      render(
+        h(ReaderView, {
+          pathHash: meta.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen: false,
+          onFullscreenChange: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 40));
+
+      const shell = host.querySelector('[data-testid="reader-view"]') as HTMLElement;
+      expect(shell.classList.contains('reader-shell-collapsible')).toBe(true);
+      expect(shell.style.getPropertyValue('--mobile-chrome-h')).toBe('76px');
+
+      const scroller = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      scroller.scrollTop = 40;
+      scroller.dispatchEvent(new Event('scroll'));
+      expect(shell.style.getPropertyValue('--mobile-chrome-offset')).toBe('40px');
+
+      scroller.scrollTop = 120;
+      scroller.dispatchEvent(new Event('scroll'));
+      expect(shell.style.getPropertyValue('--mobile-chrome-offset')).toBe('76px');
+
+      scroller.scrollTop = 90;
+      scroller.dispatchEvent(new Event('scroll'));
+      expect(shell.style.getPropertyValue('--mobile-chrome-offset')).toBe('46px');
+    } finally {
+      render(null, host);
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+      if (origOffsetH) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetH);
+      }
+    }
+  });
+
+  it('clamps desktop column width to live viewport width (up to 2560px+) and disables slider when Auto is checked', async () => {
+    expect(clampColumnWidthPx(1800, 2560)).toBe(1800);
+    expect(clampColumnWidthPx(1800, 1280)).toBe(1280);
+    expect(clampColumnWidthPx(200, 1280)).toBe(400);
+
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 2560, configurable: true });
+    saveReaderSettings({ ...loadReaderSettings(), desktopMaxWidthMode: 'auto' });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    try {
+      render(h(SettingsView, {}), host);
+      await new Promise((r) => setTimeout(r, 20));
+
+      const autoCb = host.querySelector('[data-testid="desktop-width-auto-checkbox"]') as HTMLInputElement;
+      const slider = host.querySelector('[data-testid="typography-max-width"]') as HTMLInputElement;
+      expect(autoCb.checked).toBe(true);
+      expect(slider.disabled).toBe(true);
+      expect(slider.max).toBe('2560');
+
+      // Uncheck Auto -> slider enables and allows 1900px on 2560px viewport.
+      autoCb.checked = false;
+      autoCb.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(slider.disabled).toBe(false);
+
+      slider.value = '1900';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(loadReaderSettings().desktopMaxWidthPx).toBe(1900);
+
+      // Resize viewport narrower -> slider max updates dynamically.
+      Object.defineProperty(window, 'innerWidth', { value: 1100, configurable: true });
+      window.dispatchEvent(new Event('resize'));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(slider.max).toBe('1100');
+    } finally {
+      render(null, host);
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
     }
   });
 });

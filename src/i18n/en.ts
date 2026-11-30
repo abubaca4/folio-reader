@@ -170,6 +170,7 @@ export const en = {
   'settings.maxWidthPx': 'Desktop Column Width ({value} px)',
   'settings.desktopWidthMode': 'Desktop Column Width',
   'settings.desktopWidthAuto': 'Auto (min(760px, 65vw))',
+  'settings.desktopWidthAutoLabel': 'Auto',
   'settings.desktopWidthCustom': 'Custom ({value} px)',
   'settings.deviceSection': 'Device-Local Settings (Not Synced)',
   'settings.deviceSectionHint': 'Stored only on this device and never overwritten by cloud sync.',

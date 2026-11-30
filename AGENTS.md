@@ -499,6 +499,8 @@ Start and complete the initial implementation as a **web PWA** (Phases 1–5). D
 
     * `HeavyComputeAdapter`: Isolate the heaviest workloads — archive extraction (`.zip`, `.7z`, `.rar`), gzip compression, SHA-256 hashing, and optionally streaming FB2/EPUB parsing — behind async interfaces so Web runs them in Web Workers (JS/WASM) while Tauri can offload them to **native Rust commands (`invoke`)** for maximum speed and minimal RAM on Cortex-A53/A73 phones.
 
+    * **Shared Rust Core Crate (Native + `wasm32`)**: When implementing Tauri v2, extract heavy processing (FB2/EPUB streaming parsing, archive extraction, catalog indexing, and full-text search) into a single shared Rust core crate: compiled natively for Tauri Desktop/Android builds and compiled to `wasm32` (`wasm-bindgen` in Web Workers) for the Web PWA so both targets share one parser and indexing codebase.
+
     * **Touch Gestures (`isTauri()`)**: Pinch-to-zoom font scaling is disabled in the Web PWA solely because mobile browsers (Firefox, iOS Safari, Chrome) intercept two-finger pinch for native/accessibility page zoom. Re-enable pinch-to-zoom font scaling in the Tauri v2 Android build (gated via `isTauri()`), where native WebView pinch-zoom can be disabled cleanly.
 
 * **Tauri Local-First Mode (Offline Reader + Optional Cloud Backup)**:

@@ -26,6 +26,8 @@ export interface ContinuousScrollViewProps {
   onLocationChange: (loc: ReaderLocationUpdate) => void;
   onOpenFootnote: (noteId: string) => void;
   anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
+  onScrollDelta?: (deltaY: number, scrollTop: number) => void;
+  getTopChromeInset?: () => number;
 }
 
 const DEFAULT_PX_PER_1500_CHARS = 780;
@@ -118,6 +120,8 @@ export function ContinuousScrollView({
   onLocationChange,
   onOpenFootnote,
   anchorCaptureRef,
+  onScrollDelta,
+  getTopChromeInset,
 }: ContinuousScrollViewProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [activeChapterIndex, setActiveChapterIndex] = useState(initialChapterIndex);
@@ -132,6 +136,7 @@ export function ContinuousScrollView({
   const anchorStabilizeRef = useRef<{ chapterIndex: number; prevTop: number } | null>(null);
   const rafPendingRef = useRef<number | null>(null);
   const loadingSetRef = useRef<Set<number>>(new Set());
+  const lastScrollTopRef = useRef(0);
 
   loadedChaptersRef.current = loadedChapters;
 
@@ -233,16 +238,18 @@ export function ContinuousScrollView({
       if (!scroller || !chapter) return;
 
       const scrollerRect = scroller.getBoundingClientRect();
+      const inset = getTopChromeInset?.() ?? 0;
+      const visibleTop = scrollerRect.top + inset;
       let fraction = 0;
       if (sectionEl) {
         const sRect = sectionEl.getBoundingClientRect();
         const scrollable = Math.max(1, sRect.height);
-        fraction = Math.max(0, Math.min(1, (scrollerRect.top - sRect.top) / scrollable));
+        fraction = Math.max(0, Math.min(1, (visibleTop - sRect.top) / scrollable));
       }
 
       const globalPercent = computeGlobalPercent(metrics, targetIdx, fraction);
       const anchor: ReadingAnchor = sectionEl
-        ? captureVerticalAnchor(sectionEl, scrollerRect.top, chapter, globalPercent)
+        ? captureVerticalAnchor(sectionEl, visibleTop, chapter, globalPercent)
         : buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
 
       onLocationChange({
@@ -255,7 +262,7 @@ export function ContinuousScrollView({
         anchor,
       });
     },
-    [loadedChapters, metrics, onLocationChange]
+    [getTopChromeInset, loadedChapters, metrics, onLocationChange]
   );
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
@@ -265,18 +272,20 @@ export function ContinuousScrollView({
     }
 
     const scrollerRect = scroller.getBoundingClientRect();
-    const probeY = scrollerRect.top + Math.min(40, Math.max(8, scroller.clientHeight * 0.1));
+    const inset = getTopChromeInset?.() ?? 0;
+    const visibleTop = scrollerRect.top + inset;
+    const probeY = visibleTop + Math.min(40, Math.max(8, scroller.clientHeight * 0.1));
 
     let matchedIdx: number | null = null;
     for (let i = windowStart; i <= windowEnd; i++) {
       const el = sectionRefs.current.get(i);
       if (!el) continue;
       const r = el.getBoundingClientRect();
-      if (r.top <= probeY && r.bottom >= scrollerRect.top + 4) {
+      if (r.top <= probeY && r.bottom >= visibleTop + 4) {
         matchedIdx = i;
         break;
       }
-      if (matchedIdx === null && r.bottom > scrollerRect.top + 4) {
+      if (matchedIdx === null && r.bottom > visibleTop + 4) {
         matchedIdx = i;
       }
     }
@@ -289,10 +298,10 @@ export function ContinuousScrollView({
     }
 
     const sRect = sectionEl.getBoundingClientRect();
-    const fraction = Math.max(0, Math.min(1, (scrollerRect.top - sRect.top) / Math.max(1, sRect.height)));
+    const fraction = Math.max(0, Math.min(1, (visibleTop - sRect.top) / Math.max(1, sRect.height)));
     const globalPercent = computeGlobalPercent(metrics, targetIdx, fraction);
-    return captureVerticalAnchor(sectionEl, scrollerRect.top, targetChapter, globalPercent);
-  }, [activeChapterIndex, metrics, windowStart, windowEnd]);
+    return captureVerticalAnchor(sectionEl, visibleTop, targetChapter, globalPercent);
+  }, [activeChapterIndex, getTopChromeInset, metrics, windowStart, windowEnd]);
 
   useLayoutEffect(() => {
     if (!anchorCaptureRef) return;
@@ -318,6 +327,8 @@ export function ContinuousScrollView({
 
     anchorStabilizeRef.current = null;
     const scrollerRect = scroller.getBoundingClientRect();
+    const inset = getTopChromeInset?.() ?? 0;
+    const visibleTop = scrollerRect.top + inset;
     if (pending.kind === 'end') {
       const sRect = sectionEl.getBoundingClientRect();
       scroller.scrollTop = Math.max(
@@ -328,20 +339,21 @@ export function ContinuousScrollView({
       const sRect = sectionEl.getBoundingClientRect();
       const frac = Math.max(0, Math.min(1, pending.fraction ?? 0));
       const offset = frac * Math.max(0, sRect.height - scroller.clientHeight * 0.5);
-      scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top) + offset);
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - visibleTop) + offset);
     } else if (pending.kind === 'anchor' && pending.anchor) {
       const res = resolveAnchorInContainer(sectionEl, pending.anchor);
       const rect = measureAnchorRect(res);
       if (rect) {
-        scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - scrollerRect.top) - 12);
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - visibleTop) - 12);
       } else {
         const sRect = sectionEl.getBoundingClientRect();
-        scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top));
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - visibleTop));
       }
     } else {
       const sRect = sectionEl.getBoundingClientRect();
-      scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top));
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - visibleTop));
     }
+    lastScrollTopRef.current = scroller.scrollTop;
 
     // Keep re-anchoring until every chapter in [windowStart .. activeChapterIndex] has settled,
     // so an earlier chapter finishing after the target chapter cannot push the target off-screen.
@@ -356,7 +368,7 @@ export function ContinuousScrollView({
       pendingScrollTargetRef.current = null;
     }
     emitLocation(activeChapterIndex);
-  }, [activeChapterIndex, loadedChapters, windowStart, initialTarget, emitLocation]);
+  }, [activeChapterIndex, loadedChapters, windowStart, initialTarget, emitLocation, getTopChromeInset]);
 
   // Keep the user's current active section pinned visually when chapters/heights change above it.
   useLayoutEffect(() => {
@@ -371,6 +383,7 @@ export function ContinuousScrollView({
       const delta = newTop - stab.prevTop;
       if (Math.abs(delta) > 1) {
         scroller.scrollTop += delta;
+        lastScrollTopRef.current = scroller.scrollTop;
       }
     }
   });
@@ -395,6 +408,15 @@ export function ContinuousScrollView({
 
   const handleScroll = () => {
     if (pendingScrollTargetRef.current !== null) return;
+    const scrollerEl = scrollerRef.current;
+    if (scrollerEl) {
+      const st = scrollerEl.scrollTop;
+      const delta = st - lastScrollTopRef.current;
+      lastScrollTopRef.current = st;
+      if (delta !== 0) {
+        onScrollDelta?.(delta, st);
+      }
+    }
     if (rafPendingRef.current !== null) return;
     rafPendingRef.current = requestAnimationFrame(() => {
       rafPendingRef.current = null;

@@ -23,6 +23,8 @@ export interface ChapterScrollViewProps {
   onLocationChange: (loc: ReaderLocationUpdate) => void;
   onOpenFootnote: (noteId: string) => void;
   anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
+  onScrollDelta?: (deltaY: number, scrollTop: number) => void;
+  getTopChromeInset?: () => number;
 }
 
 export function ChapterScrollView({
@@ -36,12 +38,15 @@ export function ChapterScrollView({
   onLocationChange,
   onOpenFootnote,
   anchorCaptureRef,
+  onScrollDelta,
+  getTopChromeInset,
 }: ChapterScrollViewProps) {
   const { t } = useI18n();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
   const appliedRevisionRef = useRef(-1);
   const rafPendingRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const scroller = scrollerRef.current;
@@ -53,11 +58,12 @@ export function ChapterScrollView({
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
 
     if (prose) {
-      const topY = scroller.getBoundingClientRect().top;
+      const inset = getTopChromeInset?.() ?? 0;
+      const topY = scroller.getBoundingClientRect().top + inset;
       return captureVerticalAnchor(prose, topY, chapter, globalPercent);
     }
     return buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
-  }, [chapter, metrics]);
+  }, [chapter, getTopChromeInset, metrics]);
 
   useLayoutEffect(() => {
     if (!anchorCaptureRef) return;
@@ -112,18 +118,23 @@ export function ChapterScrollView({
         const resolved = resolveAnchorInContainer(prose, initialTarget.anchor);
         const rect = measureAnchorRect(resolved);
         const scrollerRect = scroller.getBoundingClientRect();
+        const inset = getTopChromeInset?.() ?? 0;
         if (rect) {
-          scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - scrollerRect.top) - 12);
+          scroller.scrollTop = Math.max(
+            0,
+            scroller.scrollTop + (rect.top - (scrollerRect.top + inset)) - 12
+          );
         } else {
           scroller.scrollTop = 0;
         }
       } else {
         scroller.scrollTop = 0;
       }
+      lastScrollTopRef.current = scroller.scrollTop;
     }
 
     emitCurrentLocation();
-  }, [chapter, initialTarget, fontSize, emitCurrentLocation]);
+  }, [chapter, initialTarget, fontSize, emitCurrentLocation, getTopChromeInset]);
 
   useEffect(() => {
     const prose = proseRef.current;
@@ -168,6 +179,15 @@ export function ChapterScrollView({
   }, [turnRequest, book.chapterCount, chapter.chapterIndex, onRequestChapter]);
 
   const handleScroll = () => {
+    const scroller = scrollerRef.current;
+    if (scroller) {
+      const st = scroller.scrollTop;
+      const delta = st - lastScrollTopRef.current;
+      lastScrollTopRef.current = st;
+      if (delta !== 0) {
+        onScrollDelta?.(delta, st);
+      }
+    }
     if (rafPendingRef.current !== null) return;
     rafPendingRef.current = requestAnimationFrame(() => {
       rafPendingRef.current = null;

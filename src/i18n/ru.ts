@@ -172,6 +172,7 @@ export const ru: Record<TranslationKey, string> = {
   'settings.maxWidthPx': 'Макс. ширина колонки ({value} px)',
   'settings.desktopWidthMode': 'Ширина колонки на ПК',
   'settings.desktopWidthAuto': 'Авто (min(760px, 65vw))',
+  'settings.desktopWidthAutoLabel': 'Авто',
   'settings.desktopWidthCustom': 'Вручную ({value} px)',
   'settings.deviceSection': 'Локальные настройки устройства (не синхронизируются)',
   'settings.deviceSectionHint': 'Хранятся только на этом устройстве и не перезаписываются облачной синхронизацией.',
