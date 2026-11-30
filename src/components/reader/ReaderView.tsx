@@ -899,6 +899,7 @@ export function ReaderView({
   const hasFullscreenTapZone =
     settings.enableTapZones &&
     Object.values(settings.tapZones).includes('toggleChrome');
+  const showFullscreenButton = !(isMobileViewport && hasFullscreenTapZone);
   const showExitFullscreenButton = isFullscreen && !(isMobileViewport && hasFullscreenTapZone);
 
   return (
@@ -1018,6 +1019,17 @@ export function ReaderView({
           )}
 
           {!isFullscreen && (
+            <ReaderStatusBar
+              book={book}
+              metrics={metrics}
+              globalPercent={currentPercent}
+              lastSyncAt={lastSyncAt}
+              onManualSync={handleManualSync}
+              onOpenJumpTo={() => setShowJump(true)}
+            />
+          )}
+
+          {!isFullscreen && (
             <div class="reader-bottom-bar" data-testid="reader-bottom-bar">
               <div class="reader-bottom-bar-left">
                 <button
@@ -1080,6 +1092,22 @@ export function ReaderView({
               </div>
 
               <div class="reader-bottom-bar-right">
+                {showFullscreenButton && (
+                  <button
+                    type="button"
+                    class="nav-btn bar-icon-btn"
+                    data-testid="reader-fullscreen-btn"
+                    aria-label={t('reader.fullscreen')}
+                    title={t('reader.fullscreen')}
+                    onClick={(e) => {
+                      (e.currentTarget as HTMLButtonElement).blur();
+                      onFullscreenChange(true);
+                    }}
+                  >
+                    <FullscreenIcon className="bar-icon" />
+                    <span class="bottom-bar-label">{t('reader.fullscreen')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   class="nav-btn bar-icon-btn"
@@ -1111,16 +1139,16 @@ export function ReaderView({
                 <button
                   type="button"
                   class="nav-btn bar-icon-btn"
-                  data-testid="reader-fullscreen-btn"
-                  aria-label={t('reader.fullscreen')}
-                  title={t('reader.fullscreen')}
+                  data-testid="reader-search-btn"
+                  aria-label={t('reader.searchTitle')}
+                  title={t('reader.searchTitle')}
                   onClick={(e) => {
                     (e.currentTarget as HTMLButtonElement).blur();
-                    onFullscreenChange(true);
+                    setShowSearch(true);
                   }}
                 >
-                  <FullscreenIcon className="bar-icon" />
-                  <span class="bottom-bar-label">{t('reader.fullscreen')}</span>
+                  <SearchIcon className="bar-icon" />
+                  <span class="bottom-bar-label">{t('reader.searchShort')}</span>
                 </button>
                 <button
                   type="button"
@@ -1139,17 +1167,6 @@ export function ReaderView({
                 </button>
               </div>
             </div>
-          )}
-
-          {!isFullscreen && (
-            <ReaderStatusBar
-              book={book}
-              metrics={metrics}
-              globalPercent={currentPercent}
-              lastSyncAt={lastSyncAt}
-              onManualSync={handleManualSync}
-              onOpenJumpTo={() => setShowJump(true)}
-            />
           )}
         </div>
       )}
@@ -1229,18 +1246,6 @@ export function ReaderView({
             </div>
 
             <div class="drawer-actions-col">
-              <button
-                type="button"
-                class="nav-btn drawer-action-btn"
-                data-testid="drawer-search-btn"
-                onClick={() => {
-                  setShowDrawer(false);
-                  setShowSearch(true);
-                }}
-              >
-                <SearchIcon className="bar-icon" />
-                <span>{t('reader.searchTitle')}</span>
-              </button>
               <button
                 type="button"
                 class="nav-btn drawer-action-btn"

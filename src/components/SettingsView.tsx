@@ -331,7 +331,8 @@ export function SettingsView() {
   ];
 
   return (
-    <div class="library-stack settings-view-grid" data-testid="settings-view">
+    <div class="settings-columns" data-testid="settings-view">
+      <div class="settings-column" data-testid="settings-col-left">
       {/* Language & Theme Selector */}
       <section class="card">
         <h1 style={{ marginTop: 0 }}>{t('nav.settings')}</h1>
@@ -422,151 +423,6 @@ export function SettingsView() {
               </button>
             </div>
           </label>
-        </div>
-      </section>
-
-      {/* Independent Light & Dark Theme Profiles */}
-      <section class="card" data-testid="theme-profiles-section">
-        <div class="library-header-row">
-          <h2 style={{ margin: 0 }}>{t('settings.themeSection')}</h2>
-          <div class="settings-preset-bar" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={editingProfile === 'light'}
-              class={`nav-btn ${editingProfile === 'light' ? 'nav-btn-active' : ''}`}
-              data-testid="profile-tab-light"
-              onClick={() => setEditingProfile('light')}
-            >
-              {t('settings.profileLight')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={editingProfile === 'dark'}
-              class={`nav-btn ${editingProfile === 'dark' ? 'nav-btn-active' : ''}`}
-              data-testid="profile-tab-dark"
-              onClick={() => setEditingProfile('dark')}
-            >
-              {t('settings.profileDark')}
-            </button>
-          </div>
-        </div>
-
-        <div style={{ marginTop: '12px' }}>
-          <span class="muted" style={{ fontSize: '0.85rem', display: 'block', marginBottom: '6px' }}>
-            {t('settings.presetsLabel')}
-          </span>
-          <div class="settings-preset-bar">
-            {editingProfile === 'light' ? (
-              <>
-                <button
-                  type="button"
-                  class={`nav-btn ${activeEditedProfile.presetId === 'day' ? 'nav-btn-active' : ''}`}
-                  data-testid="preset-day-btn"
-                  onClick={() => applyPreset('light', 'day')}
-                >
-                  {t('settings.presetDay')}
-                </button>
-                <button
-                  type="button"
-                  class={`nav-btn ${activeEditedProfile.presetId === 'sepia' ? 'nav-btn-active' : ''}`}
-                  data-testid="preset-sepia-btn"
-                  onClick={() => applyPreset('light', 'sepia')}
-                >
-                  {t('settings.presetSepia')}
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  class={`nav-btn ${activeEditedProfile.presetId === 'night' ? 'nav-btn-active' : ''}`}
-                  data-testid="preset-night-btn"
-                  onClick={() => applyPreset('dark', 'night')}
-                >
-                  {t('settings.presetNight')}
-                </button>
-                <button
-                  type="button"
-                  class={`nav-btn ${activeEditedProfile.presetId === 'amoled' ? 'nav-btn-active' : ''}`}
-                  data-testid="preset-amoled-btn"
-                  onClick={() => applyPreset('dark', 'amoled')}
-                >
-                  {t('settings.presetAmoled')}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div class="settings-section-grid" style={{ marginTop: '12px' }}>
-          {colorEntries.map((entry) => (
-            <label key={entry.key} class="settings-color-row">
-              <span>{entry.label}</span>
-              <input
-                type="color"
-                data-testid={`profile-color-${entry.key}`}
-                value={activeEditedProfile[entry.key]}
-                onInput={(e) => {
-                  const val = (e.target as HTMLInputElement).value;
-                  updateProfile((prev) => ({
-                    ...prev,
-                    presetId: 'custom',
-                    [entry.key]: val,
-                  }));
-                }}
-              />
-            </label>
-          ))}
-        </div>
-
-        <div class="settings-section-grid" style={{ marginTop: '10px' }}>
-          <label class="settings-field">
-            <span>{t('settings.backgroundImageLabel')}</span>
-            <select
-              class="select-control"
-              data-testid="profile-bg-select"
-              value={activeEditedProfile.backgroundAssetId ?? ''}
-              onChange={(e) => {
-                const val = (e.target as HTMLSelectElement).value;
-                updateProfile((prev) => ({
-                  ...prev,
-                  backgroundAssetId: val || undefined,
-                }));
-              }}
-            >
-              <option value="">{t('settings.backgroundNone')}</option>
-              {customBgs.map((bg) => (
-                <option key={bg.id} value={bg.id}>
-                  {bg.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {activeEditedProfile.backgroundAssetId && (
-            <label class="settings-field">
-              <span>
-                {t('settings.backgroundTintLabel', {
-                  percent: Math.round(activeEditedProfile.backgroundOpacity * 100),
-                })}
-              </span>
-              <input
-                type="range"
-                min={0.05}
-                max={0.75}
-                step={0.05}
-                value={activeEditedProfile.backgroundOpacity}
-                onInput={(e) =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    backgroundOpacity: Number((e.target as HTMLInputElement).value),
-                  }))
-                }
-              />
-            </label>
-          )}
         </div>
       </section>
 
@@ -712,6 +568,153 @@ export function SettingsView() {
             />
             <span>{t('settings.hyphenation')}</span>
           </label>
+        </div>
+      </section>
+      </div>
+
+      <div class="settings-column" data-testid="settings-col-right">
+      {/* Independent Light & Dark Theme Profiles */}
+      <section class="card" data-testid="theme-profiles-section">
+        <div class="library-header-row">
+          <h2 style={{ margin: 0 }}>{t('settings.themeSection')}</h2>
+          <div class="settings-preset-bar" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editingProfile === 'light'}
+              class={`nav-btn ${editingProfile === 'light' ? 'nav-btn-active' : ''}`}
+              data-testid="profile-tab-light"
+              onClick={() => setEditingProfile('light')}
+            >
+              {t('settings.profileLight')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editingProfile === 'dark'}
+              class={`nav-btn ${editingProfile === 'dark' ? 'nav-btn-active' : ''}`}
+              data-testid="profile-tab-dark"
+              onClick={() => setEditingProfile('dark')}
+            >
+              {t('settings.profileDark')}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ marginTop: '12px' }}>
+          <span class="muted" style={{ fontSize: '0.85rem', display: 'block', marginBottom: '6px' }}>
+            {t('settings.presetsLabel')}
+          </span>
+          <div class="settings-preset-bar">
+            {editingProfile === 'light' ? (
+              <>
+                <button
+                  type="button"
+                  class={`nav-btn ${activeEditedProfile.presetId === 'day' ? 'nav-btn-active' : ''}`}
+                  data-testid="preset-day-btn"
+                  onClick={() => applyPreset('light', 'day')}
+                >
+                  {t('settings.presetDay')}
+                </button>
+                <button
+                  type="button"
+                  class={`nav-btn ${activeEditedProfile.presetId === 'sepia' ? 'nav-btn-active' : ''}`}
+                  data-testid="preset-sepia-btn"
+                  onClick={() => applyPreset('light', 'sepia')}
+                >
+                  {t('settings.presetSepia')}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  class={`nav-btn ${activeEditedProfile.presetId === 'night' ? 'nav-btn-active' : ''}`}
+                  data-testid="preset-night-btn"
+                  onClick={() => applyPreset('dark', 'night')}
+                >
+                  {t('settings.presetNight')}
+                </button>
+                <button
+                  type="button"
+                  class={`nav-btn ${activeEditedProfile.presetId === 'amoled' ? 'nav-btn-active' : ''}`}
+                  data-testid="preset-amoled-btn"
+                  onClick={() => applyPreset('dark', 'amoled')}
+                >
+                  {t('settings.presetAmoled')}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div class="settings-section-grid" style={{ marginTop: '12px' }}>
+          {colorEntries.map((entry) => (
+            <label key={entry.key} class="settings-color-row">
+              <span>{entry.label}</span>
+              <input
+                type="color"
+                data-testid={`profile-color-${entry.key}`}
+                value={activeEditedProfile[entry.key]}
+                onInput={(e) => {
+                  const val = (e.target as HTMLInputElement).value;
+                  updateProfile((prev) => ({
+                    ...prev,
+                    presetId: 'custom',
+                    [entry.key]: val,
+                  }));
+                }}
+              />
+            </label>
+          ))}
+        </div>
+
+        <div class="settings-section-grid" style={{ marginTop: '10px' }}>
+          <label class="settings-field">
+            <span>{t('settings.backgroundImageLabel')}</span>
+            <select
+              class="select-control"
+              data-testid="profile-bg-select"
+              value={activeEditedProfile.backgroundAssetId ?? ''}
+              onChange={(e) => {
+                const val = (e.target as HTMLSelectElement).value;
+                updateProfile((prev) => ({
+                  ...prev,
+                  backgroundAssetId: val || undefined,
+                }));
+              }}
+            >
+              <option value="">{t('settings.backgroundNone')}</option>
+              {customBgs.map((bg) => (
+                <option key={bg.id} value={bg.id}>
+                  {bg.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {activeEditedProfile.backgroundAssetId && (
+            <label class="settings-field">
+              <span>
+                {t('settings.backgroundTintLabel', {
+                  percent: Math.round(activeEditedProfile.backgroundOpacity * 100),
+                })}
+              </span>
+              <input
+                type="range"
+                min={0.05}
+                max={0.75}
+                step={0.05}
+                value={activeEditedProfile.backgroundOpacity}
+                onInput={(e) =>
+                  updateProfile((prev) => ({
+                    ...prev,
+                    backgroundOpacity: Number((e.target as HTMLInputElement).value),
+                  }))
+                }
+              />
+            </label>
+          )}
         </div>
       </section>
 
@@ -1076,6 +1079,7 @@ export function SettingsView() {
           ))}
         </div>
       </section>
+      </div>
     </div>
   );
 }

@@ -771,20 +771,29 @@ describe('reader metrics, anchoring, search & settings', () => {
       animSelect.dispatchEvent(new Event('change', { bubbles: true }));
       expect(document.activeElement).not.toBe(animSelect);
 
-      // Mobile fullscreen with toggleChrome tap zone -> no floating exit button.
-      const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
-      fsBtn.click();
-      await new Promise((r) => setTimeout(r, 20));
-      expect(isFullscreen).toBe(true);
-      expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
+      // On mobile with toggleChrome tap zone active, bottom-bar Fullscreen button is omitted.
+      expect(host.querySelector('[data-testid="reader-fullscreen-btn"]')).toBeNull();
 
-      // If no tap zone handles fullscreen, fallback exit button is rendered.
+      // Disabling fullscreen tap zone restores bottom-bar Fullscreen button and fallback exit button.
       saveReaderSettings({
         ...loadReaderSettings(),
         tapZones: { ...DEFAULT_TAP_ZONES, middleCenter: 'none' },
       });
       await new Promise((r) => setTimeout(r, 20));
+      const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
+      expect(fsBtn).not.toBeNull();
+      fsBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(isFullscreen).toBe(true);
       expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).not.toBeNull();
+
+      // Re-enabling toggleChrome tap zone while fullscreen hides floating exit pill cleanly.
+      saveReaderSettings({
+        ...loadReaderSettings(),
+        tapZones: { ...DEFAULT_TAP_ZONES, middleCenter: 'toggleChrome' },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
     } finally {
       render(null, host);
       host.remove();
@@ -987,6 +996,15 @@ describe('reader metrics, anchoring, search & settings', () => {
     try {
       render(h(SettingsView, {}), host);
       await new Promise((r) => setTimeout(r, 20));
+
+      const leftCol = host.querySelector('[data-testid="settings-col-left"]') as HTMLElement;
+      const rightCol = host.querySelector('[data-testid="settings-col-right"]') as HTMLElement;
+      expect(leftCol.querySelector('[data-testid="settings-lang-select"]')).not.toBeNull();
+      expect(leftCol.querySelector('[data-testid="typography-section"]')).not.toBeNull();
+      expect(rightCol.querySelector('[data-testid="theme-profiles-section"]')).not.toBeNull();
+      expect(rightCol.querySelector('[data-testid="device-settings-section"]')).not.toBeNull();
+      expect(rightCol.querySelector('[data-testid="custom-assets-section"]')).not.toBeNull();
+      expect(rightCol.querySelector('[data-testid="tap-grid-config"]')).not.toBeNull();
 
       const autoCb = host.querySelector('[data-testid="desktop-width-auto-checkbox"]') as HTMLInputElement;
       const slider = host.querySelector('[data-testid="typography-max-width"]') as HTMLInputElement;
@@ -1998,29 +2016,38 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(readerEl?.classList.contains('reader-shell-fullscreen')).toBe(false);
       expect(hostWithBook.querySelector('[data-testid="app-bottom-bar"]')).toBeNull();
 
-      // Single unified bottom control bar with [Library] [Menu] [Settings] on left and Theme/TOC/Fullscreen/Bookmark on right
+      // Bottom chrome stack places progress bar & status bar directly under book text, with bottom control bar at the very bottom
+      const bottomChrome = hostWithBook.querySelector('.reader-bottom-chrome') as HTMLElement;
+      expect(bottomChrome).not.toBeNull();
+      const stackClasses = Array.from(bottomChrome.children).map((el) => el.className);
+      expect(stackClasses[0]).toContain('reader-progress-bar');
+      expect(stackClasses[1]).toContain('reader-status-bar');
+      expect(stackClasses[2]).toContain('reader-bottom-bar');
+
+      // Unified bottom bar: [Library] [Menu] [Settings] on left and [Fullscreen] [Theme] [TOC] [Search] [Bookmark] on desktop right
       const bottomBar = hostWithBook.querySelector('[data-testid="reader-bottom-bar"]') as HTMLElement;
       expect(bottomBar).not.toBeNull();
-      expect(bottomBar.querySelector('[data-testid="reader-search-btn"]')).toBeNull();
       const leftOrder = Array.from(
         bottomBar.querySelectorAll('.reader-bottom-bar-left > button[data-testid]')
       ).map((el) => el.getAttribute('data-testid'));
       expect(leftOrder).toEqual(['reader-library-btn', 'reader-menu-btn', 'reader-settings-btn']);
-      for (const id of [
-        'reader-library-btn',
-        'reader-menu-btn',
-        'reader-settings-btn',
+      const rightOrder = Array.from(
+        bottomBar.querySelectorAll('.reader-bottom-bar-right > button[data-testid]')
+      ).map((el) => el.getAttribute('data-testid'));
+      expect(rightOrder).toEqual([
+        'reader-fullscreen-btn',
         'reader-theme-cycle-btn',
         'toggle-toc-btn',
-        'reader-fullscreen-btn',
+        'reader-search-btn',
         'reader-bookmark-btn',
-      ]) {
+      ]);
+      for (const id of [...leftOrder, ...rightOrder]) {
         const btn = bottomBar.querySelector(`[data-testid="${id}"]`);
         expect(btn).not.toBeNull();
         expect(btn?.querySelector('svg')).not.toBeNull();
       }
 
-      // Open Side Drawer: strictly non-duplicated reader tools (no Library, TOC, Settings, Jump, Theme, or Fullscreen duplicates)
+      // Open Side Drawer: strictly non-duplicated reader tools (no Library, TOC, Settings, Jump, Search, Theme, or Fullscreen duplicates)
       (bottomBar.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
       const drawer = hostWithBook.querySelector('[data-testid="reader-drawer"]') as HTMLElement;
@@ -2030,19 +2057,16 @@ describe('reader metrics, anchoring, search & settings', () => {
         'drawer-toc-btn',
         'drawer-settings-btn',
         'drawer-jump-btn',
+        'drawer-search-btn',
         'reader-library-btn',
         'reader-settings-btn',
         'reader-theme-cycle-btn',
         'reader-fullscreen-btn',
+        'reader-search-btn',
       ]) {
         expect(drawer.querySelector(`[data-testid="${dupId}"]`)).toBeNull();
       }
-      for (const id of [
-        'drawer-search-btn',
-        'toggle-info-btn',
-        'prev-chapter-btn',
-        'next-chapter-btn',
-      ]) {
+      for (const id of ['toggle-info-btn', 'prev-chapter-btn', 'next-chapter-btn']) {
         const btn = drawer.querySelector(`[data-testid="${id}"]`);
         expect(btn).not.toBeNull();
         expect(btn?.querySelector('svg')).not.toBeNull();

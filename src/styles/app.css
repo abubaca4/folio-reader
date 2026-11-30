@@ -318,7 +318,7 @@
   flex: 1;
   min-height: 0;
   max-width: 100%;
-  padding: 8px 0 4px;
+  padding: 8px 0 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -741,21 +741,29 @@
   width: 100%;
   max-width: 100%;
   margin: 0;
-  padding: 0 12px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
 .reader-bottom-bar {
+  --bottom-bar-btn-size: clamp(30px, 9.4vw, 40px);
+  --bottom-bar-icon-size: clamp(15px, 4.6vw, 20px);
+  --bottom-bar-gap: clamp(2px, 1vw, 8px);
+  box-sizing: border-box;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 4px 8px;
+  gap: var(--bottom-bar-gap);
+  padding: 6px clamp(6px, 2vw, 12px);
   background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-top: 1px solid var(--color-border);
+  border-right: none;
+  border-bottom: none;
+  border-left: none;
+  border-radius: 0;
 }
 
 .app-bottom-bar {
@@ -763,13 +771,7 @@
   bottom: 0;
   left: 0;
   right: 0;
-  width: 100%;
   z-index: 20;
-  padding: 6px 12px;
-  border-radius: 0;
-  border-left: none;
-  border-right: none;
-  border-bottom: none;
   touch-action: pan-y;
 }
 
@@ -777,15 +779,21 @@
 .reader-bottom-bar-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--bottom-bar-gap);
+  min-width: 0;
 }
 
 .bar-icon-btn {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   white-space: nowrap;
-  padding: 5px 10px;
+  height: var(--bottom-bar-btn-size);
+  min-width: var(--bottom-bar-btn-size);
+  padding: 0 clamp(6px, 0.9vw, 10px);
+  font-size: 0.84rem;
 }
 
 .bar-icon,
@@ -793,6 +801,11 @@
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
+}
+
+.reader-bottom-bar .bar-icon {
+  width: var(--bottom-bar-icon-size);
+  height: var(--bottom-bar-icon-size);
 }
 
 .app-shell-document-scroll {
@@ -859,7 +872,7 @@
   max-width: 100%;
   z-index: 16;
   background: var(--color-surface);
-  padding: 4px 12px;
+  padding: 0;
   will-change: transform;
   transform: translate3d(0, var(--mobile-bottom-offset, 0px), 0);
 }
@@ -871,11 +884,16 @@
 .reader-progress-bar {
   position: relative;
   height: 8px;
+  margin: 2px 12px 0;
   border-radius: 999px;
   background: var(--color-surface-elevated);
   border: 1px solid var(--color-border);
   overflow: visible;
   cursor: pointer;
+}
+
+.reader-progress-bar:only-child {
+  margin-bottom: 6px;
 }
 
 .reader-progress-fill {
@@ -909,6 +927,7 @@
 }
 
 .reader-status-bar {
+  margin: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1514,7 +1533,7 @@
   }
 
   .main-content-reader {
-    padding: 4px 0;
+    padding: 4px 0 0;
   }
 
   .reader-article-frame {
@@ -1523,7 +1542,15 @@
 
   .reader-bottom-chrome {
     max-width: 100%;
-    padding: 0 6px;
+    padding: 0;
+  }
+
+  .reader-progress-bar {
+    margin: 2px 6px 0;
+  }
+
+  .reader-status-bar {
+    margin: 0 6px;
   }
 
   .reader-shell-document-scroll .reader-compact-header,
@@ -1533,7 +1560,7 @@
 
   .reader-shell-document-scroll .reader-bottom-chrome {
     width: 100%;
-    padding: 4px 6px;
+    padding: 0;
   }
 
   .paginated-stage {
@@ -1572,6 +1599,19 @@
   }
 }
 
+.settings-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
 @media (min-width: 1024px) {
   .book-list {
     display: grid;
@@ -1579,11 +1619,13 @@
     gap: 12px;
   }
 
-  .settings-view-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-    align-items: start;
+  .settings-columns {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+
+  .settings-column {
+    flex: 1 1 0;
   }
 }
 
@@ -1592,18 +1634,9 @@
     display: none;
   }
 
-  .reader-bottom-bar {
-    padding: 4px 6px;
-    gap: 4px;
-  }
-
-  .reader-bottom-bar-left,
-  .reader-bottom-bar-right {
-    gap: 4px;
-  }
-
   .bar-icon-btn {
-    padding: 6px 7px;
+    width: var(--bottom-bar-btn-size);
+    padding: 0;
   }
 }
 

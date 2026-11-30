@@ -320,16 +320,16 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * **Library & Settings Bar**: **Left**: Tab buttons (`Library`, `Reader` enabled when a book is cached/open, `Settings`) with inline SVG icons (supports horizontal touch swipe to switch views). **Right**: **Theme** switcher and adaptive **Language** switcher (with upward popover menu when `> 2` locales are registered).
 
-  * **Reader Bottom Control Bar** (pinned full-width at the bottom edge in Scroll modes and docked full-width below the stage in Paginated mode; hidden in fullscreen):
+  * **Reader Bottom Control Bar** (pinned flush to the very bottom edge across Scroll & Paginated modes in the exact same vertical position and height as Library & Settings; hidden in fullscreen):
+    * **Content-Attached Bars Above Control Bar**: The full-width **Chapter-Tick Progress Bar** (optionally kept visible in fullscreen) and **Bottom Status Bar** (`%`, virtual page count, Book Title • Author, **Last Sync Time / Sync Status**, clock) sit directly beneath the reading text, above the bottom control bar.
     * **Left**: **`[Library]`**, **`[Menu]`** (middle slot aligned with the `Reader` tab in Library/Settings, opens the Side Drawer), **`[Settings]`**, and optional Back-in-history button.
-    * **Right**: **Theme** cycle switcher (**Light → Dark → Auto**), **TOC**, **Fullscreen** toggle, and **Bookmark**.
-    * Seamlessly stacked with the full-width **Chapter-Tick Progress Bar** (optionally kept visible in fullscreen) and **Bottom Status Bar** (`%`, virtual page count, Book Title • Author, **Last Sync Time / Sync Status**, clock).
+    * **Right**: On Desktop, OR on mobile/touch when tap zones are disabled or none are mapped to `toggleFullscreen`: **`[Fullscreen] [Theme] [TOC] [Search] [Bookmark]`**. On mobile/touch when tap zones are enabled and at least one zone toggles fullscreen, hide Fullscreen (`[Theme] [TOC] [Search] [Bookmark]`).
 
-  * Displays crisp inline SVG icons + text labels on wide screens, collapsing cleanly to **icons only** at `@media (max-width: 640px)` (with compact spacing so all 7 icons fit comfortably on 360px+ screens, preserving full `aria-label`/`title`). In mobile Scroll modes, smoothly retracts downward (`transform: translateY(+offsetPx)`) on scroll down and reveals on scroll up while keeping `window` scrolling intact.
+  * Displays crisp inline SVG icons + text labels on wide screens, collapsing cleanly to **icons only** at `@media (max-width: 640px)`. Bottom-bar button height (`--bottom-bar-btn-size: clamp(30px, 9.4vw, 40px)`), icon size (`--bottom-bar-icon-size: clamp(15px, 4.6vw, 20px)`), and gaps (`clamp(2px, 1vw, 8px)`) are identical across Library, Reader, and Settings so up to 8 buttons fit cleanly without wrapping or overflowing down to `320px`. In mobile Scroll modes, smoothly retracts downward (`transform: translateY(+offsetPx)`) on scroll down and reveals on scroll up while keeping `window` scrolling intact.
 
 * **Compact Chapter Header (Reader)**: Right-aligned subtle line above book text showing chapter progress and title, e.g., `[7/16] Chapter 423`.
 
-* **Side Drawer (Secondary Reader Tools)**: Opens from the bottom-bar Menu button and provides strictly non-duplicated icon-equipped reader controls (without duplicating bottom-bar Library, Settings, Theme, TOC, Fullscreen, or status-bar/progress-bar Jump to % / Page controls): Search, Book Properties, Reading Mode, Animation (`min-width: 0; flex: 1` with short label so `<select>` text fits without clipping), Language switcher, Prev/Next Chapter, and Font Size (`A-` / `A+`).
+* **Side Drawer (Secondary Reader Tools)**: Opens from the bottom-bar Menu button and provides strictly non-duplicated icon-equipped reader controls (without duplicating bottom-bar Library, Settings, Fullscreen, Theme, TOC, Search, or status-bar/progress-bar Jump to % / Page controls): Book Properties, Reading Mode, Animation (`min-width: 0; flex: 1` with short label so `<select>` text fits without clipping), Language switcher, Prev/Next Chapter, and Font Size (`A-` / `A+`).
 
 * **Table of Contents (TOC)**:
 
@@ -385,7 +385,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * Configurable **reader max text column width** (slider up to viewport width + Auto `min(760px, 65vw)` mode, strictly constraining the reading text frame while bottom control & status bars span full viewport width).
 
-  * Wide **Library & Settings** container (`max-width: min(1440px, 94vw)`) with a clean **2-column responsive grid** for book cards and settings cards on wide desktop screens (`>= 1024px`), collapsing to 1 column on narrow screens.
+  * Wide **Library & Settings** container (`max-width: min(1440px, 94vw)`) with a 2-column book card grid in Library and 2 independent balanced vertical flex columns in Settings (Left: General + Typography; Right: Theme Profiles + Device-Local + Custom Assets + Reader/Tap Zones) on wide desktop screens (`>= 1024px`), collapsing to 1 column on narrow screens.
 
   * Floating modals for footnotes, search, TOC, jump-to, and book properties (or side-panel TOC).
 
