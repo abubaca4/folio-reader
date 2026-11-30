@@ -415,10 +415,19 @@ describe('reader metrics, anchoring, search & settings', () => {
         'translate3d(-1064px'
       );
 
+      // Open drawer to switch reading modes cleanly across Paginated -> Chapter Scroll -> Continuous Scroll -> Paginated
+      const switchMode = async (nextMode: 'paginated' | 'chapter-scroll' | 'continuous-scroll') => {
+        (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
+        await flush(15);
+        const modeSelect = host.querySelector('[data-testid="reading-mode-select"]') as HTMLSelectElement;
+        modeSelect.value = nextMode;
+        modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        const closeBtn = host.querySelector('[data-testid="reader-drawer"] button[aria-label]') as HTMLButtonElement | null;
+        closeBtn?.click();
+      };
+
       // 1) Switch Paginated -> Chapter Scroll: should scroll window immediately to block 2 (y = 2*300 + 20 = 620 -> scrollY = 608).
-      const modeSelect = host.querySelector('[data-testid="reading-mode-select"]') as HTMLSelectElement;
-      modeSelect.value = 'chapter-scroll';
-      modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await switchMode('chapter-scroll');
       await flush(40);
 
       const chScroll = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
@@ -428,8 +437,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       // 2) Scroll Chapter Scroll to block 1 (y = 320) WITHOUT firing scroll event (simulating rapid switch before RAF),
       // then switch Chapter Scroll -> Continuous Scroll: live anchor must capture block 1 and scroll Continuous to it!
       setDocumentScrollY(308);
-      modeSelect.value = 'continuous-scroll';
-      modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await switchMode('continuous-scroll');
       await flush(60);
 
       const contScroll = host.querySelector('[data-testid="continuous-scroll-reader"]') as HTMLElement;
@@ -439,8 +447,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       // 3) Scroll Continuous Scroll into Chapter 1, block 1 (chOffset=900 + 1*300 + 20 - 12 = 1208) WITHOUT firing scroll event,
       // then switch Continuous Scroll -> Paginated: live anchor must capture Chapter 1 block 1 and open Paginated on page 2 (column 1)!
       setDocumentScrollY(1208);
-      modeSelect.value = 'paginated';
-      modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await switchMode('paginated');
       await flush(60);
 
       const nextCols = host.querySelector('[data-testid="paginated-columns"]') as HTMLElement;
@@ -710,6 +717,17 @@ describe('reader metrics, anchoring, search & settings', () => {
       renderView();
       await new Promise((r) => setTimeout(r, 40));
 
+      // Bottom-bar theme button blurs after interaction
+      const themeBtn = host.querySelector('[data-testid="reader-theme-cycle-btn"]') as HTMLButtonElement;
+      themeBtn.focus();
+      expect(document.activeElement).toBe(themeBtn);
+      themeBtn.click();
+      expect(document.activeElement).not.toBe(themeBtn);
+
+      // Open side drawer to verify animation select blur & mobile fullscreen toggle
+      (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
+
       const animSelect = host.querySelector('[data-testid="page-animation-select"]') as HTMLSelectElement;
       animSelect.focus();
       expect(document.activeElement).toBe(animSelect);
@@ -867,8 +885,9 @@ describe('reader metrics, anchoring, search & settings', () => {
     Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
       configurable: true,
       get() {
-        const testId = (this as HTMLElement).getAttribute?.('data-testid');
-        if (testId === 'reader-action-bar') return 44;
+        const el = this as HTMLElement;
+        if (el.classList?.contains('reader-bottom-chrome')) return 76;
+        const testId = el.getAttribute?.('data-testid');
         if (testId === 'reader-compact-header') return 26;
         return 0;
       },
@@ -893,19 +912,19 @@ describe('reader metrics, anchoring, search & settings', () => {
       const shell = host.querySelector('[data-testid="reader-view"]') as HTMLElement;
       expect(shell.classList.contains('reader-shell-collapsible')).toBe(true);
       expect(shell.classList.contains('reader-shell-document-scroll')).toBe(true);
-      expect(shell.style.getPropertyValue('--mobile-chrome-h')).toBe('76px');
+      expect(shell.style.getPropertyValue('--mobile-bottom-h')).toBe('76px');
 
       document.documentElement.scrollTop = 40;
       window.dispatchEvent(new Event('scroll'));
-      expect(shell.style.getPropertyValue('--mobile-chrome-offset')).toBe('40px');
+      expect(shell.style.getPropertyValue('--mobile-bottom-offset')).toBe('40px');
 
       document.documentElement.scrollTop = 120;
       window.dispatchEvent(new Event('scroll'));
-      expect(shell.style.getPropertyValue('--mobile-chrome-offset')).toBe('76px');
+      expect(shell.style.getPropertyValue('--mobile-bottom-offset')).toBe('76px');
 
       document.documentElement.scrollTop = 90;
       window.dispatchEvent(new Event('scroll'));
-      expect(shell.style.getPropertyValue('--mobile-chrome-offset')).toBe('46px');
+      expect(shell.style.getPropertyValue('--mobile-bottom-offset')).toBe('46px');
     } finally {
       document.documentElement.scrollTop = 0;
       render(null, host);
@@ -1335,9 +1354,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       configurable: true,
       get() {
         const el = this as HTMLElement;
-        if (el.classList?.contains('topbar')) return 52;
+        if (el.classList?.contains('reader-bottom-chrome')) return 96;
         const testId = el.getAttribute?.('data-testid');
-        if (testId === 'reader-action-bar') return 44;
         if (testId === 'reader-compact-header') return 26;
         return 0;
       },
@@ -1353,24 +1371,24 @@ describe('reader metrics, anchoring, search & settings', () => {
       const appShell = host.querySelector('.app-shell') as HTMLElement;
       expect(appShell.classList.contains('app-shell-document-scroll')).toBe(true);
       expect(appShell.classList.contains('app-shell-collapsible')).toBe(true);
-      // 52 + 4 (topbarGap) + 44 + 6 (actionGap) + 26 = 132px
-      expect(appShell.style.getPropertyValue('--mobile-action-top')).toBe('56px');
-      expect(appShell.style.getPropertyValue('--mobile-compact-top')).toBe('106px');
-      expect(appShell.style.getPropertyValue('--mobile-chrome-h')).toBe('132px');
+      // Top app bar is hidden in Reader view; compact header fixed at top (26px) + retractable bottom bar chrome (96px).
+      expect(host.querySelector('.topbar')).toBeNull();
+      expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('26px');
+      expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('96px');
 
       document.documentElement.scrollTop = 60;
       window.dispatchEvent(new Event('scroll'));
-      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('60px');
+      expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('60px');
       expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
 
       document.documentElement.scrollTop = 180;
       window.dispatchEvent(new Event('scroll'));
-      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('132px');
+      expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('96px');
       expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(true);
 
       document.documentElement.scrollTop = 100;
       window.dispatchEvent(new Event('scroll'));
-      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('52px');
+      expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('16px');
       expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
     } finally {
       document.documentElement.scrollTop = 0;
@@ -1430,10 +1448,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       configurable: true,
       get() {
         const el = this as HTMLElement;
-        if (el.classList?.contains('topbar')) return 80;
+        if (el.classList?.contains('reader-bottom-chrome')) return 90;
         const testId = el.getAttribute?.('data-testid');
-        if (testId === 'reader-action-bar') return 110;
-        if (testId === 'reader-compact-header') return 40;
+        if (testId === 'reader-compact-header') return 240;
         return 0;
       },
     });
@@ -1446,50 +1463,50 @@ describe('reader metrics, anchoring, search & settings', () => {
       await new Promise((r) => setTimeout(r, 60));
 
       const appShell = host.querySelector('.app-shell') as HTMLElement;
-      // 80 + 4 + 110 + 6 + 40 = 240px visible top chrome height
-      expect(appShell.style.getPropertyValue('--mobile-chrome-h')).toBe('240px');
+      expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('240px');
+      expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('90px');
 
       const scroller = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scroller.getBoundingClientRect = () =>
         ({ left: 0, top: 0, width: 390, height: 600, right: 390, bottom: 600 } as DOMRect);
 
-      // Visual center of visible text: y = 240 + (600 - 240) / 2 = 420 -> hits middleCenter (toggleFullscreen)
-      scroller.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
+      // Visual center of visible text between top (240) and bottom (600 - 90 = 510): y = 240 + 270/2 = 375 -> middleCenter
+      scroller.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 375 }));
       await new Promise((r) => setTimeout(r, 30));
       expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
 
-      // Exit fullscreen via middleCenter tap -> resets chrome offset and reveals topbars immediately
+      // Exit fullscreen via middleCenter tap -> resets bottom offset and reveals bottom bar immediately
       const scrollerFs = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scrollerFs.getBoundingClientRect = () =>
         ({ left: 0, top: 40, width: 390, height: 560, right: 390, bottom: 600 } as DOMRect);
-      scrollerFs.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 320 }));
+      scrollerFs.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
       await new Promise((r) => setTimeout(r, 30));
       expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
-      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('0px');
+      expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
       expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
 
-      // Collapse topbars via window scroll, toggle into fullscreen, then exit fullscreen -> offset resets to 0px immediately
+      // Retract bottom bar via window scroll, enter fullscreen, then exit fullscreen -> offset resets to 0px immediately
       const scroller2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scroller2.getBoundingClientRect = () =>
         ({ left: 0, top: -260, width: 390, height: 1800, right: 390, bottom: 1540 } as DOMRect);
       document.documentElement.scrollTop = 260;
       window.dispatchEvent(new Event('scroll'));
-      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('240px');
+      expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('90px');
       expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(true);
 
-      // Now chrome is collapsed (inset = 0), click center (195, 300) to enter fullscreen
-      scroller2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 300 }));
+      // Now bottom bar is retracted (bottomInset = 0); visible text is y = 240..600 -> center y = 420
+      scroller2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
       await new Promise((r) => setTimeout(r, 30));
       expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
 
-      // Click center to exit fullscreen -> scroll-collapsed offset must be 0px and toolbars visible
+      // Click center to exit fullscreen -> scroll-retracted bottom offset must reset to 0px immediately
       const scrollerFs2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scrollerFs2.getBoundingClientRect = () =>
         ({ left: 0, top: -220, width: 390, height: 1800, right: 390, bottom: 1580 } as DOMRect);
-      scrollerFs2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 320 }));
+      scrollerFs2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
       await new Promise((r) => setTimeout(r, 30));
       expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
-      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('0px');
+      expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
       expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
     } finally {
       document.documentElement.scrollTop = 0;
@@ -1593,6 +1610,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
       await new Promise((r) => setTimeout(r, 50));
 
+      (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
       const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
       expect(fsBtn).not.toBeNull();
       fsBtn.click();
@@ -1607,7 +1626,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
 
-      // Re-enter fullscreen then exit via UI button -> calls document.exitFullscreen()
+      // Re-enter fullscreen via drawer then exit via UI button -> calls document.exitFullscreen()
+      (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
       (host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 30));
       (host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLButtonElement).click();
@@ -1617,6 +1638,8 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // Graceful rejection handling when requestFullscreen rejects
       reqFsMock.mockImplementationOnce(() => Promise.reject(new Error('denied')));
+      (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
       (host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 20));
       expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
@@ -1661,23 +1684,26 @@ describe('reader metrics, anchoring, search & settings', () => {
         el.dispatchEvent(te);
       };
 
-      // Horizontal swipe left on topbar: Library -> Reader
+      // Horizontal swipe left on topbar: Library -> Reader (topbar unmounts inside Reader view)
       fireSwipe(topbar, 260, 20, 180, 25);
       await new Promise((r) => setTimeout(r, 20));
       expect(window.location.hash).toBe('#/reader');
+      expect(host.querySelector('.topbar')).toBeNull();
 
-      // Swipe left again on topbar: Reader -> Settings
-      fireSwipe(topbar, 260, 20, 180, 22);
+      // Navigate to Settings where topbar is rendered
+      window.location.hash = '#/settings';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
       await new Promise((r) => setTimeout(r, 20));
-      expect(window.location.hash).toBe('#/settings');
+      const settingsTopbar = host.querySelector('.topbar') as HTMLElement;
+      expect(settingsTopbar).not.toBeNull();
 
       // Diagonal swipe is ignored
-      fireSwipe(topbar, 100, 20, 160, 90);
+      fireSwipe(settingsTopbar, 100, 20, 160, 90);
       await new Promise((r) => setTimeout(r, 20));
       expect(window.location.hash).toBe('#/settings');
 
       // Horizontal swipe right on topbar: Settings -> Reader
-      fireSwipe(topbar, 100, 20, 180, 24);
+      fireSwipe(settingsTopbar, 100, 20, 180, 24);
       await new Promise((r) => setTimeout(r, 20));
       expect(window.location.hash).toBe('#/reader');
     } finally {
@@ -1931,8 +1957,48 @@ describe('reader metrics, anchoring, search & settings', () => {
       const readerEl = hostWithBook.querySelector('[data-testid="reader-view"]');
       expect(readerEl).not.toBeNull();
       expect(readerEl?.classList.contains('reader-shell-fullscreen')).toBe(false);
-      expect(hostWithBook.querySelector('[data-testid="reader-action-bar"]')).not.toBeNull();
-      expect(hostWithBook.querySelector('.topbar')).not.toBeNull();
+      expect(hostWithBook.querySelector('.topbar')).toBeNull();
+
+      // Single unified bottom control bar with Menu on left and Theme/TOC/Search/Bookmark with SVG icons on right
+      const bottomBar = hostWithBook.querySelector('[data-testid="reader-bottom-bar"]') as HTMLElement;
+      expect(bottomBar).not.toBeNull();
+      for (const id of [
+        'reader-menu-btn',
+        'reader-theme-cycle-btn',
+        'toggle-toc-btn',
+        'reader-search-btn',
+        'reader-bookmark-btn',
+      ]) {
+        const btn = bottomBar.querySelector(`[data-testid="${id}"]`);
+        expect(btn).not.toBeNull();
+        expect(btn?.querySelector('svg')).not.toBeNull();
+      }
+
+      // Open Side Drawer: every entry has an icon and Theme is not duplicated inside drawer
+      (bottomBar.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
+      const drawer = hostWithBook.querySelector('[data-testid="reader-drawer"]') as HTMLElement;
+      expect(drawer).not.toBeNull();
+      expect(drawer.querySelector('[data-testid="reader-theme-cycle-btn"]')).toBeNull();
+      for (const id of [
+        'drawer-library-btn',
+        'drawer-toc-btn',
+        'drawer-search-btn',
+        'drawer-jump-btn',
+        'toggle-info-btn',
+        'reader-fullscreen-btn',
+        'drawer-settings-btn',
+        'prev-chapter-btn',
+        'next-chapter-btn',
+      ]) {
+        const btn = drawer.querySelector(`[data-testid="${id}"]`);
+        expect(btn).not.toBeNull();
+        expect(btn?.querySelector('svg')).not.toBeNull();
+      }
+      expect(drawer.querySelector('[data-testid="reading-mode-select"]')).not.toBeNull();
+      expect(drawer.querySelector('[data-testid="drawer-lang-select"]')).not.toBeNull();
+      expect(drawer.querySelector('[data-testid="drawer-font-dec-btn"]')).not.toBeNull();
+      expect(drawer.querySelector('[data-testid="drawer-font-inc-btn"]')).not.toBeNull();
     } finally {
       render(null, hostWithBook);
       hostWithBook.remove();

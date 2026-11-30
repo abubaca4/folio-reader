@@ -83,6 +83,7 @@ export const en = {
   'reader.animationCover': 'Page Flip (Cover)',
   'reader.animationNone': 'None',
   'reader.tocShort': 'TOC',
+  'reader.bookmarkShort': 'Bookmark',
   'reader.tocEmpty': 'No table of contents entries.',
   'reader.expandAll': 'Expand All',
   'reader.collapseAll': 'Collapse All',

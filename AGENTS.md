@@ -316,15 +316,21 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Startup Resume**: On app launch without an explicit route hash, if a recently opened cached book exists in IndexedDB, open it directly in the Reader view with **fullscreen OFF** so navigation/controls are immediately visible; otherwise open the Library view.
 
-* **Top Action Bar** (auto-hidden in fullscreen mode; horizontal swipe across the top app bar switches between Library ↔ Reader ↔ Settings on touch devices):
-
-  * Menu drawer button, Theme cycle button (**Light → Dark → Auto**), Reading mode switcher, Search icon, Bookmark toggle.
+* **Top App Navigation Bar (Library & Settings views)**: Shown on Library and Settings views (supports horizontal swipe across the bar on touch devices to switch between `Library ↔ Reader ↔ Settings`); hidden inside the Reader view so the screen stays focused on book text.
 
 * **Compact Chapter Header**: Right-aligned subtle line above text showing chapter progress and title, e.g., `[7/16] Chapter 423`.
 
-* **Unified Bottom Control Bar** (pinned at bottom in Scroll modes and docked below the stage in Paginated mode):
+* **Unified Bottom Control Bar** (pinned cleanly at the bottom edge in Scroll modes and docked below the stage in Paginated mode; hidden in fullscreen):
 
-  * Combines the thin **Chapter-Tick Progress Bar** (interactive click-to-jump progress fill, chapter boundary ticks, and current-position dot, optionally kept visible in fullscreen) and the **Bottom Status Bar** (reading `%` + virtual page count `91.16% 1082/1187`, Book Title • Author, **Last Sync Time / Sync Status** click-to-sync trigger, and current clock `HH:MM`; hidden in fullscreen).
+  * **Left**: **Menu** button (opens the Side Drawer) and optional Back-in-history button.
+
+  * **Right**: **Theme** cycle switcher (**Light → Dark → Auto**), **TOC**, **Search**, and **Bookmark**.
+
+  * Displays crisp inline SVG icons + text labels on wide screens, collapsing cleanly to **icons only** at `@media (max-width: 640px)` (with full `aria-label`/`title`). In mobile Scroll modes, smoothly retracts downward (`transform: translateY(+offsetPx)`) on scroll down and reveals on scroll up while keeping `window` scrolling intact.
+
+  * Seamlessly stacked with the thin **Chapter-Tick Progress Bar** (optionally kept visible in fullscreen) and **Bottom Status Bar** (`%`, virtual page count, Book Title • Author, **Last Sync Time / Sync Status**, clock).
+
+* **Side Drawer (Secondary Reader & App Controls)**: Opens from the bottom-bar Menu button and provides icon-equipped entries without duplicating the Theme switcher: Library, Settings, Language switcher, Reading Mode, Page Animation, Fullscreen toggle, Jump to % / Page, Book Properties, Prev/Next Chapter, and Font Size (`A-` / `A+`).
 
 * **Table of Contents (TOC)**:
 

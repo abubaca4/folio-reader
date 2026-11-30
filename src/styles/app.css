@@ -336,28 +336,6 @@
   position: relative;
 }
 
-.reader-action-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 6px 10px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.reader-action-left,
-.reader-action-center,
-.reader-action-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 .nav-btn-active {
   background: var(--color-surface-elevated);
   border-color: var(--color-accent);
@@ -752,20 +730,43 @@
   gap: 4px;
 }
 
+.reader-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.reader-bottom-bar-left,
+.reader-bottom-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bar-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  padding: 5px 10px;
+}
+
+.bar-icon,
+.ui-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
 .app-shell-document-scroll {
   height: auto;
   min-height: 100dvh;
   overflow: visible;
-}
-
-.app-shell-document-scroll .topbar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  will-change: transform;
-  transform: translate3d(0, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
 }
 
 .app-shell-document-scroll .main-content-reader {
@@ -781,16 +782,6 @@
   overflow: visible;
 }
 
-.reader-shell-document-scroll .reader-action-bar {
-  position: fixed;
-  top: var(--mobile-action-top, 0px);
-  left: 6px;
-  right: 6px;
-  z-index: 16;
-  will-change: transform;
-  transform: translate3d(0, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
-}
-
 .reader-shell-document-scroll .reader-article-frame {
   flex: 1 0 auto;
   height: auto;
@@ -800,14 +791,13 @@
 
 .reader-shell-document-scroll .reader-compact-header {
   position: fixed;
-  top: var(--mobile-compact-top, 0px);
+  top: 0;
   left: 50%;
   width: min(var(--reader-column-width, 760px), calc(100% - 12px));
   max-width: 100%;
   z-index: 15;
   background: var(--color-surface);
-  will-change: transform;
-  transform: translate3d(-50%, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
+  transform: translateX(-50%);
 }
 
 .reader-shell-document-scroll .fullscreen-exit-anchor {
@@ -825,24 +815,23 @@
   height: auto;
   overflow: visible;
   padding-top: calc(var(--reader-margin-y, 12px) + var(--doc-chrome-h, 0px));
-  padding-bottom: calc(var(--reader-margin-y, 12px) + var(--doc-bottom-h, 52px));
+  padding-bottom: calc(var(--reader-margin-y, 12px) + var(--doc-bottom-h, 88px));
 }
 
 .reader-shell-document-scroll .reader-bottom-chrome {
   position: fixed;
   bottom: 0;
   left: 50%;
-  transform: translateX(-50%);
   width: min(var(--reader-column-width, 760px), calc(100% - 12px));
   z-index: 16;
   background: var(--color-surface);
   padding-top: 4px;
   padding-bottom: 4px;
+  will-change: transform;
+  transform: translate3d(-50%, var(--mobile-bottom-offset, 0px), 0);
 }
 
-.mobile-chrome-hidden .topbar,
-.mobile-chrome-hidden .reader-action-bar,
-.mobile-chrome-hidden .reader-compact-header {
+.mobile-chrome-hidden .reader-bottom-chrome {
   pointer-events: none;
 }
 
@@ -977,6 +966,27 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.drawer-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.drawer-control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.drawer-control-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .drawer-inline-row {
@@ -1470,15 +1480,10 @@
     max-width: 100%;
   }
 
-  .reader-action-bar {
-    padding: 4px 6px;
-    gap: 4px;
-  }
-
-  .reader-action-bar .nav-btn,
-  .reader-action-bar .select-control {
-    padding: 4px 7px;
-    font-size: 0.78rem;
+  .reader-shell-document-scroll .reader-compact-header,
+  .reader-shell-document-scroll .fullscreen-exit-anchor,
+  .reader-shell-document-scroll .reader-bottom-chrome {
+    width: calc(100% - 12px);
   }
 
   .paginated-stage {
@@ -1514,6 +1519,16 @@
     max-height: 100dvh;
     height: 100dvh;
     border-radius: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .bottom-bar-label {
+    display: none;
+  }
+
+  .bar-icon-btn {
+    padding: 6px 8px;
   }
 }
 

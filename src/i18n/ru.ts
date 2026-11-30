@@ -85,6 +85,7 @@ export const ru: Record<TranslationKey, string> = {
   'reader.animationCover': 'Листание (покрытие)',
   'reader.animationNone': 'Без анимации',
   'reader.tocShort': 'Оглавл.',
+  'reader.bookmarkShort': 'Закладка',
   'reader.tocEmpty': 'Оглавление отсутствует.',
   'reader.expandAll': 'Развернуть всё',
   'reader.collapseAll': 'Свернуть всё',

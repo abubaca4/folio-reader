@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { GlobeIcon, ThemeModeIcon } from './components/icons';
 import { LibraryView } from './components/LibraryView';
 import { ReaderView } from './components/reader/ReaderView';
 import { SettingsView } from './components/SettingsView';
@@ -57,74 +58,6 @@ function nextThemeMode(current: ThemeMode): ThemeMode {
   return 'light';
 }
 
-function ThemeModeIcon({ mode }: { mode: ThemeMode }) {
-  if (mode === 'light') {
-    return (
-      <svg
-        class="topbar-switch-icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <circle cx="12" cy="12" r="4" />
-        <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
-      </svg>
-    );
-  }
-  if (mode === 'dark') {
-    return (
-      <svg
-        class="topbar-switch-icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      class="topbar-switch-icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-function GlobeIcon() {
-  return (
-    <svg
-      class="topbar-switch-icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="9" />
-      <ellipse cx="12" cy="12" rx="4" ry="9" />
-      <path d="M3 12h18" />
-    </svg>
-  );
-}
-
 export interface AppProps {
   offlineReady?: boolean;
   needRefresh?: boolean;
@@ -149,7 +82,6 @@ export function App({
   const [isDocumentScroll, setIsDocumentScroll] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const appShellRef = useRef<HTMLDivElement>(null);
-  const topbarRef = useRef<HTMLElement>(null);
   const langPickerRef = useRef<HTMLDivElement>(null);
   const topbarTouchRef = useRef<{ x: number; y: number } | null>(null);
   const routeRef = useRef(route.name);
@@ -311,7 +243,8 @@ export function App({
   }, [settings, resolvedTheme, activeProfile.backgroundAssetId]);
 
   const isReaderRoute = route.name === 'reader';
-  const hideAppChrome = isReaderRoute && isReaderFullscreen;
+  // Top app bar is shown only on Library & Settings; Reader uses the unified bottom bar & drawer.
+  const hideAppChrome = isReaderRoute;
 
   useEffect(() => {
     if (!isReaderRoute) {
@@ -320,12 +253,10 @@ export function App({
       const shell = appShellRef.current;
       if (shell) {
         shell.classList.remove('mobile-chrome-hidden');
-        shell.style.removeProperty('--mobile-action-top');
-        shell.style.removeProperty('--mobile-compact-top');
-        shell.style.removeProperty('--mobile-chrome-h');
         shell.style.removeProperty('--doc-chrome-h');
         shell.style.removeProperty('--doc-bottom-h');
-        shell.style.removeProperty('--mobile-chrome-offset');
+        shell.style.removeProperty('--mobile-bottom-h');
+        shell.style.removeProperty('--mobile-bottom-offset');
       }
     }
   }, [isReaderRoute]);
@@ -369,7 +300,6 @@ export function App({
     >
       {!hideAppChrome && (
         <header
-          ref={topbarRef}
           class="topbar"
           onTouchStart={handleTopbarTouchStart}
           onTouchEnd={handleTopbarTouchEnd}
@@ -394,7 +324,6 @@ export function App({
           <button
             type="button"
             class="nav-btn"
-            aria-current={route.name === 'reader' ? 'page' : undefined}
             onClick={(e) => {
               (e.currentTarget as HTMLButtonElement).blur();
               navigateTo({ name: 'reader' });
@@ -431,7 +360,7 @@ export function App({
               }));
             }}
           >
-            <ThemeModeIcon mode={settings.themeMode} />
+            <ThemeModeIcon mode={settings.themeMode} className="topbar-switch-icon" />
             <span class="topbar-switch-label">{t(`theme.${settings.themeMode}`)}</span>
           </button>
 
@@ -454,7 +383,7 @@ export function App({
                 }
               }}
             >
-              <GlobeIcon />
+              <GlobeIcon className="topbar-switch-icon" />
               <span class="topbar-switch-label">{activeLangShortLabel}</span>
             </button>
 
@@ -530,7 +459,6 @@ export function App({
             isFullscreen={isReaderFullscreen}
             onFullscreenChange={handleFullscreenChange}
             appShellRef={appShellRef}
-            topbarRef={topbarRef}
             onMobileCollapsibleChange={setIsMobileCollapsible}
             onDocumentScrollChange={setIsDocumentScroll}
           />

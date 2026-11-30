@@ -1,5 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { useI18n } from '@/i18n';
+import {
+  AnimationIcon,
+  BackHistoryIcon,
+  BookmarkIcon,
+  FontSizeIcon,
+  FullscreenIcon,
+  GlobeIcon,
+  InfoIcon,
+  JumpIcon,
+  LibraryIcon,
+  MenuIcon,
+  NextChapterIcon,
+  PrevChapterIcon,
+  ReadingModeIcon,
+  SearchIcon,
+  SettingsIcon,
+  ThemeModeIcon,
+  TocIcon,
+} from '@/components/icons';
+import { getRegisteredLocales, type LanguagePreference, useI18n } from '@/i18n';
 import { PARSER_VERSION } from '@/parsers';
 import { ensureLatestParserVersion } from '@/parsers/parserClient';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
@@ -60,7 +79,6 @@ export interface ReaderViewProps {
   isFullscreen: boolean;
   onFullscreenChange: (fullscreen: boolean) => void;
   appShellRef?: { current: HTMLDivElement | null };
-  topbarRef?: { current: HTMLElement | null };
   onMobileCollapsibleChange?: (collapsible: boolean) => void;
   onDocumentScrollChange?: (documentScroll: boolean) => void;
   remoteStateCandidate?: BookStateRecord | null;
@@ -99,12 +117,11 @@ export function ReaderView({
   isFullscreen,
   onFullscreenChange,
   appShellRef,
-  topbarRef,
   onMobileCollapsibleChange,
   onDocumentScrollChange,
   remoteStateCandidate,
 }: ReaderViewProps) {
-  const { t, locale } = useI18n();
+  const { t, locale, preference, setPreference } = useI18n();
 
   const [settings, updateSettings] = useReaderSettings();
   const [book, setBook] = useState<BookMetadata | null>(null);
@@ -172,11 +189,11 @@ export function ReaderView({
   const bookmarksRef = useRef<BookmarkItem[]>([]);
   const chapterIndexRef = useRef(0);
   const readerShellRef = useRef<HTMLDivElement>(null);
-  const actionBarRef = useRef<HTMLDivElement>(null);
   const compactHeaderRef = useRef<HTMLDivElement>(null);
   const bottomChromeRef = useRef<HTMLDivElement>(null);
-  const chromeOffsetRef = useRef(0);
-  const chromeMaxOffsetRef = useRef(0);
+  const topChromeHeightRef = useRef(0);
+  const bottomOffsetRef = useRef(0);
+  const bottomMaxOffsetRef = useRef(0);
   const sessionBaseUpdatedAtRef = useRef(0);
   const localUpdatedAtRef = useRef(0);
   const initialAnchorSigRef = useRef<string | null>(null);
@@ -190,9 +207,9 @@ export function ReaderView({
   const isMobileCollapsible = Boolean(isDocumentScroll && isMobileViewport && !isFullscreen);
 
   const resetMobileChromeOffset = useCallback(() => {
-    chromeOffsetRef.current = 0;
+    bottomOffsetRef.current = 0;
     const target = appShellRef?.current ?? readerShellRef.current;
-    target?.style.setProperty('--mobile-chrome-offset', '0px');
+    target?.style.setProperty('--mobile-bottom-offset', '0px');
     target?.classList.remove('mobile-chrome-hidden');
   }, [appShellRef]);
 
@@ -211,59 +228,46 @@ export function ReaderView({
     const target = appShellRef?.current ?? readerShellRef.current;
     if (!target) return;
     if (!isDocumentScroll) {
-      chromeMaxOffsetRef.current = 0;
-      chromeOffsetRef.current = 0;
-      target.style.setProperty('--mobile-action-top', '0px');
-      target.style.setProperty('--mobile-compact-top', '0px');
-      target.style.setProperty('--mobile-action-bar-h', '0px');
-      target.style.setProperty('--mobile-chrome-h', '0px');
+      topChromeHeightRef.current = 0;
+      bottomMaxOffsetRef.current = 0;
+      bottomOffsetRef.current = 0;
       target.style.setProperty('--doc-chrome-h', '0px');
       target.style.setProperty('--doc-bottom-h', '0px');
-      target.style.setProperty('--mobile-chrome-offset', '0px');
+      target.style.setProperty('--mobile-bottom-h', '0px');
+      target.style.setProperty('--mobile-bottom-offset', '0px');
       target.classList.remove('mobile-chrome-hidden');
       return;
     }
 
     const measure = () => {
-      const topbarH = !isFullscreen ? (topbarRef?.current?.offsetHeight ?? 0) : 0;
-      const topbarGap = topbarH > 0 ? 4 : 0;
-      const actionTop = topbarH + topbarGap;
-      const actionH = !isFullscreen ? (actionBarRef.current?.offsetHeight ?? 0) : 0;
-      const actionGap = actionH > 0 ? 6 : 0;
-      const compactTop = actionTop + actionH + actionGap;
       const headerH = compactHeaderRef.current?.offsetHeight ?? 0;
-      const combined = compactTop + headerH;
-      const bottomH = bottomChromeRef.current?.offsetHeight ?? 0;
+      const bottomH = !isFullscreen ? (bottomChromeRef.current?.offsetHeight ?? 0) : 0;
 
-      chromeMaxOffsetRef.current = combined;
+      topChromeHeightRef.current = headerH;
+      bottomMaxOffsetRef.current = bottomH;
       if (!isMobileCollapsible) {
-        chromeOffsetRef.current = 0;
+        bottomOffsetRef.current = 0;
       } else {
-        chromeOffsetRef.current = Math.min(chromeOffsetRef.current, combined);
+        bottomOffsetRef.current = Math.min(bottomOffsetRef.current, bottomH);
       }
 
-      target.style.setProperty('--mobile-action-top', `${actionTop}px`);
-      target.style.setProperty('--mobile-compact-top', `${compactTop}px`);
-      target.style.setProperty('--mobile-action-bar-h', `${actionH + actionGap}px`);
-      target.style.setProperty('--doc-chrome-h', `${combined}px`);
+      target.style.setProperty('--doc-chrome-h', `${headerH}px`);
       target.style.setProperty('--doc-bottom-h', `${bottomH}px`);
-      target.style.setProperty('--mobile-chrome-h', isMobileCollapsible ? `${combined}px` : '0px');
-      target.style.setProperty('--mobile-chrome-offset', `${chromeOffsetRef.current}px`);
+      target.style.setProperty('--mobile-bottom-h', isMobileCollapsible ? `${bottomH}px` : '0px');
+      target.style.setProperty('--mobile-bottom-offset', `${bottomOffsetRef.current}px`);
       target.classList.toggle(
         'mobile-chrome-hidden',
-        isMobileCollapsible && chromeOffsetRef.current >= combined && combined > 0
+        isMobileCollapsible && bottomOffsetRef.current >= bottomH && bottomH > 0
       );
     };
 
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
-    if (topbarRef?.current) ro.observe(topbarRef.current);
-    if (actionBarRef.current) ro.observe(actionBarRef.current);
     if (compactHeaderRef.current) ro.observe(compactHeaderRef.current);
     if (bottomChromeRef.current) ro.observe(bottomChromeRef.current);
     return () => ro.disconnect();
-  }, [isDocumentScroll, isMobileCollapsible, isFullscreen, book?.pathHash, appShellRef, topbarRef]);
+  }, [isDocumentScroll, isMobileCollapsible, isFullscreen, book?.pathHash, appShellRef]);
 
   useLayoutEffect(() => {
     if (!isMobileCollapsible) return;
@@ -274,18 +278,18 @@ export function ReaderView({
     (deltaY: number, scrollTop: number) => {
       if (!isMobileCollapsible) return;
       const next = computeNextHeaderOffset(
-        chromeOffsetRef.current,
+        bottomOffsetRef.current,
         deltaY,
-        chromeMaxOffsetRef.current,
+        bottomMaxOffsetRef.current,
         scrollTop
       );
-      if (next !== chromeOffsetRef.current) {
-        chromeOffsetRef.current = next;
+      if (next !== bottomOffsetRef.current) {
+        bottomOffsetRef.current = next;
         const target = appShellRef?.current ?? readerShellRef.current;
-        target?.style.setProperty('--mobile-chrome-offset', `${next}px`);
+        target?.style.setProperty('--mobile-bottom-offset', `${next}px`);
         target?.classList.toggle(
           'mobile-chrome-hidden',
-          next >= chromeMaxOffsetRef.current && chromeMaxOffsetRef.current > 0
+          next >= bottomMaxOffsetRef.current && bottomMaxOffsetRef.current > 0
         );
       }
     },
@@ -294,12 +298,12 @@ export function ReaderView({
 
   const getTopChromeInset = useCallback(() => {
     if (!isDocumentScroll) return 0;
-    return Math.max(0, chromeMaxOffsetRef.current - chromeOffsetRef.current);
+    return topChromeHeightRef.current;
   }, [isDocumentScroll]);
 
   const getBottomChromeInset = useCallback(() => {
     if (!isDocumentScroll) return 0;
-    return bottomChromeRef.current?.offsetHeight ?? 0;
+    return Math.max(0, bottomMaxOffsetRef.current - bottomOffsetRef.current);
   }, [isDocumentScroll]);
 
   const metrics: BookChapterMetrics = useMemo(
@@ -905,140 +909,6 @@ export function ReaderView({
       data-testid="reader-view"
       lang={book?.language || locale}
     >
-      {book && !isFullscreen && (
-        <div ref={actionBarRef} class="reader-action-bar" data-testid="reader-action-bar">
-          <div class="reader-action-left">
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="reader-menu-btn"
-              onClick={(e) => {
-                (e.currentTarget as HTMLButtonElement).blur();
-                setShowDrawer((v) => !v);
-              }}
-            >
-              ☰ {t('reader.menu')}
-            </button>
-            {navHistory.length > 0 && (
-              <button
-                type="button"
-                class="nav-btn"
-                data-testid="reader-back-history-btn"
-                title={t('reader.navBack')}
-                onClick={(e) => {
-                  (e.currentTarget as HTMLButtonElement).blur();
-                  handleNavBack();
-                }}
-              >
-                ←
-              </button>
-            )}
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="reader-theme-cycle-btn"
-              onClick={(e) => {
-                (e.currentTarget as HTMLButtonElement).blur();
-                onCycleTheme();
-              }}
-            >
-              {t(`theme.${themeMode}`)}
-            </button>
-          </div>
-
-          <div class="reader-action-center">
-            <label class="sr-only" for="reading-mode-select">
-              {t('reader.modeLabel')}
-            </label>
-            <select
-              id="reading-mode-select"
-              class="select-control"
-              data-testid="reading-mode-select"
-              value={settings.readingMode}
-              onChange={(e) => {
-                const el = e.currentTarget as HTMLSelectElement;
-                el.blur();
-                handleModeSwitch(el.value as ReadingMode);
-              }}
-            >
-              <option value="paginated">{t('reader.modePaginated')}</option>
-              <option value="chapter-scroll">{t('reader.modeChapterScroll')}</option>
-              <option value="continuous-scroll">{t('reader.modeContinuousScroll')}</option>
-            </select>
-
-            {settings.readingMode === 'paginated' && (
-              <select
-                class="select-control"
-                data-testid="page-animation-select"
-                aria-label={t('reader.animationLabel')}
-                value={settings.pageTurnAnimation}
-                onChange={(e) => {
-                  const el = e.currentTarget as HTMLSelectElement;
-                  el.blur();
-                  updateSettings((prev) => ({
-                    ...prev,
-                    pageTurnAnimation: el.value as PageTurnAnimation,
-                  }));
-                }}
-              >
-                <option value="slide">{t('reader.animationSlide')}</option>
-                <option value="fade">{t('reader.animationFade')}</option>
-                <option value="cover">{t('reader.animationCover')}</option>
-                <option value="none">{t('reader.animationNone')}</option>
-              </select>
-            )}
-          </div>
-
-          <div class="reader-action-right">
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="toggle-toc-btn"
-              onClick={(e) => {
-                (e.currentTarget as HTMLButtonElement).blur();
-                setShowToc(true);
-              }}
-            >
-              {t('reader.tocShort')}
-            </button>
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="reader-search-btn"
-              onClick={(e) => {
-                (e.currentTarget as HTMLButtonElement).blur();
-                setShowSearch(true);
-              }}
-            >
-              {t('reader.searchShort')}
-            </button>
-            <button
-              type="button"
-              class={`nav-btn ${activeBookmark ? 'nav-btn-active' : ''}`}
-              data-testid="reader-bookmark-btn"
-              aria-pressed={activeBookmark}
-              onClick={(e) => {
-                (e.currentTarget as HTMLButtonElement).blur();
-                handleToggleBookmark();
-              }}
-            >
-              {activeBookmark ? '★' : '☆'}
-            </button>
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="reader-fullscreen-btn"
-              onClick={(e) => {
-                (e.currentTarget as HTMLButtonElement).blur();
-                onFullscreenChange(true);
-              }}
-            >
-              {t('reader.fullscreen')}
-            </button>
-          </div>
-        </div>
-      )}
-
       <div class="reader-article-frame">
         {book && (
           <div ref={compactHeaderRef} class="reader-compact-header" data-testid="reader-compact-header">
@@ -1149,6 +1019,102 @@ export function ReaderView({
           )}
 
           {!isFullscreen && (
+            <div class="reader-bottom-bar" data-testid="reader-bottom-bar">
+              <div class="reader-bottom-bar-left">
+                <button
+                  type="button"
+                  class="nav-btn bar-icon-btn"
+                  data-testid="reader-menu-btn"
+                  aria-label={t('reader.menu')}
+                  title={t('reader.menu')}
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLButtonElement).blur();
+                    setShowDrawer((v) => !v);
+                  }}
+                >
+                  <MenuIcon className="bar-icon" />
+                  <span class="bottom-bar-label">{t('reader.menu')}</span>
+                </button>
+                {navHistory.length > 0 && (
+                  <button
+                    type="button"
+                    class="nav-btn bar-icon-btn"
+                    data-testid="reader-back-history-btn"
+                    aria-label={t('reader.navBack')}
+                    title={t('reader.navBack')}
+                    onClick={(e) => {
+                      (e.currentTarget as HTMLButtonElement).blur();
+                      handleNavBack();
+                    }}
+                  >
+                    <BackHistoryIcon className="bar-icon" />
+                  </button>
+                )}
+              </div>
+
+              <div class="reader-bottom-bar-right">
+                <button
+                  type="button"
+                  class="nav-btn bar-icon-btn"
+                  data-testid="reader-theme-cycle-btn"
+                  aria-label={`${t('theme.label')}: ${t(`theme.${themeMode}`)}`}
+                  title={`${t('theme.label')}: ${t(`theme.${themeMode}`)}`}
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLButtonElement).blur();
+                    onCycleTheme();
+                  }}
+                >
+                  <ThemeModeIcon mode={themeMode} className="bar-icon" />
+                  <span class="bottom-bar-label">{t(`theme.${themeMode}`)}</span>
+                </button>
+                <button
+                  type="button"
+                  class="nav-btn bar-icon-btn"
+                  data-testid="toggle-toc-btn"
+                  aria-label={t('reader.toc')}
+                  title={t('reader.toc')}
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLButtonElement).blur();
+                    setShowToc(true);
+                  }}
+                >
+                  <TocIcon className="bar-icon" />
+                  <span class="bottom-bar-label">{t('reader.tocShort')}</span>
+                </button>
+                <button
+                  type="button"
+                  class="nav-btn bar-icon-btn"
+                  data-testid="reader-search-btn"
+                  aria-label={t('reader.searchTitle')}
+                  title={t('reader.searchTitle')}
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLButtonElement).blur();
+                    setShowSearch(true);
+                  }}
+                >
+                  <SearchIcon className="bar-icon" />
+                  <span class="bottom-bar-label">{t('reader.searchShort')}</span>
+                </button>
+                <button
+                  type="button"
+                  class={`nav-btn bar-icon-btn ${activeBookmark ? 'nav-btn-active' : ''}`}
+                  data-testid="reader-bookmark-btn"
+                  aria-pressed={activeBookmark}
+                  aria-label={t('reader.bookmarkShort')}
+                  title={t('reader.bookmarkShort')}
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLButtonElement).blur();
+                    handleToggleBookmark();
+                  }}
+                >
+                  <BookmarkIcon active={activeBookmark} className="bar-icon" />
+                  <span class="bottom-bar-label">{t('reader.bookmarkShort')}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isFullscreen && (
             <ReaderStatusBar
               book={book}
               metrics={metrics}
@@ -1238,65 +1204,168 @@ export function ReaderView({
             <div class="drawer-actions-col">
               <button
                 type="button"
-                class="nav-btn"
+                class="nav-btn drawer-action-btn"
+                data-testid="drawer-library-btn"
                 onClick={() => {
                   setShowDrawer(false);
                   navigateTo({ name: 'library' });
                 }}
               >
-                {t('reader.backToLibrary')}
+                <LibraryIcon className="bar-icon" />
+                <span>{t('reader.backToLibrary')}</span>
               </button>
               <button
                 type="button"
-                class="nav-btn"
+                class="nav-btn drawer-action-btn"
                 data-testid="drawer-toc-btn"
                 onClick={() => {
                   setShowDrawer(false);
                   setShowToc(true);
                 }}
               >
-                {t('reader.toc')}
+                <TocIcon className="bar-icon" />
+                <span>{t('reader.toc')}</span>
               </button>
               <button
                 type="button"
-                class="nav-btn"
+                class="nav-btn drawer-action-btn"
                 data-testid="drawer-search-btn"
                 onClick={() => {
                   setShowDrawer(false);
                   setShowSearch(true);
                 }}
               >
-                {t('reader.searchTitle')}
+                <SearchIcon className="bar-icon" />
+                <span>{t('reader.searchTitle')}</span>
               </button>
               <button
                 type="button"
-                class="nav-btn"
+                class="nav-btn drawer-action-btn"
                 data-testid="drawer-jump-btn"
                 onClick={() => {
                   setShowDrawer(false);
                   setShowJump(true);
                 }}
               >
-                {t('reader.jumpToTitle')}
+                <JumpIcon className="bar-icon" />
+                <span>{t('reader.jumpToTitle')}</span>
               </button>
               <button
                 type="button"
-                class="nav-btn"
+                class="nav-btn drawer-action-btn"
                 data-testid="toggle-info-btn"
                 onClick={() => {
                   setShowDrawer(false);
                   setShowInfo(true);
                 }}
               >
-                {t('reader.metadata')}
+                <InfoIcon className="bar-icon" />
+                <span>{t('reader.metadata')}</span>
+              </button>
+              <button
+                type="button"
+                class="nav-btn drawer-action-btn"
+                data-testid="reader-fullscreen-btn"
+                onClick={() => {
+                  setShowDrawer(false);
+                  onFullscreenChange(!isFullscreen);
+                }}
+              >
+                <FullscreenIcon exit={isFullscreen} className="bar-icon" />
+                <span>{isFullscreen ? t('reader.exitFullscreen') : t('reader.fullscreen')}</span>
+              </button>
+              <button
+                type="button"
+                class="nav-btn drawer-action-btn"
+                data-testid="drawer-settings-btn"
+                onClick={() => {
+                  setShowDrawer(false);
+                  navigateTo({ name: 'settings' });
+                }}
+              >
+                <SettingsIcon className="bar-icon" />
+                <span>{t('nav.settings')}</span>
               </button>
 
               <hr class="drawer-divider" />
 
+              <label class="drawer-control-row">
+                <span class="drawer-control-label">
+                  <ReadingModeIcon className="bar-icon" />
+                  <span>{t('reader.modeLabel')}</span>
+                </span>
+                <select
+                  id="reading-mode-select"
+                  class="select-control"
+                  data-testid="reading-mode-select"
+                  value={settings.readingMode}
+                  onChange={(e) => {
+                    const el = e.currentTarget as HTMLSelectElement;
+                    el.blur();
+                    handleModeSwitch(el.value as ReadingMode);
+                  }}
+                >
+                  <option value="paginated">{t('reader.modePaginated')}</option>
+                  <option value="chapter-scroll">{t('reader.modeChapterScroll')}</option>
+                  <option value="continuous-scroll">{t('reader.modeContinuousScroll')}</option>
+                </select>
+              </label>
+
+              {settings.readingMode === 'paginated' && (
+                <label class="drawer-control-row">
+                  <span class="drawer-control-label">
+                    <AnimationIcon className="bar-icon" />
+                    <span>{t('reader.animationLabel')}</span>
+                  </span>
+                  <select
+                    class="select-control"
+                    data-testid="page-animation-select"
+                    value={settings.pageTurnAnimation}
+                    onChange={(e) => {
+                      const el = e.currentTarget as HTMLSelectElement;
+                      el.blur();
+                      updateSettings((prev) => ({
+                        ...prev,
+                        pageTurnAnimation: el.value as PageTurnAnimation,
+                      }));
+                    }}
+                  >
+                    <option value="slide">{t('reader.animationSlide')}</option>
+                    <option value="fade">{t('reader.animationFade')}</option>
+                    <option value="cover">{t('reader.animationCover')}</option>
+                    <option value="none">{t('reader.animationNone')}</option>
+                  </select>
+                </label>
+              )}
+
+              <label class="drawer-control-row">
+                <span class="drawer-control-label">
+                  <GlobeIcon className="bar-icon" />
+                  <span>{t('language.label')}</span>
+                </span>
+                <select
+                  class="select-control"
+                  data-testid="drawer-lang-select"
+                  value={preference}
+                  onChange={(e) => {
+                    const el = e.currentTarget as HTMLSelectElement;
+                    el.blur();
+                    setPreference(el.value as LanguagePreference);
+                  }}
+                >
+                  <option value="auto">{t('language.auto')}</option>
+                  {getRegisteredLocales().map((loc) => (
+                    <option key={loc.code} value={loc.code}>
+                      {loc.nativeName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
               <div class="drawer-inline-row">
                 <button
                   type="button"
-                  class="nav-btn"
+                  class="nav-btn drawer-action-btn"
                   data-testid="prev-chapter-btn"
                   disabled={chapterIndex <= 0}
                   onClick={() => {
@@ -1304,11 +1373,12 @@ export function ReaderView({
                     navigateToTarget(chapterIndex - 1, { kind: 'start' });
                   }}
                 >
-                  {t('reader.prevChapter')}
+                  <PrevChapterIcon className="bar-icon" />
+                  <span>{t('reader.prevChapter')}</span>
                 </button>
                 <button
                   type="button"
-                  class="nav-btn"
+                  class="nav-btn drawer-action-btn"
                   data-testid="next-chapter-btn"
                   disabled={chapterIndex >= book.chapterCount - 1}
                   onClick={() => {
@@ -1316,16 +1386,21 @@ export function ReaderView({
                     navigateToTarget(chapterIndex + 1, { kind: 'start' });
                   }}
                 >
-                  {t('reader.nextChapter')}
+                  <span>{t('reader.nextChapter')}</span>
+                  <NextChapterIcon className="bar-icon" />
                 </button>
               </div>
 
               <div class="drawer-inline-row">
-                <span>{t('reader.fontSizeLabel')}: {settings.typography.body.sizePx}px</span>
+                <span class="drawer-control-label">
+                  <FontSizeIcon className="bar-icon" />
+                  <span>{t('reader.fontSizeLabel')}: {settings.typography.body.sizePx}px</span>
+                </span>
                 <div class="search-nav-btns">
                   <button
                     type="button"
                     class="nav-btn"
+                    data-testid="drawer-font-dec-btn"
                     onClick={() =>
                       updateSettings((prev) => {
                         const nextSize = Math.max(12, prev.typography.body.sizePx - 1);
@@ -1345,6 +1420,7 @@ export function ReaderView({
                   <button
                     type="button"
                     class="nav-btn"
+                    data-testid="drawer-font-inc-btn"
                     onClick={() =>
                       updateSettings((prev) => {
                         const nextSize = Math.min(36, prev.typography.body.sizePx + 1);
