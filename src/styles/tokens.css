@@ -10,6 +10,8 @@
   --color-accent-contrast: #ffffff;
   --color-danger: #dc2626;
   --color-success: #16a34a;
+  --color-status-bg: #ffffff;
+  --color-status-text: #6b635a;
 
   --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-body: Georgia, 'Times New Roman', serif;
@@ -17,8 +19,30 @@
   --font-status: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
   --reader-font-size: 18px;
+  --reader-body-weight: 400;
+  --reader-body-style: normal;
+  --reader-body-spacing: 0em;
   --reader-line-height: 1.65;
+
+  --reader-heading-size: 23px;
+  --reader-heading-weight: 700;
+  --reader-heading-style: normal;
+  --reader-heading-spacing: 0em;
+  --reader-heading-line-height: 1.3;
+
+  --reader-status-size: 12px;
+  --reader-status-weight: 400;
+  --reader-status-style: normal;
+  --reader-status-spacing: 0em;
+  --reader-status-line-height: 1.35;
+
+  --reader-margin-x: 18px;
+  --reader-margin-y: 12px;
+  --reader-indent: 1.2em;
+  --reader-text-align: left;
+  --reader-hyphens: none;
   --reader-max-width: 720px;
+  --reader-bg-image: none;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -36,6 +60,8 @@
   --color-accent-contrast: #ffffff;
   --color-danger: #f87171;
   --color-success: #4ade80;
+  --color-status-bg: #1b1b1f;
+  --color-status-text: #a1a1aa;
 }
 
 *,

@@ -11,7 +11,33 @@ const DICTIONARIES: Record<Locale, Record<TranslationKey, string>> = {
   ru,
 };
 
-let currentPreference: LanguagePreference = 'auto';
+const LANG_STORAGE_KEY = 'folio-reader-lang-v1';
+
+function readPersistedLanguage(): LanguagePreference {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+      const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+      if (saved === 'en' || saved === 'ru' || saved === 'auto') {
+        return saved;
+      }
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return 'auto';
+}
+
+function persistLanguage(pref: LanguagePreference): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      window.localStorage.setItem(LANG_STORAGE_KEY, pref);
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+let currentPreference: LanguagePreference = readPersistedLanguage();
 const listeners = new Set<() => void>();
 
 export function detectBrowserLocale(): Locale {
@@ -40,6 +66,7 @@ export function getLanguagePreference(): LanguagePreference {
 
 export function setLanguagePreference(pref: LanguagePreference): void {
   currentPreference = pref;
+  persistLanguage(pref);
   if (typeof document !== 'undefined') {
     document.documentElement.lang = getEffectiveLocale(pref);
   }

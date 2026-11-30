@@ -28,6 +28,7 @@ export interface PaginatedViewProps {
   metrics: BookChapterMetrics;
   animation: PageTurnAnimation;
   fontSize: number;
+  layoutSignature?: string;
   initialTarget: PaginatedTarget;
   turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
   enableTapZones: boolean;
@@ -56,6 +57,7 @@ export function PaginatedView({
   metrics,
   animation,
   fontSize,
+  layoutSignature,
   initialTarget,
   turnRequest,
   enableTapZones,
@@ -128,7 +130,7 @@ export function PaginatedView({
     });
     ro.observe(stage);
     return () => ro.disconnect();
-  }, [measureStage]);
+  }, [measureStage, layoutSignature]);
 
   const computePageCount = useCallback((): number => {
     const cols = columnsRef.current;
@@ -198,7 +200,7 @@ export function PaginatedView({
 
     setPageIndex(nextPage);
     pageIndexRef.current = nextPage;
-  }, [chapter, layout.pageWidth, layout.pageHeight, fontSize, initialTarget, computePageCount, resolvePageForAnchor]);
+  }, [chapter, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolvePageForAnchor]);
 
   // Hydrate inline images and re-measure totalPages once images finish loading.
   useEffect(() => {

@@ -8,6 +8,7 @@ import {
   globalPercentToLocation,
   virtualPageToLocation,
 } from '@/reader/chapterMetrics';
+import { createWakeLockController } from '@/reader/wakeLock';
 import { navigateTo } from '@/router/hashRouter';
 import {
   CacheManager,
@@ -16,9 +17,8 @@ import {
   getBookState,
   getFootnote,
   listBooks,
-  loadReaderSettings,
   putBookState,
-  saveReaderSettings,
+  useReaderSettings,
 } from '@/storage';
 import type {
   BookmarkItem,
@@ -30,7 +30,6 @@ import type {
 import type {
   PageTurnAnimation,
   ReaderLocationUpdate,
-  ReaderSettings,
   ReadingMode,
   SearchMatch,
   TapZoneKey,
@@ -62,9 +61,9 @@ export function ReaderView({
   isFullscreen,
   onFullscreenChange,
 }: ReaderViewProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
-  const [settings, setSettings] = useState<ReaderSettings>(() => loadReaderSettings());
+  const [settings, updateSettings] = useReaderSettings();
   const [book, setBook] = useState<BookMetadata | null>(null);
   const [metricsChapters, setMetricsChapters] = useState<ChapterRecord[] | undefined>(undefined);
   const [chapterIndex, setChapterIndex] = useState(0);
@@ -131,6 +130,14 @@ export function ReaderView({
     [book, metricsChapters]
   );
 
+  useEffect(() => {
+    const wakeController = createWakeLockController();
+    void wakeController.setEnabled(settings.typography.wakeLock);
+    return () => {
+      void wakeController.release();
+    };
+  }, [settings.typography.wakeLock]);
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current !== null) {
@@ -139,14 +146,6 @@ export function ReaderView({
     toastTimerRef.current = window.setTimeout(() => {
       setToastMsg(null);
     }, 2200);
-  }, []);
-
-  const updateSettings = useCallback((updater: (prev: ReaderSettings) => ReaderSettings) => {
-    setSettings((prev) => {
-      const next = updater(prev);
-      saveReaderSettings(next);
-      return next;
-    });
   }, []);
 
   const persistBookStateNow = useCallback(
@@ -586,11 +585,27 @@ export function ReaderView({
       ? `[${location.pageInChapter}/${location.totalPagesInChapter}] ${currentChapterTitle}`
       : `[${chapterIndex + 1}/${Math.max(1, book?.chapterCount ?? 1)}] ${currentChapterTitle}`;
 
+  const layoutSignature = [
+    settings.typography.body.fontFamily,
+    settings.typography.body.bold,
+    settings.typography.body.italic,
+    settings.typography.body.letterSpacingEm,
+    settings.typography.body.lineHeight,
+    settings.typography.heading.fontFamily,
+    settings.typography.heading.sizePx,
+    settings.typography.marginHorizontalPx,
+    settings.typography.marginVerticalPx,
+    settings.typography.paragraphIndentEm,
+    settings.typography.textAlign,
+    settings.typography.hyphenation,
+    settings.typography.maxWidthPx,
+  ].join('|');
+
   return (
     <div
       class={`reader-shell ${isFullscreen ? 'reader-shell-fullscreen' : ''}`}
       data-testid="reader-view"
-      lang={book?.language || undefined}
+      lang={book?.language || locale}
     >
       {book && !isFullscreen && (
         <div class="reader-action-bar" data-testid="reader-action-bar">
@@ -727,7 +742,8 @@ export function ReaderView({
             chapter={chapter}
             metrics={metrics}
             animation={settings.pageTurnAnimation}
-            fontSize={settings.fontSize}
+            fontSize={settings.typography.body.sizePx}
+            layoutSignature={layoutSignature}
             initialTarget={navTarget}
             turnRequest={turnRequest}
             enableTapZones={settings.enableTapZones}
@@ -738,7 +754,14 @@ export function ReaderView({
             onOpenFootnote={(id) => void handleOpenFootnote(id)}
             onTapZone={handleTapZone}
             onFontSizeChange={(nextSize) =>
-              updateSettings((prev) => ({ ...prev, fontSize: nextSize }))
+              updateSettings((prev) => ({
+                ...prev,
+                fontSize: nextSize,
+                typography: {
+                  ...prev.typography,
+                  body: { ...prev.typography.body, sizePx: nextSize },
+                },
+              }))
             }
           />
         )}
@@ -748,7 +771,7 @@ export function ReaderView({
             book={book}
             chapter={chapter}
             metrics={metrics}
-            fontSize={settings.fontSize}
+            fontSize={settings.typography.body.sizePx}
             initialTarget={navTarget}
             turnRequest={turnRequest}
             onRequestChapter={handleRequestChapter}
@@ -762,7 +785,7 @@ export function ReaderView({
             book={book}
             initialChapterIndex={continuousBaseChapter}
             metrics={metrics}
-            fontSize={settings.fontSize}
+            fontSize={settings.typography.body.sizePx}
             initialTarget={navTarget}
             turnRequest={turnRequest}
             onLocationChange={handleLocationChange}
@@ -907,16 +930,23 @@ export function ReaderView({
               </div>
 
               <div class="drawer-inline-row">
-                <span>{t('reader.fontSizeLabel')}: {settings.fontSize}px</span>
+                <span>{t('reader.fontSizeLabel')}: {settings.typography.body.sizePx}px</span>
                 <div class="search-nav-btns">
                   <button
                     type="button"
                     class="nav-btn"
                     onClick={() =>
-                      updateSettings((prev) => ({
-                        ...prev,
-                        fontSize: Math.max(12, prev.fontSize - 1),
-                      }))
+                      updateSettings((prev) => {
+                        const nextSize = Math.max(12, prev.typography.body.sizePx - 1);
+                        return {
+                          ...prev,
+                          fontSize: nextSize,
+                          typography: {
+                            ...prev.typography,
+                            body: { ...prev.typography.body, sizePx: nextSize },
+                          },
+                        };
+                      })
                     }
                   >
                     A-
@@ -925,10 +955,17 @@ export function ReaderView({
                     type="button"
                     class="nav-btn"
                     onClick={() =>
-                      updateSettings((prev) => ({
-                        ...prev,
-                        fontSize: Math.min(36, prev.fontSize + 1),
-                      }))
+                      updateSettings((prev) => {
+                        const nextSize = Math.min(36, prev.typography.body.sizePx + 1);
+                        return {
+                          ...prev,
+                          fontSize: nextSize,
+                          typography: {
+                            ...prev.typography,
+                            body: { ...prev.typography.body, sizePx: nextSize },
+                          },
+                        };
+                      })
                     }
                   >
                     A+

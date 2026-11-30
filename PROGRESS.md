@@ -2,8 +2,8 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 2 Complete — Ready for Phase 3 (Theming, Custom Assets & i18n)
-- **Active Task**: Phase 3 / Milestone 3.1 — 3-state theme selector (`Light`/`Dark`/`Auto`), independent customizable Light & Dark profiles, Day/Sepia/Night/AMOLED Black presets
+- **Current Phase**: Phase 3 Complete — Ready for Phase 4 (Cloud Storage `StorageProvider` + WebDAV & Sync)
+- **Active Task**: Phase 4 / Milestone 4.1 — `StorageProvider` interface, WebDAV adapter (`PROPFIND`, `GET` stream, `PUT`, `MKCOL`, `DELETE`, `HEAD`), connection UI, `README.md` nginx CORS snippet
 
 ## Phase Checklist
 
@@ -20,9 +20,9 @@
 - [x] **2.4 Navigation Tools**: Hierarchical TOC with `Expand All` / `Collapse All`, current chapter highlight & stats (`page`, `%`, `length`), bookmarks list & toggle, in-book search (FB2 + streaming EPUB ZIP scan) with match jump, Jump to `%`/Page dialog with slider, Book Properties modal with cover & pin toggle
 
 ### Phase 3 — Theming, Custom Assets & i18n
-- [ ] **3.1 Theme Profiles**: 3-state selector (`Light`/`Dark`/`Auto`), independent customizable Light & Dark profiles, Day/Sepia/Night/AMOLED Black presets
-- [ ] **3.2 Typography & Layout**: CSS custom properties for body/headings/status/footnotes, margins, indent, alignment, `hyphens: auto`, Wake Lock, desktop max-width slider & shortcuts
-- [ ] **3.3 Custom Assets & Complete i18n**: Cloud/local custom fonts (`FontFace`) & background textures, full `en`/`ru` localization parity
+- [x] **3.1 Theme Profiles**: 3-state selector (`Light`/`Dark`/`Auto`), independent customizable Light & Dark profiles, Day/Sepia/Night/AMOLED Black (`#000000`) presets
+- [x] **3.2 Typography & Layout**: CSS custom properties for Body Text / Headings / Status Bar & Footnotes (family, size, weight/bold, italic, letter spacing, line height), margins, indent, alignment (`left`/`justify`), `hyphens: auto`, Wake Lock, desktop max-width slider (`600–1000 px`) & shortcuts
+- [x] **3.3 Custom Assets & Complete i18n**: Cached custom fonts (`FontFace` API, `.ttf`/`.otf`/`.woff2`) & background textures (`Blob`, `.jpg`/`.png`/`.webp`) in IndexedDB `customAssets` store (`DB_VERSION = 2`), persisted language preference (`Auto`/`en`/`ru`), full `en`/`ru` localization parity
 
 ### Phase 4 — Cloud Storage (`StorageProvider` + WebDAV) & Sync
 - [ ] **4.1 StorageProvider & WebDAV**: `StorageProvider` interface, WebDAV adapter (`PROPFIND`, `GET` stream, `PUT`, `MKCOL`, `DELETE`, `HEAD`), connection UI, `README.md` nginx CORS snippet
@@ -34,13 +34,13 @@
 
 ## Last Verified State
 
-- **Last Commit**: `e77d9fd` (Milestone 1.4) -> Phase 2 commit (pending below)
-- **Passing Commands**: `npm run typecheck`, `npm test` (5 files, 18 tests), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `97b9dd6` (Phase 2) -> Phase 3 commit pending
+- **Passing Commands**: `npm run typecheck`, `npm test` (6 files, 21 tests), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
-  - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified `synthetic-large-8mb.fb2` (10.0 MB, 120 chapters) across Paginated (`scrollHeight === clientHeight`, zero overflow at 584 px / 553 px / 517 px), Chapter Scroll, and Continuous Scroll (`active ± 1` virtualization with spacers), bottom footnote preview ONLY in Paginated mode, inline footnote overlay + `Esc`, TOC stats + chapter jump + history back, bookmark save, in-book search (`[25.10]` -> exact page `[3/80]`), Jump-To `65%`, Book Properties, fullscreen (`f` / `Esc`), and mobile 9-zone tap grid (next page & fullscreen toggle, `scrollWidth === 390`).
-  - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`): 0 console errors; verified `synthetic-multi-chapter.epub` (40 chapters) across Paginated (`scrollHeight === clientHeight` at 553 px / 551 px), footnote preview on chapter 1, uncached EPUB streaming search (`[20.2]`), Continuous Scroll `active ± 1` virtualization (`[18, 19, 20]`, spacers, `scrollTop = 91989`), zero mobile horizontal overflow (`390`), and `en`/`ru` Settings & 9-zone tap grid localization.
+  - **Microsoft Edge** (`playwright-edge`, `1280x800`): 0 console errors; configured independent Light (`Sepia` `#f6eedb`) and Dark (`AMOLED Black` `#000000`) profiles, desktop column max-width (`880 px`), `justify` alignment, `hyphens: auto`, verified live `01_Devyat_printsev_Ambera.fb2` (`lang="ru"`) in AMOLED Black (`#000000`) and cycled `Dark -> Auto -> Light` back to Sepia (`#f6eedb`) with zero pagination overflow (`582/582`).
+  - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence of language + theme across page reload.
 
 ## Known Issues & Exact Next Step
 
 - **Known Issues**: None.
-- **Exact Next Step**: Begin Phase 3 / Milestone 3.1 — implement 3-state theme selector (`Light`/`Dark`/`Auto`), independent Light & Dark customizable profiles, and Day / Sepia / Night / AMOLED Black presets wired through CSS custom properties.
+- **Exact Next Step**: Begin Phase 4 / Milestone 4.1 — implement `StorageProvider` (`src/storage/StorageProvider.ts`), the concrete WebDAV adapter (`PROPFIND`, `GET` stream, `PUT`, `MKCOL`, `DELETE`, `HEAD`), WebDAV connection settings UI, and `nginx` CORS documentation in `README.md`.

@@ -9,6 +9,8 @@ import type {
   SyncQueueItem,
 } from '@/types/book';
 
+import type { CustomAssetRecord } from '@/types/reader';
+
 export interface RawFileFallbackRecord {
   key: string;
   data: ArrayBuffer;
@@ -57,10 +59,17 @@ export interface FolioDBSchema extends DBSchema {
     key: string;
     value: RawFileFallbackRecord;
   };
+  customAssets: {
+    key: string;
+    value: CustomAssetRecord;
+    indexes: {
+      'by-kind': 'font' | 'background';
+    };
+  };
 }
 
 const DB_NAME = 'folio-reader-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<FolioDBSchema>> | null = null;
 let dbInstance: IDBPDatabase<FolioDBSchema> | null = null;
@@ -100,6 +109,10 @@ export function getFolioDB(): Promise<IDBPDatabase<FolioDBSchema>> {
         }
         if (!db.objectStoreNames.contains('rawFilesFallback')) {
           db.createObjectStore('rawFilesFallback', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('customAssets')) {
+          const custom = db.createObjectStore('customAssets', { keyPath: 'id' });
+          custom.createIndex('by-kind', 'kind');
         }
       },
     }).then((db) => {
@@ -266,6 +279,38 @@ export async function putBookState(state: BookStateRecord): Promise<void> {
 export async function getBookState(pathHash: string): Promise<BookStateRecord | undefined> {
   const db = await getFolioDB();
   return db.get('states', pathHash);
+}
+
+export async function putCustomAsset(asset: CustomAssetRecord): Promise<void> {
+  const needsArrayBuffer = asset.kind === 'font' || !supportsBlobStructuredClone();
+  const record: CustomAssetRecord = needsArrayBuffer
+    ? { ...asset, data: asset.data ?? (await asset.blob.arrayBuffer()) }
+    : asset;
+  const db = await getFolioDB();
+  await db.put('customAssets', record);
+}
+
+export async function getCustomAsset(id: string): Promise<CustomAssetRecord | undefined> {
+  const db = await getFolioDB();
+  const rec = await db.get('customAssets', id);
+  if (!rec) return undefined;
+  if (rec.data && (typeof rec.blob?.size !== 'number' || typeof rec.blob?.slice !== 'function')) {
+    return { ...rec, blob: new Blob([rec.data], { type: rec.mimeType }) };
+  }
+  return rec;
+}
+
+export async function listCustomAssets(kind?: 'font' | 'background'): Promise<CustomAssetRecord[]> {
+  const db = await getFolioDB();
+  const rows = kind
+    ? await db.getAllFromIndex('customAssets', 'by-kind', kind)
+    : await db.getAll('customAssets');
+  return rows.sort((a, b) => b.addedAt - a.addedAt);
+}
+
+export async function deleteCustomAsset(id: string): Promise<void> {
+  const db = await getFolioDB();
+  await db.delete('customAssets', id);
 }
 
 /**

@@ -1,11 +1,31 @@
-import { useState } from 'preact/hooks';
-import { useI18n } from '@/i18n';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { type LanguagePreference, useI18n } from '@/i18n';
+import { createWakeLockController } from '@/reader/wakeLock';
 import {
   DEFAULT_TAP_ZONES,
-  loadReaderSettings,
-  saveReaderSettings,
+  deleteCustomAsset,
+  importCustomBackgroundFile,
+  importCustomFontFile,
+  listCustomAssets,
+  useReaderSettings,
 } from '@/storage';
-import type { ReaderSettings, TapZoneAction, TapZoneKey } from '@/types/reader';
+import {
+  BUILTIN_FONT_OPTIONS,
+  DEFAULT_BODY_FONT,
+  DEFAULT_HEADING_FONT,
+  DEFAULT_STATUS_FONT,
+  DEFAULT_TYPOGRAPHY,
+  THEME_PRESETS,
+} from '@/styles/themePresets';
+import type {
+  CustomAssetRecord,
+  FontStyleSettings,
+  TapZoneAction,
+  TapZoneKey,
+  ThemeMode,
+  ThemePresetId,
+  ThemeProfile,
+} from '@/types/reader';
 
 const TAP_ZONE_KEYS: TapZoneKey[] = [
   'topLeft',
@@ -30,34 +50,775 @@ const TAP_ACTIONS: TapZoneAction[] = [
   'none',
 ];
 
-export function SettingsView({
-  themeMode,
+function FontGroupEditor({
+  title,
+  testIdPrefix,
+  value,
+  minSize,
+  maxSize,
+  customFonts,
+  onChange,
 }: {
-  themeMode: 'light' | 'dark' | 'auto';
+  title: string;
+  testIdPrefix: string;
+  value: FontStyleSettings;
+  minSize: number;
+  maxSize: number;
+  customFonts: CustomAssetRecord[];
+  onChange: (next: FontStyleSettings) => void;
 }) {
-  const { t, preference } = useI18n();
-  const [settings, setSettings] = useState<ReaderSettings>(() => loadReaderSettings());
+  const { t } = useI18n();
 
-  const update = (updater: (prev: ReaderSettings) => ReaderSettings) => {
-    setSettings((prev) => {
-      const next = updater(prev);
-      saveReaderSettings(next);
-      return next;
+  return (
+    <div class="font-style-card" data-testid={`${testIdPrefix}-font-card`}>
+      <strong>{title}</strong>
+
+      <div class="settings-section-grid">
+        <label class="settings-field">
+          <span>{t('settings.fontFamily')}</span>
+          <select
+            class="select-control"
+            data-testid={`${testIdPrefix}-font-family`}
+            value={value.fontFamily}
+            onChange={(e) =>
+              onChange({ ...value, fontFamily: (e.target as HTMLSelectElement).value })
+            }
+          >
+            {BUILTIN_FONT_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.cssValue}>
+                {t(opt.labelKey)}
+              </option>
+            ))}
+            {customFonts.map((cf) => (
+              <option key={cf.id} value={`"${cf.name}", serif`}>
+                {cf.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label class="settings-field">
+          <span>{t('settings.fontSizePx', { value: value.sizePx })}</span>
+          <input
+            type="range"
+            min={minSize}
+            max={maxSize}
+            step={1}
+            data-testid={`${testIdPrefix}-font-size`}
+            value={value.sizePx}
+            onInput={(e) =>
+              onChange({ ...value, sizePx: Number((e.target as HTMLInputElement).value) })
+            }
+          />
+        </label>
+
+        <label class="settings-field">
+          <span>{t('settings.lineHeight', { value: value.lineHeight.toFixed(2) })}</span>
+          <input
+            type="range"
+            min={1.0}
+            max={2.4}
+            step={0.05}
+            value={value.lineHeight}
+            onInput={(e) =>
+              onChange({ ...value, lineHeight: Number((e.target as HTMLInputElement).value) })
+            }
+          />
+        </label>
+
+        <label class="settings-field">
+          <span>{t('settings.letterSpacing', { value: value.letterSpacingEm.toFixed(2) })}</span>
+          <input
+            type="range"
+            min={-0.04}
+            max={0.2}
+            step={0.01}
+            value={value.letterSpacingEm}
+            onInput={(e) =>
+              onChange({
+                ...value,
+                letterSpacingEm: Number((e.target as HTMLInputElement).value),
+              })
+            }
+          />
+        </label>
+      </div>
+
+      <div class="settings-inline-controls">
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            checked={value.bold}
+            onChange={(e) =>
+              onChange({ ...value, bold: (e.target as HTMLInputElement).checked })
+            }
+          />
+          <span>{t('settings.fontBold')}</span>
+        </label>
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            checked={value.italic}
+            onChange={(e) =>
+              onChange({ ...value, italic: (e.target as HTMLInputElement).checked })
+            }
+          />
+          <span>{t('settings.fontItalic')}</span>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+export function SettingsView() {
+  const { t, preference, setPreference } = useI18n();
+  const [settings, updateSettings] = useReaderSettings();
+
+  const [editingProfile, setEditingProfile] = useState<'light' | 'dark'>(() =>
+    settings.themeMode === 'dark' ? 'dark' : 'light'
+  );
+  const [customFonts, setCustomFonts] = useState<CustomAssetRecord[]>([]);
+  const [customBgs, setCustomBgs] = useState<CustomAssetRecord[]>([]);
+  const [assetError, setAssetError] = useState<string | null>(null);
+
+  const fontInputRef = useRef<HTMLInputElement>(null);
+  const bgInputRef = useRef<HTMLInputElement>(null);
+
+  const wakeSupported = createWakeLockController().isSupported();
+
+  const refreshCustomAssets = useCallback(async () => {
+    const all = await listCustomAssets();
+    setCustomFonts(all.filter((a) => a.kind === 'font'));
+    setCustomBgs(all.filter((a) => a.kind === 'background'));
+  }, []);
+
+  useEffect(() => {
+    void refreshCustomAssets();
+  }, [refreshCustomAssets]);
+
+  const activeEditedProfile: ThemeProfile =
+    editingProfile === 'dark' ? settings.darkProfile : settings.lightProfile;
+
+  const updateProfile = (updater: (prev: ThemeProfile) => ThemeProfile) => {
+    updateSettings((prev) => {
+      if (editingProfile === 'dark') {
+        return { ...prev, darkProfile: updater(prev.darkProfile) };
+      }
+      return { ...prev, lightProfile: updater(prev.lightProfile) };
     });
   };
 
+  const applyPreset = (targetProfile: 'light' | 'dark', presetId: ThemePresetId) => {
+    const preset = THEME_PRESETS[presetId];
+    updateSettings((prev) => {
+      if (targetProfile === 'dark') {
+        return {
+          ...prev,
+          darkProfile: { ...preset, backgroundAssetId: prev.darkProfile.backgroundAssetId },
+        };
+      }
+      return {
+        ...prev,
+        lightProfile: { ...preset, backgroundAssetId: prev.lightProfile.backgroundAssetId },
+      };
+    });
+    setEditingProfile(targetProfile);
+  };
+
+  const handleImportFont = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setAssetError(null);
+    try {
+      for (const file of Array.from(files)) {
+        await importCustomFontFile(file);
+      }
+      await refreshCustomAssets();
+    } catch (err) {
+      setAssetError(
+        t('settings.assetError', { message: err instanceof Error ? err.message : String(err) })
+      );
+    }
+  };
+
+  const handleImportBg = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setAssetError(null);
+    try {
+      for (const file of Array.from(files)) {
+        await importCustomBackgroundFile(file);
+      }
+      await refreshCustomAssets();
+    } catch (err) {
+      setAssetError(
+        t('settings.assetError', { message: err instanceof Error ? err.message : String(err) })
+      );
+    }
+  };
+
+  const handleDeleteAsset = async (asset: CustomAssetRecord) => {
+    await deleteCustomAsset(asset.id);
+    if (asset.kind === 'background') {
+      updateSettings((prev) => ({
+        ...prev,
+        lightProfile:
+          prev.lightProfile.backgroundAssetId === asset.id
+            ? { ...prev.lightProfile, backgroundAssetId: undefined }
+            : prev.lightProfile,
+        darkProfile:
+          prev.darkProfile.backgroundAssetId === asset.id
+            ? { ...prev.darkProfile, backgroundAssetId: undefined }
+            : prev.darkProfile,
+      }));
+    }
+    await refreshCustomAssets();
+  };
+
+  const colorEntries: Array<{
+    key: 'bgColor' | 'appBgColor' | 'textColor' | 'linkColor' | 'statusBgColor' | 'statusTextColor';
+    label: string;
+  }> = [
+    { key: 'bgColor', label: t('settings.colorPageBg') },
+    { key: 'appBgColor', label: t('settings.colorAppBg') },
+    { key: 'textColor', label: t('settings.colorText') },
+    { key: 'linkColor', label: t('settings.colorLink') },
+    { key: 'statusBgColor', label: t('settings.colorStatusBg') },
+    { key: 'statusTextColor', label: t('settings.colorStatusText') },
+  ];
+
   return (
     <div class="library-stack" data-testid="settings-view">
+      {/* Language & Theme Selector */}
       <section class="card">
         <h1 style={{ marginTop: 0 }}>{t('nav.settings')}</h1>
-        <p>
-          {t('language.label')}: {t(`language.${preference}`)}
-        </p>
-        <p style={{ marginBottom: 0 }}>
-          {t('theme.label')}: {t(`theme.${themeMode}`)}
-        </p>
+
+        <div class="settings-section-grid">
+          <label class="settings-field">
+            <span>{t('language.label')}</span>
+            <select
+              class="select-control"
+              data-testid="settings-lang-select"
+              value={preference}
+              onChange={(e) =>
+                setPreference((e.target as HTMLSelectElement).value as LanguagePreference)
+              }
+            >
+              <option value="auto">{t('language.auto')}</option>
+              <option value="en">{t('language.en')}</option>
+              <option value="ru">{t('language.ru')}</option>
+            </select>
+          </label>
+
+          <div class="settings-field">
+            <span>{t('theme.label')}</span>
+            <div class="settings-preset-bar">
+              {(['light', 'dark', 'auto'] as ThemeMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  class={`nav-btn ${settings.themeMode === mode ? 'nav-btn-active' : ''}`}
+                  data-testid={`settings-theme-${mode}`}
+                  onClick={() => updateSettings((prev) => ({ ...prev, themeMode: mode }))}
+                >
+                  {t(`theme.${mode}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
       </section>
 
+      {/* Independent Light & Dark Theme Profiles */}
+      <section class="card" data-testid="theme-profiles-section">
+        <div class="library-header-row">
+          <h2 style={{ margin: 0 }}>{t('settings.themeSection')}</h2>
+          <div class="settings-preset-bar" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editingProfile === 'light'}
+              class={`nav-btn ${editingProfile === 'light' ? 'nav-btn-active' : ''}`}
+              data-testid="profile-tab-light"
+              onClick={() => setEditingProfile('light')}
+            >
+              {t('settings.profileLight')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editingProfile === 'dark'}
+              class={`nav-btn ${editingProfile === 'dark' ? 'nav-btn-active' : ''}`}
+              data-testid="profile-tab-dark"
+              onClick={() => setEditingProfile('dark')}
+            >
+              {t('settings.profileDark')}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ marginTop: '12px' }}>
+          <span class="muted" style={{ fontSize: '0.85rem', display: 'block', marginBottom: '6px' }}>
+            {t('settings.presetsLabel')}
+          </span>
+          <div class="settings-preset-bar">
+            {editingProfile === 'light' ? (
+              <>
+                <button
+                  type="button"
+                  class={`nav-btn ${activeEditedProfile.presetId === 'day' ? 'nav-btn-active' : ''}`}
+                  data-testid="preset-day-btn"
+                  onClick={() => applyPreset('light', 'day')}
+                >
+                  {t('settings.presetDay')}
+                </button>
+                <button
+                  type="button"
+                  class={`nav-btn ${activeEditedProfile.presetId === 'sepia' ? 'nav-btn-active' : ''}`}
+                  data-testid="preset-sepia-btn"
+                  onClick={() => applyPreset('light', 'sepia')}
+                >
+                  {t('settings.presetSepia')}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  class={`nav-btn ${activeEditedProfile.presetId === 'night' ? 'nav-btn-active' : ''}`}
+                  data-testid="preset-night-btn"
+                  onClick={() => applyPreset('dark', 'night')}
+                >
+                  {t('settings.presetNight')}
+                </button>
+                <button
+                  type="button"
+                  class={`nav-btn ${activeEditedProfile.presetId === 'amoled' ? 'nav-btn-active' : ''}`}
+                  data-testid="preset-amoled-btn"
+                  onClick={() => applyPreset('dark', 'amoled')}
+                >
+                  {t('settings.presetAmoled')}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div class="settings-section-grid" style={{ marginTop: '12px' }}>
+          {colorEntries.map((entry) => (
+            <label key={entry.key} class="settings-color-row">
+              <span>{entry.label}</span>
+              <input
+                type="color"
+                data-testid={`profile-color-${entry.key}`}
+                value={activeEditedProfile[entry.key]}
+                onInput={(e) => {
+                  const val = (e.target as HTMLInputElement).value;
+                  updateProfile((prev) => ({
+                    ...prev,
+                    presetId: 'custom',
+                    [entry.key]: val,
+                  }));
+                }}
+              />
+            </label>
+          ))}
+        </div>
+
+        <div class="settings-section-grid" style={{ marginTop: '10px' }}>
+          <label class="settings-field">
+            <span>{t('settings.backgroundImageLabel')}</span>
+            <select
+              class="select-control"
+              data-testid="profile-bg-select"
+              value={activeEditedProfile.backgroundAssetId ?? ''}
+              onChange={(e) => {
+                const val = (e.target as HTMLSelectElement).value;
+                updateProfile((prev) => ({
+                  ...prev,
+                  backgroundAssetId: val || undefined,
+                }));
+              }}
+            >
+              <option value="">{t('settings.backgroundNone')}</option>
+              {customBgs.map((bg) => (
+                <option key={bg.id} value={bg.id}>
+                  {bg.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {activeEditedProfile.backgroundAssetId && (
+            <label class="settings-field">
+              <span>
+                {t('settings.backgroundTintLabel', {
+                  percent: Math.round(activeEditedProfile.backgroundOpacity * 100),
+                })}
+              </span>
+              <input
+                type="range"
+                min={0.05}
+                max={0.75}
+                step={0.05}
+                value={activeEditedProfile.backgroundOpacity}
+                onInput={(e) =>
+                  updateProfile((prev) => ({
+                    ...prev,
+                    backgroundOpacity: Number((e.target as HTMLInputElement).value),
+                  }))
+                }
+              />
+            </label>
+          )}
+        </div>
+      </section>
+
+      {/* Typography & Layout Controls */}
+      <section class="card" data-testid="typography-section">
+        <div class="library-header-row">
+          <h2 style={{ margin: 0 }}>{t('settings.typographySection')}</h2>
+          <button
+            type="button"
+            class="nav-btn"
+            onClick={() =>
+              updateSettings((prev) => ({
+                ...prev,
+                fontSize: DEFAULT_BODY_FONT.sizePx,
+                typography: {
+                  ...DEFAULT_TYPOGRAPHY,
+                  body: { ...DEFAULT_BODY_FONT },
+                  heading: { ...DEFAULT_HEADING_FONT },
+                  statusAndNotes: { ...DEFAULT_STATUS_FONT },
+                },
+              }))
+            }
+          >
+            {t('settings.resetAllTypography')}
+          </button>
+        </div>
+
+        <FontGroupEditor
+          title={t('settings.fontGroupBody')}
+          testIdPrefix="body"
+          value={settings.typography.body}
+          minSize={12}
+          maxSize={36}
+          customFonts={customFonts}
+          onChange={(body) =>
+            updateSettings((prev) => ({
+              ...prev,
+              fontSize: body.sizePx,
+              typography: { ...prev.typography, body },
+            }))
+          }
+        />
+
+        <FontGroupEditor
+          title={t('settings.fontGroupHeading')}
+          testIdPrefix="heading"
+          value={settings.typography.heading}
+          minSize={14}
+          maxSize={48}
+          customFonts={customFonts}
+          onChange={(heading) =>
+            updateSettings((prev) => ({
+              ...prev,
+              typography: { ...prev.typography, heading },
+            }))
+          }
+        />
+
+        <FontGroupEditor
+          title={t('settings.fontGroupStatus')}
+          testIdPrefix="status"
+          value={settings.typography.statusAndNotes}
+          minSize={10}
+          maxSize={22}
+          customFonts={customFonts}
+          onChange={(statusAndNotes) =>
+            updateSettings((prev) => ({
+              ...prev,
+              typography: { ...prev.typography, statusAndNotes },
+            }))
+          }
+        />
+
+        <div class="settings-section-grid" style={{ marginTop: '14px' }}>
+          <label class="settings-field">
+            <span>{t('settings.maxWidthPx', { value: settings.typography.maxWidthPx })}</span>
+            <input
+              type="range"
+              min={600}
+              max={1000}
+              step={10}
+              data-testid="typography-max-width"
+              value={settings.typography.maxWidthPx}
+              onInput={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: {
+                    ...prev.typography,
+                    maxWidthPx: Number((e.target as HTMLInputElement).value),
+                  },
+                }))
+              }
+            />
+          </label>
+
+          <label class="settings-field">
+            <span>
+              {t('settings.marginHorizontal', { value: settings.typography.marginHorizontalPx })}
+            </span>
+            <input
+              type="range"
+              min={4}
+              max={64}
+              step={2}
+              value={settings.typography.marginHorizontalPx}
+              onInput={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: {
+                    ...prev.typography,
+                    marginHorizontalPx: Number((e.target as HTMLInputElement).value),
+                  },
+                }))
+              }
+            />
+          </label>
+
+          <label class="settings-field">
+            <span>
+              {t('settings.marginVertical', { value: settings.typography.marginVerticalPx })}
+            </span>
+            <input
+              type="range"
+              min={4}
+              max={48}
+              step={2}
+              value={settings.typography.marginVerticalPx}
+              onInput={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: {
+                    ...prev.typography,
+                    marginVerticalPx: Number((e.target as HTMLInputElement).value),
+                  },
+                }))
+              }
+            />
+          </label>
+
+          <label class="settings-field">
+            <span>
+              {t('settings.paragraphIndent', {
+                value: settings.typography.paragraphIndentEm.toFixed(1),
+              })}
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={3.0}
+              step={0.2}
+              value={settings.typography.paragraphIndentEm}
+              onInput={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: {
+                    ...prev.typography,
+                    paragraphIndentEm: Number((e.target as HTMLInputElement).value),
+                  },
+                }))
+              }
+            />
+          </label>
+
+          <label class="settings-field">
+            <span>{t('settings.textAlign')}</span>
+            <select
+              class="select-control"
+              data-testid="typography-text-align"
+              value={settings.typography.textAlign}
+              onChange={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: {
+                    ...prev.typography,
+                    textAlign: (e.target as HTMLSelectElement).value as 'left' | 'justify',
+                  },
+                }))
+              }
+            >
+              <option value="left">{t('settings.alignLeft')}</option>
+              <option value="justify">{t('settings.alignJustify')}</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="settings-toggles" style={{ marginTop: '12px' }}>
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              data-testid="typography-hyphenation"
+              checked={settings.typography.hyphenation}
+              onChange={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: {
+                    ...prev.typography,
+                    hyphenation: (e.target as HTMLInputElement).checked,
+                  },
+                }))
+              }
+            />
+            <span>{t('settings.hyphenation')}</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              data-testid="typography-wakelock"
+              checked={settings.typography.wakeLock}
+              onChange={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: {
+                    ...prev.typography,
+                    wakeLock: (e.target as HTMLInputElement).checked,
+                  },
+                }))
+              }
+            />
+            <span>{t('settings.wakeLock')}</span>
+          </label>
+          {!wakeSupported && (
+            <span class="muted" style={{ fontSize: '0.8rem' }}>
+              {t('settings.wakeLockUnsupported')}
+            </span>
+          )}
+        </div>
+      </section>
+
+      {/* Custom Fonts & Background Textures */}
+      <section class="card" data-testid="custom-assets-section">
+        <div class="library-header-row">
+          <h2 style={{ margin: 0 }}>{t('settings.customAssetsSection')}</h2>
+          <div class="settings-preset-bar">
+            <input
+              ref={fontInputRef}
+              type="file"
+              accept=".ttf,.otf,.woff2,.woff"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                void handleImportFont((e.target as HTMLInputElement).files);
+                (e.target as HTMLInputElement).value = '';
+              }}
+            />
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="import-font-btn"
+              onClick={() => fontInputRef.current?.click()}
+            >
+              {t('settings.importFontBtn')}
+            </button>
+
+            <input
+              ref={bgInputRef}
+              type="file"
+              accept=".jpg,.jpeg,.png,.webp"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                void handleImportBg((e.target as HTMLInputElement).files);
+                (e.target as HTMLInputElement).value = '';
+              }}
+            />
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="import-bg-btn"
+              onClick={() => bgInputRef.current?.click()}
+            >
+              {t('settings.importBgBtn')}
+            </button>
+          </div>
+        </div>
+
+        {assetError && <div class="error-banner">{assetError}</div>}
+
+        <div class="settings-section-grid" style={{ marginTop: '12px' }}>
+          <div>
+            <strong>{t('settings.fontFamily')}</strong>
+            {customFonts.length === 0 ? (
+              <p class="muted" style={{ fontSize: '0.85rem' }}>{t('settings.noCustomFonts')}</p>
+            ) : (
+              <ul class="custom-asset-list">
+                {customFonts.map((cf) => (
+                  <li key={cf.id} class="custom-asset-row">
+                    <span>{cf.name}</span>
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      onClick={() => void handleDeleteAsset(cf)}
+                    >
+                      {t('common.delete')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div>
+            <strong>{t('settings.backgroundImageLabel')}</strong>
+            {customBgs.length === 0 ? (
+              <p class="muted" style={{ fontSize: '0.85rem' }}>{t('settings.noCustomBackgrounds')}</p>
+            ) : (
+              <ul class="custom-asset-list">
+                {customBgs.map((bg) => (
+                  <li key={bg.id} class="custom-asset-row">
+                    <span>{bg.name}</span>
+                    <div class="search-nav-btns">
+                      <button
+                        type="button"
+                        class="nav-btn"
+                        onClick={() =>
+                          updateSettings((prev) => ({
+                            ...prev,
+                            lightProfile: { ...prev.lightProfile, backgroundAssetId: bg.id },
+                          }))
+                        }
+                      >
+                        {t('settings.applyLight')}
+                      </button>
+                      <button
+                        type="button"
+                        class="nav-btn"
+                        onClick={() =>
+                          updateSettings((prev) => ({
+                            ...prev,
+                            darkProfile: { ...prev.darkProfile, backgroundAssetId: bg.id },
+                          }))
+                        }
+                      >
+                        {t('settings.applyDark')}
+                      </button>
+                      <button
+                        type="button"
+                        class="nav-btn"
+                        onClick={() => void handleDeleteAsset(bg)}
+                      >
+                        {t('common.delete')}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Reader Interactions & 9-Zone Tap Grid */}
       <section class="card">
         <h2 style={{ marginTop: 0 }}>{t('settings.readerSection')}</h2>
 
@@ -67,7 +828,7 @@ export function SettingsView({
               type="checkbox"
               checked={settings.showProgressBarInFullscreen}
               onChange={(e) =>
-                update((p) => ({
+                updateSettings((p) => ({
                   ...p,
                   showProgressBarInFullscreen: (e.target as HTMLInputElement).checked,
                 }))
@@ -81,7 +842,7 @@ export function SettingsView({
               type="checkbox"
               checked={settings.enableTapZones}
               onChange={(e) =>
-                update((p) => ({
+                updateSettings((p) => ({
                   ...p,
                   enableTapZones: (e.target as HTMLInputElement).checked,
                 }))
@@ -95,7 +856,7 @@ export function SettingsView({
               type="checkbox"
               checked={settings.enableSwipe}
               onChange={(e) =>
-                update((p) => ({
+                updateSettings((p) => ({
                   ...p,
                   enableSwipe: (e.target as HTMLInputElement).checked,
                 }))
@@ -109,7 +870,7 @@ export function SettingsView({
               type="checkbox"
               checked={settings.enablePinchZoom}
               onChange={(e) =>
-                update((p) => ({
+                updateSettings((p) => ({
                   ...p,
                   enablePinchZoom: (e.target as HTMLInputElement).checked,
                 }))
@@ -125,7 +886,7 @@ export function SettingsView({
             type="button"
             class="nav-btn"
             onClick={() =>
-              update((p) => ({ ...p, tapZones: { ...DEFAULT_TAP_ZONES } }))
+              updateSettings((p) => ({ ...p, tapZones: { ...DEFAULT_TAP_ZONES } }))
             }
           >
             {t('settings.resetTapZones')}
@@ -141,7 +902,7 @@ export function SettingsView({
                 value={settings.tapZones[zoneKey]}
                 onChange={(e) => {
                   const val = (e.target as HTMLSelectElement).value as TapZoneAction;
-                  update((p) => ({
+                  updateSettings((p) => ({
                     ...p,
                     tapZones: { ...p.tapZones, [zoneKey]: val },
                   }));
