@@ -124,6 +124,24 @@ export function ReaderView({
 
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 768 ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches))
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const updateViewport = () => {
+      setIsMobileViewport(
+        window.innerWidth < 768 ||
+          (typeof window.matchMedia === 'function' &&
+            window.matchMedia('(pointer: coarse)').matches)
+      );
+    };
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
+  }, []);
 
   const saveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -632,6 +650,12 @@ export function ReaderView({
     settings.desktopMaxWidthPx,
   ].join('|');
 
+  const hasFullscreenTapZone =
+    settings.readingMode === 'paginated' &&
+    settings.enableTapZones &&
+    Object.values(settings.tapZones).includes('toggleChrome');
+  const showExitFullscreenButton = isFullscreen && !(isMobileViewport && hasFullscreenTapZone);
+
   return (
     <div
       class={`reader-shell ${isFullscreen ? 'reader-shell-fullscreen' : ''}`}
@@ -645,7 +669,10 @@ export function ReaderView({
               type="button"
               class="nav-btn"
               data-testid="reader-menu-btn"
-              onClick={() => setShowDrawer((v) => !v)}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                setShowDrawer((v) => !v);
+              }}
             >
               ☰ {t('reader.menu')}
             </button>
@@ -655,7 +682,10 @@ export function ReaderView({
                 class="nav-btn"
                 data-testid="reader-back-history-btn"
                 title={t('reader.navBack')}
-                onClick={handleNavBack}
+                onClick={(e) => {
+                  (e.currentTarget as HTMLButtonElement).blur();
+                  handleNavBack();
+                }}
               >
                 ←
               </button>
@@ -664,7 +694,10 @@ export function ReaderView({
               type="button"
               class="nav-btn"
               data-testid="reader-theme-cycle-btn"
-              onClick={onCycleTheme}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                onCycleTheme();
+              }}
             >
               {t(`theme.${themeMode}`)}
             </button>
@@ -679,9 +712,11 @@ export function ReaderView({
               class="select-control"
               data-testid="reading-mode-select"
               value={settings.readingMode}
-              onChange={(e) =>
-                handleModeSwitch((e.target as HTMLSelectElement).value as ReadingMode)
-              }
+              onChange={(e) => {
+                const el = e.currentTarget as HTMLSelectElement;
+                el.blur();
+                handleModeSwitch(el.value as ReadingMode);
+              }}
             >
               <option value="paginated">{t('reader.modePaginated')}</option>
               <option value="chapter-scroll">{t('reader.modeChapterScroll')}</option>
@@ -694,12 +729,14 @@ export function ReaderView({
                 data-testid="page-animation-select"
                 aria-label={t('reader.animationLabel')}
                 value={settings.pageTurnAnimation}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const el = e.currentTarget as HTMLSelectElement;
+                  el.blur();
                   updateSettings((prev) => ({
                     ...prev,
-                    pageTurnAnimation: (e.target as HTMLSelectElement).value as PageTurnAnimation,
-                  }))
-                }
+                    pageTurnAnimation: el.value as PageTurnAnimation,
+                  }));
+                }}
               >
                 <option value="slide">{t('reader.animationSlide')}</option>
                 <option value="fade">{t('reader.animationFade')}</option>
@@ -713,7 +750,10 @@ export function ReaderView({
               type="button"
               class="nav-btn"
               data-testid="toggle-toc-btn"
-              onClick={() => setShowToc(true)}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                setShowToc(true);
+              }}
             >
               {t('reader.tocShort')}
             </button>
@@ -721,7 +761,10 @@ export function ReaderView({
               type="button"
               class="nav-btn"
               data-testid="reader-search-btn"
-              onClick={() => setShowSearch(true)}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                setShowSearch(true);
+              }}
             >
               {t('reader.searchShort')}
             </button>
@@ -730,7 +773,10 @@ export function ReaderView({
               class={`nav-btn ${activeBookmark ? 'nav-btn-active' : ''}`}
               data-testid="reader-bookmark-btn"
               aria-pressed={activeBookmark}
-              onClick={handleToggleBookmark}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                handleToggleBookmark();
+              }}
             >
               {activeBookmark ? '★' : '☆'}
             </button>
@@ -738,7 +784,10 @@ export function ReaderView({
               type="button"
               class="nav-btn"
               data-testid="reader-fullscreen-btn"
-              onClick={() => onFullscreenChange(true)}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                onFullscreenChange(true);
+              }}
             >
               {t('reader.fullscreen')}
             </button>
@@ -746,12 +795,15 @@ export function ReaderView({
         </div>
       )}
 
-      {isFullscreen && (
+      {showExitFullscreenButton && (
         <button
           type="button"
           class="fullscreen-exit-pill"
           data-testid="exit-fullscreen-btn"
-          onClick={() => onFullscreenChange(false)}
+          onClick={(e) => {
+            (e.currentTarget as HTMLButtonElement).blur();
+            onFullscreenChange(false);
+          }}
         >
           {t('reader.exitFullscreen')}
         </button>

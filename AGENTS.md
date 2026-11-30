@@ -287,7 +287,7 @@ export interface ReadingAnchor {
 
   * **Bottom-Left**: Previous Page | **Bottom-Center**: Next Page | **Bottom-Right**: Next Page
 
-* Also support optional horizontal swipe for page turns, long-press for text selection, and optional pinch-to-zoom font scaling.
+* Also support optional horizontal swipe for page turns and long-press for text selection. **Pinch-to-zoom font scaling** is **disabled in the Web PWA build** (due to conflicts with native browser/accessibility zoom in mobile Firefox, iOS Safari, and Chrome; font size remains adjustable via Settings / Quick Settings) and is reserved for the future Tauri v2 Android build (Section 11).
 
 ### 6.3 Footnotes
 
@@ -498,6 +498,8 @@ Start and complete the initial implementation as a **web PWA** (Phases 1–5). D
     * `LocalFileStore`: Web uses OPFS + IndexedDB; Tauri swaps in direct native filesystem storage (bypassing browser storage quotas for 275+ MB EPUBs).
 
     * `HeavyComputeAdapter`: Isolate the heaviest workloads — archive extraction (`.zip`, `.7z`, `.rar`), gzip compression, SHA-256 hashing, and optionally streaming FB2/EPUB parsing — behind async interfaces so Web runs them in Web Workers (JS/WASM) while Tauri can offload them to **native Rust commands (`invoke`)** for maximum speed and minimal RAM on Cortex-A53/A73 phones.
+
+    * **Touch Gestures (`isTauri()`)**: Pinch-to-zoom font scaling is disabled in the Web PWA solely because mobile browsers (Firefox, iOS Safari, Chrome) intercept two-finger pinch for native/accessibility page zoom. Re-enable pinch-to-zoom font scaling in the Tauri v2 Android build (gated via `isTauri()`), where native WebView pinch-zoom can be disabled cleanly.
 
 * **Tauri Local-First Mode (Offline Reader + Optional Cloud Backup)**:
 

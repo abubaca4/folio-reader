@@ -13,10 +13,41 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
   const [scrollStats, setScrollStats] = useState({ page: 1, totalPages: 1, percent: 100 });
 
   useEffect(() => {
+    bodyRef.current?.focus({ preventScroll: true });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
+        return;
+      }
+      const el = bodyRef.current;
+      if (!el) return;
+      const pageStep = Math.max(80, Math.round(el.clientHeight * 0.85));
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop += 48;
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop -= 48;
+      } else if (e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop += pageStep;
+      } else if (e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop -= pageStep;
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop = 0;
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop = el.scrollHeight;
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -41,8 +72,18 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
   };
 
   useEffect(() => {
+    measureScroll();
     const id = requestAnimationFrame(measureScroll);
-    return () => cancelAnimationFrame(id);
+    const el = bodyRef.current;
+    const ro =
+      el && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => measureScroll())
+        : null;
+    if (el && ro) ro.observe(el);
+    return () => {
+      cancelAnimationFrame(id);
+      ro?.disconnect();
+    };
   }, [footnote]);
 
   return (
@@ -52,6 +93,7 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
       aria-modal="true"
       aria-label={t('reader.footnotes')}
       data-testid="footnote-modal"
+      onWheel={(e) => e.stopPropagation()}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -79,6 +121,8 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
         <div
           ref={bodyRef}
           class="footnote-modal-body"
+          data-testid="footnote-modal-body"
+          tabIndex={-1}
           onScroll={measureScroll}
         >
           {footnote.record ? (

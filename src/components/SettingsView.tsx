@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { type LanguagePreference, useI18n } from '@/i18n';
+import { isTauri } from '@/platform/env';
 import { createWakeLockController } from '@/reader/wakeLock';
 import {
   DEFAULT_DEVICE_SETTINGS,
@@ -777,19 +778,21 @@ export function SettingsView() {
             <span>{t('settings.enableSwipe')}</span>
           </label>
 
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              checked={deviceSettings.enablePinchZoom}
-              onChange={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  enablePinchZoom: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.enablePinchZoom')}</span>
-          </label>
+          {isTauri() && (
+            <label class="checkbox-row">
+              <input
+                type="checkbox"
+                checked={deviceSettings.enablePinchZoom}
+                onChange={(e) =>
+                  updateDeviceSettings((prev) => ({
+                    ...prev,
+                    enablePinchZoom: (e.target as HTMLInputElement).checked,
+                  }))
+                }
+              />
+              <span>{t('settings.enablePinchZoom')}</span>
+            </label>
+          )}
         </div>
       </section>
 

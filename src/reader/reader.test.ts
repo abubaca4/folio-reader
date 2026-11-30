@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { h, render } from 'preact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
+import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
 import { PaginatedView } from '@/components/reader/PaginatedView';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
@@ -9,6 +11,7 @@ import {
   DEFAULT_TAP_ZONES,
   IndexedDBFallbackFileStore,
   loadReaderSettings,
+  putAssetsBatch,
   putBookMetadata,
   putChaptersBatch,
   resetFolioDBForTests,
@@ -573,12 +576,227 @@ describe('reader metrics, anchoring, search & settings', () => {
       await new Promise((r) => setTimeout(r, 10));
       expect(getTx()).toContain('translate3d(-792px');
       selSpy.mockRestore();
+
+      // Pinch-to-zoom is disabled in Web PWA mode (!isTauri()).
+      const onFontSizeChange = vi.fn();
+      render(
+        h(PaginatedView, {
+          book: meta,
+          chapter,
+          metrics,
+          animation: 'none',
+          fontSize: 18,
+          initialTarget: { kind: 'start', chapterIndex: 0, revision: 2 },
+          turnRequest: null,
+          enableTapZones: true,
+          enableSwipe: true,
+          enablePinchZoom: true,
+          onRequestChapter: () => {},
+          onLocationChange: () => {},
+          onOpenFootnote,
+          onTapZone: () => {},
+          onFontSizeChange,
+        }),
+        host
+      );
+      stage.dispatchEvent(
+        new TouchEvent('touchstart', {
+          touches: [
+            { clientX: 100, clientY: 100 } as Touch,
+            { clientX: 200, clientY: 100 } as Touch,
+          ],
+          bubbles: true,
+        })
+      );
+      stage.dispatchEvent(
+        new TouchEvent('touchmove', {
+          touches: [
+            { clientX: 50, clientY: 100 } as Touch,
+            { clientX: 250, clientY: 100 } as Touch,
+          ],
+          bubbles: true,
+        })
+      );
+      expect(onFontSizeChange).not.toHaveBeenCalled();
     } finally {
       dateSpy.mockRestore();
       render(null, host);
       host.remove();
       Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
       HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+    }
+  });
+
+  it('blurs toolbar controls after interaction and hides mobile exit-fullscreen pill when a tap zone handles fullscreen', async () => {
+    const meta = makeMeta({ pathHash: 'polish-reader-book', chapterCount: 1, chapterWeights: [1200] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Polish Ch',
+        html: '<p data-block="0">Body text</p>',
+        charCount: 120,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    const base = loadReaderSettings();
+    saveReaderSettings({
+      ...base,
+      readingMode: 'paginated',
+      enableTapZones: true,
+      tapZones: { ...DEFAULT_TAP_ZONES, middleCenter: 'toggleChrome' },
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let isFullscreen = false;
+    const renderView = () =>
+      render(
+        h(ReaderView, {
+          pathHash: meta.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen,
+          onFullscreenChange: (next) => {
+            isFullscreen = next;
+            renderView();
+          },
+        }),
+        host
+      );
+
+    try {
+      renderView();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const animSelect = host.querySelector('[data-testid="page-animation-select"]') as HTMLSelectElement;
+      animSelect.focus();
+      expect(document.activeElement).toBe(animSelect);
+      animSelect.value = 'fade';
+      animSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(document.activeElement).not.toBe(animSelect);
+
+      // Mobile fullscreen with toggleChrome tap zone -> no floating exit button.
+      const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
+      fsBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(isFullscreen).toBe(true);
+      expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
+
+      // If no tap zone handles fullscreen, fallback exit button is rendered.
+      saveReaderSettings({
+        ...loadReaderSettings(),
+        tapZones: { ...DEFAULT_TAP_ZONES, middleCenter: 'none' },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).not.toBeNull();
+    } finally {
+      render(null, host);
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+    }
+  });
+
+  it('tracks multi-page footnote scroll progress and traps arrow/escape keys inside FootnoteOverlay', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onClose = vi.fn();
+    const outerKey = vi.fn();
+    window.addEventListener('keydown', outerKey);
+
+    try {
+      render(
+        h(FootnoteOverlay, {
+          footnote: {
+            id: 'n1',
+            record: { pathHash: 'b1', noteId: 'n1', title: 'Note 1', html: '<p>Long note...</p>' },
+          },
+          onClose,
+        }),
+        host
+      );
+
+      const body = host.querySelector('[data-testid="footnote-modal-body"]') as HTMLElement;
+      Object.defineProperty(body, 'clientHeight', { value: 200, configurable: true });
+      Object.defineProperty(body, 'scrollHeight', { value: 600, configurable: true });
+
+      body.scrollTop = 0;
+      body.dispatchEvent(new Event('scroll'));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(host.querySelector('[data-testid="footnote-scroll-counter"]')?.textContent).toBe('1/3 (0%)');
+
+      // ArrowDown scrolls the footnote body and does NOT leak to window keydown listeners.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      expect(body.scrollTop).toBe(48);
+      expect(outerKey).not.toHaveBeenCalled();
+
+      body.scrollTop = 200;
+      body.dispatchEvent(new Event('scroll'));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(host.querySelector('[data-testid="footnote-scroll-counter"]')?.textContent).toBe('2/3 (50%)');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', outerKey);
+      render(null, host);
+      host.remove();
+    }
+  });
+
+  it('opens and closes fullscreen cover lightbox in BookPropertiesModal', async () => {
+    const meta = makeMeta({ pathHash: 'cover-book', coverAssetId: 'cover.png' });
+    await putAssetsBatch([
+      {
+        pathHash: meta.pathHash,
+        assetId: 'cover.png',
+        mimeType: 'image/png',
+        blob: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }),
+      },
+    ]);
+
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:mock-cover';
+    URL.revokeObjectURL = () => {};
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onClose = vi.fn();
+
+    try {
+      render(
+        h(BookPropertiesModal, { book: meta, onTogglePin: () => {}, onClose }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 30));
+
+      const coverBtn = host.querySelector('[data-testid="properties-cover-btn"]') as HTMLButtonElement;
+      expect(coverBtn).not.toBeNull();
+      coverBtn.click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(host.querySelector('[data-testid="cover-lightbox"]')).not.toBeNull();
+
+      // First Escape closes lightbox without closing Book Properties modal.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(host.querySelector('[data-testid="cover-lightbox"]')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Second Escape closes Book Properties modal.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      render(null, host);
+      host.remove();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
     }
   });
 });

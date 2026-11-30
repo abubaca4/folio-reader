@@ -116,7 +116,10 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
             type="button"
             class="nav-btn"
             aria-current={route.name === 'library' ? 'page' : undefined}
-            onClick={() => navigateTo({ name: 'library' })}
+            onClick={(e) => {
+              (e.currentTarget as HTMLButtonElement).blur();
+              navigateTo({ name: 'library' });
+            }}
           >
             {t('nav.library')}
           </button>
@@ -124,7 +127,10 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
             type="button"
             class="nav-btn"
             aria-current={route.name === 'reader' ? 'page' : undefined}
-            onClick={() => navigateTo({ name: 'reader' })}
+            onClick={(e) => {
+              (e.currentTarget as HTMLButtonElement).blur();
+              navigateTo({ name: 'reader' });
+            }}
           >
             {t('nav.reader')}
           </button>
@@ -132,7 +138,10 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
             type="button"
             class="nav-btn"
             aria-current={route.name === 'settings' ? 'page' : undefined}
-            onClick={() => navigateTo({ name: 'settings' })}
+            onClick={(e) => {
+              (e.currentTarget as HTMLButtonElement).blur();
+              navigateTo({ name: 'settings' });
+            }}
           >
             {t('nav.settings')}
           </button>
@@ -146,12 +155,14 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
             id="theme-select"
             class="select-control"
             value={settings.themeMode}
-            onChange={(e) =>
+            onChange={(e) => {
+              const el = e.currentTarget as HTMLSelectElement;
+              el.blur();
               updateSettings((prev) => ({
                 ...prev,
-                themeMode: (e.target as HTMLSelectElement).value as ThemeMode,
-              }))
-            }
+                themeMode: el.value as ThemeMode,
+              }));
+            }}
             aria-label={t('theme.label')}
           >
             <option value="auto">{t('theme.auto')}</option>
@@ -166,7 +177,11 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
             id="lang-select"
             class="select-control"
             value={preference}
-            onChange={(e) => setPreference((e.target as HTMLSelectElement).value as LanguagePreference)}
+            onChange={(e) => {
+              const el = e.currentTarget as HTMLSelectElement;
+              el.blur();
+              setPreference(el.value as LanguagePreference);
+            }}
             aria-label={t('language.label')}
           >
             <option value="auto">{t('language.auto')}</option>

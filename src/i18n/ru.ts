@@ -66,6 +66,7 @@ export const ru: Record<TranslationKey, string> = {
   'reader.series': 'Серия',
   'reader.year': 'Год',
   'reader.annotation': 'Аннотация',
+  'reader.viewCoverFullscreen': 'Открыть обложку на весь экран',
   'reader.footnotes': 'Сноски',
   'reader.footnoteNotFound': 'Текст сноски «{id}» не найден.',
   'reader.footnoteClose': 'Закрыть сноску',

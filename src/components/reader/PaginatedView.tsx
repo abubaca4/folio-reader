@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
+import { isTauri } from '@/platform/env';
 import {
   buildAnchorFromBlock,
   capturePaginatedAnchor,
@@ -504,7 +505,8 @@ export function PaginatedView({
   };
 
   const handleTouchStart = (e: TouchEvent) => {
-    if (e.touches.length === 2 && enablePinchZoom) {
+    const pinchActive = enablePinchZoom && isTauri();
+    if (e.touches.length === 2 && pinchActive) {
       const t0 = e.touches[0]!;
       const t1 = e.touches[1]!;
       touchStateRef.current.pinchDist = Math.hypot(
@@ -524,7 +526,7 @@ export function PaginatedView({
   };
 
   const handleTouchMove = (e: TouchEvent) => {
-    if (e.touches.length === 2 && enablePinchZoom && touchStateRef.current.pinchDist) {
+    if (e.touches.length === 2 && enablePinchZoom && isTauri() && touchStateRef.current.pinchDist) {
       const t0 = e.touches[0]!;
       const t1 = e.touches[1]!;
       const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);

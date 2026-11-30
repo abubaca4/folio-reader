@@ -64,6 +64,7 @@ export const en = {
   'reader.series': 'Series',
   'reader.year': 'Year',
   'reader.annotation': 'Annotation',
+  'reader.viewCoverFullscreen': 'View cover fullscreen',
   'reader.footnotes': 'Footnotes',
   'reader.footnoteNotFound': 'Footnote text "{id}" not found.',
   'reader.footnoteClose': 'Close footnote',

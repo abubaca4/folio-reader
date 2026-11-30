@@ -17,6 +17,7 @@ export function BookPropertiesModal({
 }: BookPropertiesModalProps) {
   const { t } = useI18n();
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const [coverExpanded, setCoverExpanded] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -37,57 +38,71 @@ export function BookPropertiesModal({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
-        onClose();
+        if (coverExpanded) {
+          setCoverExpanded(false);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose]);
+  }, [coverExpanded, onClose]);
 
   return (
-    <div
-      class="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('reader.metadata')}
-      data-testid="book-info-panel"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div class="modal-dialog card properties-modal-dialog">
-        <div class="modal-header-row">
-          <strong>{t('reader.metadata')}</strong>
-          <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onClose}>
-            ×
-          </button>
-        </div>
-
-        <div class="modal-scroll-body">
-          <div class="properties-hero">
-            {coverUrl ? (
-              <img src={coverUrl} alt={book.title} class="properties-cover" />
-            ) : (
-              <div class="book-cover-placeholder properties-cover">
-                {book.format.toUpperCase()}
-              </div>
-            )}
-            <div class="properties-hero-meta">
-              <h2 style={{ margin: '0 0 6px' }}>{book.title}</h2>
-              <p class="muted" style={{ margin: '0 0 8px' }}>
-                {book.authors.length > 0 ? book.authors.join(', ') : t('reader.authorUnknown')}
-              </p>
-              <button
-                type="button"
-                class="nav-btn"
-                data-testid="properties-pin-btn"
-                onClick={onTogglePin}
-              >
-                {book.isPinned ? t('library.unpin') : t('library.pin')}
-              </button>
-            </div>
+    <>
+      <div
+        class="modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('reader.metadata')}
+        data-testid="book-info-panel"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div class="modal-dialog card properties-modal-dialog">
+          <div class="modal-header-row">
+            <strong>{t('reader.metadata')}</strong>
+            <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onClose}>
+              ×
+            </button>
           </div>
+
+          <div class="modal-scroll-body">
+            <div class="properties-hero">
+              {coverUrl ? (
+                <button
+                  type="button"
+                  class="properties-cover-btn"
+                  data-testid="properties-cover-btn"
+                  aria-label={t('reader.viewCoverFullscreen')}
+                  onClick={() => setCoverExpanded(true)}
+                >
+                  <img src={coverUrl} alt={book.title} class="properties-cover" />
+                </button>
+              ) : (
+                <div class="book-cover-placeholder properties-cover properties-cover-placeholder">
+                  {book.format.toUpperCase()}
+                </div>
+              )}
+              <div class="properties-hero-meta">
+                <h2 style={{ margin: '0 0 6px' }}>{book.title}</h2>
+                <p class="muted" style={{ margin: '0 0 8px' }}>
+                  {book.authors.length > 0 ? book.authors.join(', ') : t('reader.authorUnknown')}
+                </p>
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="properties-pin-btn"
+                  onClick={onTogglePin}
+                >
+                  {book.isPinned ? t('library.unpin') : t('library.pin')}
+                </button>
+              </div>
+            </div>
 
           <dl class="properties-dl">
             <dt>{t('reader.format')}</dt>
@@ -140,8 +155,22 @@ export function BookPropertiesModal({
               <div dangerouslySetInnerHTML={{ __html: book.annotation }} />
             </div>
           )}
+          </div>
         </div>
       </div>
-    </div>
+
+      {coverExpanded && coverUrl && (
+        <div
+          class="cover-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={book.title}
+          data-testid="cover-lightbox"
+          onClick={() => setCoverExpanded(false)}
+        >
+          <img src={coverUrl} alt={book.title} class="cover-lightbox-img" />
+        </div>
+      )}
+    </>
   );
 }
