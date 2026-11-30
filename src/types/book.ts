@@ -64,6 +64,7 @@ export interface AssetRecord {
   assetId: string;
   mimeType: string;
   blob: Blob;
+  data?: ArrayBuffer;
 }
 
 export interface BookStateRecord {

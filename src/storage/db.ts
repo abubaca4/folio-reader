@@ -11,7 +11,7 @@ import type {
 
 export interface RawFileFallbackRecord {
   key: string;
-  blob: Blob;
+  data: ArrayBuffer;
   updatedAt: number;
 }
 
@@ -179,11 +179,35 @@ export async function getBookFootnotes(pathHash: string): Promise<FootnoteRecord
   return db.getAllFromIndex('footnotes', 'by-pathHash', pathHash);
 }
 
+let cachedBlobStructuredCloneSupport: boolean | null = null;
+
+function supportsBlobStructuredClone(): boolean {
+  if (cachedBlobStructuredCloneSupport !== null) {
+    return cachedBlobStructuredCloneSupport;
+  }
+  try {
+    const cloned = structuredClone(new Blob([new Uint8Array([1])]));
+    cachedBlobStructuredCloneSupport = typeof cloned?.size === 'number' && cloned.size === 1;
+  } catch {
+    cachedBlobStructuredCloneSupport = false;
+  }
+  return cachedBlobStructuredCloneSupport;
+}
+
 export async function putAssetsBatch(assets: AssetRecord[]): Promise<void> {
   if (assets.length === 0) return;
+  const needsArrayBuffer = !supportsBlobStructuredClone();
+  const prepared: AssetRecord[] = needsArrayBuffer
+    ? await Promise.all(
+        assets.map(async (asset) => ({
+          ...asset,
+          data: asset.data ?? (await asset.blob.arrayBuffer()),
+        }))
+      )
+    : assets;
   const db = await getFolioDB();
   const tx = db.transaction('assets', 'readwrite');
-  for (const asset of assets) {
+  for (const asset of prepared) {
     void tx.store.put(asset);
   }
   await tx.done;
@@ -194,7 +218,15 @@ export async function getAsset(
   assetId: string
 ): Promise<AssetRecord | undefined> {
   const db = await getFolioDB();
-  return db.get('assets', [pathHash, assetId]);
+  const record = await db.get('assets', [pathHash, assetId]);
+  if (!record) return undefined;
+  if (record.data && (typeof record.blob?.size !== 'number' || typeof record.blob?.slice !== 'function')) {
+    return {
+      ...record,
+      blob: new Blob([record.data], { type: record.mimeType }),
+    };
+  }
+  return record;
 }
 
 async function deleteByPathHashIndex(
@@ -263,10 +295,17 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
     } finally {
       reader.releaseLock();
     }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {
+      const view = new Uint8Array(part);
+      merged.set(view, offset);
+      offset += view.byteLength;
+    }
     const db = await getFolioDB();
     await db.put('rawFilesFallback', {
       key,
-      blob: new Blob(parts),
+      data: merged.buffer,
       updatedAt: Date.now(),
     });
     return total;
@@ -278,7 +317,7 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
     const db = await getFolioDB();
     await db.put('rawFilesFallback', {
       key,
-      blob: new Blob([copy.buffer]),
+      data: copy.buffer,
       updatedAt: Date.now(),
     });
   }
@@ -286,7 +325,7 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
   async getFile(key: string): Promise<Blob | null> {
     const db = await getFolioDB();
     const row = await db.get('rawFilesFallback', key);
-    return row?.blob ?? null;
+    return row ? new Blob([row.data]) : null;
   }
 
   async exists(key: string): Promise<boolean> {
@@ -296,8 +335,9 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
   }
 
   async getSize(key: string): Promise<number> {
-    const file = await this.getFile(key);
-    return file?.size ?? 0;
+    const db = await getFolioDB();
+    const row = await db.get('rawFilesFallback', key);
+    return row?.data.byteLength ?? 0;
   }
 
   async deleteFile(key: string): Promise<void> {
