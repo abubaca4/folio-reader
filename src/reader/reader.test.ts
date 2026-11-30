@@ -1371,8 +1371,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       const appShell = host.querySelector('.app-shell') as HTMLElement;
       expect(appShell.classList.contains('app-shell-document-scroll')).toBe(true);
       expect(appShell.classList.contains('app-shell-collapsible')).toBe(true);
-      // Top app bar is hidden in Reader view; compact header fixed at top (26px) + retractable bottom bar chrome (96px).
-      expect(host.querySelector('.topbar')).toBeNull();
+      // Unified bottom app bar is hidden in Reader view; compact header fixed at top (26px) + retractable bottom bar chrome (96px).
+      expect(host.querySelector('[data-testid="app-bottom-bar"]')).toBeNull();
       expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('26px');
       expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('96px');
 
@@ -1521,13 +1521,15 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
-  it('renders topbar theme and language icon switchers with accessibility labels and cycles modes cleanly', async () => {
+  it('renders bottom bar theme and language icon switchers with accessibility labels and cycles modes cleanly', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     try {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
       await new Promise((r) => setTimeout(r, 30));
 
+      expect(host.querySelector('.topbar')).toBeNull();
+      expect(host.querySelector('[data-testid="app-bottom-bar"]')).not.toBeNull();
       const themeBtn = host.querySelector('[data-testid="topbar-theme-btn"]') as HTMLButtonElement;
       const langBtn = host.querySelector('[data-testid="topbar-lang-btn"]') as HTMLButtonElement;
       expect(themeBtn).not.toBeNull();
@@ -1538,23 +1540,23 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(themeBtn.getAttribute('title')).toBeTruthy();
       expect(langBtn.getAttribute('aria-label')).toBeTruthy();
       expect(langBtn.getAttribute('title')).toBeTruthy();
-      expect(themeBtn.querySelector('.topbar-switch-label')?.textContent).toBe('Auto');
-      expect(langBtn.querySelector('.topbar-switch-label')?.textContent).toBe('Auto');
+      expect(themeBtn.querySelector('.bottom-bar-label')?.textContent).toBe('Auto');
+      expect(langBtn.querySelector('.bottom-bar-label')?.textContent).toBe('Auto');
 
       themeBtn.click();
       langBtn.click();
       await new Promise((r) => setTimeout(r, 20));
 
       expect(loadReaderSettings().themeMode).toBe('light');
-      expect(themeBtn.querySelector('.topbar-switch-label')?.textContent).toBe('Light');
-      expect(langBtn.querySelector('.topbar-switch-label')?.textContent).toBe('EN');
+      expect(themeBtn.querySelector('.bottom-bar-label')?.textContent).toBe('Light');
+      expect(langBtn.querySelector('.bottom-bar-label')?.textContent).toBe('EN');
 
       // Reset language preference back to English/auto cleanly so subsequent runs stay default
       langBtn.click();
       await new Promise((r) => setTimeout(r, 10));
       langBtn.click();
       await new Promise((r) => setTimeout(r, 10));
-      expect(langBtn.querySelector('.topbar-switch-label')?.textContent).toBe('Auto');
+      expect(langBtn.querySelector('.bottom-bar-label')?.textContent).toBe('Auto');
     } finally {
       render(null, host);
       host.remove();
@@ -1610,8 +1612,6 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
       await new Promise((r) => setTimeout(r, 50));
 
-      (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 15));
       const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
       expect(fsBtn).not.toBeNull();
       fsBtn.click();
@@ -1626,9 +1626,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
 
-      // Re-enter fullscreen via drawer then exit via UI button -> calls document.exitFullscreen()
-      (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 15));
+      // Re-enter fullscreen via bottom bar then exit via UI button -> calls document.exitFullscreen()
       (host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 30));
       (host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLButtonElement).click();
@@ -1638,8 +1636,6 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // Graceful rejection handling when requestFullscreen rejects
       reqFsMock.mockImplementationOnce(() => Promise.reject(new Error('denied')));
-      (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 15));
       (host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 20));
       expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
@@ -1674,7 +1670,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
       await new Promise((r) => setTimeout(r, 30));
 
-      const topbar = host.querySelector('.topbar') as HTMLElement;
+      const bottomNav = host.querySelector('[data-testid="app-bottom-bar"]') as HTMLElement;
       const fireSwipe = (el: HTMLElement, x1: number, y1: number, x2: number, y2: number) => {
         const ts = new Event('touchstart', { bubbles: true }) as Event & { touches: Array<{ clientX: number; clientY: number }> };
         Object.defineProperty(ts, 'touches', { value: [{ clientX: x1, clientY: y1 }] });
@@ -1684,26 +1680,26 @@ describe('reader metrics, anchoring, search & settings', () => {
         el.dispatchEvent(te);
       };
 
-      // Horizontal swipe left on topbar: Library -> Reader (topbar unmounts inside Reader view)
-      fireSwipe(topbar, 260, 20, 180, 25);
+      // Horizontal swipe left on app bottom bar: Library -> Reader (app-bottom-bar unmounts inside Reader view)
+      fireSwipe(bottomNav, 260, 20, 180, 25);
       await new Promise((r) => setTimeout(r, 20));
       expect(window.location.hash).toBe('#/reader');
-      expect(host.querySelector('.topbar')).toBeNull();
+      expect(host.querySelector('[data-testid="app-bottom-bar"]')).toBeNull();
 
-      // Navigate to Settings where topbar is rendered
+      // Navigate to Settings where app-bottom-bar is rendered
       window.location.hash = '#/settings';
       window.dispatchEvent(new HashChangeEvent('hashchange'));
       await new Promise((r) => setTimeout(r, 20));
-      const settingsTopbar = host.querySelector('.topbar') as HTMLElement;
-      expect(settingsTopbar).not.toBeNull();
+      const settingsBottomNav = host.querySelector('[data-testid="app-bottom-bar"]') as HTMLElement;
+      expect(settingsBottomNav).not.toBeNull();
 
       // Diagonal swipe is ignored
-      fireSwipe(settingsTopbar, 100, 20, 160, 90);
+      fireSwipe(settingsBottomNav, 100, 20, 160, 90);
       await new Promise((r) => setTimeout(r, 20));
       expect(window.location.hash).toBe('#/settings');
 
-      // Horizontal swipe right on topbar: Settings -> Reader
-      fireSwipe(settingsTopbar, 100, 20, 180, 24);
+      // Horizontal swipe right on app bottom bar: Settings -> Reader
+      fireSwipe(settingsBottomNav, 100, 20, 180, 24);
       await new Promise((r) => setTimeout(r, 20));
       expect(window.location.hash).toBe('#/reader');
     } finally {
@@ -1743,7 +1739,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       (menu.querySelector('[data-testid="topbar-lang-option-ru"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
       expect(host.querySelector('[data-testid="topbar-lang-menu"]')).toBeNull();
-      expect(langBtn.querySelector('.topbar-switch-label')?.textContent).toBe('RU');
+      expect(langBtn.querySelector('.bottom-bar-label')?.textContent).toBe('RU');
 
       langBtn.click();
       await new Promise((r) => setTimeout(r, 10));
@@ -1918,14 +1914,21 @@ describe('reader metrics, anchoring, search & settings', () => {
     const origHash = window.location.hash;
     window.location.hash = '';
 
-    // 1) No books in cache -> lands on Library
+    // 1) No books in cache -> lands on Library with unified bottom bar (Reader tab disabled)
     const hostEmpty = document.createElement('div');
     document.body.appendChild(hostEmpty);
     try {
       render(h(App, { offlineReady: false, needRefresh: false }), hostEmpty);
       await new Promise((r) => setTimeout(r, 50));
       expect(hostEmpty.querySelector('[data-testid="reader-view"]')).toBeNull();
-      expect(hostEmpty.querySelector('.topbar')).not.toBeNull();
+      expect(hostEmpty.querySelector('.topbar')).toBeNull();
+      const appBottomBar = hostEmpty.querySelector('[data-testid="app-bottom-bar"]') as HTMLElement;
+      expect(appBottomBar).not.toBeNull();
+      expect(appBottomBar.querySelector('[data-testid="bottom-nav-library"]')).not.toBeNull();
+      expect(appBottomBar.querySelector('[data-testid="bottom-nav-settings"]')).not.toBeNull();
+      const readerNavBtn = appBottomBar.querySelector('[data-testid="bottom-nav-reader"]') as HTMLButtonElement;
+      expect(readerNavBtn).not.toBeNull();
+      expect(readerNavBtn.disabled).toBe(true);
     } finally {
       render(null, hostEmpty);
       hostEmpty.remove();
@@ -1957,16 +1960,17 @@ describe('reader metrics, anchoring, search & settings', () => {
       const readerEl = hostWithBook.querySelector('[data-testid="reader-view"]');
       expect(readerEl).not.toBeNull();
       expect(readerEl?.classList.contains('reader-shell-fullscreen')).toBe(false);
-      expect(hostWithBook.querySelector('.topbar')).toBeNull();
+      expect(hostWithBook.querySelector('[data-testid="app-bottom-bar"]')).toBeNull();
 
-      // Single unified bottom control bar with Menu on left and Theme/TOC/Search/Bookmark with SVG icons on right
+      // Single unified bottom control bar with Menu on left and Theme/TOC/Fullscreen/Bookmark with SVG icons on right
       const bottomBar = hostWithBook.querySelector('[data-testid="reader-bottom-bar"]') as HTMLElement;
       expect(bottomBar).not.toBeNull();
+      expect(bottomBar.querySelector('[data-testid="reader-search-btn"]')).toBeNull();
       for (const id of [
         'reader-menu-btn',
         'reader-theme-cycle-btn',
         'toggle-toc-btn',
-        'reader-search-btn',
+        'reader-fullscreen-btn',
         'reader-bookmark-btn',
       ]) {
         const btn = bottomBar.querySelector(`[data-testid="${id}"]`);
@@ -1974,19 +1978,19 @@ describe('reader metrics, anchoring, search & settings', () => {
         expect(btn?.querySelector('svg')).not.toBeNull();
       }
 
-      // Open Side Drawer: every entry has an icon and Theme is not duplicated inside drawer
+      // Open Side Drawer: Search is inside drawer, and Theme & Fullscreen are not duplicated inside drawer
       (bottomBar.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
       const drawer = hostWithBook.querySelector('[data-testid="reader-drawer"]') as HTMLElement;
       expect(drawer).not.toBeNull();
       expect(drawer.querySelector('[data-testid="reader-theme-cycle-btn"]')).toBeNull();
+      expect(drawer.querySelector('[data-testid="reader-fullscreen-btn"]')).toBeNull();
       for (const id of [
         'drawer-library-btn',
         'drawer-toc-btn',
         'drawer-search-btn',
         'drawer-jump-btn',
         'toggle-info-btn',
-        'reader-fullscreen-btn',
         'drawer-settings-btn',
         'prev-chapter-btn',
         'next-chapter-btn',

@@ -316,21 +316,20 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Startup Resume**: On app launch without an explicit route hash, if a recently opened cached book exists in IndexedDB, open it directly in the Reader view with **fullscreen OFF** so navigation/controls are immediately visible; otherwise open the Library view.
 
-* **Top App Navigation Bar (Library & Settings views)**: Shown on Library and Settings views (supports horizontal swipe across the bar on touch devices to switch between `Library ↔ Reader ↔ Settings`); hidden inside the Reader view so the screen stays focused on book text.
+* **Unified Full-Width Bottom Control Bar Across All Views**: Navigation stays pinned to the bottom edge in Library, Reader, and Settings so controls never jump between top and bottom, spanning the full viewport width (`width: 100%`) while leaving text column width independent:
 
-* **Compact Chapter Header**: Right-aligned subtle line above text showing chapter progress and title, e.g., `[7/16] Chapter 423`.
+  * **Library & Settings Bar**: **Left**: Tab buttons (`Library`, `Reader` enabled when a book is cached/open, `Settings`) with inline SVG icons (supports horizontal touch swipe to switch views). **Right**: **Theme** switcher and adaptive **Language** switcher (with upward popover menu when `> 2` locales are registered).
 
-* **Unified Bottom Control Bar** (pinned cleanly at the bottom edge in Scroll modes and docked below the stage in Paginated mode; hidden in fullscreen):
+  * **Reader Bottom Control Bar** (pinned full-width at the bottom edge in Scroll modes and docked full-width below the stage in Paginated mode; hidden in fullscreen):
+    * **Left**: **Menu** button (opens the Side Drawer) and optional Back-in-history button.
+    * **Right**: **Theme** cycle switcher (**Light → Dark → Auto**), **TOC**, **Fullscreen** toggle, and **Bookmark**.
+    * Seamlessly stacked with the full-width **Chapter-Tick Progress Bar** (optionally kept visible in fullscreen) and **Bottom Status Bar** (`%`, virtual page count, Book Title • Author, **Last Sync Time / Sync Status**, clock).
 
-  * **Left**: **Menu** button (opens the Side Drawer) and optional Back-in-history button.
+  * Displays crisp inline SVG icons + text labels on wide screens, collapsing cleanly to **icons only** at `@media (max-width: 640px)` (preserving full `aria-label`/`title`). In mobile Scroll modes, smoothly retracts downward (`transform: translateY(+offsetPx)`) on scroll down and reveals on scroll up while keeping `window` scrolling intact.
 
-  * **Right**: **Theme** cycle switcher (**Light → Dark → Auto**), **TOC**, **Search**, and **Bookmark**.
+* **Compact Chapter Header (Reader)**: Right-aligned subtle line above book text showing chapter progress and title, e.g., `[7/16] Chapter 423`.
 
-  * Displays crisp inline SVG icons + text labels on wide screens, collapsing cleanly to **icons only** at `@media (max-width: 640px)` (with full `aria-label`/`title`). In mobile Scroll modes, smoothly retracts downward (`transform: translateY(+offsetPx)`) on scroll down and reveals on scroll up while keeping `window` scrolling intact.
-
-  * Seamlessly stacked with the thin **Chapter-Tick Progress Bar** (optionally kept visible in fullscreen) and **Bottom Status Bar** (`%`, virtual page count, Book Title • Author, **Last Sync Time / Sync Status**, clock).
-
-* **Side Drawer (Secondary Reader & App Controls)**: Opens from the bottom-bar Menu button and provides icon-equipped entries without duplicating the Theme switcher: Library, Settings, Language switcher, Reading Mode, Page Animation, Fullscreen toggle, Jump to % / Page, Book Properties, Prev/Next Chapter, and Font Size (`A-` / `A+`).
+* **Side Drawer (Secondary Reader & App Controls)**: Opens from the bottom-bar Menu button and provides icon-equipped entries without duplicating bottom-bar Theme or Fullscreen controls: Search, Library, TOC, Jump to % / Page, Book Properties, Settings, Language switcher, Reading Mode, Page Animation (`min-width: 0; flex: 1` within drawer bounds), Prev/Next Chapter, and Font Size (`A-` / `A+`).
 
 * **Table of Contents (TOC)**:
 
@@ -384,7 +383,9 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Desktop (`>= 768px`)**:
 
-  * Configurable **max text column width** (e.g., 600–1000 px slider, centered on 16:9 screens; default \~720 px).
+  * Configurable **reader max text column width** (slider up to viewport width + Auto `min(760px, 65vw)` mode, strictly constraining the reading text frame while bottom control & status bars span full viewport width).
+
+  * Wide **Library & Settings** container (`max-width: min(1440px, 94vw)`) with a clean **2-column responsive grid** for book cards and settings cards on wide desktop screens (`>= 1024px`), collapsing to 1 column on narrow screens.
 
   * Floating modals for footnotes, search, TOC, jump-to, and book properties (or side-panel TOC).
 

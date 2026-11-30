@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { GlobeIcon, ThemeModeIcon } from './components/icons';
+import {
+  GlobeIcon,
+  LibraryIcon,
+  ReadingModeIcon,
+  SettingsIcon,
+  ThemeModeIcon,
+} from './components/icons';
 import { LibraryView } from './components/LibraryView';
 import { ReaderView } from './components/reader/ReaderView';
 import { SettingsView } from './components/SettingsView';
@@ -81,6 +87,7 @@ export function App({
   const [isMobileCollapsible, setIsMobileCollapsible] = useState(false);
   const [isDocumentScroll, setIsDocumentScroll] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [hasCachedBook, setHasCachedBook] = useState(false);
   const appShellRef = useRef<HTMLDivElement>(null);
   const langPickerRef = useRef<HTMLDivElement>(null);
   const topbarTouchRef = useRef<{ x: number; y: number } | null>(null);
@@ -122,6 +129,20 @@ export function App({
   useEffect(() => {
     void registerAllStoredCustomFonts();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void listBooks()
+      .then((books) => {
+        if (active) setHasCachedBook(books.length > 0);
+      })
+      .catch(() => {
+        if (active) setHasCachedBook(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [route.name]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -298,133 +319,6 @@ export function App({
       ref={appShellRef}
       class={`app-shell ${isReaderRoute ? 'app-shell-reader' : ''} ${isReaderRoute && isDocumentScroll ? 'app-shell-document-scroll' : ''} ${isReaderRoute && isMobileCollapsible ? 'app-shell-collapsible' : ''}`}
     >
-      {!hideAppChrome && (
-        <header
-          class="topbar"
-          onTouchStart={handleTopbarTouchStart}
-          onTouchEnd={handleTopbarTouchEnd}
-        >
-        <div class="topbar-brand">
-          <img src="./icons/icon-192.svg" alt="" width={24} height={24} />
-          <span>{t('app.name')}</span>
-        </div>
-
-        <nav class="topbar-nav" aria-label={t('app.name')}>
-          <button
-            type="button"
-            class="nav-btn"
-            aria-current={route.name === 'library' ? 'page' : undefined}
-            onClick={(e) => {
-              (e.currentTarget as HTMLButtonElement).blur();
-              navigateTo({ name: 'library' });
-            }}
-          >
-            {t('nav.library')}
-          </button>
-          <button
-            type="button"
-            class="nav-btn"
-            onClick={(e) => {
-              (e.currentTarget as HTMLButtonElement).blur();
-              navigateTo({ name: 'reader' });
-            }}
-          >
-            {t('nav.reader')}
-          </button>
-          <button
-            type="button"
-            class="nav-btn"
-            aria-current={route.name === 'settings' ? 'page' : undefined}
-            onClick={(e) => {
-              (e.currentTarget as HTMLButtonElement).blur();
-              navigateTo({ name: 'settings' });
-            }}
-          >
-            {t('nav.settings')}
-          </button>
-        </nav>
-
-        <div class="topbar-controls">
-          <button
-            type="button"
-            id="theme-select"
-            data-testid="topbar-theme-btn"
-            class="nav-btn topbar-switch-btn"
-            aria-label={`${t('theme.label')}: ${t(`theme.${settings.themeMode}`)}`}
-            title={`${t('theme.label')}: ${t(`theme.${settings.themeMode}`)}`}
-            onClick={(e) => {
-              (e.currentTarget as HTMLButtonElement).blur();
-              updateSettings((prev) => ({
-                ...prev,
-                themeMode: nextThemeMode(prev.themeMode),
-              }));
-            }}
-          >
-            <ThemeModeIcon mode={settings.themeMode} className="topbar-switch-icon" />
-            <span class="topbar-switch-label">{t(`theme.${settings.themeMode}`)}</span>
-          </button>
-
-          <div ref={langPickerRef} class="topbar-lang-picker">
-            <button
-              type="button"
-              id="lang-select"
-              data-testid="topbar-lang-btn"
-              class="nav-btn topbar-switch-btn"
-              aria-label={`${t('language.label')}: ${activeLangFullName}`}
-              title={`${t('language.label')}: ${activeLangFullName}`}
-              aria-haspopup={useLanguageMenu ? 'menu' : undefined}
-              aria-expanded={useLanguageMenu ? langMenuOpen : undefined}
-              onClick={(e) => {
-                (e.currentTarget as HTMLButtonElement).blur();
-                if (useLanguageMenu) {
-                  setLangMenuOpen((v) => !v);
-                } else {
-                  setPreference(getNextCycledLanguage(preference, locales));
-                }
-              }}
-            >
-              <GlobeIcon className="topbar-switch-icon" />
-              <span class="topbar-switch-label">{activeLangShortLabel}</span>
-            </button>
-
-            {useLanguageMenu && langMenuOpen && (
-              <div class="topbar-lang-menu card" role="menu" data-testid="topbar-lang-menu">
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={preference === 'auto'}
-                  class={`topbar-lang-option ${preference === 'auto' ? 'topbar-lang-option-active' : ''}`}
-                  data-testid="topbar-lang-option-auto"
-                  onClick={() => {
-                    setPreference('auto');
-                    setLangMenuOpen(false);
-                  }}
-                >
-                  {t('language.auto')}
-                </button>
-                {locales.map((loc) => (
-                  <button
-                    key={loc.code}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={preference === loc.code}
-                    class={`topbar-lang-option ${preference === loc.code ? 'topbar-lang-option-active' : ''}`}
-                    data-testid={`topbar-lang-option-${loc.code}`}
-                    onClick={() => {
-                      setPreference(loc.code as LanguagePreference);
-                      setLangMenuOpen(false);
-                    }}
-                  >
-                    {loc.nativeName}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-      )}
-
       {!hideAppChrome && needRefresh && (
         <div class="pwa-banner" role="status">
           <span>{t('pwa.updateAvailable')}</span>
@@ -443,7 +337,7 @@ export function App({
         </div>
       )}
 
-      <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${hideAppChrome ? 'main-content-fullscreen' : ''}`}>
+      <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''}`}>
         {route.name === 'library' && <LibraryView />}
 
         {route.name === 'reader' && (
@@ -466,6 +360,143 @@ export function App({
 
         {route.name === 'settings' && <SettingsView />}
       </main>
+
+      {!hideAppChrome && (
+        <nav
+          class="app-bottom-bar reader-bottom-bar"
+          data-testid="app-bottom-bar"
+          aria-label={t('app.name')}
+          onTouchStart={handleTopbarTouchStart}
+          onTouchEnd={handleTopbarTouchEnd}
+        >
+          <div class="reader-bottom-bar-left">
+            <button
+              type="button"
+              class="nav-btn bar-icon-btn"
+              data-testid="bottom-nav-library"
+              aria-current={route.name === 'library' ? 'page' : undefined}
+              aria-label={t('nav.library')}
+              title={t('nav.library')}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                navigateTo({ name: 'library' });
+              }}
+            >
+              <LibraryIcon className="bar-icon" />
+              <span class="bottom-bar-label">{t('nav.library')}</span>
+            </button>
+            <button
+              type="button"
+              class="nav-btn bar-icon-btn"
+              data-testid="bottom-nav-reader"
+              disabled={!hasCachedBook}
+              aria-label={t('nav.reader')}
+              title={t('nav.reader')}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                navigateTo({ name: 'reader' });
+              }}
+            >
+              <ReadingModeIcon className="bar-icon" />
+              <span class="bottom-bar-label">{t('nav.reader')}</span>
+            </button>
+            <button
+              type="button"
+              class="nav-btn bar-icon-btn"
+              data-testid="bottom-nav-settings"
+              aria-current={route.name === 'settings' ? 'page' : undefined}
+              aria-label={t('nav.settings')}
+              title={t('nav.settings')}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                navigateTo({ name: 'settings' });
+              }}
+            >
+              <SettingsIcon className="bar-icon" />
+              <span class="bottom-bar-label">{t('nav.settings')}</span>
+            </button>
+          </div>
+
+          <div class="reader-bottom-bar-right">
+            <button
+              type="button"
+              id="theme-select"
+              data-testid="topbar-theme-btn"
+              class="nav-btn bar-icon-btn"
+              aria-label={`${t('theme.label')}: ${t(`theme.${settings.themeMode}`)}`}
+              title={`${t('theme.label')}: ${t(`theme.${settings.themeMode}`)}`}
+              onClick={(e) => {
+                (e.currentTarget as HTMLButtonElement).blur();
+                updateSettings((prev) => ({
+                  ...prev,
+                  themeMode: nextThemeMode(prev.themeMode),
+                }));
+              }}
+            >
+              <ThemeModeIcon mode={settings.themeMode} className="bar-icon" />
+              <span class="bottom-bar-label">{t(`theme.${settings.themeMode}`)}</span>
+            </button>
+
+            <div ref={langPickerRef} class="topbar-lang-picker">
+              <button
+                type="button"
+                id="lang-select"
+                data-testid="topbar-lang-btn"
+                class="nav-btn bar-icon-btn"
+                aria-label={`${t('language.label')}: ${activeLangFullName}`}
+                title={`${t('language.label')}: ${activeLangFullName}`}
+                aria-haspopup={useLanguageMenu ? 'menu' : undefined}
+                aria-expanded={useLanguageMenu ? langMenuOpen : undefined}
+                onClick={(e) => {
+                  (e.currentTarget as HTMLButtonElement).blur();
+                  if (useLanguageMenu) {
+                    setLangMenuOpen((v) => !v);
+                  } else {
+                    setPreference(getNextCycledLanguage(preference, locales));
+                  }
+                }}
+              >
+                <GlobeIcon className="bar-icon" />
+                <span class="bottom-bar-label">{activeLangShortLabel}</span>
+              </button>
+
+              {useLanguageMenu && langMenuOpen && (
+                <div class="topbar-lang-menu card" role="menu" data-testid="topbar-lang-menu">
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={preference === 'auto'}
+                    class={`topbar-lang-option ${preference === 'auto' ? 'topbar-lang-option-active' : ''}`}
+                    data-testid="topbar-lang-option-auto"
+                    onClick={() => {
+                      setPreference('auto');
+                      setLangMenuOpen(false);
+                    }}
+                  >
+                    {t('language.auto')}
+                  </button>
+                  {locales.map((loc) => (
+                    <button
+                      key={loc.code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={preference === loc.code}
+                      class={`topbar-lang-option ${preference === loc.code ? 'topbar-lang-option-active' : ''}`}
+                      data-testid={`topbar-lang-option-${loc.code}`}
+                      onClick={() => {
+                        setPreference(loc.code as LanguagePreference);
+                        setLangMenuOpen(false);
+                      }}
+                    >
+                      {loc.nativeName}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

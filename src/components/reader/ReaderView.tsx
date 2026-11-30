@@ -1084,16 +1084,16 @@ export function ReaderView({
                 <button
                   type="button"
                   class="nav-btn bar-icon-btn"
-                  data-testid="reader-search-btn"
-                  aria-label={t('reader.searchTitle')}
-                  title={t('reader.searchTitle')}
+                  data-testid="reader-fullscreen-btn"
+                  aria-label={t('reader.fullscreen')}
+                  title={t('reader.fullscreen')}
                   onClick={(e) => {
                     (e.currentTarget as HTMLButtonElement).blur();
-                    setShowSearch(true);
+                    onFullscreenChange(true);
                   }}
                 >
-                  <SearchIcon className="bar-icon" />
-                  <span class="bottom-bar-label">{t('reader.searchShort')}</span>
+                  <FullscreenIcon className="bar-icon" />
+                  <span class="bottom-bar-label">{t('reader.fullscreen')}</span>
                 </button>
                 <button
                   type="button"
@@ -1261,18 +1261,6 @@ export function ReaderView({
               >
                 <InfoIcon className="bar-icon" />
                 <span>{t('reader.metadata')}</span>
-              </button>
-              <button
-                type="button"
-                class="nav-btn drawer-action-btn"
-                data-testid="reader-fullscreen-btn"
-                onClick={() => {
-                  setShowDrawer(false);
-                  onFullscreenChange(!isFullscreen);
-                }}
-              >
-                <FullscreenIcon exit={isFullscreen} className="bar-icon" />
-                <span>{isFullscreen ? t('reader.exitFullscreen') : t('reader.fullscreen')}</span>
               </button>
               <button
                 type="button"

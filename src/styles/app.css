@@ -90,7 +90,8 @@
 
 .topbar-lang-menu {
   position: absolute;
-  top: calc(100% + 6px);
+  bottom: calc(100% + 6px);
+  top: auto;
   right: 0;
   z-index: 40;
   min-width: 140px;
@@ -132,9 +133,9 @@
 .main-content {
   flex: 1;
   width: 100%;
-  max-width: 960px;
+  max-width: min(1440px, 94vw);
   margin: 0 auto;
-  padding: 20px 16px;
+  padding: 20px 16px 84px;
 }
 
 .card {
@@ -237,6 +238,7 @@
 }
 
 .book-row {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -316,14 +318,14 @@
   flex: 1;
   min-height: 0;
   max-width: 100%;
-  padding: 8px 12px;
+  padding: 8px 0 4px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
 .main-content-fullscreen {
-  padding: 4px 6px;
+  padding: 4px 0;
 }
 
 .reader-shell {
@@ -375,7 +377,7 @@
   flex: 1;
   min-height: 0;
   width: 100%;
-  max-width: min(var(--reader-column-width, 760px), 100%);
+  max-width: min(var(--reader-column-width, 760px), calc(100% - 24px));
   margin: 0 auto;
   background-color: var(--color-surface);
   background-image: var(--reader-bg-image, none);
@@ -722,9 +724,10 @@
 .reader-bottom-chrome {
   box-sizing: border-box;
   flex: 0 0 auto;
-  max-width: min(var(--reader-column-width, 760px), 100%);
   width: 100%;
-  margin: 0 auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -735,10 +738,25 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 4px 6px;
+  padding: 4px 8px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
+}
+
+.app-bottom-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  z-index: 20;
+  padding: 6px 12px;
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  touch-action: pan-y;
 }
 
 .reader-bottom-bar-left,
@@ -821,14 +839,15 @@
 .reader-shell-document-scroll .reader-bottom-chrome {
   position: fixed;
   bottom: 0;
-  left: 50%;
-  width: min(var(--reader-column-width, 760px), calc(100% - 12px));
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-width: 100%;
   z-index: 16;
   background: var(--color-surface);
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding: 4px 12px;
   will-change: transform;
-  transform: translate3d(-50%, var(--mobile-bottom-offset, 0px), 0);
+  transform: translate3d(0, var(--mobile-bottom-offset, 0px), 0);
 }
 
 .mobile-chrome-hidden .reader-bottom-chrome {
@@ -981,12 +1000,21 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 0.9rem;
+  min-width: 0;
 }
 
 .drawer-control-label {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.drawer-control-row .select-control {
+  min-width: 0;
+  flex: 1 1 0;
+  max-width: 100%;
 }
 
 .drawer-inline-row {
@@ -1472,18 +1500,26 @@
   }
 
   .main-content-reader {
-    padding: 4px 6px;
+    padding: 4px 0;
   }
 
-  .reader-article-frame,
+  .reader-article-frame {
+    max-width: calc(100% - 12px);
+  }
+
   .reader-bottom-chrome {
     max-width: 100%;
+    padding: 0 6px;
   }
 
   .reader-shell-document-scroll .reader-compact-header,
-  .reader-shell-document-scroll .fullscreen-exit-anchor,
-  .reader-shell-document-scroll .reader-bottom-chrome {
+  .reader-shell-document-scroll .fullscreen-exit-anchor {
     width: calc(100% - 12px);
+  }
+
+  .reader-shell-document-scroll .reader-bottom-chrome {
+    width: 100%;
+    padding: 4px 6px;
   }
 
   .paginated-stage {
@@ -1519,6 +1555,21 @@
     max-height: 100dvh;
     height: 100dvh;
     border-radius: 0;
+  }
+}
+
+@media (min-width: 1024px) {
+  .book-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .settings-view-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
   }
 }
 

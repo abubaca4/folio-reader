@@ -331,7 +331,7 @@ export function SettingsView() {
   ];
 
   return (
-    <div class="library-stack" data-testid="settings-view">
+    <div class="library-stack settings-view-grid" data-testid="settings-view">
       {/* Language & Theme Selector */}
       <section class="card">
         <h1 style={{ marginTop: 0 }}>{t('nav.settings')}</h1>
