@@ -1,4 +1,3 @@
-import { SaxesParser } from 'saxes';
 import {
   putAssetsBatch,
   putBookMetadata,
@@ -14,6 +13,7 @@ import type {
 } from '@/types/book';
 import { detectXmlEncoding, escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
 import type { BookFormatParser, ParseContext } from './registry';
+import { TolerantXmlStreamParser } from './tolerantXmlStream';
 
 interface SectionFrame {
   id: string;
@@ -254,16 +254,10 @@ export class Fb2Parser implements BookFormatParser {
       activeHtmlTarget = null;
     };
 
-    const saxes = new SaxesParser({ xmlns: false, position: false });
+    const FB2_VOID_TAGS = new Set(['empty-line', 'image']);
 
-    // Recover gracefully from minor unescaped character glitches in legacy FB2s.
-    saxes.on('error', () => {
-      // Intentionally ignore non-fatal XML errors to maximize real-world FB2 compatibility.
-    });
-
-    saxes.on('opentag', (tag) => {
-      const name = tag.name.toLowerCase();
-      const attrs = tag.attributes as Record<string, string>;
+    const handleOpenTag = (rawTagName: string, attrs: Record<string, string>) => {
+      const name = rawTagName.toLowerCase();
       tagStack.push(name);
 
       if (name === 'binary') {
@@ -543,9 +537,9 @@ export class Fb2Parser implements BookFormatParser {
         default:
           break;
       }
-    });
+    };
 
-    saxes.on('text', (text) => {
+    const handleText = (text: string) => {
       if (inBinary) {
         const { bytes, nextCarry } = decodeBase64Chunk(text, binaryCarry, false);
         binaryCarry = nextCarry;
@@ -605,10 +599,10 @@ export class Fb2Parser implements BookFormatParser {
         }
         appendHtml(escapeHtml(text));
       }
-    });
+    };
 
-    saxes.on('closetag', (tag) => {
-      const name = tag.name.toLowerCase();
+    const handleCloseTag = (rawTagName: string) => {
+      const name = rawTagName.toLowerCase();
       tagStack.pop();
 
       if (name === 'binary' && inBinary) {
@@ -845,9 +839,18 @@ export class Fb2Parser implements BookFormatParser {
         default:
           break;
       }
-    });
+    };
 
-    // Stream Blob through ReadableStream -> TextDecoder -> saxes
+    const xmlStream = new TolerantXmlStreamParser(
+      {
+        onOpenTag: handleOpenTag,
+        onText: handleText,
+        onCloseTag: handleCloseTag,
+      },
+      { voidTags: FB2_VOID_TAGS }
+    );
+
+    // Stream Blob through ReadableStream -> TextDecoder -> TolerantXmlStreamParser
     const stream = blob.stream();
     const reader = stream.getReader();
     let bytesRead = 0;
@@ -860,7 +863,7 @@ export class Fb2Parser implements BookFormatParser {
           bytesRead += value.byteLength;
           const textChunk = decoder.decode(value, { stream: true });
           if (textChunk) {
-            saxes.write(textChunk);
+            xmlStream.write(textChunk);
           }
           if (fileSize > 0) {
             ctx.onProgress?.({
@@ -872,9 +875,9 @@ export class Fb2Parser implements BookFormatParser {
       }
       const tail = decoder.decode();
       if (tail) {
-        saxes.write(tail);
+        xmlStream.write(tail);
       }
-      saxes.close();
+      xmlStream.close();
     } finally {
       reader.releaseLock();
     }

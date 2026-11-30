@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import 'fake-indexeddb/auto';
 import { BlobReader, BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -13,6 +15,7 @@ import {
 import { computePathHash, normalizeRelativePath } from '@/utils/pathHash';
 import { loadEpubChapter } from './epubParser';
 import { ingestFromOpfs } from './ingestService';
+import { TolerantXmlStreamParser } from './tolerantXmlStream';
 import { decodeZipFilename } from './zipArchive';
 
 const SAMPLE_PNG = new Uint8Array([
@@ -301,5 +304,125 @@ describe('parsers & archive pipeline', () => {
 
     // Test reading BlobReader works seamlessly
     expect(new BlobReader(multiZip)).toBeDefined();
+  });
+
+  it('recovers from malformed FB2 tags (orphan closing tags, unclosed inline tags, stray &/<, control chars)', async () => {
+    const malformedFb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><first-name>Test</first-name><last-name>Author</last-name></author>
+      <book-title>Malformed Recovery &amp; Resilience</book-title>
+      <lang>ru</lang>
+    </title-info>
+  </description>
+  <body>
+    <section id="s1">
+      <title><p>Глава 1</p></title>
+      <p><emphasis><emphasis>Незакрытый тег</emphasis></p>
+      <p>На ней лежал маленький мешочек с серебристой пылью.</emphasis></p>
+      <p><strong><emphasis>...1977 год...</emphasis></strong></p>
+      <p>Проверка: x < 5 & R&D \x07 текст после.</p>
+    </section>
+    <section id="s2">
+      <title><p>Глава 2</p></title>
+      <p>Финальный текст после ошибки должен сохраниться полностью.</p>
+    </section>
+  </body>
+</FictionBook>`;
+
+    const store = new IndexedDBFallbackFileStore();
+    await store.writeBytes('raw_malformed_fb2', new TextEncoder().encode(malformedFb2));
+
+    const result = await ingestFromOpfs(
+      {
+        opfsKey: 'raw_malformed_fb2',
+        relativePath: 'local/malformed.fb2',
+        fileName: 'malformed.fb2',
+      },
+      store
+    );
+
+    expect(result.kind).toBe('book');
+    if (result.kind !== 'book') return;
+    expect(result.metadata.chapterCount).toBe(2);
+
+    const chapters = await getBookChapters(result.metadata.pathHash);
+    expect(chapters).toHaveLength(2);
+    expect(chapters[0]?.html).toContain('серебристой пылью');
+    expect(chapters[0]?.html).toContain('...1977 год...');
+    expect(chapters[0]?.html).toContain('x &lt; 5 &amp; R&amp;D');
+    expect(chapters[0]?.html).not.toContain('\x07');
+    expect(chapters[1]?.title).toBe('Глава 2');
+    expect(chapters[1]?.html).toContain('Финальный текст после ошибки');
+  });
+
+  it('parses 100% of real test-books/-cherie-_dni_maroderov_46765.zip beyond "серебристой пылью" to the end', async () => {
+    const zipPath = path.resolve(process.cwd(), 'test-books/-cherie-_dni_maroderov_46765.zip');
+    if (!fs.existsSync(zipPath)) return;
+
+    const bytes = fs.readFileSync(zipPath);
+    const store = new IndexedDBFallbackFileStore();
+    await store.writeBytes('raw_maroderov_zip', new Uint8Array(bytes));
+
+    const result = await ingestFromOpfs(
+      {
+        opfsKey: 'raw_maroderov_zip',
+        relativePath: 'local/-cherie-_dni_maroderov_46765.zip',
+        fileName: '-cherie-_dni_maroderov_46765.zip',
+      },
+      store
+    );
+
+    expect(result.kind).toBe('book');
+    if (result.kind !== 'book') return;
+
+    expect(result.metadata.chapterCount).toBe(104);
+    expect(result.metadata.totalChars).toBeGreaterThan(4_500_000);
+
+    const allChapters = await getBookChapters(result.metadata.pathHash);
+    expect(allChapters).toHaveLength(104);
+
+    const ch29 = allChapters[29];
+    expect(ch29?.title).toBe('I Hate Everything About You');
+    expect(ch29?.html).toContain('серебристой пылью');
+    expect(ch29?.html).toContain('...1977 год...');
+
+    const ch30 = allChapters[30];
+    expect(ch30?.title).toBe('Отметины и Метки');
+    expect(ch30?.charCount).toBeGreaterThan(1000);
+
+    const ch102 = allChapters[102];
+    expect(ch102?.title).toBe('Эпилог');
+    expect(ch102?.charCount).toBeGreaterThan(1000);
+
+    const ch103 = allChapters[103];
+    expect(ch103?.title).toBe('КОНЕЦ');
+    expect(ch103?.html).toContain('fanfics.me/fic46765');
+  });
+
+  it('streams TolerantXmlStreamParser cleanly across tiny arbitrary chunk boundaries', () => {
+    const sample =
+      '<?xml version="1.0"?><FictionBook><!-- skipped comment --><body><section><title><p>Ch &amp; 1</p></title><p>Before <!-- mid --> <![CDATA[a < b & c]]> after</emphasis></p></section></body></FictionBook>';
+    const events: string[] = [];
+    const parser = new TolerantXmlStreamParser({
+      onOpenTag: (name) => events.push(`+${name.toLowerCase()}`),
+      onText: (txt) => events.push(`#${txt}`),
+      onCloseTag: (name) => events.push(`-${name.toLowerCase()}`),
+    });
+    for (let i = 0; i < sample.length; i += 5) {
+      parser.write(sample.slice(i, i + 5));
+    }
+    parser.close();
+
+    expect(events).toContain('+section');
+    expect(events).toContain('-section');
+    expect(events).toContain('-body');
+    const allText = events
+      .filter((e) => e.startsWith('#'))
+      .map((e) => e.slice(1))
+      .join('');
+    expect(allText).toContain('Ch & 1');
+    expect(allText).toContain('Before  a < b & c after');
   });
 });

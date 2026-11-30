@@ -34,8 +34,8 @@
 
 ## Last Verified State
 
-- **Last Commit**: `97b9dd6` (Phase 2) -> Phase 3 commit pending
-- **Passing Commands**: `npm run typecheck`, `npm test` (6 files, 21 tests), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `863064e` (Phase 3) -> FB2 streaming parser recovery fix
+- **Passing Commands**: `npm run typecheck`, `npm test` (6 files, 24 tests — including regression tests for malformed XML/orphan closing tags, chunk-boundary streaming, and full 104-chapter / >4.5M char parsing of `test-books/-cherie-_dni_maroderov_46765.zip` beyond `...1977 год...` through `КОНЕЦ`), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800`): 0 console errors; configured independent Light (`Sepia` `#f6eedb`) and Dark (`AMOLED Black` `#000000`) profiles, desktop column max-width (`880 px`), `justify` alignment, `hyphens: auto`, verified live `01_Devyat_printsev_Ambera.fb2` (`lang="ru"`) in AMOLED Black (`#000000`) and cycled `Dark -> Auto -> Light` back to Sepia (`#f6eedb`) with zero pagination overflow (`582/582`).
   - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence of language + theme across page reload.
