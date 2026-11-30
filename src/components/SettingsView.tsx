@@ -385,6 +385,7 @@ export function SettingsView() {
               </button>
               <input
                 type="number"
+                inputMode="numeric"
                 class="text-input spinbox-input"
                 min={MIN_CHARS_PER_PAGE}
                 max={MAX_CHARS_PER_PAGE}

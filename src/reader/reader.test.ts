@@ -978,6 +978,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       const incBtn = host.querySelector('[data-testid="settings-chars-per-page-inc"]') as HTMLButtonElement;
       expect(spinInput).not.toBeNull();
       expect(spinInput.type).toBe('number');
+      expect(spinInput.inputMode).toBe('numeric');
       expect(spinInput.min).toBe('256');
       expect(spinInput.max).toBe('8192');
       expect(spinInput.step).toBe('64');
@@ -1455,6 +1456,46 @@ describe('reader metrics, anchoring, search & settings', () => {
       if (origOffsetH) {
         Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetH);
       }
+    }
+  });
+
+  it('renders topbar theme and language icon switchers with accessibility labels and cycles modes cleanly', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      render(h(App, { offlineReady: false, needRefresh: false }), host);
+      await new Promise((r) => setTimeout(r, 30));
+
+      const themeBtn = host.querySelector('[data-testid="topbar-theme-btn"]') as HTMLButtonElement;
+      const langBtn = host.querySelector('[data-testid="topbar-lang-btn"]') as HTMLButtonElement;
+      expect(themeBtn).not.toBeNull();
+      expect(langBtn).not.toBeNull();
+      expect(themeBtn.querySelector('svg')).not.toBeNull();
+      expect(langBtn.querySelector('svg')).not.toBeNull();
+      expect(themeBtn.getAttribute('aria-label')).toBeTruthy();
+      expect(themeBtn.getAttribute('title')).toBeTruthy();
+      expect(langBtn.getAttribute('aria-label')).toBeTruthy();
+      expect(langBtn.getAttribute('title')).toBeTruthy();
+      expect(themeBtn.querySelector('.topbar-switch-label')?.textContent).toBe('Auto');
+      expect(langBtn.querySelector('.topbar-switch-label')?.textContent).toBe('Auto');
+
+      themeBtn.click();
+      langBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(loadReaderSettings().themeMode).toBe('light');
+      expect(themeBtn.querySelector('.topbar-switch-label')?.textContent).toBe('Light');
+      expect(langBtn.querySelector('.topbar-switch-label')?.textContent).toBe('EN');
+
+      // Reset language preference back to English/auto cleanly so subsequent runs stay default
+      langBtn.click();
+      await new Promise((r) => setTimeout(r, 10));
+      langBtn.click();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(langBtn.querySelector('.topbar-switch-label')?.textContent).toBe('Auto');
+    } finally {
+      render(null, host);
+      host.remove();
     }
   });
 });

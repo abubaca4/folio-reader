@@ -70,6 +70,19 @@
   gap: 8px;
 }
 
+.topbar-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.topbar-switch-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
 .select-control {
   padding: 5px 8px;
   border-radius: var(--radius-sm);
@@ -1001,6 +1014,14 @@
   width: 96px;
   flex: 0 0 auto;
   text-align: center;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.spinbox-input::-webkit-inner-spin-button,
+.spinbox-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .text-input {
@@ -1333,5 +1354,15 @@
     max-height: 100dvh;
     height: 100dvh;
     border-radius: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .topbar-switch-label {
+    display: none;
+  }
+
+  .topbar-switch-btn {
+    padding: 6px 8px;
   }
 }

@@ -18,6 +18,80 @@ function nextThemeMode(current: ThemeMode): ThemeMode {
   return 'light';
 }
 
+function nextLanguagePreference(current: LanguagePreference): LanguagePreference {
+  if (current === 'auto') return 'en';
+  if (current === 'en') return 'ru';
+  return 'auto';
+}
+
+function ThemeModeIcon({ mode }: { mode: ThemeMode }) {
+  if (mode === 'light') {
+    return (
+      <svg
+        class="topbar-switch-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
+      </svg>
+    );
+  }
+  if (mode === 'dark') {
+    return (
+      <svg
+        class="topbar-switch-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      class="topbar-switch-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function GlobeIcon() {
+  return (
+    <svg
+      class="topbar-switch-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <ellipse cx="12" cy="12" rx="4" ry="9" />
+      <path d="M3 12h18" />
+    </svg>
+  );
+}
+
 export interface AppProps {
   offlineReady?: boolean;
   needRefresh?: boolean;
@@ -168,46 +242,42 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
         </nav>
 
         <div class="topbar-controls">
-          <label class="sr-only" for="theme-select">
-            {t('theme.label')}
-          </label>
-          <select
+          <button
+            type="button"
             id="theme-select"
-            class="select-control"
-            value={settings.themeMode}
-            onChange={(e) => {
-              const el = e.currentTarget as HTMLSelectElement;
-              el.blur();
+            data-testid="topbar-theme-btn"
+            class="nav-btn topbar-switch-btn"
+            aria-label={`${t('theme.label')}: ${t(`theme.${settings.themeMode}`)}`}
+            title={`${t('theme.label')}: ${t(`theme.${settings.themeMode}`)}`}
+            onClick={(e) => {
+              (e.currentTarget as HTMLButtonElement).blur();
               updateSettings((prev) => ({
                 ...prev,
-                themeMode: el.value as ThemeMode,
+                themeMode: nextThemeMode(prev.themeMode),
               }));
             }}
-            aria-label={t('theme.label')}
           >
-            <option value="auto">{t('theme.auto')}</option>
-            <option value="light">{t('theme.light')}</option>
-            <option value="dark">{t('theme.dark')}</option>
-          </select>
+            <ThemeModeIcon mode={settings.themeMode} />
+            <span class="topbar-switch-label">{t(`theme.${settings.themeMode}`)}</span>
+          </button>
 
-          <label class="sr-only" for="lang-select">
-            {t('language.label')}
-          </label>
-          <select
+          <button
+            type="button"
             id="lang-select"
-            class="select-control"
-            value={preference}
-            onChange={(e) => {
-              const el = e.currentTarget as HTMLSelectElement;
-              el.blur();
-              setPreference(el.value as LanguagePreference);
+            data-testid="topbar-lang-btn"
+            class="nav-btn topbar-switch-btn"
+            aria-label={`${t('language.label')}: ${t(`language.${preference}`)}`}
+            title={`${t('language.label')}: ${t(`language.${preference}`)}`}
+            onClick={(e) => {
+              (e.currentTarget as HTMLButtonElement).blur();
+              setPreference(nextLanguagePreference(preference));
             }}
-            aria-label={t('language.label')}
           >
-            <option value="auto">{t('language.auto')}</option>
-            <option value="en">{t('language.en')}</option>
-            <option value="ru">{t('language.ru')}</option>
-          </select>
+            <GlobeIcon />
+            <span class="topbar-switch-label">
+              {preference === 'auto' ? t('language.auto') : preference === 'en' ? 'EN' : 'RU'}
+            </span>
+          </button>
         </div>
       </header>
       )}
