@@ -4,12 +4,16 @@ import { isTauri } from '@/platform/env';
 import { clampColumnWidthPx } from '@/reader/scrollChrome';
 import { createWakeLockController } from '@/reader/wakeLock';
 import {
+  CHARS_PER_PAGE_STEP,
+  clampCharsPerPage,
   DEFAULT_DEVICE_SETTINGS,
   DEFAULT_TAP_ZONES,
   deleteCustomAsset,
   importCustomBackgroundFile,
   importCustomFontFile,
   listCustomAssets,
+  MAX_CHARS_PER_PAGE,
+  MIN_CHARS_PER_PAGE,
   useDeviceSettings,
   useReaderSettings,
 } from '@/storage';
@@ -189,6 +193,29 @@ export function SettingsView() {
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? Math.max(480, Math.floor(window.innerWidth)) : 1280
   );
+  const [charsDraft, setCharsDraft] = useState<string>(() => String(settings.charsPerPage));
+
+  useEffect(() => {
+    setCharsDraft(String(settings.charsPerPage));
+  }, [settings.charsPerPage]);
+
+  const commitCharsDraft = (raw: string) => {
+    const trimmed = raw.trim();
+    const parsed = Number(trimmed);
+    if (!trimmed || !Number.isFinite(parsed)) {
+      setCharsDraft(String(settings.charsPerPage));
+      return;
+    }
+    const clamped = clampCharsPerPage(parsed);
+    setCharsDraft(String(clamped));
+    updateSettings((prev) => ({ ...prev, charsPerPage: clamped }));
+  };
+
+  const stepCharsPerPage = (delta: number) => {
+    const next = clampCharsPerPage(settings.charsPerPage + delta);
+    setCharsDraft(String(next));
+    updateSettings((prev) => ({ ...prev, charsPerPage: next }));
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -345,20 +372,54 @@ export function SettingsView() {
 
           <label class="settings-field">
             <span>{t('settings.charsPerPage', { value: settings.charsPerPage })}</span>
-            <input
-              type="range"
-              min={512}
-              max={4096}
-              step={128}
-              data-testid="settings-chars-per-page"
-              value={settings.charsPerPage}
-              onInput={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  charsPerPage: Number((e.target as HTMLInputElement).value),
-                }))
-              }
-            />
+            <div class="spinbox-row" data-testid="settings-chars-per-page-spinbox">
+              <button
+                type="button"
+                class="nav-btn spinbox-btn"
+                data-testid="settings-chars-per-page-dec"
+                aria-label="-"
+                disabled={settings.charsPerPage <= MIN_CHARS_PER_PAGE}
+                onClick={() => stepCharsPerPage(-CHARS_PER_PAGE_STEP)}
+              >
+                −
+              </button>
+              <input
+                type="number"
+                class="text-input spinbox-input"
+                min={MIN_CHARS_PER_PAGE}
+                max={MAX_CHARS_PER_PAGE}
+                step={CHARS_PER_PAGE_STEP}
+                data-testid="settings-chars-per-page"
+                value={charsDraft}
+                onInput={(e) => {
+                  const val = (e.currentTarget as HTMLInputElement).value;
+                  setCharsDraft(val);
+                  const trimmed = val.trim();
+                  if (!trimmed) return;
+                  const n = Number(trimmed);
+                  if (Number.isInteger(n) && n >= MIN_CHARS_PER_PAGE && n <= MAX_CHARS_PER_PAGE) {
+                    updateSettings((prev) => ({ ...prev, charsPerPage: n }));
+                  }
+                }}
+                onChange={(e) => commitCharsDraft((e.currentTarget as HTMLInputElement).value)}
+                onBlur={(e) => commitCharsDraft((e.currentTarget as HTMLInputElement).value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitCharsDraft((e.currentTarget as HTMLInputElement).value);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                class="nav-btn spinbox-btn"
+                data-testid="settings-chars-per-page-inc"
+                aria-label="+"
+                disabled={settings.charsPerPage >= MAX_CHARS_PER_PAGE}
+                onClick={() => stepCharsPerPage(CHARS_PER_PAGE_STEP)}
+              >
+                +
+              </button>
+            </div>
           </label>
         </div>
       </section>

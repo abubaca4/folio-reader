@@ -13,6 +13,7 @@ import { SettingsView } from '@/components/SettingsView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
 import {
   applyRemoteSyncedSettings,
+  clampCharsPerPage,
   DEFAULT_TAP_ZONES,
   IndexedDBFallbackFileStore,
   loadReaderSettings,
@@ -41,6 +42,7 @@ import {
   virtualPageToLocation,
 } from './chapterMetrics';
 import { clampColumnWidthPx, computeNextHeaderOffset } from './scrollChrome';
+import { getVisibleReadingRect, resolveTapZoneFromPoint } from './tapZones';
 
 function makeMeta(overrides?: Partial<BookMetadata>): BookMetadata {
   return {
@@ -956,6 +958,10 @@ describe('reader metrics, anchoring, search & settings', () => {
       pageLength: 6,
     });
 
+    expect(clampCharsPerPage(100)).toBe(256);
+    expect(clampCharsPerPage(12000)).toBe(8192);
+    expect(applyRemoteSyncedSettings({ ...loadReaderSettings(), charsPerPage: 100 }).charsPerPage).toBe(256);
+
     const synced = applyRemoteSyncedSettings({
       ...loadReaderSettings(),
       charsPerPage: 2048,
@@ -967,16 +973,42 @@ describe('reader metrics, anchoring, search & settings', () => {
     try {
       render(h(SettingsView, {}), host);
       await new Promise((r) => setTimeout(r, 20));
-      const slider = host.querySelector('[data-testid="settings-chars-per-page"]') as HTMLInputElement;
-      expect(slider).not.toBeNull();
-      expect(slider.min).toBe('512');
-      expect(slider.max).toBe('4096');
-      expect(slider.step).toBe('128');
+      const spinInput = host.querySelector('[data-testid="settings-chars-per-page"]') as HTMLInputElement;
+      const decBtn = host.querySelector('[data-testid="settings-chars-per-page-dec"]') as HTMLButtonElement;
+      const incBtn = host.querySelector('[data-testid="settings-chars-per-page-inc"]') as HTMLButtonElement;
+      expect(spinInput).not.toBeNull();
+      expect(spinInput.type).toBe('number');
+      expect(spinInput.min).toBe('256');
+      expect(spinInput.max).toBe('8192');
+      expect(spinInput.step).toBe('64');
 
-      slider.value = '512';
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      // Stepper buttons adjust by 64
+      incBtn.click();
       await new Promise((r) => setTimeout(r, 15));
-      expect(loadReaderSettings().charsPerPage).toBe(512);
+      expect(loadReaderSettings().charsPerPage).toBe(2112);
+
+      decBtn.click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(loadReaderSettings().charsPerPage).toBe(2048);
+
+      // Direct integer input
+      spinInput.value = '1500';
+      spinInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(loadReaderSettings().charsPerPage).toBe(1500);
+
+      // Out-of-range values clamp cleanly on blur/change
+      spinInput.value = '100';
+      spinInput.dispatchEvent(new Event('blur', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(loadReaderSettings().charsPerPage).toBe(256);
+      expect(spinInput.value).toBe('256');
+
+      spinInput.value = '20000';
+      spinInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(loadReaderSettings().charsPerPage).toBe(8192);
+      expect(spinInput.value).toBe('8192');
     } finally {
       render(null, host);
       host.remove();
@@ -1299,6 +1331,121 @@ describe('reader metrics, anchoring, search & settings', () => {
       scroller.scrollTop = 100;
       scroller.dispatchEvent(new Event('scroll'));
       expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('52px');
+      expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+    } finally {
+      render(null, host);
+      host.remove();
+      window.location.hash = origHash;
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+      if (origOffsetH) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetH);
+      }
+    }
+  });
+
+  it('maps 9-zone tap grid relative to visible reading viewport rect and resets chrome offset on fullscreen exit', async () => {
+    // Pure shifted viewport + top chrome inset coordinate mapping
+    const scrollerRect = { left: 10, top: 20, width: 300, height: 600 };
+    // With 240px visible top chrome overlay, visible text spans y = 260..620 (height 360).
+    expect(getVisibleReadingRect(scrollerRect, 240)).toEqual({
+      left: 10,
+      top: 260,
+      width: 300,
+      height: 360,
+    });
+    // Visual center of visible text: y = 260 + 180 = 440 -> middleCenter (NOT bottomCenter)
+    expect(resolveTapZoneFromPoint(scrollerRect, 160, 440, 240)).toBe('middleCenter');
+    // Tap inside top-chrome region or outside rect -> ignored
+    expect(resolveTapZoneFromPoint(scrollerRect, 160, 120, 240)).toBeNull();
+    expect(resolveTapZoneFromPoint(scrollerRect, 5, 440, 240)).toBeNull();
+    expect(resolveTapZoneFromPoint(scrollerRect, 160, 640, 240)).toBeNull();
+
+    const meta = makeMeta({ pathHash: 'tap-rect-book', chapterCount: 1, chapterWeights: [1200] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Tap Rect',
+        html: '<p data-block="0">Paragraph 0</p>',
+        charCount: 120,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+
+    const origInnerWidth = window.innerWidth;
+    const origHash = window.location.hash;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll', enableTapZones: true });
+    window.location.hash = `#/reader/${meta.pathHash}`;
+
+    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        const el = this as HTMLElement;
+        if (el.classList?.contains('topbar')) return 80;
+        const testId = el.getAttribute?.('data-testid');
+        if (testId === 'reader-action-bar') return 110;
+        if (testId === 'reader-compact-header') return 40;
+        return 0;
+      },
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    try {
+      render(h(App, { offlineReady: false, needRefresh: false }), host);
+      await new Promise((r) => setTimeout(r, 60));
+
+      const appShell = host.querySelector('.app-shell') as HTMLElement;
+      // 80 + 4 + 110 + 6 + 40 = 240px visible top chrome height
+      expect(appShell.style.getPropertyValue('--mobile-chrome-h')).toBe('240px');
+
+      const scroller = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      scroller.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 390, height: 600, right: 390, bottom: 600 } as DOMRect);
+
+      // Visual center of visible text: y = 240 + (600 - 240) / 2 = 420 -> hits middleCenter (toggleFullscreen)
+      scroller.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
+
+      // Exit fullscreen via middleCenter tap -> resets chrome offset and reveals topbars immediately
+      const scrollerFs = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      scrollerFs.getBoundingClientRect = () =>
+        ({ left: 0, top: 40, width: 390, height: 560, right: 390, bottom: 600 } as DOMRect);
+      scrollerFs.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 320 }));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
+      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('0px');
+      expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+
+      // Collapse topbars via scroll, toggle into fullscreen, then exit fullscreen -> offset resets to 0px immediately
+      const scroller2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      scroller2.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 390, height: 600, right: 390, bottom: 600 } as DOMRect);
+      scroller2.scrollTop = 260;
+      scroller2.dispatchEvent(new Event('scroll'));
+      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('240px');
+      expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(true);
+
+      // Now chrome is collapsed (inset = 0), click center (195, 300) to enter fullscreen
+      scroller2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 300 }));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
+
+      // Click center to exit fullscreen -> scroll-collapsed offset must be 0px and toolbars visible
+      const scrollerFs2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      scrollerFs2.getBoundingClientRect = () =>
+        ({ left: 0, top: 40, width: 390, height: 560, right: 390, bottom: 600 } as DOMRect);
+      scrollerFs2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 320 }));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
+      expect(appShell.style.getPropertyValue('--mobile-chrome-offset')).toBe('0px');
       expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
     } finally {
       render(null, host);

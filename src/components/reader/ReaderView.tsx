@@ -162,6 +162,13 @@ export function ReaderView({
     book && isMobileViewport && !isFullscreen && settings.readingMode !== 'paginated'
   );
 
+  const resetMobileChromeOffset = useCallback(() => {
+    chromeOffsetRef.current = 0;
+    const target = appShellRef?.current ?? readerShellRef.current;
+    target?.style.setProperty('--mobile-chrome-offset', '0px');
+    target?.classList.remove('mobile-chrome-hidden');
+  }, [appShellRef]);
+
   useEffect(() => {
     onMobileCollapsibleChange?.(isMobileCollapsible);
   }, [isMobileCollapsible, onMobileCollapsibleChange]);
@@ -212,13 +219,10 @@ export function ReaderView({
     return () => ro.disconnect();
   }, [isMobileCollapsible, book?.pathHash, appShellRef, topbarRef]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isMobileCollapsible) return;
-    chromeOffsetRef.current = 0;
-    const target = appShellRef?.current ?? readerShellRef.current;
-    target?.style.setProperty('--mobile-chrome-offset', '0px');
-    target?.classList.remove('mobile-chrome-hidden');
-  }, [isMobileCollapsible, chapterIndex, navTarget.revision, appShellRef]);
+    resetMobileChromeOffset();
+  }, [isFullscreen, isMobileCollapsible, chapterIndex, navTarget.revision, resetMobileChromeOffset]);
 
   const handleScrollChromeDelta = useCallback(
     (deltaY: number, scrollTop: number) => {
@@ -594,6 +598,9 @@ export function ReaderView({
           requestPageTurn('prev');
           break;
         case 'toggleChrome':
+          if (isFullscreen) {
+            resetMobileChromeOffset();
+          }
           onFullscreenChange(!isFullscreen);
           break;
         case 'navBack':
@@ -618,6 +625,7 @@ export function ReaderView({
       requestPageTurn,
       onFullscreenChange,
       isFullscreen,
+      resetMobileChromeOffset,
       handleNavBack,
       handleToggleBookmark,
     ]

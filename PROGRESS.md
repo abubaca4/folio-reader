@@ -34,8 +34,8 @@
 
 ## Last Verified State
 
-- **Last Commit**: `a65d4fd` (Cross-platform Vitest timeout watchdog) -> Mobile full-chrome collapse, scroll-mode 9-zone tap grid, unified top-right Exit Fullscreen button & synced `charsPerPage` setting
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 6 files, 39 tests in 2.06s), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `c85b6b4` (Mobile full-chrome collapse, scroll tap grid, unified exit pill & `charsPerPage`) -> Visible-viewport tap-zone rect binding, fullscreen-exit chrome reset & `charsPerPage` numeric spinbox (`256–8192`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 6 files, 40 tests in 2.36s), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800`, `1000x800`, & `390x844`): 0 console errors; verified `01_Devyat_printsev_Ambera.fb2` (13 TOC entries, jump to `Глава 3`), desktop wheel paging (`[1/24] -> [2/24] -> [1/24]` with 280ms cooldown), left/right 30% click paging (`[1/24] -> [2/24] -> [1/24]`, center no-op), mode-switch anchor round-trip (`Paginated [3/24] -> ChapterScroll -> ContinuousScroll -> Paginated [3/24]`), adaptive column width (`760px` at `1280px`, `650px` at `1000px`, full-width `378px` frame / `docScrollWidth: 390` on `390x844` mobile), zero pagination overflow (`528/528`), and Device-Local Settings section.
   - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`, Phase 3): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence across reload.

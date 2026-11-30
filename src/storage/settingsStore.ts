@@ -114,6 +114,18 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   },
 };
 
+export const MIN_CHARS_PER_PAGE = 256;
+export const MAX_CHARS_PER_PAGE = 8192;
+export const CHARS_PER_PAGE_STEP = 64;
+
+export function clampCharsPerPage(
+  value: number,
+  fallback = DEFAULT_SYNCED_SETTINGS.charsPerPage
+): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(MIN_CHARS_PER_PAGE, Math.min(MAX_CHARS_PER_PAGE, Math.round(value)));
+}
+
 function sanitizeProfile(raw: Partial<ThemeProfile> | undefined, fallback: ThemeProfile): ThemeProfile {
   if (!raw) return { ...fallback };
   return {
@@ -233,8 +245,8 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
         ? raw.showProgressBarInFullscreen
         : DEFAULT_SYNCED_SETTINGS.showProgressBarInFullscreen,
     charsPerPage:
-      typeof raw.charsPerPage === 'number' && Number.isFinite(raw.charsPerPage)
-        ? Math.max(512, Math.min(4096, Math.round(raw.charsPerPage)))
+      typeof raw.charsPerPage === 'number'
+        ? clampCharsPerPage(raw.charsPerPage, DEFAULT_SYNCED_SETTINGS.charsPerPage)
         : DEFAULT_SYNCED_SETTINGS.charsPerPage,
     fontSize: typography.body.sizePx,
     tapZones: {

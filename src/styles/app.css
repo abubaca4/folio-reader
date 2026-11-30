@@ -985,6 +985,24 @@
   gap: 8px;
 }
 
+.spinbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.spinbox-btn {
+  min-width: 34px;
+  padding: 5px 10px;
+  font-weight: 600;
+}
+
+.spinbox-input {
+  width: 96px;
+  flex: 0 0 auto;
+  text-align: center;
+}
+
 .text-input {
   flex: 1;
   min-width: 0;

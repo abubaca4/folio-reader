@@ -249,7 +249,12 @@ export function ChapterScrollView({
 
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const zone = resolveTapZoneFromPoint(scroller.getBoundingClientRect(), e.clientX, e.clientY);
+    const zone = resolveTapZoneFromPoint(
+      scroller.getBoundingClientRect(),
+      e.clientX,
+      e.clientY,
+      getTopChromeInset?.() ?? 0
+    );
     if (zone) onTapZone(zone);
   };
 
