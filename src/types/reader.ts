@@ -8,6 +8,10 @@ export type ThemeMode = 'light' | 'dark' | 'auto';
 
 export type ThemePresetId = 'day' | 'sepia' | 'night' | 'amoled';
 
+export type DesktopMaxWidthMode = 'auto' | 'custom';
+
+export type CacheLimitPreset = 'auto' | '500mb' | '1gb' | '2gb';
+
 export interface ThemeProfile {
   presetId: ThemePresetId | 'custom';
   appBgColor: string;
@@ -32,17 +36,48 @@ export interface FontStyleSettings {
   lineHeight: number;
 }
 
-export interface TypographySettings {
+export interface SyncedTypographySettings {
   body: FontStyleSettings;
   heading: FontStyleSettings;
   statusAndNotes: FontStyleSettings;
-  marginHorizontalPx: number;
-  marginVerticalPx: number;
   paragraphIndentEm: number;
   textAlign: 'justify' | 'left';
   hyphenation: boolean;
+}
+
+export interface TypographySettings extends SyncedTypographySettings {
+  marginHorizontalPx: number;
+  marginVerticalPx: number;
   maxWidthPx: number;
   wakeLock: boolean;
+}
+
+export interface SyncedReaderSettings {
+  readingMode: ReadingMode;
+  pageTurnAnimation: PageTurnAnimation;
+  showProgressBarInFullscreen: boolean;
+  fontSize: number;
+  tapZones: TapZoneGrid;
+  themeMode: ThemeMode;
+  lightProfile: ThemeProfile;
+  darkProfile: ThemeProfile;
+  typography: SyncedTypographySettings;
+}
+
+export interface DeviceLocalSettings {
+  desktopMaxWidthMode: DesktopMaxWidthMode;
+  desktopMaxWidthPx: number;
+  cacheLimitPreset: CacheLimitPreset;
+  marginHorizontalPx: number;
+  marginVerticalPx: number;
+  wakeLock: boolean;
+  enableTapZones: boolean;
+  enableSwipe: boolean;
+  enablePinchZoom: boolean;
+}
+
+export interface ReaderSettings extends SyncedReaderSettings, DeviceLocalSettings {
+  typography: TypographySettings;
 }
 
 export interface CustomAssetRecord {
@@ -78,21 +113,6 @@ export type TapZoneKey =
   | 'bottomRight';
 
 export type TapZoneGrid = Record<TapZoneKey, TapZoneAction>;
-
-export interface ReaderSettings {
-  readingMode: ReadingMode;
-  pageTurnAnimation: PageTurnAnimation;
-  showProgressBarInFullscreen: boolean;
-  enableTapZones: boolean;
-  enableSwipe: boolean;
-  enablePinchZoom: boolean;
-  fontSize: number;
-  tapZones: TapZoneGrid;
-  themeMode: ThemeMode;
-  lightProfile: ThemeProfile;
-  darkProfile: ThemeProfile;
-  typography: TypographySettings;
-}
 
 export interface ReaderLocationUpdate {
   chapterIndex: number;

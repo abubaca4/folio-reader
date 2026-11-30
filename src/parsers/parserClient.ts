@@ -1,5 +1,6 @@
 import { getPlatform } from '@/platform';
 import { CacheManager } from '@/storage/cacheManager';
+import { loadDeviceSettings } from '@/storage/settingsStore';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parser.worker';
@@ -106,7 +107,7 @@ export async function importBookStream(options: {
   );
 
   if (result.kind === 'book') {
-    await cache.enforceSoftLimit('auto', result.metadata.pathHash);
+    await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, result.metadata.pathHash);
   }
   return result;
 }
@@ -136,7 +137,7 @@ export async function importArchiveEntryFromOpfs(options: {
     )
   );
   if (result.kind === 'book') {
-    await cache.enforceSoftLimit('auto', result.metadata.pathHash);
+    await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, result.metadata.pathHash);
   }
   return result;
 }

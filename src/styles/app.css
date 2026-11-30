@@ -1167,6 +1167,11 @@
     padding: 4px 6px;
   }
 
+  .reader-article-frame,
+  .reader-bottom-chrome {
+    max-width: 100%;
+  }
+
   .reader-action-bar {
     padding: 4px 6px;
     gap: 4px;

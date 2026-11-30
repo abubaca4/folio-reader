@@ -3,13 +3,17 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguagePreference } from '@/i18n';
 import { createWakeLockController } from '@/reader/wakeLock';
 import {
+  applyRemoteSyncedSettings,
   deleteCustomAsset,
   importCustomBackgroundFile,
   importCustomFontFile,
   listCustomAssets,
+  loadDeviceSettings,
   loadReaderSettings,
+  loadSyncedSettings,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
+  saveDeviceSettings,
   saveReaderSettings,
 } from '@/storage';
 import { applyReaderVisualTokens, THEME_PRESETS } from './themePresets';
@@ -112,5 +116,68 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     const controller = createWakeLockController();
     await expect(controller.setEnabled(true)).resolves.toBeUndefined();
     await expect(controller.release()).resolves.toBeUndefined();
+  });
+
+  it('uses adaptive min(760px, 65vw) width by default and isolates DeviceLocalSettings from cloud sync', () => {
+    if (typeof window.localStorage?.clear === 'function') {
+      window.localStorage.clear();
+    }
+    resetSettingsMemoryFallbackForTests();
+
+    const defaults = loadReaderSettings();
+    expect(defaults.desktopMaxWidthMode).toBe('auto');
+    expect(defaults.cacheLimitPreset).toBe('auto');
+
+    applyReaderVisualTokens(defaults, 'light', null);
+    expect(document.documentElement.style.getPropertyValue('--reader-max-width')).toBe(
+      'min(760px, 65vw)'
+    );
+
+    // Customize device-local settings separately.
+    const baseDevice = loadDeviceSettings();
+    saveDeviceSettings({
+      ...baseDevice,
+      desktopMaxWidthMode: 'custom',
+      desktopMaxWidthPx: 920,
+      cacheLimitPreset: '2gb',
+      marginHorizontalPx: 32,
+      wakeLock: true,
+    });
+
+    // Verify synced settings object/storage does NOT contain device-local fields.
+    const syncedObj = loadSyncedSettings() as unknown as Record<string, unknown>;
+    expect(syncedObj).not.toHaveProperty('desktopMaxWidthPx');
+    expect(syncedObj).not.toHaveProperty('cacheLimitPreset');
+    if (typeof window.localStorage?.getItem === 'function') {
+      const syncedRaw = JSON.parse(
+        window.localStorage.getItem('folio-reader-settings-v1') ?? '{}'
+      ) as Record<string, unknown>;
+      expect(syncedRaw).not.toHaveProperty('desktopMaxWidthPx');
+      expect(syncedRaw).not.toHaveProperty('cacheLimitPreset');
+    }
+
+    // Simulate applying remote cloud settings.json (even with rogue extra fields):
+    // synced theme/typography updates, while device-local settings stay untouched.
+    const remotePayload = {
+      themeMode: 'dark' as const,
+      typography: {
+        ...loadSyncedSettings().typography,
+        textAlign: 'justify' as const,
+      },
+      desktopMaxWidthMode: 'auto',
+      desktopMaxWidthPx: 600,
+      cacheLimitPreset: '500mb',
+    };
+    const merged = applyRemoteSyncedSettings(remotePayload);
+    expect(merged.themeMode).toBe('dark');
+    expect(merged.typography.textAlign).toBe('justify');
+    expect(merged.desktopMaxWidthMode).toBe('custom');
+    expect(merged.desktopMaxWidthPx).toBe(920);
+    expect(merged.cacheLimitPreset).toBe('2gb');
+    expect(merged.marginHorizontalPx).toBe(32);
+    expect(merged.wakeLock).toBe(true);
+
+    applyReaderVisualTokens(merged, 'dark', null);
+    expect(document.documentElement.style.getPropertyValue('--reader-max-width')).toBe('920px');
   });
 });

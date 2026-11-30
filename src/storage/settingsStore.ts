@@ -7,33 +7,47 @@ import {
   THEME_PRESETS,
 } from '@/styles/themePresets';
 import type {
+  CacheLimitPreset,
+  DesktopMaxWidthMode,
+  DeviceLocalSettings,
   FontStyleSettings,
   ReaderSettings,
+  SyncedReaderSettings,
+  SyncedTypographySettings,
   TapZoneGrid,
   ThemeProfile,
   TypographySettings,
 } from '@/types/reader';
 
 const SETTINGS_STORAGE_KEY = 'folio-reader-settings-v1';
-let memoryFallbackJson: string | null = null;
-const settingsListeners = new Set<(next: ReaderSettings) => void>();
+const DEVICE_SETTINGS_STORAGE_KEY = 'folio-reader-device-settings-v1';
 
-function readRawSettings(): string | null {
+let syncedMemoryFallbackJson: string | null = null;
+let deviceMemoryFallbackJson: string | null = null;
+
+const settingsListeners = new Set<(next: ReaderSettings) => void>();
+const deviceSettingsListeners = new Set<(next: DeviceLocalSettings) => void>();
+
+function readRawFromStorage(key: string, fallback: string | null): string | null {
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
-      return window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+      return window.localStorage.getItem(key);
     }
   } catch {
     // Fallback to in-memory store in restricted contexts.
   }
-  return memoryFallbackJson;
+  return fallback;
 }
 
-function writeRawSettings(json: string): void {
-  memoryFallbackJson = json;
+function writeRawToStorage(
+  key: string,
+  json: string,
+  setFallback: (v: string) => void
+): void {
+  setFallback(json);
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-      window.localStorage.setItem(SETTINGS_STORAGE_KEY, json);
+      window.localStorage.setItem(key, json);
     }
   } catch {
     // Ignore storage quota errors for lightweight settings preference.
@@ -41,7 +55,8 @@ function writeRawSettings(json: string): void {
 }
 
 export function resetSettingsMemoryFallbackForTests(): void {
-  memoryFallbackJson = null;
+  syncedMemoryFallbackJson = null;
+  deviceMemoryFallbackJson = null;
 }
 
 export const DEFAULT_TAP_ZONES: TapZoneGrid = {
@@ -56,18 +71,40 @@ export const DEFAULT_TAP_ZONES: TapZoneGrid = {
   bottomRight: 'nextPage',
 };
 
-export const DEFAULT_READER_SETTINGS: ReaderSettings = {
+export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   readingMode: 'paginated',
   pageTurnAnimation: 'slide',
   showProgressBarInFullscreen: true,
-  enableTapZones: true,
-  enableSwipe: true,
-  enablePinchZoom: true,
   fontSize: DEFAULT_BODY_FONT.sizePx,
   tapZones: { ...DEFAULT_TAP_ZONES },
   themeMode: 'auto',
   lightProfile: { ...THEME_PRESETS.day },
   darkProfile: { ...THEME_PRESETS.night },
+  typography: {
+    body: { ...DEFAULT_BODY_FONT },
+    heading: { ...DEFAULT_HEADING_FONT },
+    statusAndNotes: { ...DEFAULT_STATUS_FONT },
+    paragraphIndentEm: DEFAULT_TYPOGRAPHY.paragraphIndentEm,
+    textAlign: DEFAULT_TYPOGRAPHY.textAlign,
+    hyphenation: DEFAULT_TYPOGRAPHY.hyphenation,
+  },
+};
+
+export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
+  desktopMaxWidthMode: 'auto',
+  desktopMaxWidthPx: DEFAULT_TYPOGRAPHY.maxWidthPx,
+  cacheLimitPreset: 'auto',
+  marginHorizontalPx: DEFAULT_TYPOGRAPHY.marginHorizontalPx,
+  marginVerticalPx: DEFAULT_TYPOGRAPHY.marginVerticalPx,
+  wakeLock: DEFAULT_TYPOGRAPHY.wakeLock,
+  enableTapZones: true,
+  enableSwipe: true,
+  enablePinchZoom: true,
+};
+
+export const DEFAULT_READER_SETTINGS: ReaderSettings = {
+  ...DEFAULT_SYNCED_SETTINGS,
+  ...DEFAULT_DEVICE_SETTINGS,
   typography: {
     ...DEFAULT_TYPOGRAPHY,
     body: { ...DEFAULT_BODY_FONT },
@@ -139,10 +176,10 @@ function sanitizeFontStyle(
   };
 }
 
-function sanitizeTypography(
-  raw: Partial<TypographySettings> | undefined,
+function sanitizeSyncedTypography(
+  raw: Partial<SyncedTypographySettings> | undefined,
   legacyFontSize?: number
-): TypographySettings {
+): SyncedTypographySettings {
   const body = sanitizeFontStyle(raw?.body, DEFAULT_BODY_FONT, 12, 36);
   if (
     !raw?.body?.sizePx &&
@@ -156,14 +193,6 @@ function sanitizeTypography(
     body,
     heading: sanitizeFontStyle(raw?.heading, DEFAULT_HEADING_FONT, 14, 48),
     statusAndNotes: sanitizeFontStyle(raw?.statusAndNotes, DEFAULT_STATUS_FONT, 10, 22),
-    marginHorizontalPx:
-      typeof raw?.marginHorizontalPx === 'number' && Number.isFinite(raw.marginHorizontalPx)
-        ? Math.max(4, Math.min(72, Math.round(raw.marginHorizontalPx)))
-        : DEFAULT_TYPOGRAPHY.marginHorizontalPx,
-    marginVerticalPx:
-      typeof raw?.marginVerticalPx === 'number' && Number.isFinite(raw.marginVerticalPx)
-        ? Math.max(4, Math.min(48, Math.round(raw.marginVerticalPx)))
-        : DEFAULT_TYPOGRAPHY.marginVerticalPx,
     paragraphIndentEm:
       typeof raw?.paragraphIndentEm === 'number' && Number.isFinite(raw.paragraphIndentEm)
         ? Math.max(0, Math.min(3.5, Math.round(raw.paragraphIndentEm * 10) / 10))
@@ -171,92 +200,275 @@ function sanitizeTypography(
     textAlign: raw?.textAlign === 'justify' || raw?.textAlign === 'left' ? raw.textAlign : DEFAULT_TYPOGRAPHY.textAlign,
     hyphenation:
       typeof raw?.hyphenation === 'boolean' ? raw.hyphenation : DEFAULT_TYPOGRAPHY.hyphenation,
-    maxWidthPx:
-      typeof raw?.maxWidthPx === 'number' && Number.isFinite(raw.maxWidthPx)
-        ? Math.max(600, Math.min(1000, Math.round(raw.maxWidthPx)))
-        : DEFAULT_TYPOGRAPHY.maxWidthPx,
-    wakeLock: typeof raw?.wakeLock === 'boolean' ? raw.wakeLock : DEFAULT_TYPOGRAPHY.wakeLock,
   };
 }
 
-export function loadReaderSettings(): ReaderSettings {
-  try {
-    const raw = readRawSettings();
-    if (!raw) {
-      return {
-        ...DEFAULT_READER_SETTINGS,
-        tapZones: { ...DEFAULT_TAP_ZONES },
-        lightProfile: { ...THEME_PRESETS.day },
-        darkProfile: { ...THEME_PRESETS.night },
-        typography: sanitizeTypography(undefined),
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
-    const typography = sanitizeTypography(parsed.typography, parsed.fontSize);
+function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined): SyncedReaderSettings {
+  if (!raw) {
     return {
-      readingMode:
-        parsed.readingMode === 'paginated' ||
-        parsed.readingMode === 'chapter-scroll' ||
-        parsed.readingMode === 'continuous-scroll'
-          ? parsed.readingMode
-          : DEFAULT_READER_SETTINGS.readingMode,
-      pageTurnAnimation:
-        parsed.pageTurnAnimation === 'slide' ||
-        parsed.pageTurnAnimation === 'fade' ||
-        parsed.pageTurnAnimation === 'none'
-          ? parsed.pageTurnAnimation
-          : DEFAULT_READER_SETTINGS.pageTurnAnimation,
-      showProgressBarInFullscreen:
-        typeof parsed.showProgressBarInFullscreen === 'boolean'
-          ? parsed.showProgressBarInFullscreen
-          : DEFAULT_READER_SETTINGS.showProgressBarInFullscreen,
-      enableTapZones:
-        typeof parsed.enableTapZones === 'boolean'
-          ? parsed.enableTapZones
-          : DEFAULT_READER_SETTINGS.enableTapZones,
-      enableSwipe:
-        typeof parsed.enableSwipe === 'boolean'
-          ? parsed.enableSwipe
-          : DEFAULT_READER_SETTINGS.enableSwipe,
-      enablePinchZoom:
-        typeof parsed.enablePinchZoom === 'boolean'
-          ? parsed.enablePinchZoom
-          : DEFAULT_READER_SETTINGS.enablePinchZoom,
-      fontSize: typography.body.sizePx,
-      tapZones: {
-        ...DEFAULT_TAP_ZONES,
-        ...(parsed.tapZones ?? {}),
-      },
-      themeMode:
-        parsed.themeMode === 'light' || parsed.themeMode === 'dark' || parsed.themeMode === 'auto'
-          ? parsed.themeMode
-          : DEFAULT_READER_SETTINGS.themeMode,
-      lightProfile: sanitizeProfile(parsed.lightProfile, THEME_PRESETS.day),
-      darkProfile: sanitizeProfile(parsed.darkProfile, THEME_PRESETS.night),
-      typography,
-    };
-  } catch {
-    return {
-      ...DEFAULT_READER_SETTINGS,
+      ...DEFAULT_SYNCED_SETTINGS,
       tapZones: { ...DEFAULT_TAP_ZONES },
       lightProfile: { ...THEME_PRESETS.day },
       darkProfile: { ...THEME_PRESETS.night },
-      typography: sanitizeTypography(undefined),
+      typography: sanitizeSyncedTypography(undefined),
     };
+  }
+  const typography = sanitizeSyncedTypography(raw.typography, raw.fontSize);
+  return {
+    readingMode:
+      raw.readingMode === 'paginated' ||
+      raw.readingMode === 'chapter-scroll' ||
+      raw.readingMode === 'continuous-scroll'
+        ? raw.readingMode
+        : DEFAULT_SYNCED_SETTINGS.readingMode,
+    pageTurnAnimation:
+      raw.pageTurnAnimation === 'slide' ||
+      raw.pageTurnAnimation === 'fade' ||
+      raw.pageTurnAnimation === 'none'
+        ? raw.pageTurnAnimation
+        : DEFAULT_SYNCED_SETTINGS.pageTurnAnimation,
+    showProgressBarInFullscreen:
+      typeof raw.showProgressBarInFullscreen === 'boolean'
+        ? raw.showProgressBarInFullscreen
+        : DEFAULT_SYNCED_SETTINGS.showProgressBarInFullscreen,
+    fontSize: typography.body.sizePx,
+    tapZones: {
+      ...DEFAULT_TAP_ZONES,
+      ...(raw.tapZones ?? {}),
+    },
+    themeMode:
+      raw.themeMode === 'light' || raw.themeMode === 'dark' || raw.themeMode === 'auto'
+        ? raw.themeMode
+        : DEFAULT_SYNCED_SETTINGS.themeMode,
+    lightProfile: sanitizeProfile(raw.lightProfile, THEME_PRESETS.day),
+    darkProfile: sanitizeProfile(raw.darkProfile, THEME_PRESETS.night),
+    typography,
+  };
+}
+
+function sanitizeCacheLimitPreset(val: unknown): CacheLimitPreset {
+  if (val === 'auto' || val === '500mb' || val === '1gb' || val === '2gb') {
+    return val;
+  }
+  return DEFAULT_DEVICE_SETTINGS.cacheLimitPreset;
+}
+
+function sanitizeDesktopWidthMode(val: unknown): DesktopMaxWidthMode {
+  return val === 'custom' || val === 'auto' ? val : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
+}
+
+function sanitizeDeviceSettings(
+  raw: Partial<DeviceLocalSettings> | undefined,
+  legacyCombined?: Partial<ReaderSettings>
+): DeviceLocalSettings {
+  const legacyTypo = legacyCombined?.typography as Partial<TypographySettings> | undefined;
+
+  const rawMaxWidthPx =
+    typeof raw?.desktopMaxWidthPx === 'number' && Number.isFinite(raw.desktopMaxWidthPx)
+      ? raw.desktopMaxWidthPx
+      : typeof legacyTypo?.maxWidthPx === 'number' && Number.isFinite(legacyTypo.maxWidthPx)
+        ? legacyTypo.maxWidthPx
+        : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx;
+
+  const mode: DesktopMaxWidthMode =
+    raw?.desktopMaxWidthMode !== undefined
+      ? sanitizeDesktopWidthMode(raw.desktopMaxWidthMode)
+      : typeof legacyTypo?.maxWidthPx === 'number' && legacyTypo.maxWidthPx !== 720 && legacyTypo.maxWidthPx !== 760
+        ? 'custom'
+        : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
+
+  return {
+    desktopMaxWidthMode: mode,
+    desktopMaxWidthPx: Math.max(600, Math.min(1000, Math.round(rawMaxWidthPx))),
+    cacheLimitPreset: sanitizeCacheLimitPreset(raw?.cacheLimitPreset),
+    marginHorizontalPx:
+      typeof raw?.marginHorizontalPx === 'number' && Number.isFinite(raw.marginHorizontalPx)
+        ? Math.max(4, Math.min(72, Math.round(raw.marginHorizontalPx)))
+        : typeof legacyTypo?.marginHorizontalPx === 'number' && Number.isFinite(legacyTypo.marginHorizontalPx)
+          ? Math.max(4, Math.min(72, Math.round(legacyTypo.marginHorizontalPx)))
+          : DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
+    marginVerticalPx:
+      typeof raw?.marginVerticalPx === 'number' && Number.isFinite(raw.marginVerticalPx)
+        ? Math.max(4, Math.min(48, Math.round(raw.marginVerticalPx)))
+        : typeof legacyTypo?.marginVerticalPx === 'number' && Number.isFinite(legacyTypo.marginVerticalPx)
+          ? Math.max(4, Math.min(48, Math.round(legacyTypo.marginVerticalPx)))
+          : DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
+    wakeLock:
+      typeof raw?.wakeLock === 'boolean'
+        ? raw.wakeLock
+        : typeof legacyTypo?.wakeLock === 'boolean'
+          ? legacyTypo.wakeLock
+          : DEFAULT_DEVICE_SETTINGS.wakeLock,
+    enableTapZones:
+      typeof raw?.enableTapZones === 'boolean'
+        ? raw.enableTapZones
+        : typeof legacyCombined?.enableTapZones === 'boolean'
+          ? legacyCombined.enableTapZones
+          : DEFAULT_DEVICE_SETTINGS.enableTapZones,
+    enableSwipe:
+      typeof raw?.enableSwipe === 'boolean'
+        ? raw.enableSwipe
+        : typeof legacyCombined?.enableSwipe === 'boolean'
+          ? legacyCombined.enableSwipe
+          : DEFAULT_DEVICE_SETTINGS.enableSwipe,
+    enablePinchZoom:
+      typeof raw?.enablePinchZoom === 'boolean'
+        ? raw.enablePinchZoom
+        : typeof legacyCombined?.enablePinchZoom === 'boolean'
+          ? legacyCombined.enablePinchZoom
+          : DEFAULT_DEVICE_SETTINGS.enablePinchZoom,
+  };
+}
+
+function composeReaderSettings(
+  synced: SyncedReaderSettings,
+  device: DeviceLocalSettings
+): ReaderSettings {
+  return {
+    ...synced,
+    ...device,
+    typography: {
+      ...synced.typography,
+      marginHorizontalPx: device.marginHorizontalPx,
+      marginVerticalPx: device.marginVerticalPx,
+      maxWidthPx: device.desktopMaxWidthPx,
+      wakeLock: device.wakeLock,
+    },
+  };
+}
+
+function notifyAllListeners(synced: SyncedReaderSettings, device: DeviceLocalSettings): void {
+  const combined = composeReaderSettings(synced, device);
+  for (const listener of settingsListeners) {
+    listener(combined);
+  }
+  for (const listener of deviceSettingsListeners) {
+    listener(device);
   }
 }
 
+export function loadSyncedSettings(): SyncedReaderSettings {
+  try {
+    const raw = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
+    if (!raw) {
+      return sanitizeSyncedSettings(undefined);
+    }
+    return sanitizeSyncedSettings(JSON.parse(raw) as Partial<SyncedReaderSettings>);
+  } catch {
+    return sanitizeSyncedSettings(undefined);
+  }
+}
+
+export function saveSyncedSettings(synced: SyncedReaderSettings): void {
+  const normalized = sanitizeSyncedSettings(synced);
+  writeRawToStorage(SETTINGS_STORAGE_KEY, JSON.stringify(normalized), (v) => {
+    syncedMemoryFallbackJson = v;
+  });
+  notifyAllListeners(normalized, loadDeviceSettings());
+}
+
+/**
+ * Applies settings downloaded from cloud sync (`settings.json`).
+ * Device-local settings (desktop column width, cache quota limit, device margins/toggles)
+ * are stored separately and are never overwritten.
+ */
+export function applyRemoteSyncedSettings(
+  remote: Partial<SyncedReaderSettings>
+): ReaderSettings {
+  const current = loadSyncedSettings();
+  const merged = sanitizeSyncedSettings({
+    ...current,
+    ...remote,
+    lightProfile: remote.lightProfile
+      ? { ...current.lightProfile, ...remote.lightProfile }
+      : current.lightProfile,
+    darkProfile: remote.darkProfile
+      ? { ...current.darkProfile, ...remote.darkProfile }
+      : current.darkProfile,
+    tapZones: remote.tapZones ? { ...current.tapZones, ...remote.tapZones } : current.tapZones,
+    typography: remote.typography
+      ? {
+          ...current.typography,
+          ...remote.typography,
+          body: remote.typography.body
+            ? { ...current.typography.body, ...remote.typography.body }
+            : current.typography.body,
+          heading: remote.typography.heading
+            ? { ...current.typography.heading, ...remote.typography.heading }
+            : current.typography.heading,
+          statusAndNotes: remote.typography.statusAndNotes
+            ? { ...current.typography.statusAndNotes, ...remote.typography.statusAndNotes }
+            : current.typography.statusAndNotes,
+        }
+      : current.typography,
+  });
+  writeRawToStorage(SETTINGS_STORAGE_KEY, JSON.stringify(merged), (v) => {
+    syncedMemoryFallbackJson = v;
+  });
+  const device = loadDeviceSettings();
+  notifyAllListeners(merged, device);
+  return composeReaderSettings(merged, device);
+}
+
+export function loadDeviceSettings(): DeviceLocalSettings {
+  try {
+    const rawDevice = readRawFromStorage(DEVICE_SETTINGS_STORAGE_KEY, deviceMemoryFallbackJson);
+    if (rawDevice) {
+      return sanitizeDeviceSettings(JSON.parse(rawDevice) as Partial<DeviceLocalSettings>);
+    }
+    const rawLegacy = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
+    if (rawLegacy) {
+      return sanitizeDeviceSettings(
+        undefined,
+        JSON.parse(rawLegacy) as Partial<ReaderSettings>
+      );
+    }
+    return { ...DEFAULT_DEVICE_SETTINGS };
+  } catch {
+    return { ...DEFAULT_DEVICE_SETTINGS };
+  }
+}
+
+export function saveDeviceSettings(device: DeviceLocalSettings): void {
+  const normalized = sanitizeDeviceSettings(device);
+  writeRawToStorage(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(normalized), (v) => {
+    deviceMemoryFallbackJson = v;
+  });
+  notifyAllListeners(loadSyncedSettings(), normalized);
+}
+
+export function updateDeviceSettings(
+  updater: (prev: DeviceLocalSettings) => DeviceLocalSettings
+): DeviceLocalSettings {
+  const next = updater(loadDeviceSettings());
+  saveDeviceSettings(next);
+  return next;
+}
+
+export function loadReaderSettings(): ReaderSettings {
+  return composeReaderSettings(loadSyncedSettings(), loadDeviceSettings());
+}
+
 export function saveReaderSettings(settings: ReaderSettings): void {
+  const prevSynced = loadSyncedSettings();
+  const prevDevice = loadDeviceSettings();
+
   let effectiveBodySize = settings.typography.body.sizePx;
   if (settings.fontSize !== settings.typography.body.sizePx) {
-    const prev = loadReaderSettings();
-    if (settings.typography.body.sizePx === prev.typography.body.sizePx) {
+    if (settings.typography.body.sizePx === prevSynced.typography.body.sizePx) {
       effectiveBodySize = Math.max(12, Math.min(36, Math.round(settings.fontSize)));
     }
   }
-  const normalized: ReaderSettings = {
-    ...settings,
+
+  const nextSynced = sanitizeSyncedSettings({
+    readingMode: settings.readingMode,
+    pageTurnAnimation: settings.pageTurnAnimation,
+    showProgressBarInFullscreen: settings.showProgressBarInFullscreen,
     fontSize: effectiveBodySize,
+    tapZones: settings.tapZones,
+    themeMode: settings.themeMode,
+    lightProfile: settings.lightProfile,
+    darkProfile: settings.darkProfile,
     typography: {
       ...settings.typography,
       body: {
@@ -264,11 +476,58 @@ export function saveReaderSettings(settings: ReaderSettings): void {
         sizePx: effectiveBodySize,
       },
     },
-  };
-  writeRawSettings(JSON.stringify(normalized));
-  for (const listener of settingsListeners) {
-    listener(normalized);
-  }
+  });
+
+  // Support callers updating either top-level DeviceLocalSettings fields or legacy typography.* mirrors.
+  const typoMaxChanged = settings.typography.maxWidthPx !== prevDevice.desktopMaxWidthPx;
+  const topMaxChanged = settings.desktopMaxWidthPx !== prevDevice.desktopMaxWidthPx;
+  const resolvedWidthPx = topMaxChanged
+    ? settings.desktopMaxWidthPx
+    : typoMaxChanged
+      ? settings.typography.maxWidthPx
+      : settings.desktopMaxWidthPx;
+
+  const resolvedWidthMode: DesktopMaxWidthMode =
+    settings.desktopMaxWidthMode !== prevDevice.desktopMaxWidthMode
+      ? settings.desktopMaxWidthMode
+      : typoMaxChanged || topMaxChanged
+        ? 'custom'
+        : settings.desktopMaxWidthMode;
+
+  const resolvedMarginX =
+    settings.marginHorizontalPx !== prevDevice.marginHorizontalPx
+      ? settings.marginHorizontalPx
+      : settings.typography.marginHorizontalPx;
+
+  const resolvedMarginY =
+    settings.marginVerticalPx !== prevDevice.marginVerticalPx
+      ? settings.marginVerticalPx
+      : settings.typography.marginVerticalPx;
+
+  const resolvedWakeLock =
+    settings.wakeLock !== prevDevice.wakeLock
+      ? settings.wakeLock
+      : settings.typography.wakeLock;
+
+  const nextDevice = sanitizeDeviceSettings({
+    desktopMaxWidthMode: resolvedWidthMode,
+    desktopMaxWidthPx: resolvedWidthPx,
+    cacheLimitPreset: settings.cacheLimitPreset,
+    marginHorizontalPx: resolvedMarginX,
+    marginVerticalPx: resolvedMarginY,
+    wakeLock: resolvedWakeLock,
+    enableTapZones: settings.enableTapZones,
+    enableSwipe: settings.enableSwipe,
+    enablePinchZoom: settings.enablePinchZoom,
+  });
+
+  writeRawToStorage(SETTINGS_STORAGE_KEY, JSON.stringify(nextSynced), (v) => {
+    syncedMemoryFallbackJson = v;
+  });
+  writeRawToStorage(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(nextDevice), (v) => {
+    deviceMemoryFallbackJson = v;
+  });
+  notifyAllListeners(nextSynced, nextDevice);
 }
 
 export function updateReaderSettings(
@@ -294,4 +553,21 @@ export function useReaderSettings(): [
   }, []);
 
   return [settings, updateReaderSettings];
+}
+
+export function useDeviceSettings(): [
+  DeviceLocalSettings,
+  (updater: (prev: DeviceLocalSettings) => DeviceLocalSettings) => void,
+] {
+  const [device, setDevice] = useState<DeviceLocalSettings>(() => loadDeviceSettings());
+
+  useEffect(() => {
+    const listener = (next: DeviceLocalSettings) => setDevice(next);
+    deviceSettingsListeners.add(listener);
+    return () => {
+      deviceSettingsListeners.delete(listener);
+    };
+  }, []);
+
+  return [device, updateDeviceSettings];
 }

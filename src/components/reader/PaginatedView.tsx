@@ -89,6 +89,7 @@ export function PaginatedView({
   const totalPagesRef = useRef(1);
   const appliedRevisionRef = useRef(-1);
   const pendingAnchorRef = useRef<{ revision: number; anchor: ReadingAnchor } | null>(null);
+  const lastWheelTurnAtRef = useRef(0);
   const latchedPreviewKeyRef = useRef('');
   const touchStateRef = useRef<{
     startX: number;
@@ -421,6 +422,7 @@ export function PaginatedView({
       justSwipedRef.current = false;
       return;
     }
+    if (e.button !== 0) return;
 
     const target = e.target as HTMLElement | null;
     // Priority 1: Footnote link
@@ -433,9 +435,12 @@ export function PaginatedView({
       return;
     }
 
-    // Priority 2: External/internal anchor links
-    const normalLink = target?.closest('a[href]') as HTMLAnchorElement | null;
-    if (normalLink) {
+    // Priority 2: Links and interactive UI controls
+    if (
+      target?.closest(
+        'a[href], button, input, select, textarea, label, [role="button"], [role="link"]'
+      )
+    ) {
       return;
     }
 
@@ -445,13 +450,6 @@ export function PaginatedView({
       return;
     }
 
-    // Priority 4: Invisible 9-zone tap grid (mobile / touch viewports or explicit setting)
-    if (!enableTapZones) return;
-    const isTouchOrMobileViewport =
-      window.innerWidth < 768 ||
-      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
-    if (!isTouchOrMobileViewport) return;
-
     const stage = stageRef.current;
     if (!stage) return;
     const rect = stage.getBoundingClientRect();
@@ -459,12 +457,50 @@ export function PaginatedView({
     const relY = e.clientY - rect.top;
     if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) return;
 
+    const isTouchOrMobileViewport =
+      window.innerWidth < 768 ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+
+    if (!isTouchOrMobileViewport) {
+      // Desktop Paginated mode: left 30% = prev page, right 30% = next page.
+      if (relX < rect.width * 0.3) {
+        turnPage('prev');
+      } else if (relX > rect.width * 0.7) {
+        turnPage('next');
+      }
+      return;
+    }
+
+    // Priority 4: Invisible 9-zone tap grid (mobile / touch viewports)
+    if (!enableTapZones) return;
+
     const col =
       relX < rect.width / 3 ? 'Left' : relX > (rect.width * 2) / 3 ? 'Right' : 'Center';
     const row =
       relY < rect.height / 3 ? 'top' : relY > (rect.height * 2) / 3 ? 'bottom' : 'middle';
     const zone = `${row}${col}` as TapZoneKey;
     onTapZone(zone);
+  };
+
+  const handleWheel = (e: WheelEvent) => {
+    if (e.ctrlKey || e.metaKey) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.5) return;
+
+    let delta = e.deltaY;
+    if (e.deltaMode === 1) delta *= 16;
+    else if (e.deltaMode === 2) delta *= 400;
+
+    if (!Number.isFinite(delta) || Math.abs(delta) < 18) {
+      return;
+    }
+
+    e.preventDefault();
+    const now = Date.now();
+    if (now - lastWheelTurnAtRef.current < 280) {
+      return;
+    }
+    lastWheelTurnAtRef.current = now;
+    turnPage(delta > 0 ? 'next' : 'prev');
   };
 
   const handleTouchStart = (e: TouchEvent) => {
@@ -535,6 +571,7 @@ export function PaginatedView({
         ref={stageRef}
         class="paginated-stage"
         onClick={handleStageClick}
+        onWheel={handleWheel}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}

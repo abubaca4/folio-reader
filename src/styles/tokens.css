@@ -41,7 +41,7 @@
   --reader-indent: 1.2em;
   --reader-text-align: left;
   --reader-hyphens: none;
-  --reader-max-width: 720px;
+  --reader-max-width: min(760px, 65vw);
   --reader-bg-image: none;
   --radius-sm: 6px;
   --radius-md: 10px;

@@ -127,7 +127,7 @@ export const DEFAULT_TYPOGRAPHY: TypographySettings = {
   paragraphIndentEm: 1.2,
   textAlign: 'left',
   hyphenation: false,
-  maxWidthPx: 720,
+  maxWidthPx: 760,
   wakeLock: false,
 };
 
@@ -210,5 +210,10 @@ export function applyReaderVisualTokens(
   s.setProperty('--reader-indent', `${typo.paragraphIndentEm}em`);
   s.setProperty('--reader-text-align', typo.textAlign);
   s.setProperty('--reader-hyphens', typo.hyphenation ? 'auto' : 'none');
-  s.setProperty('--reader-max-width', `${typo.maxWidthPx}px`);
+  s.setProperty(
+    '--reader-max-width',
+    settings.desktopMaxWidthMode === 'custom'
+      ? `${settings.desktopMaxWidthPx}px`
+      : 'min(760px, 65vw)'
+  );
 }

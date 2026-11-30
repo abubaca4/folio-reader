@@ -1,6 +1,7 @@
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import type { BookMetadata } from '@/types/book';
+import type { CacheLimitPreset } from '@/types/reader';
 import {
   deleteBookContentData,
   getBookMetadata,
@@ -8,7 +9,7 @@ import {
   putBookMetadata,
 } from './db';
 
-export type CacheLimitPreset = 'auto' | '500mb' | '1gb' | '2gb';
+export type { CacheLimitPreset };
 
 const PRESET_BYTES: Record<Exclude<CacheLimitPreset, 'auto'>, number> = {
   '500mb': 500 * 1024 * 1024,

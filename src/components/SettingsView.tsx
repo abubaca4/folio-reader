@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { type LanguagePreference, useI18n } from '@/i18n';
 import { createWakeLockController } from '@/reader/wakeLock';
 import {
+  DEFAULT_DEVICE_SETTINGS,
   DEFAULT_TAP_ZONES,
   deleteCustomAsset,
   importCustomBackgroundFile,
   importCustomFontFile,
   listCustomAssets,
+  useDeviceSettings,
   useReaderSettings,
 } from '@/storage';
 import {
@@ -18,7 +20,9 @@ import {
   THEME_PRESETS,
 } from '@/styles/themePresets';
 import type {
+  CacheLimitPreset,
   CustomAssetRecord,
+  DesktopMaxWidthMode,
   FontStyleSettings,
   TapZoneAction,
   TapZoneKey,
@@ -173,6 +177,7 @@ function FontGroupEditor({
 export function SettingsView() {
   const { t, preference, setPreference } = useI18n();
   const [settings, updateSettings] = useReaderSettings();
+  const [deviceSettings, updateDeviceSettings] = useDeviceSettings();
 
   const [editingProfile, setEditingProfile] = useState<'light' | 'dark'>(() =>
     settings.themeMode === 'dark' ? 'dark' : 'light'
@@ -479,7 +484,7 @@ export function SettingsView() {
           <button
             type="button"
             class="nav-btn"
-            onClick={() =>
+            onClick={() => {
               updateSettings((prev) => ({
                 ...prev,
                 fontSize: DEFAULT_BODY_FONT.sizePx,
@@ -489,8 +494,15 @@ export function SettingsView() {
                   heading: { ...DEFAULT_HEADING_FONT },
                   statusAndNotes: { ...DEFAULT_STATUS_FONT },
                 },
-              }))
-            }
+              }));
+              updateDeviceSettings((prev) => ({
+                ...prev,
+                desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
+                desktopMaxWidthPx: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx,
+                marginHorizontalPx: DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
+                marginVerticalPx: DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
+              }));
+            }}
           >
             {t('settings.resetAllTypography')}
           </button>
@@ -543,71 +555,6 @@ export function SettingsView() {
         />
 
         <div class="settings-section-grid" style={{ marginTop: '14px' }}>
-          <label class="settings-field">
-            <span>{t('settings.maxWidthPx', { value: settings.typography.maxWidthPx })}</span>
-            <input
-              type="range"
-              min={600}
-              max={1000}
-              step={10}
-              data-testid="typography-max-width"
-              value={settings.typography.maxWidthPx}
-              onInput={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  typography: {
-                    ...prev.typography,
-                    maxWidthPx: Number((e.target as HTMLInputElement).value),
-                  },
-                }))
-              }
-            />
-          </label>
-
-          <label class="settings-field">
-            <span>
-              {t('settings.marginHorizontal', { value: settings.typography.marginHorizontalPx })}
-            </span>
-            <input
-              type="range"
-              min={4}
-              max={64}
-              step={2}
-              value={settings.typography.marginHorizontalPx}
-              onInput={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  typography: {
-                    ...prev.typography,
-                    marginHorizontalPx: Number((e.target as HTMLInputElement).value),
-                  },
-                }))
-              }
-            />
-          </label>
-
-          <label class="settings-field">
-            <span>
-              {t('settings.marginVertical', { value: settings.typography.marginVerticalPx })}
-            </span>
-            <input
-              type="range"
-              min={4}
-              max={48}
-              step={2}
-              value={settings.typography.marginVerticalPx}
-              onInput={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  typography: {
-                    ...prev.typography,
-                    marginVerticalPx: Number((e.target as HTMLInputElement).value),
-                  },
-                }))
-              }
-            />
-          </label>
-
           <label class="settings-field">
             <span>
               {t('settings.paragraphIndent', {
@@ -672,19 +619,125 @@ export function SettingsView() {
             />
             <span>{t('settings.hyphenation')}</span>
           </label>
+        </div>
+      </section>
 
+      {/* Device-Local Settings (never overwritten by cloud sync) */}
+      <section class="card" data-testid="device-settings-section">
+        <h2 style={{ marginTop: 0, marginBottom: '4px' }}>{t('settings.deviceSection')}</h2>
+        <p class="muted" style={{ marginTop: 0, marginBottom: '12px', fontSize: '0.88rem' }}>
+          {t('settings.deviceSectionHint')}
+        </p>
+
+        <div class="settings-section-grid">
+          <label class="settings-field">
+            <span>{t('settings.desktopWidthMode')}</span>
+            <select
+              class="select-control"
+              data-testid="desktop-width-mode"
+              value={deviceSettings.desktopMaxWidthMode}
+              onChange={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  desktopMaxWidthMode: (e.target as HTMLSelectElement).value as DesktopMaxWidthMode,
+                }))
+              }
+            >
+              <option value="auto">{t('settings.desktopWidthAuto')}</option>
+              <option value="custom">
+                {t('settings.desktopWidthCustom', { value: deviceSettings.desktopMaxWidthPx })}
+              </option>
+            </select>
+          </label>
+
+          <label class="settings-field">
+            <span>{t('settings.maxWidthPx', { value: deviceSettings.desktopMaxWidthPx })}</span>
+            <input
+              type="range"
+              min={600}
+              max={1000}
+              step={10}
+              data-testid="typography-max-width"
+              value={deviceSettings.desktopMaxWidthPx}
+              onInput={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  desktopMaxWidthMode: 'custom',
+                  desktopMaxWidthPx: Number((e.target as HTMLInputElement).value),
+                }))
+              }
+            />
+          </label>
+
+          <label class="settings-field">
+            <span>{t('settings.cacheQuotaLimit')}</span>
+            <select
+              class="select-control"
+              data-testid="device-cache-limit"
+              value={deviceSettings.cacheLimitPreset}
+              onChange={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  cacheLimitPreset: (e.target as HTMLSelectElement).value as CacheLimitPreset,
+                }))
+              }
+            >
+              <option value="auto">{t('settings.cacheQuotaAuto')}</option>
+              <option value="500mb">{t('settings.cacheQuota500mb')}</option>
+              <option value="1gb">{t('settings.cacheQuota1gb')}</option>
+              <option value="2gb">{t('settings.cacheQuota2gb')}</option>
+            </select>
+          </label>
+
+          <label class="settings-field">
+            <span>
+              {t('settings.marginHorizontal', { value: deviceSettings.marginHorizontalPx })}
+            </span>
+            <input
+              type="range"
+              min={4}
+              max={64}
+              step={2}
+              value={deviceSettings.marginHorizontalPx}
+              onInput={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  marginHorizontalPx: Number((e.target as HTMLInputElement).value),
+                }))
+              }
+            />
+          </label>
+
+          <label class="settings-field">
+            <span>
+              {t('settings.marginVertical', { value: deviceSettings.marginVerticalPx })}
+            </span>
+            <input
+              type="range"
+              min={4}
+              max={48}
+              step={2}
+              value={deviceSettings.marginVerticalPx}
+              onInput={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  marginVerticalPx: Number((e.target as HTMLInputElement).value),
+                }))
+              }
+            />
+          </label>
+        </div>
+
+        <div class="settings-toggles" style={{ marginTop: '12px' }}>
           <label class="checkbox-row">
             <input
               type="checkbox"
               data-testid="typography-wakelock"
-              checked={settings.typography.wakeLock}
+              checked={deviceSettings.wakeLock}
               onChange={(e) =>
-                updateSettings((prev) => ({
+                updateDeviceSettings((prev) => ({
                   ...prev,
-                  typography: {
-                    ...prev.typography,
-                    wakeLock: (e.target as HTMLInputElement).checked,
-                  },
+                  wakeLock: (e.target as HTMLInputElement).checked,
                 }))
               }
             />
@@ -695,6 +748,48 @@ export function SettingsView() {
               {t('settings.wakeLockUnsupported')}
             </span>
           )}
+
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              checked={deviceSettings.enableTapZones}
+              onChange={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  enableTapZones: (e.target as HTMLInputElement).checked,
+                }))
+              }
+            />
+            <span>{t('settings.enableTapZones')}</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              checked={deviceSettings.enableSwipe}
+              onChange={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  enableSwipe: (e.target as HTMLInputElement).checked,
+                }))
+              }
+            />
+            <span>{t('settings.enableSwipe')}</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              checked={deviceSettings.enablePinchZoom}
+              onChange={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  enablePinchZoom: (e.target as HTMLInputElement).checked,
+                }))
+              }
+            />
+            <span>{t('settings.enablePinchZoom')}</span>
+          </label>
         </div>
       </section>
 
@@ -835,48 +930,6 @@ export function SettingsView() {
               }
             />
             <span>{t('settings.showProgressFullscreen')}</span>
-          </label>
-
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              checked={settings.enableTapZones}
-              onChange={(e) =>
-                updateSettings((p) => ({
-                  ...p,
-                  enableTapZones: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.enableTapZones')}</span>
-          </label>
-
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              checked={settings.enableSwipe}
-              onChange={(e) =>
-                updateSettings((p) => ({
-                  ...p,
-                  enableSwipe: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.enableSwipe')}</span>
-          </label>
-
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              checked={settings.enablePinchZoom}
-              onChange={(e) =>
-                updateSettings((p) => ({
-                  ...p,
-                  enablePinchZoom: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.enablePinchZoom')}</span>
           </label>
         </div>
 

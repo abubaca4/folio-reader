@@ -628,7 +628,8 @@ export function ReaderView({
     settings.typography.paragraphIndentEm,
     settings.typography.textAlign,
     settings.typography.hyphenation,
-    settings.typography.maxWidthPx,
+    settings.desktopMaxWidthMode,
+    settings.desktopMaxWidthPx,
   ].join('|');
 
   return (

@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { h, render } from 'preact';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PaginatedView } from '@/components/reader/PaginatedView';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
 import {
@@ -433,6 +434,151 @@ describe('reader metrics, anchoring, search & settings', () => {
       HTMLElement.prototype.getBoundingClientRect = origGetBCR;
       HTMLElement.prototype.getClientRects = origGetClientRects;
       Range.prototype.getBoundingClientRect = origRangeBCR;
+    }
+  });
+
+  it('supports desktop Paginated wheel paging (with cooldown + threshold) and left/right 30% click zones', async () => {
+    const meta = makeMeta({
+      pathHash: 'desktop-ux-book',
+      chapterCount: 1,
+      chapterWeights: [1500],
+      chapterIds: ['ch-0'],
+    });
+    const chapter: ChapterRecord = {
+      pathHash: meta.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Desktop UX Chapter',
+      html: [
+        '<p data-block="0">Paragraph 0 with <a href="https://example.com">link</a> and <a href="#fn-1" data-footnote="n1">[1]</a>.</p>',
+        '<p data-block="1">Paragraph 1 text.</p>',
+        '<p data-block="2">Paragraph 2 text.</p>',
+      ].join(''),
+      charCount: 120,
+      cumulativeCharOffset: 0,
+      blockCount: 3,
+    };
+    const metrics = buildChapterMetrics(meta);
+
+    const origInnerWidth = window.innerWidth;
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const testId = this.getAttribute('data-testid');
+      if (this.classList.contains('paginated-stage') || testId === 'paginated-viewport') {
+        return new DOMRect(0, 0, 760, 600);
+      }
+      if (testId === 'paginated-columns') {
+        return new DOMRect(0, 0, 2344, 600);
+      }
+      if (this.classList.contains('paginated-end-sentinel')) {
+        return new DOMRect(1584, 300, 1, 1);
+      }
+      return new DOMRect(0, 0, 760, 600);
+    };
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onOpenFootnote = vi.fn();
+    let nowMs = 1000;
+    const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+    try {
+      render(
+        h(PaginatedView, {
+          book: meta,
+          chapter,
+          metrics,
+          animation: 'none',
+          fontSize: 18,
+          initialTarget: { kind: 'start', chapterIndex: 0, revision: 1 },
+          turnRequest: null,
+          enableTapZones: true,
+          enableSwipe: true,
+          enablePinchZoom: true,
+          onRequestChapter: () => {},
+          onLocationChange: () => {},
+          onOpenFootnote,
+          onTapZone: () => {},
+          onFontSizeChange: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 20));
+
+      const stage = host.querySelector('.paginated-stage') as HTMLElement;
+      const getTx = () =>
+        (host.querySelector('[data-testid="paginated-columns"]') as HTMLElement).style.transform;
+
+      expect(getTx()).toContain('translate3d(-0px');
+
+      // Tiny wheel delta below threshold (< 18) does not turn page.
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 8, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getTx()).toContain('translate3d(-0px');
+
+      // Wheel down turns 1 page forward; immediate second notch within 280ms cooldown is ignored.
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+      nowMs += 80;
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(getTx()).toContain('translate3d(-792px');
+
+      // After cooldown (>= 280ms), wheel down turns to page 3 (-1584px).
+      nowMs += 300;
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(getTx()).toContain('translate3d(-1584px');
+
+      // Wheel up turns back 1 page (-792px).
+      nowMs += 300;
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(getTx()).toContain('translate3d(-792px');
+
+      // Middle 40% click (clientX = 380 of 760) does NOT turn page.
+      stage.dispatchEvent(new MouseEvent('click', { clientX: 380, clientY: 200, button: 0, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getTx()).toContain('translate3d(-792px');
+
+      // Left 30% click (clientX = 100) turns to previous page (0px).
+      stage.dispatchEvent(new MouseEvent('click', { clientX: 100, clientY: 200, button: 0, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getTx()).toContain('translate3d(-0px');
+
+      // Right 30% click (clientX = 700) turns to next page (-792px).
+      stage.dispatchEvent(new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getTx()).toContain('translate3d(-792px');
+
+      // Clicking a footnote link opens footnote instead of turning page.
+      const fnLink = host.querySelector('a[data-footnote="n1"]') as HTMLElement;
+      fnLink.dispatchEvent(new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(onOpenFootnote).toHaveBeenCalledWith('n1');
+      expect(getTx()).toContain('translate3d(-792px');
+
+      // Clicking a regular link in right 30% does NOT turn page.
+      const extLink = host.querySelector('a[href="https://example.com"]') as HTMLElement;
+      extLink.dispatchEvent(new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getTx()).toContain('translate3d(-792px');
+
+      // Active text selection ignores left/right 30% clicks.
+      const selSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+        isCollapsed: false,
+        toString: () => 'Selected phrase',
+      } as unknown as Selection);
+      stage.dispatchEvent(new MouseEvent('click', { clientX: 100, clientY: 200, button: 0, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getTx()).toContain('translate3d(-792px');
+      selSpy.mockRestore();
+    } finally {
+      dateSpy.mockRestore();
+      render(null, host);
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+      HTMLElement.prototype.getBoundingClientRect = origGetBCR;
     }
   });
 });

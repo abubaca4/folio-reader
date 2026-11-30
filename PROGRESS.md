@@ -34,11 +34,11 @@
 
 ## Last Verified State
 
-- **Last Commit**: `3cffdd7` (FB2 TOC extraction & `PARSER_VERSION` auto re-parse) -> Reading mode switch live `ReadingAnchor` preservation
-- **Passing Commands**: `npm run typecheck`, `npm test` (6 files, 28 tests — including synchronous live `ReadingAnchor` capture & layout-accurate resolution across `Paginated` ↔ `Chapter Scroll` ↔ `Continuous Scroll` mode switches), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `1abd125` (Reading mode switch live `ReadingAnchor` preservation) -> Desktop reading UX & per-device settings split
+- **Passing Commands**: `npm run typecheck`, `npm test` (6 files, 30 tests — including desktop Paginated wheel paging cooldown/threshold, left/right 30% click zones with link/footnote/selection guards, adaptive `min(760px, 65vw)` width, and `SyncedReaderSettings` vs `DeviceLocalSettings` isolation), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
-  - **Microsoft Edge** (`playwright-edge`, `1280x800`): 0 console errors; configured independent Light (`Sepia` `#f6eedb`) and Dark (`AMOLED Black` `#000000`) profiles, desktop column max-width (`880 px`), `justify` alignment, `hyphens: auto`, verified live `01_Devyat_printsev_Ambera.fb2` (`lang="ru"`) in AMOLED Black (`#000000`) and cycled `Dark -> Auto -> Light` back to Sepia (`#f6eedb`) with zero pagination overflow (`582/582`).
-  - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence of language + theme across page reload.
+  - **Microsoft Edge** (`playwright-edge`, `1280x800`, `1000x800`, & `390x844`): 0 console errors; verified `01_Devyat_printsev_Ambera.fb2` (13 TOC entries, jump to `Глава 3`), desktop wheel paging (`[1/24] -> [2/24] -> [1/24]` with 280ms cooldown), left/right 30% click paging (`[1/24] -> [2/24] -> [1/24]`, center no-op), mode-switch anchor round-trip (`Paginated [3/24] -> ChapterScroll -> ContinuousScroll -> Paginated [3/24]`), adaptive column width (`760px` at `1280px`, `650px` at `1000px`, full-width `378px` frame / `docScrollWidth: 390` on `390x844` mobile), zero pagination overflow (`528/528`), and Device-Local Settings section.
+  - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`, Phase 3): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence across reload.
 
 ## Known Issues & Exact Next Step
 
