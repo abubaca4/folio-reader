@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import { type LanguagePreference, useI18n } from './i18n';
+import { getPlatform, type StorageEstimate } from './platform';
 import { type AppRoute, navigateTo, parseHashRoute } from './router/hashRouter';
+import { CacheManager } from './storage';
+import { formatBytes } from './utils/formatBytes';
 
 type ThemeMode = 'light' | 'dark' | 'auto';
 
@@ -27,6 +30,20 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
   );
   const [themeMode, setThemeMode] = useState<ThemeMode>('auto');
   const [dismissOfflineBanner, setDismissOfflineBanner] = useState(false);
+  const [storageEstimate, setStorageEstimate] = useState<StorageEstimate>({
+    usage: 0,
+    quota: 0,
+    persisted: false,
+  });
+
+  const refreshStorageEstimate = async () => {
+    const est = await getPlatform().estimateStorage();
+    setStorageEstimate(est);
+  };
+
+  useEffect(() => {
+    void refreshStorageEstimate();
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -140,6 +157,30 @@ export function App({ offlineReady = false, needRefresh = false, onReloadPwa }: 
           <section class="card" data-testid="library-view">
             <h1>{t('library.title')}</h1>
             <p>{t('app.tagline')}</p>
+            <div class="storage-summary" data-testid="storage-quota">
+              <strong>{t('library.storageQuota')}:</strong>{' '}
+              <span>
+                {t('library.storageEstimate', {
+                  used: formatBytes(storageEstimate.usage),
+                  quota: formatBytes(storageEstimate.quota),
+                })}
+              </span>{' '}
+              <span class="muted">
+                ({storageEstimate.persisted ? t('library.storagePersisted') : t('library.storageBestEffort')})
+              </span>
+              <button
+                type="button"
+                class="nav-btn"
+                style={{ marginLeft: '8px' }}
+                onClick={async () => {
+                  const cache = new CacheManager();
+                  await cache.clearUnpinned();
+                  await refreshStorageEstimate();
+                }}
+              >
+                {t('library.evictOld')}
+              </button>
+            </div>
             <p>{t('library.emptyCached')}</p>
           </section>
         )}

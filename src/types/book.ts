@@ -1,0 +1,81 @@
+export type BookFormat = 'fb2' | 'epub';
+
+export type ZipCodepage = 'auto' | 'utf-8' | 'cp866' | 'windows-1251';
+
+export interface TocItem {
+  id: string;
+  title: string;
+  chapterIndex: number;
+  anchorId?: string;
+  children: TocItem[];
+}
+
+export interface BookMetadata {
+  pathHash: string;
+  relativePath: string;
+  fileName: string;
+  format: BookFormat;
+  title: string;
+  authors: string[];
+  language?: string;
+  year?: string;
+  series?: string;
+  seriesNumber?: string;
+  genres: string[];
+  annotation?: string;
+  coverAssetId?: string;
+  chapterCount: number;
+  totalChars: number;
+  fileSize: number;
+  isPinned: boolean;
+  lastOpenedAt: number;
+  addedAt: number;
+  remoteEtag?: string;
+  remoteSize?: number;
+  remoteMtime?: number;
+  opfsKey?: string;
+  archiveInnerPath?: string;
+  zipCodepage?: ZipCodepage;
+  epubOpfDir?: string;
+  spineHrefs?: string[];
+  toc: TocItem[];
+}
+
+export interface ChapterRecord {
+  pathHash: string;
+  chapterIndex: number;
+  chapterId: string;
+  title: string;
+  html: string;
+  charCount: number;
+  cumulativeCharOffset: number;
+  blockCount: number;
+}
+
+export interface FootnoteRecord {
+  pathHash: string;
+  noteId: string;
+  title?: string;
+  html: string;
+}
+
+export interface AssetRecord {
+  pathHash: string;
+  assetId: string;
+  mimeType: string;
+  blob: Blob;
+}
+
+export interface BookStateRecord {
+  pathHash: string;
+  updatedAt: number;
+  percent: number;
+  anchor?: unknown;
+}
+
+export interface SyncQueueItem {
+  id?: number;
+  type: string;
+  pathHash?: string;
+  createdAt: number;
+}

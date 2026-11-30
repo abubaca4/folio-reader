@@ -3,14 +3,14 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 1 — App Shell, Local Storage & Streaming Parsers
-- **Active Task**: Milestone 1.2 — OPFS file store, IndexedDB schema (`idb`), LRU cache eviction & quota management
+- **Active Task**: Milestone 1.3 — `BookFormatParser` registry, Web Worker streaming FB2 parser (`saxes`), random-access EPUB parser (`@zip.js/zip.js`), ZIP codepage decoding & `pathHash` SHA-256
 
 ## Phase Checklist
 
 ### Phase 1 — App Shell, Local Storage & Streaming Parsers
 - [x] **1.1 Project Scaffold**: Vite (`base: './'`) + TypeScript (strict) + Preact + `vite-plugin-pwa` (relative paths) + Vitest + i18n (`en`/`ru`) + `src/platform/` abstraction + hash-based app shell
-- [/] **1.2 Local Storage & Cache**: OPFS `LocalFileStore` + IndexedDB schema (`idb`) + LRU eviction + pinning + `navigator.storage.estimate()` / `persist()`
-- [ ] **1.3 Streaming Parsers & Archives**: `BookFormatParser` registry + Web Worker streaming FB2 parser (`saxes`) + random-access EPUB parser (`@zip.js/zip.js`) + ZIP filename codepage handling (`Auto`/`UTF-8`/`CP866`/`Windows-1251`) + single/multi-book archive support + `pathHash` SHA-256
+- [x] **1.2 Local Storage & Cache**: OPFS `LocalFileStore` + IndexedDB schema (`idb`) + LRU eviction + pinning + `navigator.storage.estimate()` / `persist()`
+- [/] **1.3 Streaming Parsers & Archives**: `BookFormatParser` registry + Web Worker streaming FB2 parser (`saxes`) + random-access EPUB parser (`@zip.js/zip.js`) + ZIP filename codepage handling (`Auto`/`UTF-8`/`CP866`/`Windows-1251`) + single/multi-book archive support + `pathHash` SHA-256
 - [ ] **1.4 Local Loader UI, Synthetic Generator & Phase 1 Verification**: Local drag-and-drop / file picker / dev `test-books/` loader, cache status/pinning/quota UI, basic chapter/metadata inspection view, `scripts/generate-test-books.mjs`, full Playwright verification in Firefox & Edge (desktop `1280x800` & mobile `390x844`) including `test-books/`
 
 ### Phase 2 — Reader Engine, Navigation & Ergonomics
@@ -34,11 +34,11 @@
 
 ## Last Verified State
 
-- **Last Commit**: Milestone 1.1 commit (pending)
-- **Passing Commands**: `npm run typecheck`, `npm test` (2 files, 4 tests), `npm run build` (`dist/` with relative `./` paths and Workbox `sw.js`)
-- **Verified Browsers**: Microsoft Edge & Mozilla Firefox via Playwright MCP (`1280x800` desktop & `390x844` mobile, 0 console errors, `en`/`ru` switching, theme switching, SW offline-ready)
+- **Last Commit**: `f279a96` (Milestone 1.1) -> Milestone 1.2 commit (pending)
+- **Passing Commands**: `npm run typecheck`, `npm test` (3 files, 8 tests), `npm run build`
+- **Verified Browsers**: Microsoft Edge & Mozilla Firefox via Playwright MCP (`1280x800` desktop & `390x844` mobile, 0 console errors, OPFS `createWritable()`/`getFile()` smoke test passed, `navigator.storage.estimate()` live UI verified)
 
 ## Known Issues & Exact Next Step
 
 - **Known Issues**: None.
-- **Exact Next Step**: Implement `OPFSFileStore` (`src/storage/opfsStore.ts`), `FolioDatabase` (`src/storage/db.ts`), and `CacheManager` (`src/storage/cacheManager.ts`) with LRU eviction, pinning, and `QuotaExceededError` handling, covered by Vitest tests using `fake-indexeddb`.
+- **Exact Next Step**: Implement `src/parsers/registry.ts`, ZIP filename encoding & archive inspector (`@zip.js/zip.js`), streaming `saxes` FB2 parser & Web Worker, and random-access lazy EPUB parser + unit tests against sample FB2/EPUB/ZIP data.
