@@ -237,6 +237,7 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
     pageTurnAnimation:
       raw.pageTurnAnimation === 'slide' ||
       raw.pageTurnAnimation === 'fade' ||
+      raw.pageTurnAnimation === 'cover' ||
       raw.pageTurnAnimation === 'none'
         ? raw.pageTurnAnimation
         : DEFAULT_SYNCED_SETTINGS.pageTurnAnimation,

@@ -38,3 +38,22 @@ export function navigateTo(route: AppRoute): void {
     window.location.hash = target;
   }
 }
+
+export async function resolveStartupRoute(
+  hash: string,
+  getLastOpenedPathHash: () => Promise<string | undefined>
+): Promise<AppRoute> {
+  const cleaned = hash.replace(/^#\/?/, '').trim();
+  if (cleaned) {
+    return parseHashRoute(hash);
+  }
+  try {
+    const lastPathHash = await getLastOpenedPathHash();
+    if (lastPathHash) {
+      return { name: 'reader', pathHash: lastPathHash };
+    }
+  } catch {
+    // Ignore storage read errors on startup; fall back to library.
+  }
+  return { name: 'library' };
+}

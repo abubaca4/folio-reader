@@ -89,6 +89,7 @@ export function PaginatedView({
   const [totalPages, setTotalPages] = useState(1);
   const [animateSlide, setAnimateSlide] = useState(false);
   const [fadeKey, setFadeKey] = useState(0);
+  const [coverTurn, setCoverTurn] = useState<{ dir: 'prev' | 'next'; seq: number } | null>(null);
   const [previewFootnotes, setPreviewFootnotes] = useState<PreviewFootnoteItem[]>([]);
 
   const pageIndexRef = useRef(0);
@@ -398,6 +399,9 @@ export function PaginatedView({
         if (pageIndexRef.current < totalPagesRef.current - 1) {
           setAnimateSlide(animation === 'slide');
           if (animation === 'fade') setFadeKey((k) => k + 1);
+          if (animation === 'cover') {
+            setCoverTurn((prev) => ({ dir: 'next', seq: (prev?.seq ?? 0) + 1 }));
+          }
           setPageIndex((p) => Math.min(totalPagesRef.current - 1, p + 1));
         } else if (chapter.chapterIndex < book.chapterCount - 1) {
           onRequestChapter(chapter.chapterIndex + 1, false);
@@ -406,6 +410,9 @@ export function PaginatedView({
         if (pageIndexRef.current > 0) {
           setAnimateSlide(animation === 'slide');
           if (animation === 'fade') setFadeKey((k) => k + 1);
+          if (animation === 'cover') {
+            setCoverTurn((prev) => ({ dir: 'prev', seq: (prev?.seq ?? 0) + 1 }));
+          }
           setPageIndex((p) => Math.max(0, p - 1));
         } else if (chapter.chapterIndex > 0) {
           onRequestChapter(chapter.chapterIndex - 1, true);
@@ -605,6 +612,16 @@ export function PaginatedView({
               &#8203;
             </span>
           </div>
+
+          {animation === 'cover' && coverTurn && (
+            <div
+              key={`cover-${coverTurn.seq}`}
+              class={`paginated-cover-flap paginated-cover-flap-${coverTurn.dir}`}
+              data-testid="paginated-cover-flap"
+              aria-hidden="true"
+              onAnimationEnd={() => setCoverTurn(null)}
+            />
+          )}
         </div>
       </div>
 

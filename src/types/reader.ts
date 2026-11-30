@@ -2,7 +2,7 @@ import type { ReadingAnchor } from './book';
 
 export type ReadingMode = 'paginated' | 'chapter-scroll' | 'continuous-scroll';
 
-export type PageTurnAnimation = 'slide' | 'fade' | 'none';
+export type PageTurnAnimation = 'slide' | 'fade' | 'cover' | 'none';
 
 export type ThemeMode = 'light' | 'dark' | 'auto';
 

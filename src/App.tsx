@@ -9,9 +9,16 @@ import {
   type LocaleMeta,
   useI18n,
 } from './i18n';
-import { type AppRoute, navigateTo, parseHashRoute } from './router/hashRouter';
+import {
+  type AppRoute,
+  formatHashRoute,
+  navigateTo,
+  parseHashRoute,
+  resolveStartupRoute,
+} from './router/hashRouter';
 import {
   createBackgroundObjectUrl,
+  listBooks,
   registerAllStoredCustomFonts,
   useReaderSettings,
 } from './storage';
@@ -182,6 +189,33 @@ export function App({
 
   useEffect(() => {
     void registerAllStoredCustomFonts();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+    const initialHash = window.location.hash;
+    if (initialHash.replace(/^#\/?/, '').trim()) return;
+    void resolveStartupRoute(initialHash, async () => {
+      const books = await listBooks();
+      return books[0]?.pathHash;
+    }).then((startupRoute) => {
+      if (!active) return;
+      if (window.location.hash.replace(/^#\/?/, '').trim()) return;
+      setRoute(startupRoute);
+      if (startupRoute.name === 'reader') {
+        setIsReaderFullscreen(false);
+        const targetHash = formatHashRoute(startupRoute);
+        try {
+          window.history.replaceState?.(null, '', targetHash);
+        } catch {
+          window.location.hash = targetHash;
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {

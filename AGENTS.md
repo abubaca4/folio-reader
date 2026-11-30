@@ -143,7 +143,10 @@ Keep all reader metadata inside a dedicated sync folder (default: `<libraryRoot>
 
   * Tapping/clicking the **status bar** triggers an immediate manual sync and updates the displayed last-sync timestamp.
 
-* **Conflict Resolution**: **Last-write-wins** based on UTC `updatedAt` timestamps. Keep the merge logic encapsulated in a dedicated `resolveStateConflict(local, remote)` function so an optional user confirmation dialog can be added in a future version.
+* **Conflict Resolution (3-Way Merge)**: Record `sessionBaseUpdatedAt` (the book's `updatedAt` timestamp when the reading session begins) and encapsulate merge decisions in `resolveStateConflict(sessionBaseUpdatedAt, localState, remoteState)` (`src/sync/conflictResolution.ts`):
+  * If `remote.updatedAt <= sessionBaseUpdatedAt`: remote has no newer changes → local wins silently.
+  * If `remote.updatedAt > sessionBaseUpdatedAt` and user has NOT moved locally (`local.updatedAt <= sessionBaseUpdatedAt`): remote wins silently → jump immediately to the remote position.
+  * If `remote.updatedAt > sessionBaseUpdatedAt` and user HAS moved locally (`local.updatedAt > sessionBaseUpdatedAt`): true conflict → do NOT overwrite remote silently; present a non-blocking conflict banner/dialog comparing Remote vs. Local (% / chapter / timestamp) with **"Jump to cloud"** and **"Keep local"** actions.
 
 * **Detecting Updated Book Files in Cloud**:
 
@@ -261,7 +264,7 @@ export interface ReadingAnchor {
 
    * Renders only the active chapter, paginated into exact viewport-sized columns (`CSS multi-column` with `column-width` + `transform: translateX(...)` or measured viewport slices).
 
-   * **Page-turn animations**: Configurable (`Slide`, `Fade`, `None / Instant`).
+   * **Page-turn animations**: Configurable (`Slide`, `Fade`, `Page Flip / Cover` — AlReader-style GPU-composited cover/shadow page turn using `transform`, `opacity`, and `box-shadow` — and `None / Instant`).
 
    * Strictly zero vertical scrollbar or half-clipped bottom lines.
 
@@ -311,17 +314,17 @@ export interface ReadingAnchor {
 
 Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for desktop:
 
-* **Top Action Bar** (auto-hidden in fullscreen mode):
+* **Startup Resume**: On app launch without an explicit route hash, if a recently opened cached book exists in IndexedDB, open it directly in the Reader view with **fullscreen OFF** so navigation/controls are immediately visible; otherwise open the Library view.
+
+* **Top Action Bar** (auto-hidden in fullscreen mode; horizontal swipe across the top app bar switches between Library ↔ Reader ↔ Settings on touch devices):
 
   * Menu drawer button, Theme cycle button (**Light → Dark → Auto**), Reading mode switcher, Search icon, Bookmark toggle.
 
 * **Compact Chapter Header**: Right-aligned subtle line above text showing chapter progress and title, e.g., `[7/16] Chapter 423`.
 
-* **Bottom Chapter-Tick Progress Bar**: Thin horizontal bar at the very bottom showing book progress fill, subtle vertical ticks at chapter boundaries, and a distinct current-position indicator dot (visible even in minimal fullscreen mode, configurable).
+* **Unified Bottom Control Bar** (pinned at bottom in Scroll modes and docked below the stage in Paginated mode):
 
-* **Bottom Status Bar** (hidden or compact in fullscreen):
-
-  * Reading progress `%` + virtual page count (`91.16% 1082/1187`), Book Title • Author, **Last Sync Time / Sync Status** (tapping/clicking triggers immediate manual sync), and current clock (`HH:MM`).
+  * Combines the thin **Chapter-Tick Progress Bar** (interactive click-to-jump progress fill, chapter boundary ticks, and current-position dot, optionally kept visible in fullscreen) and the **Bottom Status Bar** (reading `%` + virtual page count `91.16% 1082/1187`, Book Title • Author, **Last Sync Time / Sync Status** click-to-sync trigger, and current clock `HH:MM`; hidden in fullscreen).
 
 * **Table of Contents (TOC)**:
 
@@ -488,6 +491,8 @@ Because multi-phase builds may span multiple agent sessions (e.g., network disco
   * **Never commit broken code**: only commit after `npm run typecheck`, `npm run build`, and relevant tests pass.
 
   * **Mandatory Test Runner Watchdog**: ALWAYS run unit tests via `npm test` (or `node scripts/run-tests-with-timeout.mjs <args>`), **never** bare `vitest`, so synchronous infinite loops fail fast within 45s instead of hanging the agent session.
+
+  * **Keep `AGENTS.md` Synchronized**: Whenever UI layout, navigation, sync protocol, or core architecture changes, update the corresponding sections of `AGENTS.md` in the same commit so it remains the single source of truth.
 
   * If a complex refactor breaks the build or tests and cannot be resolved quickly, roll back cleanly to the last working commit (`git checkout -- .` or `git reset --hard HEAD`) instead of piling up speculative fixes.
 

@@ -24,9 +24,11 @@ import {
   putBookState,
   useReaderSettings,
 } from '@/storage';
+import { resolveStateConflict } from '@/sync';
 import type {
   BookmarkItem,
   BookMetadata,
+  BookStateRecord,
   ChapterRecord,
   FootnoteRecord,
   ReadingAnchor,
@@ -61,6 +63,20 @@ export interface ReaderViewProps {
   topbarRef?: { current: HTMLElement | null };
   onMobileCollapsibleChange?: (collapsible: boolean) => void;
   onDocumentScrollChange?: (documentScroll: boolean) => void;
+  remoteStateCandidate?: BookStateRecord | null;
+}
+
+function getAnchorSignature(anchor?: Pick<ReadingAnchor, 'chapterIndex' | 'blockIndex' | 'charOffset'>): string | null {
+  if (!anchor) return null;
+  return `${anchor.chapterIndex}:${anchor.blockIndex}:${anchor.charOffset}`;
+}
+
+function formatSyncTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
 }
 
 function findTocTitle(items: TocItem[], targetIndex: number): string | undefined {
@@ -86,6 +102,7 @@ export function ReaderView({
   topbarRef,
   onMobileCollapsibleChange,
   onDocumentScrollChange,
+  remoteStateCandidate,
 }: ReaderViewProps) {
   const { t, locale } = useI18n();
 
@@ -134,6 +151,10 @@ export function ReaderView({
 
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [syncConflict, setSyncConflict] = useState<{
+    local: BookStateRecord;
+    remote: BookStateRecord;
+  } | null>(null);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => isTouchOrMobileViewport());
 
   useEffect(() => {
@@ -156,6 +177,10 @@ export function ReaderView({
   const bottomChromeRef = useRef<HTMLDivElement>(null);
   const chromeOffsetRef = useRef(0);
   const chromeMaxOffsetRef = useRef(0);
+  const sessionBaseUpdatedAtRef = useRef(0);
+  const localUpdatedAtRef = useRef(0);
+  const initialAnchorSigRef = useRef<string | null>(null);
+  const handledRemoteTsRef = useRef(0);
 
   bookRef.current = book;
   bookmarksRef.current = bookmarks;
@@ -311,14 +336,17 @@ export function ReaderView({
   }, []);
 
   const persistBookStateNow = useCallback(
-    async (explicitBookmarks?: BookmarkItem[]) => {
+    async (explicitBookmarks?: BookmarkItem[], explicitUpdatedAt?: number) => {
       const activeBook = bookRef.current;
       const loc = locationRef.current;
       if (!activeBook) return;
       const bms = explicitBookmarks ?? bookmarksRef.current;
+      const resolvedUpdatedAt =
+        explicitUpdatedAt ??
+        (localUpdatedAtRef.current > 0 ? localUpdatedAtRef.current : Date.now());
       await putBookState({
         pathHash: activeBook.pathHash,
-        updatedAt: Date.now(),
+        updatedAt: resolvedUpdatedAt,
         percent: loc?.globalPercent ?? 0,
         anchor: loc?.anchor,
         bookmarks: bms,
@@ -380,6 +408,13 @@ export function ReaderView({
 
         setMetricsChapters(legacyChapters);
         setBookmarks(savedState?.bookmarks ?? []);
+
+        const baseUpdatedAt = savedState?.updatedAt ?? 0;
+        sessionBaseUpdatedAtRef.current = baseUpdatedAt;
+        localUpdatedAtRef.current = baseUpdatedAt;
+        initialAnchorSigRef.current = getAnchorSignature(savedState?.anchor);
+        handledRemoteTsRef.current = 0;
+        setSyncConflict(null);
 
         let startChapter = 0;
         let initial: PaginatedTarget = {
@@ -478,6 +513,13 @@ export function ReaderView({
         setChapterIndex(loc.chapterIndex);
       }
 
+      const nextSig = getAnchorSignature(loc.anchor);
+      if (initialAnchorSigRef.current === null && nextSig) {
+        initialAnchorSigRef.current = nextSig;
+      } else if (nextSig && nextSig !== initialAnchorSigRef.current) {
+        localUpdatedAtRef.current = Date.now();
+      }
+
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
@@ -512,6 +554,74 @@ export function ReaderView({
     },
     [book]
   );
+
+  const applyAdoptedRemoteState = useCallback(
+    (remote: BookStateRecord) => {
+      if (!book) return;
+      sessionBaseUpdatedAtRef.current = remote.updatedAt;
+      localUpdatedAtRef.current = remote.updatedAt;
+      initialAnchorSigRef.current = getAnchorSignature(remote.anchor);
+      if (remote.bookmarks) {
+        setBookmarks(remote.bookmarks);
+      }
+      void putBookState(remote);
+      setLastSyncAt(Date.now());
+      if (remote.anchor) {
+        const idx = resolveChapterIndexForAnchor(book, remote.anchor);
+        navigateToTarget(idx, { kind: 'anchor', anchor: remote.anchor }, false);
+      } else {
+        const loc = globalPercentToLocation(metrics, remote.percent);
+        navigateToTarget(loc.chapterIndex, { kind: 'fraction', fraction: loc.chapterFraction }, false);
+      }
+    },
+    [book, metrics, navigateToTarget]
+  );
+
+  useEffect(() => {
+    if (!book || !remoteStateCandidate || remoteStateCandidate.pathHash !== book.pathHash) return;
+    if (handledRemoteTsRef.current === remoteStateCandidate.updatedAt) return;
+    handledRemoteTsRef.current = remoteStateCandidate.updatedAt;
+
+    const currentLoc = locationRef.current;
+    const localState: BookStateRecord = {
+      pathHash: book.pathHash,
+      updatedAt: localUpdatedAtRef.current,
+      percent: currentLoc?.globalPercent ?? 0,
+      anchor: currentLoc?.anchor,
+      bookmarks: bookmarksRef.current,
+    };
+    const res = resolveStateConflict(
+      sessionBaseUpdatedAtRef.current,
+      localState,
+      remoteStateCandidate
+    );
+    if (res.outcome === 'local-silent') {
+      return;
+    }
+    if (res.outcome === 'remote-silent') {
+      setSyncConflict(null);
+      applyAdoptedRemoteState(res.winner);
+      return;
+    }
+    setSyncConflict({ local: res.local, remote: res.remote });
+  }, [book, remoteStateCandidate, applyAdoptedRemoteState]);
+
+  const handleResolveConflictRemote = useCallback(() => {
+    if (!syncConflict) return;
+    const { remote } = syncConflict;
+    setSyncConflict(null);
+    applyAdoptedRemoteState(remote);
+  }, [syncConflict, applyAdoptedRemoteState]);
+
+  const handleResolveConflictLocal = useCallback(() => {
+    if (!syncConflict) return;
+    const nextTs = Math.max(Date.now(), syncConflict.remote.updatedAt + 1);
+    sessionBaseUpdatedAtRef.current = syncConflict.remote.updatedAt;
+    localUpdatedAtRef.current = nextTs;
+    setSyncConflict(null);
+    void persistBookStateNow(undefined, nextTs);
+    setLastSyncAt(Date.now());
+  }, [syncConflict, persistBookStateNow]);
 
   const handleRequestChapter = useCallback(
     (targetIdx: number, targetEnd: boolean) => {
@@ -568,14 +678,18 @@ export function ReaderView({
       showToast(t('reader.bookmarkAdded'));
     }
     setBookmarks(next);
-    void persistBookStateNow(next);
+    const now = Date.now();
+    localUpdatedAtRef.current = now;
+    void persistBookStateNow(next, now);
   }, [bookmarks, book?.chapterCount, persistBookStateNow, showToast, t]);
 
   const handleDeleteBookmark = useCallback(
     (bmId: string) => {
       const next = bookmarks.filter((b) => b.id !== bmId);
       setBookmarks(next);
-      void persistBookStateNow(next);
+      const now = Date.now();
+      localUpdatedAtRef.current = now;
+      void persistBookStateNow(next, now);
     },
     [bookmarks, persistBookStateNow]
   );
@@ -869,6 +983,7 @@ export function ReaderView({
               >
                 <option value="slide">{t('reader.animationSlide')}</option>
                 <option value="fade">{t('reader.animationFade')}</option>
+                <option value="cover">{t('reader.animationCover')}</option>
                 <option value="none">{t('reader.animationNone')}</option>
               </select>
             )}
@@ -1043,6 +1158,53 @@ export function ReaderView({
               onOpenJumpTo={() => setShowJump(true)}
             />
           )}
+        </div>
+      )}
+
+      {syncConflict && (
+        <div
+          class="sync-conflict-banner card"
+          role="dialog"
+          aria-modal="false"
+          aria-label={t('sync.conflictTitle')}
+          data-testid="sync-conflict-banner"
+        >
+          <div class="sync-conflict-info">
+            <strong>{t('sync.conflictTitle')}</strong>
+            <span class="muted">{t('sync.conflictSummary')}</span>
+            <span class="sync-conflict-meta">
+              {t('sync.conflictRemote', {
+                percent: Math.round(syncConflict.remote.percent * 10) / 10,
+                chapter: (syncConflict.remote.anchor?.chapterIndex ?? 0) + 1,
+                time: formatSyncTime(syncConflict.remote.updatedAt),
+              })}
+            </span>
+            <span class="sync-conflict-meta">
+              {t('sync.conflictLocal', {
+                percent: Math.round(syncConflict.local.percent * 10) / 10,
+                chapter: (syncConflict.local.anchor?.chapterIndex ?? 0) + 1,
+                time: formatSyncTime(syncConflict.local.updatedAt),
+              })}
+            </span>
+          </div>
+          <div class="sync-conflict-actions">
+            <button
+              type="button"
+              class="primary-btn"
+              data-testid="conflict-jump-remote-btn"
+              onClick={handleResolveConflictRemote}
+            >
+              {t('sync.conflictJumpRemote')}
+            </button>
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="conflict-keep-local-btn"
+              onClick={handleResolveConflictLocal}
+            >
+              {t('sync.conflictKeepLocal')}
+            </button>
+          </div>
         </div>
       )}
 

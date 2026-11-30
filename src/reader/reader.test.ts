@@ -15,16 +15,19 @@ import {
   applyRemoteSyncedSettings,
   clampCharsPerPage,
   DEFAULT_TAP_ZONES,
+  getBookState,
   IndexedDBFallbackFileStore,
   loadReaderSettings,
   putAssetsBatch,
   putBookMetadata,
+  putBookState,
   putChaptersBatch,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
   saveReaderSettings,
 } from '@/storage';
-import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
+import { resolveStateConflict } from '@/sync';
+import type { BookMetadata, BookStateRecord, ChapterRecord, ReadingAnchor } from '@/types/book';
 import {
   buildAnchorFromBlock,
   capturePaginatedAnchor,
@@ -1723,6 +1726,295 @@ describe('reader metrics, anchoring, search & settings', () => {
     } finally {
       render(null, host);
       host.remove();
+    }
+  });
+
+  it('handles 3-way sync conflict resolution silently when non-conflicting and prompts on true divergence', async () => {
+    const mkState = (updatedAt: number, percent: number, chIdx = 0): BookStateRecord => ({
+      pathHash: 'sync-book',
+      updatedAt,
+      percent,
+      anchor: {
+        chapterId: `ch-${chIdx}`,
+        chapterIndex: chIdx,
+        blockIndex: 0,
+        charOffset: 0,
+        contextBefore: '',
+        contextAfter: 'Text',
+        globalPercent: percent,
+        updatedAt,
+      },
+    });
+
+    // 1) remote.updatedAt <= sessionBaseUpdatedAt -> local wins silently
+    const localNewer = mkState(2000, 35, 0);
+    const remoteOld = mkState(1000, 15, 0);
+    expect(resolveStateConflict(1000, localNewer, remoteOld)).toEqual({
+      outcome: 'local-silent',
+      winner: localNewer,
+    });
+
+    // 2) remote > base and user has NOT moved locally (local === base) -> remote wins silently
+    const baseLocal = mkState(1000, 10, 0);
+    const remoteAhead = mkState(3000, 50, 1);
+    expect(resolveStateConflict(1000, baseLocal, remoteAhead)).toEqual({
+      outcome: 'remote-silent',
+      winner: remoteAhead,
+    });
+
+    // 3) remote > base and user HAS moved locally (local > base) -> true conflict
+    const localMoved = mkState(2500, 22, 0);
+    expect(resolveStateConflict(1000, localMoved, remoteAhead)).toEqual({
+      outcome: 'conflict',
+      local: localMoved,
+      remote: remoteAhead,
+    });
+
+    // ReaderView conflict banner flow: silent adoption vs conflict banner ("Jump to cloud" / "Keep local")
+    const meta = makeMeta({ pathHash: 'sync-ui-book', chapterCount: 2, chapterWeights: [1000, 1000] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Chapter Zero',
+        html: '<p data-block="0">Opening words chapter zero</p>',
+        charCount: 100,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 1,
+        chapterId: 'ch-1',
+        title: 'Chapter One',
+        html: '<p data-block="0">Remote chapter one paragraph</p>',
+        charCount: 100,
+        cumulativeCharOffset: 100,
+        blockCount: 1,
+      },
+    ]);
+    await putBookState({
+      pathHash: meta.pathHash,
+      updatedAt: 1000,
+      percent: 10,
+      anchor: {
+        chapterId: 'ch-0',
+        chapterIndex: 0,
+        blockIndex: 0,
+        charOffset: 0,
+        contextBefore: '',
+        contextAfter: 'Opening words',
+        globalPercent: 10,
+        updatedAt: 1000,
+      },
+    });
+    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      const renderWithRemote = (remote: BookStateRecord | null) =>
+        render(
+          h(ReaderView, {
+            pathHash: meta.pathHash,
+            themeMode: 'light',
+            onCycleTheme: () => {},
+            isFullscreen: false,
+            onFullscreenChange: () => {},
+            remoteStateCandidate: remote,
+          }),
+          host
+        );
+
+      renderWithRemote(null);
+      await new Promise((r) => setTimeout(r, 50));
+
+      // Case A: User hasn't moved -> remote adopts silently into Chapter One
+      renderWithRemote({
+        pathHash: meta.pathHash,
+        updatedAt: 2000,
+        percent: 55,
+        anchor: {
+          chapterId: 'ch-1',
+          chapterIndex: 1,
+          blockIndex: 0,
+          charOffset: 0,
+          contextBefore: '',
+          contextAfter: 'Remote chapter',
+          globalPercent: 55,
+          updatedAt: 2000,
+        },
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
+      expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+
+      // Case B: User moves locally (e.g., via Next/Prev chapter button), then newer remote arrives -> conflict banner!
+      (host.querySelector('[data-testid="scroll-prev-chapter-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 50));
+
+      renderWithRemote({
+        pathHash: meta.pathHash,
+        updatedAt: 9999999999999,
+        percent: 75,
+        anchor: {
+          chapterId: 'ch-1',
+          chapterIndex: 1,
+          blockIndex: 0,
+          charOffset: 0,
+          contextBefore: '',
+          contextAfter: 'Remote chapter',
+          globalPercent: 75,
+          updatedAt: 9999999999999,
+        },
+      });
+      await new Promise((r) => setTimeout(r, 40));
+
+      const banner = host.querySelector('[data-testid="sync-conflict-banner"]') as HTMLElement;
+      expect(banner).not.toBeNull();
+      expect(banner.textContent).toContain('75%');
+
+      // Click "Keep local" -> dismisses banner and persists local with timestamp > remote
+      (host.querySelector('[data-testid="conflict-keep-local-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
+      const persisted = await getBookState(meta.pathHash);
+      expect(persisted!.updatedAt).toBeGreaterThan(9999999999999);
+    } finally {
+      render(null, host);
+      host.remove();
+    }
+  });
+
+  it('opens last read book directly in non-fullscreen Reader view on startup when hash is empty, else opens Library', async () => {
+    const origHash = window.location.hash;
+    window.location.hash = '';
+
+    // 1) No books in cache -> lands on Library
+    const hostEmpty = document.createElement('div');
+    document.body.appendChild(hostEmpty);
+    try {
+      render(h(App, { offlineReady: false, needRefresh: false }), hostEmpty);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(hostEmpty.querySelector('[data-testid="reader-view"]')).toBeNull();
+      expect(hostEmpty.querySelector('.topbar')).not.toBeNull();
+    } finally {
+      render(null, hostEmpty);
+      hostEmpty.remove();
+    }
+
+    // 2) Add a cached book and mount App with empty hash -> opens Reader non-fullscreen immediately
+    const meta = makeMeta({ pathHash: 'startup-book', lastOpenedAt: Date.now() });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Startup Chapter',
+        html: '<p data-block="0">Welcome back</p>',
+        charCount: 50,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
+    window.location.hash = '';
+
+    const hostWithBook = document.createElement('div');
+    document.body.appendChild(hostWithBook);
+    try {
+      render(h(App, { offlineReady: false, needRefresh: false }), hostWithBook);
+      await new Promise((r) => setTimeout(r, 70));
+      const readerEl = hostWithBook.querySelector('[data-testid="reader-view"]');
+      expect(readerEl).not.toBeNull();
+      expect(readerEl?.classList.contains('reader-shell-fullscreen')).toBe(false);
+      expect(hostWithBook.querySelector('[data-testid="reader-action-bar"]')).not.toBeNull();
+      expect(hostWithBook.querySelector('.topbar')).not.toBeNull();
+    } finally {
+      render(null, hostWithBook);
+      hostWithBook.remove();
+      window.history.replaceState?.(null, '', origHash || '#/');
+    }
+  });
+
+  it('supports AlReader-style Page Flip (Cover) animation on Paginated turns', async () => {
+    const meta = makeMeta({ pathHash: 'cover-anim-book', chapterCount: 1, chapterWeights: [1024] });
+    const chapter: ChapterRecord = {
+      pathHash: meta.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Cover Anim',
+      html: '<p data-block="0">Page 1</p><p data-block="1">Page 2</p><p data-block="2">Page 3</p>',
+      charCount: 120,
+      cumulativeCharOffset: 0,
+      blockCount: 3,
+    };
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    const origGetClientRects = HTMLElement.prototype.getClientRects;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const el = this as HTMLElement;
+      if (el.classList?.contains('paginated-stage') || el.getAttribute?.('data-testid') === 'paginated-viewport') {
+        return new DOMRect(0, 0, 500, 400);
+      }
+      if (el.getAttribute?.('data-testid') === 'paginated-columns') {
+        return new DOMRect(0, 0, 1564, 400);
+      }
+      if (el.classList?.contains('paginated-end-sentinel')) {
+        return new DOMRect(1064, 300, 1, 1);
+      }
+      return new DOMRect(0, 0, 460, 40);
+    };
+    HTMLElement.prototype.getClientRects = function () {
+      return [new DOMRect(0, 0, 460, 40)] as unknown as DOMRectList;
+    };
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      const renderPag = (turnReq: { direction: 'prev' | 'next'; seq: number } | null) =>
+        render(
+          h(PaginatedView, {
+            book: meta,
+            chapter,
+            metrics: buildChapterMetrics(meta, [chapter], 1024),
+            animation: 'cover',
+            fontSize: 18,
+            initialTarget: { kind: 'start', chapterIndex: 0, revision: 1 },
+            turnRequest: turnReq,
+            enableTapZones: false,
+            enableSwipe: false,
+            enablePinchZoom: false,
+            onRequestChapter: () => {},
+            onLocationChange: () => {},
+            onOpenFootnote: () => {},
+            onTapZone: () => {},
+            onFontSizeChange: () => {},
+          }),
+          host
+        );
+
+      renderPag(null);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('[data-testid="paginated-cover-flap"]')).toBeNull();
+
+      renderPag({ direction: 'next', seq: 1 });
+      await new Promise((r) => setTimeout(r, 20));
+      const flap = host.querySelector('[data-testid="paginated-cover-flap"]') as HTMLElement;
+      expect(flap).not.toBeNull();
+      expect(flap.classList.contains('paginated-cover-flap-next')).toBe(true);
+
+      renderPag({ direction: 'prev', seq: 2 });
+      await new Promise((r) => setTimeout(r, 20));
+      const prevFlap = host.querySelector('[data-testid="paginated-cover-flap"]') as HTMLElement;
+      expect(prevFlap.classList.contains('paginated-cover-flap-prev')).toBe(true);
+    } finally {
+      render(null, host);
+      host.remove();
+      HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+      HTMLElement.prototype.getClientRects = origGetClientRects;
     }
   });
 });
