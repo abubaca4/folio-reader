@@ -25,6 +25,7 @@ export interface ContinuousScrollViewProps {
   turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
   onLocationChange: (loc: ReaderLocationUpdate) => void;
   onOpenFootnote: (noteId: string) => void;
+  anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
 }
 
 const DEFAULT_PX_PER_1500_CHARS = 780;
@@ -116,6 +117,7 @@ export function ContinuousScrollView({
   turnRequest,
   onLocationChange,
   onOpenFootnote,
+  anchorCaptureRef,
 }: ContinuousScrollViewProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [activeChapterIndex, setActiveChapterIndex] = useState(initialChapterIndex);
@@ -124,6 +126,7 @@ export function ContinuousScrollView({
   const measuredHeightsRef = useRef<Map<number, number>>(new Map());
   const sectionRefs = useRef<Map<number, HTMLElement>>(new Map());
   const loadedChaptersRef = useRef<Map<number, ChapterRecord>>(new Map());
+  const settledChaptersRef = useRef<Set<number>>(new Set());
   const appliedRevisionRef = useRef(-1);
   const pendingScrollTargetRef = useRef<PaginatedTarget | null>(null);
   const anchorStabilizeRef = useRef<{ chapterIndex: number; prevTop: number } | null>(null);
@@ -168,6 +171,7 @@ export function ContinuousScrollView({
     measuredHeightsRef.current.clear();
     sectionRefs.current.clear();
     loadingSetRef.current.clear();
+    settledChaptersRef.current.clear();
     loadedChaptersRef.current = new Map();
     setLoadedChapters(new Map());
   }, [book.pathHash]);
@@ -183,7 +187,17 @@ export function ContinuousScrollView({
       void loadBookChapter(book, idx)
         .then((rec) => {
           loadingSetRef.current.delete(idx);
+          settledChaptersRef.current.add(idx);
           if (!active || !rec) return;
+          if (pendingScrollTargetRef.current === null && idx < effectiveActiveChapter) {
+            const activeEl = sectionRefs.current.get(effectiveActiveChapter);
+            if (activeEl) {
+              anchorStabilizeRef.current = {
+                chapterIndex: effectiveActiveChapter,
+                prevTop: activeEl.getBoundingClientRect().top,
+              };
+            }
+          }
           setLoadedChapters((prev) => {
             const next = new Map<number, ChapterRecord>();
             for (const [k, v] of prev.entries()) {
@@ -198,6 +212,7 @@ export function ContinuousScrollView({
         })
         .catch(() => {
           loadingSetRef.current.delete(idx);
+          settledChaptersRef.current.add(idx);
         });
     }
 
@@ -243,59 +258,119 @@ export function ContinuousScrollView({
     [loadedChapters, metrics, onLocationChange]
   );
 
-  // Scroll stabilization & target positioning after window/chapter DOM updates.
+  const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
+    const scroller = scrollerRef.current;
+    if (!scroller) {
+      return pendingScrollTargetRef.current?.anchor ?? null;
+    }
+
+    const scrollerRect = scroller.getBoundingClientRect();
+    const probeY = scrollerRect.top + Math.min(40, Math.max(8, scroller.clientHeight * 0.1));
+
+    let matchedIdx: number | null = null;
+    for (let i = windowStart; i <= windowEnd; i++) {
+      const el = sectionRefs.current.get(i);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.top <= probeY && r.bottom >= scrollerRect.top + 4) {
+        matchedIdx = i;
+        break;
+      }
+      if (matchedIdx === null && r.bottom > scrollerRect.top + 4) {
+        matchedIdx = i;
+      }
+    }
+
+    const targetIdx = matchedIdx ?? activeChapterIndex;
+    const sectionEl = sectionRefs.current.get(targetIdx);
+    const targetChapter = loadedChaptersRef.current.get(targetIdx);
+    if (!sectionEl || !targetChapter) {
+      return pendingScrollTargetRef.current?.anchor ?? null;
+    }
+
+    const sRect = sectionEl.getBoundingClientRect();
+    const fraction = Math.max(0, Math.min(1, (scrollerRect.top - sRect.top) / Math.max(1, sRect.height)));
+    const globalPercent = computeGlobalPercent(metrics, targetIdx, fraction);
+    return captureVerticalAnchor(sectionEl, scrollerRect.top, targetChapter, globalPercent);
+  }, [activeChapterIndex, metrics, windowStart, windowEnd]);
+
+  useLayoutEffect(() => {
+    if (!anchorCaptureRef) return;
+    anchorCaptureRef.current = captureCurrentAnchor;
+    return () => {
+      if (anchorCaptureRef.current === captureCurrentAnchor) {
+        anchorCaptureRef.current = null;
+      }
+    };
+  }, [anchorCaptureRef, captureCurrentAnchor]);
+
+  // Target positioning when chapter window updates (bounded dependencies to prevent setLocation loops).
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
 
     const pending = pendingScrollTargetRef.current;
-    if (pending) {
-      const targetChapter = loadedChapters.get(activeChapterIndex);
-      const sectionEl = sectionRefs.current.get(activeChapterIndex);
-      if (targetChapter && sectionEl) {
-        pendingScrollTargetRef.current = null;
-        anchorStabilizeRef.current = null;
-        const scrollerRect = scroller.getBoundingClientRect();
-        if (pending.kind === 'end') {
-          const sRect = sectionEl.getBoundingClientRect();
-          scroller.scrollTop = Math.max(
-            0,
-            scroller.scrollTop + (sRect.bottom - scrollerRect.bottom)
-          );
-        } else if (pending.kind === 'fraction') {
-          const sRect = sectionEl.getBoundingClientRect();
-          const frac = Math.max(0, Math.min(1, pending.fraction ?? 0));
-          const offset = frac * Math.max(0, sRect.height - scroller.clientHeight * 0.5);
-          scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top) + offset);
-        } else if (pending.kind === 'anchor' && pending.anchor) {
-          const res = resolveAnchorInContainer(sectionEl, pending.anchor);
-          const rect = measureAnchorRect(res);
-          if (rect) {
-            scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - scrollerRect.top) - 12);
-          } else {
-            const sRect = sectionEl.getBoundingClientRect();
-            scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top));
-          }
-        } else {
-          const sRect = sectionEl.getBoundingClientRect();
-          scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top));
-        }
-        emitLocation(activeChapterIndex);
+    if (!pending) return;
+
+    const targetChapter = loadedChapters.get(activeChapterIndex);
+    const sectionEl = sectionRefs.current.get(activeChapterIndex);
+    if (!targetChapter || !sectionEl) return;
+
+    anchorStabilizeRef.current = null;
+    const scrollerRect = scroller.getBoundingClientRect();
+    if (pending.kind === 'end') {
+      const sRect = sectionEl.getBoundingClientRect();
+      scroller.scrollTop = Math.max(
+        0,
+        scroller.scrollTop + (sRect.bottom - scrollerRect.bottom)
+      );
+    } else if (pending.kind === 'fraction') {
+      const sRect = sectionEl.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, pending.fraction ?? 0));
+      const offset = frac * Math.max(0, sRect.height - scroller.clientHeight * 0.5);
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top) + offset);
+    } else if (pending.kind === 'anchor' && pending.anchor) {
+      const res = resolveAnchorInContainer(sectionEl, pending.anchor);
+      const rect = measureAnchorRect(res);
+      if (rect) {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - scrollerRect.top) - 12);
+      } else {
+        const sRect = sectionEl.getBoundingClientRect();
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top));
       }
-      return;
+    } else {
+      const sRect = sectionEl.getBoundingClientRect();
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - scrollerRect.top));
     }
 
-    // Keep the user's current active section pinned visually when chapters/heights change above it.
+    // Keep re-anchoring until every chapter in [windowStart .. activeChapterIndex] has settled,
+    // so an earlier chapter finishing after the target chapter cannot push the target off-screen.
+    let allPrecedingSettled = true;
+    for (let i = windowStart; i <= activeChapterIndex; i++) {
+      if (!settledChaptersRef.current.has(i)) {
+        allPrecedingSettled = false;
+        break;
+      }
+    }
+    if (allPrecedingSettled) {
+      pendingScrollTargetRef.current = null;
+    }
+    emitLocation(activeChapterIndex);
+  }, [activeChapterIndex, loadedChapters, windowStart, initialTarget, emitLocation]);
+
+  // Keep the user's current active section pinned visually when chapters/heights change above it.
+  useLayoutEffect(() => {
+    if (pendingScrollTargetRef.current !== null) return;
+    const scroller = scrollerRef.current;
     const stab = anchorStabilizeRef.current;
-    if (stab) {
-      anchorStabilizeRef.current = null;
-      const el = sectionRefs.current.get(stab.chapterIndex);
-      if (el) {
-        const newTop = el.getBoundingClientRect().top;
-        const delta = newTop - stab.prevTop;
-        if (Math.abs(delta) > 1) {
-          scroller.scrollTop += delta;
-        }
+    if (!scroller || !stab) return;
+    anchorStabilizeRef.current = null;
+    const el = sectionRefs.current.get(stab.chapterIndex);
+    if (el) {
+      const newTop = el.getBoundingClientRect().top;
+      const delta = newTop - stab.prevTop;
+      if (Math.abs(delta) > 1) {
+        scroller.scrollTop += delta;
       }
     }
   });
@@ -385,7 +460,7 @@ export function ContinuousScrollView({
     };
   }, []);
 
-  const handledTurnSeqRef = useRef(0);
+  const handledTurnSeqRef = useRef(turnRequest?.seq ?? 0);
   useEffect(() => {
     if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
     handledTurnSeqRef.current = turnRequest.seq;

@@ -162,31 +162,54 @@ export function capturePaginatedAnchor(
 ): ReadingAnchor {
   const doc = container.ownerDocument;
   // Probe top-left lines of current visible page with caret APIs for sub-paragraph accuracy.
-  for (let dy = 12; dy <= Math.min(96, viewportRect.height - 8); dy += 20) {
-    const probeX = viewportRect.left + Math.min(36, viewportRect.width * 0.15);
+  // Probe two X offsets so first-line text-indent whitespace doesn't miss the top line.
+  const probeXs = [
+    viewportRect.left + Math.min(48, Math.max(12, viewportRect.width * 0.15)),
+    viewportRect.left + Math.min(112, Math.max(24, viewportRect.width * 0.35)),
+  ];
+  for (let dy = 12; dy <= Math.min(96, viewportRect.height - 8); dy += 18) {
     const probeY = viewportRect.top + dy;
-    const caret = caretOffsetFromPoint(doc, probeX, probeY);
-    if (caret && container.contains(caret.node)) {
-      const parentEl =
-        caret.node.nodeType === Node.ELEMENT_NODE
-          ? (caret.node as Element)
-          : caret.node.parentElement;
-      const blockEl = parentEl?.closest('[data-block]');
-      if (blockEl && container.contains(blockEl)) {
-        const offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
-        return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
+    for (const probeX of probeXs) {
+      const caret = caretOffsetFromPoint(doc, probeX, probeY);
+      if (caret && container.contains(caret.node)) {
+        const parentEl =
+          caret.node.nodeType === Node.ELEMENT_NODE
+            ? (caret.node as Element)
+            : caret.node.parentElement;
+        const blockEl = parentEl?.closest('[data-block]');
+        if (blockEl && container.contains(blockEl)) {
+          const offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
+          return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
+        }
       }
     }
   }
 
-  // Fallback: first [data-block] overlapping viewport horizontal bounds.
+  // Fallback: top-most [data-block] fragment overlapping viewport bounds.
   const blocks = container.querySelectorAll<HTMLElement>('[data-block]');
+  let bestBlock: HTMLElement | null = null;
+  let bestTop = Number.POSITIVE_INFINITY;
   for (const block of blocks) {
-    const rect = block.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) continue;
-    if (rect.right > viewportRect.left + 4 && rect.left < viewportRect.right - 4) {
-      return buildAnchorFromBlock(chapter, block, 0, globalPercent);
+    const clientRects =
+      typeof block.getClientRects === 'function' ? Array.from(block.getClientRects()) : [];
+    const rects = clientRects.length > 0 ? clientRects : [block.getBoundingClientRect()];
+    for (const rect of rects) {
+      if (rect.width === 0 && rect.height === 0) continue;
+      if (
+        rect.right > viewportRect.left + 4 &&
+        rect.left < viewportRect.right - 4 &&
+        rect.bottom > viewportRect.top + 2 &&
+        rect.top < viewportRect.bottom - 2
+      ) {
+        if (rect.top < bestTop) {
+          bestTop = rect.top;
+          bestBlock = block;
+        }
+      }
     }
+  }
+  if (bestBlock) {
+    return buildAnchorFromBlock(chapter, bestBlock, 0, globalPercent);
   }
 
   return {
@@ -209,17 +232,27 @@ export function captureVerticalAnchor(
 ): ReadingAnchor {
   const doc = container.ownerDocument;
   const containerRect = container.getBoundingClientRect();
-  const probeX = containerRect.left + Math.min(48, Math.max(12, containerRect.width * 0.2));
-  const caret = caretOffsetFromPoint(doc, probeX, topBoundaryY + 14);
-  if (caret && container.contains(caret.node)) {
-    const parentEl =
-      caret.node.nodeType === Node.ELEMENT_NODE
-        ? (caret.node as Element)
-        : caret.node.parentElement;
-    const blockEl = parentEl?.closest('[data-block]');
-    if (blockEl && container.contains(blockEl)) {
-      const offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
-      return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
+  const probeXs = [
+    containerRect.left + Math.min(48, Math.max(12, containerRect.width * 0.2)),
+    containerRect.left + Math.min(112, Math.max(24, containerRect.width * 0.4)),
+  ];
+  for (const dy of [8, 18, 30, 44]) {
+    for (const probeX of probeXs) {
+      const caret = caretOffsetFromPoint(doc, probeX, topBoundaryY + dy);
+      if (caret && container.contains(caret.node)) {
+        const parentEl =
+          caret.node.nodeType === Node.ELEMENT_NODE
+            ? (caret.node as Element)
+            : caret.node.parentElement;
+        const blockEl = parentEl?.closest('[data-block]');
+        if (blockEl && container.contains(blockEl)) {
+          const rect = blockEl.getBoundingClientRect();
+          if (rect.bottom > topBoundaryY + 2 || (rect.width === 0 && rect.height === 0)) {
+            const offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
+            return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
+          }
+        }
+      }
     }
   }
 

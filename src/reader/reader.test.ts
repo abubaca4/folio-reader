@@ -1,18 +1,24 @@
 import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
+import { h, render } from 'preact';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { ReaderView } from '@/components/reader/ReaderView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
 import {
   DEFAULT_TAP_ZONES,
   IndexedDBFallbackFileStore,
   loadReaderSettings,
+  putBookMetadata,
+  putChaptersBatch,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
   saveReaderSettings,
 } from '@/storage';
-import type { BookMetadata, ReadingAnchor } from '@/types/book';
+import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import {
   buildAnchorFromBlock,
+  capturePaginatedAnchor,
+  captureVerticalAnchor,
   resolveAnchorInContainer,
   resolveChapterIndexForAnchor,
 } from './anchor';
@@ -220,5 +226,213 @@ describe('reader metrics, anchoring, search & settings', () => {
       currentChapterIndex: 1,
     });
     expect(fromCurrent.map((m) => m.chapterIndex)).toEqual([1, 0]);
+  });
+
+  it('captures live top-left anchor synchronously and preserves exact paragraph position across all 3 reading mode switches', async () => {
+    const meta = makeMeta({
+      pathHash: 'mode-switch-book',
+      chapterCount: 2,
+      chapterWeights: [1200, 1200],
+      chapterIds: ['ch-0', 'ch-1'],
+    });
+    const chapters: ChapterRecord[] = [
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Chapter Zero',
+        html: [
+          '<p data-block="0">Intro paragraph zero.</p>',
+          '<p data-block="1">Second paragraph on page one.</p>',
+          '<p data-block="2">Target paragraph in chapter zero at top of screen.</p>',
+        ].join(''),
+        charCount: 120,
+        cumulativeCharOffset: 0,
+        blockCount: 3,
+      },
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 1,
+        chapterId: 'ch-1',
+        title: 'Chapter One',
+        html: [
+          '<p data-block="0">Chapter one opening paragraph.</p>',
+          '<p data-block="1">Target paragraph in chapter one at top of screen.</p>',
+          '<p data-block="2">Chapter one closing paragraph.</p>',
+        ].join(''),
+        charCount: 120,
+        cumulativeCharOffset: 120,
+        blockCount: 3,
+      },
+    ];
+    await putBookMetadata(meta);
+    await putChaptersBatch(chapters);
+
+    // Ensure initial mode is paginated.
+    const baseSettings = loadReaderSettings();
+    saveReaderSettings({ ...baseSettings, readingMode: 'paginated' });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    // Simulate realistic multi-column / vertical scroll layout geometry in happy-dom.
+    // Stage/viewport: 500px wide, 400px tall at (0, 0).
+    // Column stride = 500 + 32 = 532px.
+    const rectSpy = (el: HTMLElement): DOMRect => {
+      const testId = el.getAttribute('data-testid');
+      if (testId === 'paginated-viewport' || testId === 'chapter-scroll-reader' || testId === 'continuous-scroll-reader') {
+        return new DOMRect(0, 0, 500, 400);
+      }
+      if (el.classList.contains('paginated-stage')) {
+        return new DOMRect(0, 0, 500, 400);
+      }
+      if (testId === 'paginated-columns') {
+        const m = el.style.transform.match(/translate3d\((-?\d+)px/);
+        const tx = m ? Number.parseInt(m[1]!, 10) : 0;
+        return new DOMRect(tx, 0, 1564, 400);
+      }
+      if (el.classList.contains('paginated-end-sentinel')) {
+        const cols = el.closest('[data-testid="paginated-columns"]') as HTMLElement | null;
+        const m = cols?.style.transform.match(/translate3d\((-?\d+)px/);
+        const tx = m ? Number.parseInt(m[1]!, 10) : 0;
+        return new DOMRect(tx + 1064, 300, 1, 1);
+      }
+      const blockIdxAttr = el.getAttribute('data-block');
+      if (blockIdxAttr !== null) {
+        const idx = Number.parseInt(blockIdxAttr, 10);
+        const inPaginated = Boolean(el.closest('[data-testid="paginated-columns"]'));
+        if (inPaginated) {
+          const cols = el.closest('[data-testid="paginated-columns"]') as HTMLElement | null;
+          const m = cols?.style.transform.match(/translate3d\((-?\d+)px/);
+          const tx = m ? Number.parseInt(m[1]!, 10) : 0;
+          // Put each block in its own column (col 0, col 1, col 2) at stride 532px.
+          return new DOMRect(tx + idx * 532, 10, 460, 40);
+        }
+        const scroller = el.closest('.chapter-scroll-viewport') as HTMLElement | null;
+        const scrollTop = scroller?.scrollTop ?? 0;
+        const sectionEl = el.closest('[data-continuous-chapter]') as HTMLElement | null;
+        const chOffset = sectionEl
+          ? Number.parseInt(sectionEl.getAttribute('data-continuous-chapter') ?? '0', 10) * 900
+          : 0;
+        const y = chOffset + idx * 300 + 20 - scrollTop;
+        return new DOMRect(0, y, 480, 40);
+      }
+      const contCh = el.getAttribute('data-continuous-chapter');
+      if (contCh !== null) {
+        const scroller = el.closest('.chapter-scroll-viewport') as HTMLElement | null;
+        const scrollTop = scroller?.scrollTop ?? 0;
+        const ch = Number.parseInt(contCh, 10);
+        return new DOMRect(0, ch * 900 - scrollTop, 480, 900);
+      }
+      return new DOMRect(0, 0, 500, 400);
+    };
+
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    const origGetClientRects = HTMLElement.prototype.getClientRects;
+    const origRangeBCR = Range.prototype.getBoundingClientRect;
+
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      return rectSpy(this);
+    };
+    HTMLElement.prototype.getClientRects = function () {
+      const r = rectSpy(this);
+      return [r] as unknown as DOMRectList;
+    };
+    Range.prototype.getBoundingClientRect = function () {
+      const start = this.startContainer;
+      const el =
+        start.nodeType === Node.ELEMENT_NODE
+          ? (start as HTMLElement)
+          : start.parentElement;
+      const block = el?.closest('[data-block]') as HTMLElement | null;
+      return block ? rectSpy(block) : new DOMRect(0, 0, 0, 0);
+    };
+
+    const flush = async (ms = 25) => {
+      await new Promise((r) => setTimeout(r, ms));
+    };
+
+    try {
+      render(
+        h(ReaderView, {
+          pathHash: meta.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen: false,
+          onFullscreenChange: () => {},
+        }),
+        host
+      );
+
+      await flush(60);
+
+      // Verify initial PaginatedView is mounted and turn twice to reach block 2 (column 2).
+      expect(host.querySelector('[data-testid="paginated-reader"]')).not.toBeNull();
+      const cols = host.querySelector('[data-testid="paginated-columns"]') as HTMLElement;
+      expect(cols).not.toBeNull();
+
+      // Advance to page 3 (block 2) via keyboard ArrowRight.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await flush(20);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await flush(20);
+
+      // Verify paginated-columns moved to column 2 (-1064px).
+      expect(host.querySelector('[data-testid="paginated-columns"]')?.getAttribute('style')).toContain(
+        'translate3d(-1064px'
+      );
+
+      // 1) Switch Paginated -> Chapter Scroll: should scroll immediately to block 2 (y = 2*300 + 20 = 620 -> scrollTop = 608).
+      const modeSelect = host.querySelector('[data-testid="reading-mode-select"]') as HTMLSelectElement;
+      modeSelect.value = 'chapter-scroll';
+      modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await flush(40);
+
+      const chScroll = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      expect(chScroll).not.toBeNull();
+      expect(chScroll.scrollTop).toBe(608);
+
+      // 2) Scroll Chapter Scroll to block 1 (y = 320) WITHOUT firing scroll event (simulating rapid switch before RAF),
+      // then switch Chapter Scroll -> Continuous Scroll: live anchor must capture block 1 and scroll Continuous to it!
+      chScroll.scrollTop = 308;
+      modeSelect.value = 'continuous-scroll';
+      modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await flush(60);
+
+      const contScroll = host.querySelector('[data-testid="continuous-scroll-reader"]') as HTMLElement;
+      expect(contScroll).not.toBeNull();
+      expect(contScroll.scrollTop).toBe(308);
+
+      // 3) Scroll Continuous Scroll into Chapter 1, block 1 (chOffset=900 + 1*300 + 20 - 12 = 1208) WITHOUT firing scroll event,
+      // then switch Continuous Scroll -> Paginated: live anchor must capture Chapter 1 block 1 and open Paginated on page 2 (column 1)!
+      contScroll.scrollTop = 1208;
+      modeSelect.value = 'paginated';
+      modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await flush(60);
+
+      const nextCols = host.querySelector('[data-testid="paginated-columns"]') as HTMLElement;
+      expect(nextCols).not.toBeNull();
+      expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+      expect(nextCols.style.transform).toContain('translate3d(-532px');
+
+      // Direct capture helpers sanity check for block-level top-left detection.
+      const prose = host.querySelector('[data-testid="reader-chapter-content"]') as HTMLElement;
+      const pagAnchor = capturePaginatedAnchor(prose, new DOMRect(0, 0, 500, 400), chapters[1]!, 66.7);
+      expect(pagAnchor.blockIndex).toBe(1);
+      expect(pagAnchor.chapterIndex).toBe(1);
+
+      const vertContainer = document.createElement('div');
+      vertContainer.innerHTML = chapters[1]!.html;
+      document.body.appendChild(vertContainer);
+      const vertAnchor = captureVerticalAnchor(vertContainer, 310, chapters[1]!, 50);
+      expect(vertAnchor.blockIndex).toBe(1);
+      vertContainer.remove();
+    } finally {
+      render(null, host);
+      host.remove();
+      HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+      HTMLElement.prototype.getClientRects = origGetClientRects;
+      Range.prototype.getBoundingClientRect = origRangeBCR;
+    }
   });
 });

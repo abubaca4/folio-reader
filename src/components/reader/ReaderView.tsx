@@ -102,6 +102,7 @@ export function ReaderView({
 
   const [location, setLocation] = useState<ReaderLocationUpdate | null>(null);
   const locationRef = useRef<ReaderLocationUpdate | null>(null);
+  const anchorCaptureRef = useRef<(() => ReadingAnchor | null) | null>(null);
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
   const [navHistory, setNavHistory] = useState<ReadingAnchor[]>([]);
 
@@ -128,9 +129,11 @@ export function ReaderView({
   const toastTimerRef = useRef<number | null>(null);
   const bookRef = useRef<BookMetadata | null>(null);
   const bookmarksRef = useRef<BookmarkItem[]>([]);
+  const chapterIndexRef = useRef(0);
 
   bookRef.current = book;
   bookmarksRef.current = bookmarks;
+  chapterIndexRef.current = chapterIndex;
 
   const metrics: BookChapterMetrics = useMemo(
     () =>
@@ -328,7 +331,7 @@ export function ReaderView({
     (loc: ReaderLocationUpdate) => {
       locationRef.current = loc;
       setLocation(loc);
-      if (loc.chapterIndex !== chapterIndex && settings.readingMode === 'continuous-scroll') {
+      if (loc.chapterIndex !== chapterIndexRef.current && settings.readingMode === 'continuous-scroll') {
         setChapterIndex(loc.chapterIndex);
       }
 
@@ -340,7 +343,7 @@ export function ReaderView({
         void persistBookStateNow();
       }, 450);
     },
-    [chapterIndex, settings.readingMode, persistBookStateNow]
+    [settings.readingMode, persistBookStateNow]
   );
 
   const navigateToTarget = useCallback(
@@ -443,8 +446,9 @@ export function ReaderView({
   const handleModeSwitch = useCallback(
     (nextMode: ReadingMode) => {
       if (nextMode === settings.readingMode) return;
-      const currentAnchor = locationRef.current?.anchor;
-      updateSettings((prev) => ({ ...prev, readingMode: nextMode }));
+      // Synchronously capture a live anchor from the currently mounted mode before unmounting it.
+      const currentAnchor = anchorCaptureRef.current?.() ?? locationRef.current?.anchor;
+      setTurnRequest(null);
       if (currentAnchor) {
         const idx = book ? resolveChapterIndexForAnchor(book, currentAnchor) : chapterIndex;
         setChapterIndex(idx);
@@ -456,6 +460,7 @@ export function ReaderView({
           revision: ++targetRevisionRef.current,
         });
       }
+      updateSettings((prev) => ({ ...prev, readingMode: nextMode }));
     },
     [book, chapterIndex, settings.readingMode, updateSettings]
   );
@@ -761,7 +766,7 @@ export function ReaderView({
         {loading && <p class="reader-loading-state">{t('reader.loadingChapter')}</p>}
         {errorMsg && <div class="error-banner">{errorMsg}</div>}
 
-        {book && !errorMsg && settings.readingMode === 'paginated' && chapter && (
+        {book && !errorMsg && settings.readingMode === 'paginated' && chapter && chapter.chapterIndex === chapterIndex && (
           <PaginatedView
             book={book}
             chapter={chapter}
@@ -788,10 +793,11 @@ export function ReaderView({
                 },
               }))
             }
+            anchorCaptureRef={anchorCaptureRef}
           />
         )}
 
-        {book && !errorMsg && settings.readingMode === 'chapter-scroll' && chapter && (
+        {book && !errorMsg && settings.readingMode === 'chapter-scroll' && chapter && chapter.chapterIndex === chapterIndex && (
           <ChapterScrollView
             book={book}
             chapter={chapter}
@@ -802,6 +808,7 @@ export function ReaderView({
             onRequestChapter={handleRequestChapter}
             onLocationChange={handleLocationChange}
             onOpenFootnote={(id) => void handleOpenFootnote(id)}
+            anchorCaptureRef={anchorCaptureRef}
           />
         )}
 
@@ -815,6 +822,7 @@ export function ReaderView({
             turnRequest={turnRequest}
             onLocationChange={handleLocationChange}
             onOpenFootnote={(id) => void handleOpenFootnote(id)}
+            anchorCaptureRef={anchorCaptureRef}
           />
         )}
       </div>

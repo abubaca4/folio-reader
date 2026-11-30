@@ -22,6 +22,7 @@ export interface ChapterScrollViewProps {
   onRequestChapter: (targetChapterIndex: number, targetEnd: boolean) => void;
   onLocationChange: (loc: ReaderLocationUpdate) => void;
   onOpenFootnote: (noteId: string) => void;
+  anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
 }
 
 export function ChapterScrollView({
@@ -34,6 +35,7 @@ export function ChapterScrollView({
   onRequestChapter,
   onLocationChange,
   onOpenFootnote,
+  anchorCaptureRef,
 }: ChapterScrollViewProps) {
   const { t } = useI18n();
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -41,22 +43,42 @@ export function ChapterScrollView({
   const appliedRevisionRef = useRef(-1);
   const rafPendingRef = useRef<number | null>(null);
 
-  const emitCurrentLocation = useCallback(() => {
+  const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const scroller = scrollerRef.current;
     const prose = proseRef.current;
-    if (!scroller) return;
+    if (!scroller) return null;
 
     const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     const fraction = maxScroll <= 2 ? 0 : Math.max(0, Math.min(1, scroller.scrollTop / maxScroll));
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
 
-    let anchor: ReadingAnchor;
     if (prose) {
       const topY = scroller.getBoundingClientRect().top;
-      anchor = captureVerticalAnchor(prose, topY, chapter, globalPercent);
-    } else {
-      anchor = buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
+      return captureVerticalAnchor(prose, topY, chapter, globalPercent);
     }
+    return buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
+  }, [chapter, metrics]);
+
+  useLayoutEffect(() => {
+    if (!anchorCaptureRef) return;
+    anchorCaptureRef.current = captureCurrentAnchor;
+    return () => {
+      if (anchorCaptureRef.current === captureCurrentAnchor) {
+        anchorCaptureRef.current = null;
+      }
+    };
+  }, [anchorCaptureRef, captureCurrentAnchor]);
+
+  const emitCurrentLocation = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const fraction = maxScroll <= 2 ? 0 : Math.max(0, Math.min(1, scroller.scrollTop / maxScroll));
+    const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
+    const anchor =
+      captureCurrentAnchor() ??
+      buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
 
     onLocationChange({
       chapterIndex: chapter.chapterIndex,
@@ -67,7 +89,7 @@ export function ChapterScrollView({
       totalPagesInChapter: 1,
       anchor,
     });
-  }, [chapter, metrics, onLocationChange]);
+  }, [captureCurrentAnchor, chapter, metrics, onLocationChange]);
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
@@ -119,7 +141,7 @@ export function ChapterScrollView({
     };
   }, []);
 
-  const handledTurnSeqRef = useRef(0);
+  const handledTurnSeqRef = useRef(turnRequest?.seq ?? 0);
   useEffect(() => {
     if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
     handledTurnSeqRef.current = turnRequest.seq;

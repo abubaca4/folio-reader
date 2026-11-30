@@ -39,6 +39,7 @@ export interface PaginatedViewProps {
   onOpenFootnote: (noteId: string) => void;
   onTapZone: (zone: TapZoneKey) => void;
   onFontSizeChange: (nextFontSize: number) => void;
+  anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
 }
 
 interface PreviewFootnoteItem {
@@ -68,6 +69,7 @@ export function PaginatedView({
   onOpenFootnote,
   onTapZone,
   onFontSizeChange,
+  anchorCaptureRef,
 }: PaginatedViewProps) {
   const { t } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
@@ -76,7 +78,7 @@ export function PaginatedView({
   const proseRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLSpanElement>(null);
 
-  const [layout, setLayout] = useState({ pageWidth: 640, pageHeight: 520 });
+  const [layout, setLayout] = useState({ pageWidth: 640, pageHeight: 520, measured: false });
   const [pageIndex, setPageIndex] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [animateSlide, setAnimateSlide] = useState(false);
@@ -86,6 +88,7 @@ export function PaginatedView({
   const pageIndexRef = useRef(0);
   const totalPagesRef = useRef(1);
   const appliedRevisionRef = useRef(-1);
+  const pendingAnchorRef = useRef<{ revision: number; anchor: ReadingAnchor } | null>(null);
   const latchedPreviewKeyRef = useRef('');
   const touchStateRef = useRef<{
     startX: number;
@@ -110,14 +113,20 @@ export function PaginatedView({
     if (!stage) return;
     const rect = stage.getBoundingClientRect();
     const cs = getComputedStyle(stage);
-    const padX = Number.parseFloat(cs.paddingLeft) + Number.parseFloat(cs.paddingRight);
-    const padY = Number.parseFloat(cs.paddingTop) + Number.parseFloat(cs.paddingBottom);
-    const nextW = Math.max(240, Math.floor(rect.width - padX));
-    const nextH = Math.max(180, Math.floor(rect.height - padY));
+    const padLeft = Number.parseFloat(cs.paddingLeft) || 0;
+    const padRight = Number.parseFloat(cs.paddingRight) || 0;
+    const padTop = Number.parseFloat(cs.paddingTop) || 0;
+    const padBottom = Number.parseFloat(cs.paddingBottom) || 0;
+    const padX = padLeft + padRight;
+    const padY = padTop + padBottom;
+    const rawW = Number.isFinite(rect.width) ? rect.width : 640;
+    const rawH = Number.isFinite(rect.height) ? rect.height : 520;
+    const nextW = Math.max(240, Math.floor(rawW - padX));
+    const nextH = Math.max(180, Math.floor(rawH - padY));
     setLayout((prev) =>
-      prev.pageWidth === nextW && prev.pageHeight === nextH
+      prev.measured && prev.pageWidth === nextW && prev.pageHeight === nextH
         ? prev
-        : { pageWidth: nextW, pageHeight: nextH }
+        : { pageWidth: nextW, pageHeight: nextH, measured: true }
     );
   }, []);
 
@@ -136,7 +145,7 @@ export function PaginatedView({
     const cols = columnsRef.current;
     const sentinel = sentinelRef.current;
     if (!cols) return 1;
-    const stride = layout.pageWidth + COLUMN_GAP;
+    const stride = Math.max(1, layout.pageWidth + COLUMN_GAP);
     let fromSentinel = 1;
     if (sentinel) {
       const colsRect = cols.getBoundingClientRect();
@@ -146,7 +155,8 @@ export function PaginatedView({
         fromSentinel = Math.max(1, Math.floor(relX / stride) + 1);
       }
     }
-    const fromScroll = Math.max(1, Math.round((cols.scrollWidth + COLUMN_GAP - 4) / stride));
+    const scrollW = Number.isFinite(cols.scrollWidth) ? cols.scrollWidth : 0;
+    const fromScroll = Math.max(1, Math.round((scrollW + COLUMN_GAP - 4) / stride));
     return Math.max(fromSentinel, fromScroll);
   }, [layout.pageWidth]);
 
@@ -174,6 +184,10 @@ export function PaginatedView({
     setTotalPages(count);
     totalPagesRef.current = count;
 
+    if (!layout.measured) {
+      return;
+    }
+
     let nextPage = Math.min(pageIndexRef.current, count - 1);
     if (
       initialTarget.chapterIndex === chapter.chapterIndex &&
@@ -182,25 +196,39 @@ export function PaginatedView({
       appliedRevisionRef.current = initialTarget.revision;
       setAnimateSlide(false);
       if (initialTarget.kind === 'end') {
+        pendingAnchorRef.current = null;
         nextPage = Math.max(0, count - 1);
       } else if (initialTarget.kind === 'fraction') {
+        pendingAnchorRef.current = null;
         const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
         nextPage = count <= 1 ? 0 : Math.min(count - 1, Math.round(frac * (count - 1)));
       } else if (initialTarget.kind === 'anchor' && initialTarget.anchor) {
+        pendingAnchorRef.current = {
+          revision: initialTarget.revision,
+          anchor: initialTarget.anchor,
+        };
         const resolved = resolvePageForAnchor(initialTarget.anchor);
-        if (resolved !== null) {
-          nextPage = Math.min(count - 1, resolved);
-        } else {
-          nextPage = 0;
-        }
+        nextPage = resolved !== null ? Math.min(count - 1, resolved) : 0;
       } else {
+        pendingAnchorRef.current = null;
         nextPage = 0;
+      }
+    } else if (
+      pendingAnchorRef.current &&
+      pendingAnchorRef.current.revision === initialTarget.revision &&
+      initialTarget.chapterIndex === chapter.chapterIndex
+    ) {
+      // Re-resolve anchor if stage height/width settled (e.g., ResizeObserver or footnote preview bar)
+      // before any manual page turn occurred.
+      const resolved = resolvePageForAnchor(pendingAnchorRef.current.anchor);
+      if (resolved !== null) {
+        nextPage = Math.min(count - 1, resolved);
       }
     }
 
     setPageIndex(nextPage);
     pageIndexRef.current = nextPage;
-  }, [chapter, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolvePageForAnchor]);
+  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolvePageForAnchor]);
 
   // Hydrate inline images and re-measure totalPages once images finish loading.
   useEffect(() => {
@@ -288,39 +316,77 @@ export function PaginatedView({
     };
   }, [book.pathHash, chapter, pageIndex, layout.pageWidth, fontSize]);
 
-  // Emit location update & capture ReadingAnchor on settled page change.
-  useEffect(() => {
+  const captureCurrentAnchor = useCallback((): ReadingAnchor => {
     const prose = proseRef.current;
     const viewport = viewportRef.current;
-    const fraction = totalPages <= 1 ? 0 : pageIndex / (totalPages - 1);
+    const cols = columnsRef.current;
+    const count = Math.max(1, totalPagesRef.current);
+    const idx = Math.min(pageIndexRef.current, count - 1);
+    const fraction = count <= 1 ? 0 : idx / (count - 1);
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
 
-    let anchor: ReadingAnchor;
     if (prose && viewport) {
-      anchor = capturePaginatedAnchor(
-        prose,
-        viewport.getBoundingClientRect(),
-        chapter,
-        globalPercent
-      );
-    } else {
-      const dummy = document.createElement('div');
-      anchor = buildAnchorFromBlock(chapter, dummy, 0, globalPercent);
+      let prevTransition: string | null = null;
+      if (cols) {
+        prevTransition = cols.style.transition;
+        cols.style.transition = 'none';
+        void cols.offsetHeight;
+      }
+      try {
+        return capturePaginatedAnchor(
+          prose,
+          viewport.getBoundingClientRect(),
+          chapter,
+          globalPercent
+        );
+      } finally {
+        if (cols && prevTransition !== null) {
+          cols.style.transition = prevTransition;
+        }
+      }
     }
+
+    const dummy = document.createElement('div');
+    return buildAnchorFromBlock(chapter, dummy, 0, globalPercent);
+  }, [chapter, metrics]);
+
+  useLayoutEffect(() => {
+    if (!anchorCaptureRef) return;
+    anchorCaptureRef.current = captureCurrentAnchor;
+    return () => {
+      if (anchorCaptureRef.current === captureCurrentAnchor) {
+        anchorCaptureRef.current = null;
+      }
+    };
+  }, [anchorCaptureRef, captureCurrentAnchor]);
+
+  const emitCurrentLocation = useCallback(() => {
+    const count = Math.max(1, totalPagesRef.current);
+    const idx = Math.min(pageIndexRef.current, count - 1);
+    const fraction = count <= 1 ? 0 : idx / (count - 1);
+    const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
+    const anchor = captureCurrentAnchor();
 
     onLocationChange({
       chapterIndex: chapter.chapterIndex,
       chapterTitle: chapter.title,
       chapterFraction: fraction,
       globalPercent,
-      pageInChapter: pageIndex + 1,
-      totalPagesInChapter: totalPages,
+      pageInChapter: idx + 1,
+      totalPagesInChapter: count,
       anchor,
     });
-  }, [chapter, metrics, pageIndex, totalPages, onLocationChange]);
+  }, [captureCurrentAnchor, chapter, metrics, onLocationChange]);
+
+  // Emit location update & capture ReadingAnchor on settled page change.
+  useEffect(() => {
+    if (!layout.measured) return;
+    emitCurrentLocation();
+  }, [layout.measured, pageIndex, totalPages, emitCurrentLocation]);
 
   const turnPage = useCallback(
     (direction: 'prev' | 'next') => {
+      pendingAnchorRef.current = null;
       if (direction === 'next') {
         if (pageIndexRef.current < totalPagesRef.current - 1) {
           setAnimateSlide(animation === 'slide');
@@ -343,7 +409,7 @@ export function PaginatedView({
   );
 
   // Handle imperative page turn requests (keyboard shortcuts / toolbar / tap zones).
-  const handledTurnSeqRef = useRef(0);
+  const handledTurnSeqRef = useRef(turnRequest?.seq ?? 0);
   useEffect(() => {
     if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
     handledTurnSeqRef.current = turnRequest.seq;
@@ -489,6 +555,11 @@ export function PaginatedView({
             ref={columnsRef}
             class={`paginated-columns ${animateSlide && animation === 'slide' ? 'paginated-slide-transition' : ''}`}
             data-testid="paginated-columns"
+            onTransitionEnd={(e) => {
+              if (e.target === e.currentTarget && e.propertyName === 'transform') {
+                emitCurrentLocation();
+              }
+            }}
             style={{
               width: `${layout.pageWidth}px`,
               height: `${layout.pageHeight}px`,
