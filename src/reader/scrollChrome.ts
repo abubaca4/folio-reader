@@ -27,3 +27,42 @@ export function clampColumnWidthPx(
   const safeReq = Number.isFinite(requestedPx) ? requestedPx : minPx;
   return Math.max(minPx, Math.min(maxAllowed, Math.round(safeReq)));
 }
+
+export function getDocumentScrollY(): number {
+  if (typeof window === 'undefined') return 0;
+  return Math.max(0, window.scrollY || document.documentElement?.scrollTop || 0);
+}
+
+export function setDocumentScrollY(top: number): void {
+  if (typeof window === 'undefined') return;
+  const targetY = Math.max(0, Math.round(top));
+  if (typeof window.scrollTo === 'function') {
+    window.scrollTo({ top: targetY, behavior: 'auto' });
+  }
+  if (document.documentElement) {
+    document.documentElement.scrollTop = targetY;
+  }
+}
+
+export function scrollDocumentBy(deltaY: number, behavior: ScrollBehavior = 'smooth'): void {
+  if (typeof window === 'undefined') return;
+  if (typeof window.scrollBy === 'function') {
+    window.scrollBy({ top: deltaY, behavior });
+    return;
+  }
+  setDocumentScrollY(getDocumentScrollY() + deltaY);
+}
+
+export function getDocumentViewportHeight(): number {
+  if (typeof window === 'undefined') return 600;
+  return window.innerHeight || document.documentElement?.clientHeight || 600;
+}
+
+export function getDocumentMaxScroll(): number {
+  if (typeof document === 'undefined') return 0;
+  const docH = Math.max(
+    document.documentElement?.scrollHeight ?? 0,
+    document.body?.scrollHeight ?? 0
+  );
+  return Math.max(0, docH - getDocumentViewportHeight());
+}

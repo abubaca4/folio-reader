@@ -391,6 +391,10 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Language Setting**: `Auto` (follows `navigator.language`) / `English` / `Русский`, persisted in settings and synced.
 
+* **Top-Bar Adaptive Language Switcher**:
+  * When `locales.length <= 2` (currently `en` + `ru`), clicking the top-bar language button cycles directly (`Auto → EN → RU`).
+  * When `locales.length > 2` (as more languages are added), clicking opens a compact dropdown/popover menu listing `Auto` and all registered languages.
+
 ## 8. Implementation Roadmap (Phased Execution)
 
 Execute in clear, verifiable phases rather than building everything at once:

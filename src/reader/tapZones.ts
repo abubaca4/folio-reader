@@ -45,6 +45,35 @@ export function getVisibleReadingRect(
   };
 }
 
+export function resolveScrollViewportTapZone(
+  scrollerRect: DOMRect | (ViewportRectLike & { bottom?: number }),
+  viewportHeight: number,
+  clientX: number,
+  clientY: number,
+  topChromeInset = 0,
+  bottomChromeInset = 0
+): TapZoneKey | null {
+  const scrollerBottom =
+    'bottom' in scrollerRect && typeof scrollerRect.bottom === 'number'
+      ? scrollerRect.bottom
+      : scrollerRect.top + scrollerRect.height;
+  const clippedTop = Math.max(0, scrollerRect.top);
+  const visibleBottom = Math.min(scrollerBottom, Math.max(0, viewportHeight - bottomChromeInset));
+  const clippedHeight = Math.max(0, visibleBottom - clippedTop);
+  const adjustedTopInset = Math.max(0, topChromeInset - clippedTop);
+  return resolveTapZoneFromPoint(
+    {
+      left: scrollerRect.left,
+      top: clippedTop,
+      width: scrollerRect.width,
+      height: clippedHeight,
+    },
+    clientX,
+    clientY,
+    adjustedTopInset
+  );
+}
+
 export function resolveTapZoneFromPoint(
   rect: ViewportRectLike,
   clientX: number,

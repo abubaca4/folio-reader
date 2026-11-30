@@ -13,9 +13,15 @@ import {
 } from '@/reader/chapterLoader';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
 import {
+  getDocumentScrollY,
+  getDocumentViewportHeight,
+  scrollDocumentBy,
+  setDocumentScrollY,
+} from '@/reader/scrollChrome';
+import {
   isInteractiveOrSelectionTap,
   isTouchOrMobileViewport,
-  resolveTapZoneFromPoint,
+  resolveScrollViewportTapZone,
 } from '@/reader/tapZones';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
@@ -36,6 +42,7 @@ export interface ContinuousScrollViewProps {
   anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
   onScrollDelta?: (deltaY: number, scrollTop: number) => void;
   getTopChromeInset?: () => number;
+  getBottomChromeInset?: () => number;
 }
 
 const DEFAULT_PX_PER_1500_CHARS = 780;
@@ -133,6 +140,7 @@ export function ContinuousScrollView({
   anchorCaptureRef,
   onScrollDelta,
   getTopChromeInset,
+  getBottomChromeInset,
 }: ContinuousScrollViewProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [activeChapterIndex, setActiveChapterIndex] = useState(initialChapterIndex);
@@ -255,9 +263,7 @@ export function ContinuousScrollView({
       const chapter = loadedChapters.get(targetIdx);
       if (!scroller || !chapter) return;
 
-      const scrollerRect = scroller.getBoundingClientRect();
-      const inset = getTopChromeInset?.() ?? 0;
-      const visibleTop = scrollerRect.top + inset;
+      const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
       let fraction = 0;
       if (sectionEl) {
         const sRect = sectionEl.getBoundingClientRect();
@@ -289,10 +295,9 @@ export function ContinuousScrollView({
       return pendingScrollTargetRef.current?.anchor ?? null;
     }
 
-    const scrollerRect = scroller.getBoundingClientRect();
-    const inset = getTopChromeInset?.() ?? 0;
-    const visibleTop = scrollerRect.top + inset;
-    const probeY = visibleTop + Math.min(40, Math.max(8, scroller.clientHeight * 0.1));
+    const viewportH = getDocumentViewportHeight();
+    const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
+    const probeY = visibleTop + Math.min(40, Math.max(8, viewportH * 0.1));
 
     let matchedIdx: number | null = null;
     for (let i = windowStart; i <= windowEnd; i++) {
@@ -344,34 +349,31 @@ export function ContinuousScrollView({
     if (!targetChapter || !sectionEl) return;
 
     anchorStabilizeRef.current = null;
-    const scrollerRect = scroller.getBoundingClientRect();
-    const inset = getTopChromeInset?.() ?? 0;
-    const visibleTop = scrollerRect.top + inset;
+    const viewportH = getDocumentViewportHeight();
+    const scrollY = getDocumentScrollY();
+    const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
     if (pending.kind === 'end') {
       const sRect = sectionEl.getBoundingClientRect();
-      scroller.scrollTop = Math.max(
-        0,
-        scroller.scrollTop + (sRect.bottom - scrollerRect.bottom)
-      );
+      setDocumentScrollY(Math.max(0, scrollY + (sRect.bottom - viewportH)));
     } else if (pending.kind === 'fraction') {
       const sRect = sectionEl.getBoundingClientRect();
       const frac = Math.max(0, Math.min(1, pending.fraction ?? 0));
-      const offset = frac * Math.max(0, sRect.height - scroller.clientHeight * 0.5);
-      scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - visibleTop) + offset);
+      const offset = frac * Math.max(0, sRect.height - viewportH * 0.5);
+      setDocumentScrollY(Math.max(0, scrollY + (sRect.top - visibleTop) + offset));
     } else if (pending.kind === 'anchor' && pending.anchor) {
       const res = resolveAnchorInContainer(sectionEl, pending.anchor);
       const rect = measureAnchorRect(res);
       if (rect) {
-        scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - visibleTop) - 12);
+        setDocumentScrollY(Math.max(0, scrollY + (rect.top - visibleTop) - 12));
       } else {
         const sRect = sectionEl.getBoundingClientRect();
-        scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - visibleTop));
+        setDocumentScrollY(Math.max(0, scrollY + (sRect.top - visibleTop)));
       }
     } else {
       const sRect = sectionEl.getBoundingClientRect();
-      scroller.scrollTop = Math.max(0, scroller.scrollTop + (sRect.top - visibleTop));
+      setDocumentScrollY(Math.max(0, scrollY + (sRect.top - visibleTop)));
     }
-    lastScrollTopRef.current = scroller.scrollTop;
+    lastScrollTopRef.current = getDocumentScrollY();
 
     // Keep re-anchoring until every chapter in [windowStart .. activeChapterIndex] has settled,
     // so an earlier chapter finishing after the target chapter cannot push the target off-screen.
@@ -400,8 +402,8 @@ export function ContinuousScrollView({
       const newTop = el.getBoundingClientRect().top;
       const delta = newTop - stab.prevTop;
       if (Math.abs(delta) > 1) {
-        scroller.scrollTop += delta;
-        lastScrollTopRef.current = scroller.scrollTop;
+        setDocumentScrollY(getDocumentScrollY() + delta);
+        lastScrollTopRef.current = getDocumentScrollY();
       }
     }
   });
@@ -424,16 +426,14 @@ export function ContinuousScrollView({
     [activeChapterIndex]
   );
 
-  const handleScroll = () => {
+  const handleWindowScrollRef = useRef<() => void>(() => {});
+  handleWindowScrollRef.current = () => {
     if (pendingScrollTargetRef.current !== null) return;
-    const scrollerEl = scrollerRef.current;
-    if (scrollerEl) {
-      const st = scrollerEl.scrollTop;
-      const delta = st - lastScrollTopRef.current;
-      lastScrollTopRef.current = st;
-      if (delta !== 0) {
-        onScrollDelta?.(delta, st);
-      }
+    const st = getDocumentScrollY();
+    const delta = st - lastScrollTopRef.current;
+    lastScrollTopRef.current = st;
+    if (delta !== 0) {
+      onScrollDelta?.(delta, st);
     }
     if (rafPendingRef.current !== null) return;
     rafPendingRef.current = requestAnimationFrame(() => {
@@ -441,8 +441,9 @@ export function ContinuousScrollView({
       const scroller = scrollerRef.current;
       if (!scroller) return;
 
-      const scrollerRect = scroller.getBoundingClientRect();
-      const probeY = scrollerRect.top + Math.min(80, scroller.clientHeight * 0.2);
+      const viewportH = getDocumentViewportHeight();
+      const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
+      const probeY = visibleTop + Math.min(80, viewportH * 0.2);
 
       // Check if user is inside mounted window sections
       let matchedIdx: number | null = null;
@@ -471,8 +472,8 @@ export function ContinuousScrollView({
         return;
       }
 
-      // If user dragged scrollbar outside mounted window into spacers, map scrollTop -> chapterIndex.
-      const scrollMid = scroller.scrollTop + Math.min(80, scroller.clientHeight * 0.2);
+      // If user dragged scrollbar outside mounted window into spacers, map scrollY -> chapterIndex.
+      const scrollMid = getDocumentScrollY() + Math.min(80, viewportH * 0.2);
       let acc = 0;
       let targetIdx = activeChapterIndex;
       for (let i = 0; i < book.chapterCount; i++) {
@@ -493,6 +494,12 @@ export function ContinuousScrollView({
   };
 
   useEffect(() => {
+    const onScroll = () => handleWindowScrollRef.current();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (rafPendingRef.current !== null) {
         cancelAnimationFrame(rafPendingRef.current);
@@ -504,13 +511,12 @@ export function ContinuousScrollView({
   useEffect(() => {
     if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
     handledTurnSeqRef.current = turnRequest.seq;
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    const step = Math.round(scroller.clientHeight * 0.9);
-    scroller.scrollBy({
-      top: turnRequest.direction === 'next' ? step : -step,
-      behavior: animation === 'none' ? 'auto' : 'smooth',
-    });
+    if (!scrollerRef.current) return;
+    const step = Math.round(getDocumentViewportHeight() * 0.9);
+    scrollDocumentBy(
+      turnRequest.direction === 'next' ? step : -step,
+      animation === 'none' ? 'auto' : 'smooth'
+    );
   }, [turnRequest, animation]);
 
   const handleTouchStart = (e: TouchEvent) => {
@@ -553,11 +559,13 @@ export function ContinuousScrollView({
 
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const zone = resolveTapZoneFromPoint(
+    const zone = resolveScrollViewportTapZone(
       scroller.getBoundingClientRect(),
+      getDocumentViewportHeight(),
       e.clientX,
       e.clientY,
-      getTopChromeInset?.() ?? 0
+      getTopChromeInset?.() ?? 0,
+      getBottomChromeInset?.() ?? 0
     );
     if (zone) onTapZone(zone);
   };
@@ -573,7 +581,6 @@ export function ContinuousScrollView({
       class="chapter-scroll-viewport continuous-scroll-viewport"
       data-testid="continuous-scroll-reader"
       style={{ '--reader-font-size': `${fontSize}px` }}
-      onScroll={handleScroll}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}

@@ -6,6 +6,30 @@ export type Locale = 'en' | 'ru';
 export type LanguagePreference = 'auto' | Locale;
 export type { TranslationKey };
 
+export interface LocaleMeta {
+  code: string;
+  nativeName: string;
+  shortCode: string;
+}
+
+const LOCALE_REGISTRY: LocaleMeta[] = [
+  { code: 'en', nativeName: 'English', shortCode: 'EN' },
+  { code: 'ru', nativeName: 'Русский', shortCode: 'RU' },
+];
+
+export function getRegisteredLocales(): readonly LocaleMeta[] {
+  return LOCALE_REGISTRY;
+}
+
+export function getNextCycledLanguage(
+  current: LanguagePreference,
+  locales: readonly LocaleMeta[] = LOCALE_REGISTRY
+): LanguagePreference {
+  const order: LanguagePreference[] = ['auto', ...locales.map((l) => l.code as Locale)];
+  const idx = order.indexOf(current);
+  return order[(idx + 1) % order.length] ?? 'auto';
+}
+
 const DICTIONARIES: Record<Locale, Record<TranslationKey, string>> = {
   en,
   ru,

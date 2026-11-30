@@ -17,6 +17,7 @@
   padding: 10px 16px;
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
+  touch-action: pan-y;
 }
 
 .topbar-brand {
@@ -81,6 +82,42 @@
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
+}
+
+.topbar-lang-picker {
+  position: relative;
+}
+
+.topbar-lang-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 140px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.topbar-lang-option {
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.topbar-lang-option:hover,
+.topbar-lang-option-active {
+  background: var(--color-surface-elevated);
+  color: var(--color-accent);
+  font-weight: 600;
 }
 
 .select-control {
@@ -641,49 +678,98 @@
   gap: 4px;
 }
 
-.app-shell-collapsible .topbar {
-  position: absolute;
+.app-shell-document-scroll {
+  height: auto;
+  min-height: 100dvh;
+  overflow: visible;
+}
+
+.app-shell-document-scroll .topbar {
+  position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  z-index: 18;
+  z-index: 20;
   will-change: transform;
   transform: translate3d(0, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
 }
 
-.app-shell-collapsible .main-content-reader {
+.app-shell-document-scroll .main-content-reader {
+  flex: 1 0 auto;
+  height: auto;
+  overflow: visible;
   padding-top: 0;
 }
 
-.reader-shell-collapsible .reader-action-bar {
-  position: absolute;
+.reader-shell-document-scroll {
+  flex: 1 0 auto;
+  height: auto;
+  overflow: visible;
+}
+
+.reader-shell-document-scroll .reader-action-bar {
+  position: fixed;
   top: var(--mobile-action-top, 0px);
-  left: 0;
-  right: 0;
+  left: 6px;
+  right: 6px;
   z-index: 16;
   will-change: transform;
   transform: translate3d(0, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
 }
 
-.reader-shell-collapsible .reader-compact-header {
-  position: absolute;
-  top: var(--mobile-compact-top, var(--mobile-action-bar-h, 46px));
-  left: 0;
-  right: 0;
+.reader-shell-document-scroll .reader-article-frame {
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 100dvh;
+  overflow: visible;
+}
+
+.reader-shell-document-scroll .reader-compact-header {
+  position: fixed;
+  top: var(--mobile-compact-top, 0px);
+  left: 50%;
+  width: min(var(--reader-column-width, 760px), calc(100% - 12px));
+  max-width: 100%;
   z-index: 15;
   background: var(--color-surface);
   will-change: transform;
-  transform: translate3d(0, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
+  transform: translate3d(-50%, calc(-1 * var(--mobile-chrome-offset, 0px)), 0);
+}
+
+.reader-shell-document-scroll .fullscreen-exit-anchor {
+  position: fixed;
+  top: var(--doc-chrome-h, 28px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(var(--reader-column-width, 760px), calc(100% - 12px));
+  height: 0;
+  z-index: 30;
+}
+
+.reader-shell-document-scroll .chapter-scroll-viewport {
+  flex: 1 0 auto;
+  height: auto;
+  overflow: visible;
+  padding-top: calc(var(--reader-margin-y, 12px) + var(--doc-chrome-h, 0px));
+  padding-bottom: calc(var(--reader-margin-y, 12px) + var(--doc-bottom-h, 52px));
+}
+
+.reader-shell-document-scroll .reader-bottom-chrome {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(var(--reader-column-width, 760px), calc(100% - 12px));
+  z-index: 16;
+  background: var(--color-surface);
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 .mobile-chrome-hidden .topbar,
 .mobile-chrome-hidden .reader-action-bar,
 .mobile-chrome-hidden .reader-compact-header {
   pointer-events: none;
-}
-
-.reader-shell-collapsible .chapter-scroll-viewport {
-  padding-top: calc(12px + var(--mobile-chrome-h, 0px));
 }
 
 .reader-progress-bar {
