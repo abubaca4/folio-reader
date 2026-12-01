@@ -17,7 +17,9 @@ import {
   DEFAULT_TAP_ZONES,
   getBookState,
   IndexedDBFallbackFileStore,
+  loadDeviceSettings,
   loadReaderSettings,
+  loadSyncedSettings,
   putAssetsBatch,
   putBookMetadata,
   putBookState,
@@ -2269,6 +2271,84 @@ describe('reader metrics, anchoring, search & settings', () => {
       host.remove();
       Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
       (document as Document & { caretPositionFromPoint?: unknown }).caretPositionFromPoint = origCaretPos;
+    }
+  });
+
+  it('toggles device-local extendedReadingArea in SettingsView and applies reader-shell-extended only in fullscreen', async () => {
+    const meta = makeMeta({ pathHash: 'safe-area-book', chapterCount: 1, chapterWeights: [1024] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Safe Area Chapter',
+        html: '<p data-block="0">Safe area test content.</p>',
+        charCount: 30,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+
+    const settingsHost = document.createElement('div');
+    document.body.appendChild(settingsHost);
+    const readerHost = document.createElement('div');
+    document.body.appendChild(readerHost);
+
+    try {
+      render(h(SettingsView, {}), settingsHost);
+      await new Promise((r) => setTimeout(r, 30));
+
+      const checkbox = settingsHost.querySelector(
+        '[data-testid="device-extended-reading-area"]'
+      ) as HTMLInputElement;
+      expect(checkbox).not.toBeNull();
+      expect(checkbox.checked).toBe(false);
+      expect(loadDeviceSettings().extendedReadingArea).toBe(false);
+
+      // Render non-fullscreen ReaderView with extendedReadingArea=false -> no reader-shell-extended
+      const renderReader = (isFullscreen: boolean) =>
+        render(
+          h(ReaderView, {
+            pathHash: meta.pathHash,
+            themeMode: 'light',
+            onCycleTheme: () => {},
+            isFullscreen,
+            onFullscreenChange: () => {},
+          }),
+          readerHost
+        );
+
+      renderReader(false);
+      await new Promise((r) => setTimeout(r, 40));
+      const shell = readerHost.querySelector('[data-testid="reader-view"]') as HTMLElement;
+      expect(shell.classList.contains('reader-shell-extended')).toBe(false);
+
+      // Enable extendedReadingArea via SettingsView checkbox
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(loadDeviceSettings().extendedReadingArea).toBe(true);
+      expect(loadSyncedSettings() as unknown as Record<string, unknown>).not.toHaveProperty(
+        'extendedReadingArea'
+      );
+
+      // Non-fullscreen stays safe (no reader-shell-extended)
+      renderReader(false);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(shell.classList.contains('reader-shell-fullscreen')).toBe(false);
+      expect(shell.classList.contains('reader-shell-extended')).toBe(false);
+
+      // Fullscreen applies reader-shell-extended
+      renderReader(true);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(shell.classList.contains('reader-shell-fullscreen')).toBe(true);
+      expect(shell.classList.contains('reader-shell-extended')).toBe(true);
+    } finally {
+      render(null, settingsHost);
+      render(null, readerHost);
+      settingsHost.remove();
+      readerHost.remove();
     }
   });
 });

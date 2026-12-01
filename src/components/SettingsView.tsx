@@ -883,6 +883,21 @@ export function SettingsView() {
             <span>{t('settings.enableSwipe')}</span>
           </label>
 
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              data-testid="device-extended-reading-area"
+              checked={deviceSettings.extendedReadingArea}
+              onChange={(e) =>
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  extendedReadingArea: (e.target as HTMLInputElement).checked,
+                }))
+              }
+            />
+            <span>{t('settings.extendedReadingArea')}</span>
+          </label>
+
           {isTauri() && (
             <label class="checkbox-row">
               <input

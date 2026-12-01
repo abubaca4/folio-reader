@@ -216,4 +216,9 @@ export function applyReaderVisualTokens(
       : 'min(760px, 65vw)';
   s.setProperty('--reader-column-width', columnWidthCss);
   s.setProperty('--reader-max-width', columnWidthCss);
+  s.setProperty('--reader-safe-top', 'env(safe-area-inset-top, 0px)');
+  s.setProperty('--reader-safe-bottom', 'env(safe-area-inset-bottom, 0px)');
+  s.setProperty('--reader-safe-left', 'env(safe-area-inset-left, 0px)');
+  s.setProperty('--reader-safe-right', 'env(safe-area-inset-right, 0px)');
+  root.dataset.extendedReadingArea = settings.extendedReadingArea ? 'true' : 'false';
 }

@@ -75,6 +75,7 @@ export interface DeviceLocalSettings {
   enableTapZones: boolean;
   enableSwipe: boolean;
   enablePinchZoom: boolean;
+  extendedReadingArea: boolean;
 }
 
 export interface ReaderSettings extends SyncedReaderSettings, DeviceLocalSettings {

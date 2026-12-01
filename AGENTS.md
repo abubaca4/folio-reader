@@ -377,7 +377,15 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * Margins, first-line paragraph indent, text alignment (justify/left), CSS hyphenation (`hyphens: auto` with book language `lang` attribute), Screen Wake Lock toggle (Web Wake Lock API with graceful fallback).
 
-### 6.6 Desktop vs. Mobile Responsive Design
+### 6.6 Desktop vs. Mobile Responsive Design & Safe Area Insets
+
+* **Safe Area Protection (`viewport-fit=cover` + `env(safe-area-inset-*)`)**:
+
+  * `index.html` enables `viewport-fit=cover` so `env(safe-area-inset-*)` reports real hardware insets across iOS Safari, Chrome iOS, Android, and standalone PWA mode.
+
+  * Interactive chrome (the full-width Bottom Control Bar with flush background extension, Status Bar, Side Drawer, Modals, Footnote Overlay, Cover Lightbox, Toast, and Sync Conflict Banner) ALWAYS applies `env(safe-area-inset-*, 0px)` padding directly so controls and close buttons are never clipped by notches, rounded corners, or the Home Indicator (resolving automatically to `0px` when the browser address bar already occupies the bottom edge).
+
+  * The reader canvas (text, compact chapter header, footnote preview, and fullscreen progress bar) reads `--reader-safe-top`, `--reader-safe-bottom`, `--reader-safe-left`, and `--reader-safe-right` (defaulting to `env(safe-area-inset-*, 0px)`). A **Device-Local** setting `extendedReadingArea` (default `false`, never synced to cloud) allows overriding those `--reader-safe-*` variables to `0px` in **fullscreen reading mode** (`reader-shell-fullscreen.reader-shell-extended` / `main-content-fullscreen.main-content-extended`) for edge-to-edge reading under notches and rounded corners, while keeping interactive chrome protected whenever visible.
 
 * **Mobile (`< 768px` / touch)**: Full-width text, fullscreen footnote overlay, 9-zone tap navigation, slide-out navigation drawer.
 

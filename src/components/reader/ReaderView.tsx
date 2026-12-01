@@ -240,7 +240,7 @@ export function ReaderView({
 
     const measure = () => {
       const headerH = compactHeaderRef.current?.offsetHeight ?? 0;
-      const bottomH = !isFullscreen ? (bottomChromeRef.current?.offsetHeight ?? 0) : 0;
+      const bottomH = bottomChromeRef.current?.offsetHeight ?? 0;
 
       topChromeHeightRef.current = headerH;
       bottomMaxOffsetRef.current = bottomH;
@@ -266,7 +266,15 @@ export function ReaderView({
     if (compactHeaderRef.current) ro.observe(compactHeaderRef.current);
     if (bottomChromeRef.current) ro.observe(bottomChromeRef.current);
     return () => ro.disconnect();
-  }, [isDocumentScroll, isMobileCollapsible, isFullscreen, book?.pathHash, appShellRef]);
+  }, [
+    isDocumentScroll,
+    isMobileCollapsible,
+    isFullscreen,
+    settings.showProgressBarInFullscreen,
+    settings.extendedReadingArea,
+    book?.pathHash,
+    appShellRef,
+  ]);
 
   useLayoutEffect(() => {
     if (!isMobileCollapsible) return;
@@ -894,6 +902,8 @@ export function ReaderView({
     settings.typography.hyphenation,
     settings.desktopMaxWidthMode,
     settings.desktopMaxWidthPx,
+    settings.extendedReadingArea,
+    isFullscreen,
   ].join('|');
 
   const hasFullscreenTapZone =
@@ -905,7 +915,7 @@ export function ReaderView({
   return (
     <div
       ref={readerShellRef}
-      class={`reader-shell ${isFullscreen ? 'reader-shell-fullscreen' : ''} ${isDocumentScroll ? 'reader-shell-document-scroll' : ''} ${isMobileCollapsible ? 'reader-shell-collapsible' : ''}`}
+      class={`reader-shell ${isFullscreen ? 'reader-shell-fullscreen' : ''} ${isFullscreen && settings.extendedReadingArea ? 'reader-shell-extended' : ''} ${isDocumentScroll ? 'reader-shell-document-scroll' : ''} ${isMobileCollapsible ? 'reader-shell-collapsible' : ''}`}
       data-testid="reader-view"
       lang={book?.language || locale}
     >

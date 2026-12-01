@@ -337,7 +337,7 @@ export function App({
         </div>
       )}
 
-      <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''}`}>
+      <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''} ${isReaderRoute && isReaderFullscreen && settings.extendedReadingArea ? 'main-content-extended' : ''}`}>
         {route.name === 'library' && <LibraryView />}
 
         {route.name === 'reader' && (

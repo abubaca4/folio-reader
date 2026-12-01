@@ -43,6 +43,10 @@
   --reader-hyphens: none;
   --reader-column-width: min(760px, 65vw);
   --reader-max-width: min(var(--reader-column-width), 100%);
+  --reader-safe-top: env(safe-area-inset-top, 0px);
+  --reader-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --reader-safe-left: env(safe-area-inset-left, 0px);
+  --reader-safe-right: env(safe-area-inset-right, 0px);
   --reader-bg-image: none;
   --radius-sm: 6px;
   --radius-md: 10px;

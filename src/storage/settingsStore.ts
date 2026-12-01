@@ -101,6 +101,7 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
   enableTapZones: true,
   enableSwipe: true,
   enablePinchZoom: true,
+  extendedReadingArea: false,
 };
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -335,6 +336,12 @@ function sanitizeDeviceSettings(
         : typeof legacyCombined?.enablePinchZoom === 'boolean'
           ? legacyCombined.enablePinchZoom
           : DEFAULT_DEVICE_SETTINGS.enablePinchZoom,
+    extendedReadingArea:
+      typeof raw?.extendedReadingArea === 'boolean'
+        ? raw.extendedReadingArea
+        : typeof legacyCombined?.extendedReadingArea === 'boolean'
+          ? legacyCombined.extendedReadingArea
+          : DEFAULT_DEVICE_SETTINGS.extendedReadingArea,
   };
 }
 
@@ -538,6 +545,7 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     enableTapZones: settings.enableTapZones,
     enableSwipe: settings.enableSwipe,
     enablePinchZoom: settings.enablePinchZoom,
+    extendedReadingArea: settings.extendedReadingArea,
   });
 
   writeRawToStorage(SETTINGS_STORAGE_KEY, JSON.stringify(nextSynced), (v) => {

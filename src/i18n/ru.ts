@@ -200,6 +200,7 @@ export const ru: Record<TranslationKey, string> = {
   'settings.hyphenation': 'Автоматические переносы слов',
   'settings.wakeLock': 'Не гасить экран во время чтения',
   'settings.wakeLockUnsupported': 'Блокировка затухания экрана не поддерживается этим браузером',
+  'settings.extendedReadingArea': 'Расширенное поле чтения — использовать всю площадь экрана вплоть до выреза камеры и скруглённых углов в полноэкранном режиме',
   'settings.customAssetsSection': 'Пользовательские шрифты и фоны',
   'settings.importFontBtn': 'Добавить шрифт (.ttf/.otf/.woff2)',
   'settings.importBgBtn': 'Добавить фон (.jpg/.png/.webp)',

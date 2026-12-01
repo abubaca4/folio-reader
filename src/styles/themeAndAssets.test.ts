@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguagePreference } from '@/i18n';
@@ -127,11 +129,25 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     const defaults = loadReaderSettings();
     expect(defaults.desktopMaxWidthMode).toBe('auto');
     expect(defaults.cacheLimitPreset).toBe('auto');
+    expect(defaults.extendedReadingArea).toBe(false);
 
     applyReaderVisualTokens(defaults, 'light', null);
     expect(document.documentElement.style.getPropertyValue('--reader-max-width')).toBe(
       'min(760px, 65vw)'
     );
+    expect(document.documentElement.style.getPropertyValue('--reader-safe-top')).toBe(
+      'env(safe-area-inset-top, 0px)'
+    );
+    expect(document.documentElement.style.getPropertyValue('--reader-safe-bottom')).toBe(
+      'env(safe-area-inset-bottom, 0px)'
+    );
+    expect(document.documentElement.style.getPropertyValue('--reader-safe-left')).toBe(
+      'env(safe-area-inset-left, 0px)'
+    );
+    expect(document.documentElement.style.getPropertyValue('--reader-safe-right')).toBe(
+      'env(safe-area-inset-right, 0px)'
+    );
+    expect(document.documentElement.dataset.extendedReadingArea).toBe('false');
 
     // Customize device-local settings separately.
     const baseDevice = loadDeviceSettings();
@@ -142,18 +158,21 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       cacheLimitPreset: '2gb',
       marginHorizontalPx: 32,
       wakeLock: true,
+      extendedReadingArea: true,
     });
 
     // Verify synced settings object/storage does NOT contain device-local fields.
     const syncedObj = loadSyncedSettings() as unknown as Record<string, unknown>;
     expect(syncedObj).not.toHaveProperty('desktopMaxWidthPx');
     expect(syncedObj).not.toHaveProperty('cacheLimitPreset');
+    expect(syncedObj).not.toHaveProperty('extendedReadingArea');
     if (typeof window.localStorage?.getItem === 'function') {
       const syncedRaw = JSON.parse(
         window.localStorage.getItem('folio-reader-settings-v1') ?? '{}'
       ) as Record<string, unknown>;
       expect(syncedRaw).not.toHaveProperty('desktopMaxWidthPx');
       expect(syncedRaw).not.toHaveProperty('cacheLimitPreset');
+      expect(syncedRaw).not.toHaveProperty('extendedReadingArea');
     }
 
     // Simulate applying remote cloud settings.json (even with rogue extra fields):
@@ -167,6 +186,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       desktopMaxWidthMode: 'auto',
       desktopMaxWidthPx: 600,
       cacheLimitPreset: '500mb',
+      extendedReadingArea: false,
     };
     const merged = applyRemoteSyncedSettings(remotePayload);
     expect(merged.themeMode).toBe('dark');
@@ -176,8 +196,32 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(merged.cacheLimitPreset).toBe('2gb');
     expect(merged.marginHorizontalPx).toBe(32);
     expect(merged.wakeLock).toBe(true);
+    expect(merged.extendedReadingArea).toBe(true);
 
     applyReaderVisualTokens(merged, 'dark', null);
     expect(document.documentElement.style.getPropertyValue('--reader-max-width')).toBe('920px');
+    expect(document.documentElement.dataset.extendedReadingArea).toBe('true');
+  });
+
+  it('configures viewport-fit=cover and safe-area-inset protection across bottom bar, drawers, modals, and extended fullscreen CSS', () => {
+    const rootDir = path.resolve(__dirname, '../..');
+    const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+    const appCss = fs.readFileSync(path.join(rootDir, 'src/styles/app.css'), 'utf8');
+    const tokensCss = fs.readFileSync(path.join(rootDir, 'src/styles/tokens.css'), 'utf8');
+
+    expect(html).toContain('viewport-fit=cover');
+    expect(tokensCss).toContain('--reader-safe-top: env(safe-area-inset-top, 0px);');
+    expect(tokensCss).toContain('--reader-safe-bottom: env(safe-area-inset-bottom, 0px);');
+    expect(tokensCss).toContain('--reader-safe-left: env(safe-area-inset-left, 0px);');
+    expect(tokensCss).toContain('--reader-safe-right: env(safe-area-inset-right, 0px);');
+
+    expect(appCss).toContain('calc(var(--bottom-bar-pad-y, 6px) + env(safe-area-inset-bottom, 0px))');
+    expect(appCss).toContain('calc(var(--bottom-bar-pad-x, 12px) + env(safe-area-inset-left, 0px))');
+    expect(appCss).toContain('calc(var(--bottom-bar-pad-x, 12px) + env(safe-area-inset-right, 0px))');
+    expect(appCss).toContain('.reader-shell-fullscreen.reader-shell-extended');
+    expect(appCss).toContain('--reader-safe-top: 0px;');
+    expect(appCss).toContain('--reader-safe-bottom: 0px;');
+    expect(appCss).toContain('.reader-drawer');
+    expect(appCss).toContain('.modal-backdrop');
   });
 });

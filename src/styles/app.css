@@ -135,7 +135,7 @@
   width: 100%;
   max-width: min(1440px, 94vw);
   margin: 0 auto;
-  padding: 20px 16px 84px;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(84px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
 }
 
 .card {
@@ -165,6 +165,7 @@
   border-radius: 0;
   background: var(--color-surface-elevated);
   border-bottom: 1px solid var(--color-border);
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) 10px calc(14px + env(safe-area-inset-left, 0px));
 }
 
 .status-banner {
@@ -318,14 +319,26 @@
   flex: 1;
   min-height: 0;
   max-width: 100%;
-  padding: 8px 0 0;
+  padding: max(8px, var(--reader-safe-top, 0px)) 0 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
 .main-content-fullscreen {
-  padding: 4px 0;
+  padding: max(4px, var(--reader-safe-top, 0px)) 0 0;
+}
+
+.main-content-fullscreen.main-content-extended,
+.reader-shell-fullscreen.reader-shell-extended {
+  --reader-safe-top: 0px;
+  --reader-safe-bottom: 0px;
+  --reader-safe-left: 0px;
+  --reader-safe-right: 0px;
+}
+
+.main-content-fullscreen.main-content-extended {
+  padding: 0;
 }
 
 .reader-shell {
@@ -355,7 +368,7 @@
 .fullscreen-exit-pill {
   position: absolute;
   top: 4px;
-  right: 12px;
+  right: calc(12px + env(safe-area-inset-right, 0px));
   z-index: 30;
   padding: 5px 12px;
   font-size: 0.78rem;
@@ -365,6 +378,10 @@
   color: var(--color-text);
   opacity: 0.85;
   cursor: pointer;
+}
+
+.reader-shell-extended .fullscreen-exit-pill {
+  top: max(4px, calc(env(safe-area-inset-top, 0px) - var(--doc-chrome-h, 0px) + 4px));
 }
 
 .fullscreen-exit-pill:hover {
@@ -395,10 +412,14 @@
   border-radius: 0;
 }
 
+.reader-shell-fullscreen.reader-shell-extended .reader-article-frame {
+  max-width: min(var(--reader-column-width, 760px), 100%);
+}
+
 .reader-compact-header {
   flex: 0 0 auto;
   text-align: right;
-  padding: 5px 14px 4px;
+  padding: 5px calc(14px + var(--reader-safe-right, 0px)) 4px calc(14px + var(--reader-safe-left, 0px));
   font-family: var(--font-status);
   font-size: var(--reader-status-size);
   font-weight: var(--reader-status-weight);
@@ -429,7 +450,7 @@
 .paginated-stage {
   flex: 1;
   min-height: 0;
-  padding: var(--reader-margin-y, 12px) var(--reader-margin-x, 18px);
+  padding: var(--reader-margin-y, 12px) calc(var(--reader-margin-x, 18px) + var(--reader-safe-right, 0px)) var(--reader-margin-y, 12px) calc(var(--reader-margin-x, 18px) + var(--reader-safe-left, 0px));
   overflow: hidden;
   display: flex;
   align-items: flex-start;
@@ -522,10 +543,10 @@
 .sync-conflict-banner {
   position: fixed;
   left: 50%;
-  bottom: 62px;
+  bottom: calc(62px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 50;
-  width: min(520px, calc(100% - 24px));
+  width: min(520px, calc(100% - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -588,7 +609,7 @@
   flex: 0 0 auto;
   border-top: 1px solid var(--color-border);
   background: var(--color-surface-elevated);
-  padding: 6px 16px;
+  padding: 6px calc(16px + var(--reader-safe-right, 0px)) 6px calc(16px + var(--reader-safe-left, 0px));
   max-height: 66px;
   overflow: hidden;
   display: flex;
@@ -632,7 +653,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--reader-margin-y, 12px) var(--reader-margin-x, 18px);
+  padding: var(--reader-margin-y, 12px) calc(var(--reader-margin-x, 18px) + var(--reader-safe-right, 0px)) var(--reader-margin-y, 12px) calc(var(--reader-margin-x, 18px) + var(--reader-safe-left, 0px));
 }
 
 .continuous-scroll-viewport {
@@ -751,13 +772,18 @@
   --bottom-bar-btn-size: clamp(30px, 9.4vw, 40px);
   --bottom-bar-icon-size: clamp(15px, 4.6vw, 20px);
   --bottom-bar-gap: clamp(2px, 1vw, 8px);
+  --bottom-bar-pad-y: 6px;
+  --bottom-bar-pad-x: clamp(6px, 2vw, 12px);
   box-sizing: border-box;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--bottom-bar-gap);
-  padding: 6px clamp(6px, 2vw, 12px);
+  padding-top: var(--bottom-bar-pad-y, 6px);
+  padding-right: calc(var(--bottom-bar-pad-x, 12px) + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(var(--bottom-bar-pad-y, 6px) + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(var(--bottom-bar-pad-x, 12px) + env(safe-area-inset-left, 0px));
   background: var(--color-surface);
   border-top: 1px solid var(--color-border);
   border-right: none;
@@ -837,9 +863,10 @@
 .reader-shell-document-scroll .reader-compact-header {
   position: fixed;
   top: 0;
-  left: 50%;
-  width: min(var(--reader-column-width, 760px), calc(100% - 12px));
+  left: calc(50% + (var(--reader-safe-left, 0px) - var(--reader-safe-right, 0px)) / 2);
+  width: min(var(--reader-column-width, 760px), calc(100% - 12px - var(--reader-safe-left, 0px) - var(--reader-safe-right, 0px)));
   max-width: 100%;
+  padding-top: calc(5px + var(--reader-safe-top, 0px));
   z-index: 15;
   background: var(--color-surface);
   transform: translateX(-50%);
@@ -848,11 +875,16 @@
 .reader-shell-document-scroll .fullscreen-exit-anchor {
   position: fixed;
   top: var(--doc-chrome-h, 28px);
-  left: 50%;
+  left: calc(50% + (var(--reader-safe-left, 0px) - var(--reader-safe-right, 0px)) / 2);
   transform: translateX(-50%);
-  width: min(var(--reader-column-width, 760px), calc(100% - 12px));
+  width: min(var(--reader-column-width, 760px), calc(100% - 12px - var(--reader-safe-left, 0px) - var(--reader-safe-right, 0px)));
   height: 0;
   z-index: 30;
+}
+
+.reader-shell-document-scroll.reader-shell-fullscreen.reader-shell-extended .reader-compact-header,
+.reader-shell-document-scroll.reader-shell-fullscreen.reader-shell-extended .fullscreen-exit-anchor {
+  width: min(var(--reader-column-width, 760px), 100%);
 }
 
 .reader-shell-document-scroll .chapter-scroll-viewport {
@@ -877,6 +909,10 @@
   transform: translate3d(0, var(--mobile-bottom-offset, 0px), 0);
 }
 
+.reader-shell.reader-shell-fullscreen .reader-bottom-chrome {
+  padding-bottom: var(--reader-safe-bottom, 0px);
+}
+
 .mobile-chrome-hidden .reader-bottom-chrome {
   pointer-events: none;
 }
@@ -884,7 +920,7 @@
 .reader-progress-bar {
   position: relative;
   height: 8px;
-  margin: 2px 12px 0;
+  margin: 2px calc(12px + var(--reader-safe-right, 0px)) 0 calc(12px + var(--reader-safe-left, 0px));
   border-radius: 999px;
   background: var(--color-surface-elevated);
   border: 1px solid var(--color-border);
@@ -927,7 +963,7 @@
 }
 
 .reader-status-bar {
-  margin: 0 12px;
+  margin: 0 calc(12px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -983,7 +1019,7 @@
 
 .reader-toast {
   position: fixed;
-  bottom: 52px;
+  bottom: calc(52px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
@@ -1005,9 +1041,10 @@
 }
 
 .reader-drawer {
-  width: min(320px, 86vw);
+  width: min(calc(320px + env(safe-area-inset-left, 0px)), 86vw);
   height: 100%;
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1071,14 +1108,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
   z-index: 50;
 }
 
 .modal-dialog {
   width: 100%;
   max-width: 600px;
-  max-height: 84dvh;
+  max-height: min(84dvh, calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1383,7 +1420,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
   cursor: zoom-out;
 }
 
@@ -1529,15 +1566,23 @@
   }
 
   .main-content {
-    padding: 12px 10px;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) calc(76px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
   }
 
   .main-content-reader {
-    padding: 4px 0 0;
+    padding: max(4px, var(--reader-safe-top, 0px)) 0 0;
+  }
+
+  .main-content-fullscreen.main-content-extended {
+    padding: 0;
   }
 
   .reader-article-frame {
     max-width: calc(100% - 12px);
+  }
+
+  .reader-shell-fullscreen.reader-shell-extended .reader-article-frame {
+    max-width: 100%;
   }
 
   .reader-bottom-chrome {
@@ -1546,16 +1591,21 @@
   }
 
   .reader-progress-bar {
-    margin: 2px 6px 0;
+    margin: 2px calc(6px + var(--reader-safe-right, 0px)) 0 calc(6px + var(--reader-safe-left, 0px));
   }
 
   .reader-status-bar {
-    margin: 0 6px;
+    margin: 0 calc(6px + env(safe-area-inset-right, 0px)) 0 calc(6px + env(safe-area-inset-left, 0px));
   }
 
   .reader-shell-document-scroll .reader-compact-header,
   .reader-shell-document-scroll .fullscreen-exit-anchor {
-    width: calc(100% - 12px);
+    width: calc(100% - 12px - var(--reader-safe-left, 0px) - var(--reader-safe-right, 0px));
+  }
+
+  .reader-shell-document-scroll.reader-shell-fullscreen.reader-shell-extended .reader-compact-header,
+  .reader-shell-document-scroll.reader-shell-fullscreen.reader-shell-extended .fullscreen-exit-anchor {
+    width: 100%;
   }
 
   .reader-shell-document-scroll .reader-bottom-chrome {
@@ -1564,11 +1614,11 @@
   }
 
   .paginated-stage {
-    padding: 8px 10px;
+    padding: 8px calc(10px + var(--reader-safe-right, 0px)) 8px calc(10px + var(--reader-safe-left, 0px));
   }
 
   .chapter-scroll-viewport {
-    padding: 12px 12px;
+    padding: 12px calc(12px + var(--reader-safe-right, 0px)) 12px calc(12px + var(--reader-safe-left, 0px));
   }
 
   .status-book-meta {
@@ -1596,6 +1646,7 @@
     max-height: 100dvh;
     height: 100dvh;
     border-radius: 0;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
   }
 }
 

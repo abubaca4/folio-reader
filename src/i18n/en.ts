@@ -198,6 +198,7 @@ export const en = {
   'settings.hyphenation': 'Automatic Hyphenation',
   'settings.wakeLock': 'Keep Screen Awake while reading',
   'settings.wakeLockUnsupported': 'Screen Wake Lock is unavailable in this browser context',
+  'settings.extendedReadingArea': 'Extended reading area — use full edge-to-edge screen under notches and rounded corners in fullscreen',
   'settings.customAssetsSection': 'Custom Fonts & Background Textures',
   'settings.importFontBtn': 'Add Font (.ttf/.otf/.woff2)',
   'settings.importBgBtn': 'Add Background (.jpg/.png/.webp)',
