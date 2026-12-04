@@ -130,8 +130,9 @@ function FontGroupEditor({
           <input
             type="range"
             min={1.0}
-            max={2.4}
+            max={2.2}
             step={0.05}
+            data-testid={`${testIdPrefix}-line-height`}
             value={value.lineHeight}
             onInput={(e) =>
               onChange({ ...value, lineHeight: Number((e.target as HTMLInputElement).value) })
@@ -547,6 +548,31 @@ export function SettingsView() {
                   typography: {
                     ...prev.typography,
                     paragraphIndentEm: Number((e.target as HTMLInputElement).value),
+                  },
+                }))
+              }
+            />
+          </label>
+
+          <label class="settings-field">
+            <span>
+              {t('settings.paragraphSpacing', {
+                value: settings.typography.paragraphSpacing.toFixed(2),
+              })}
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={1.2}
+              step={0.05}
+              data-testid="typography-paragraph-spacing"
+              value={settings.typography.paragraphSpacing}
+              onInput={(e) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: {
+                    ...prev.typography,
+                    paragraphSpacing: Number((e.target as HTMLInputElement).value),
                   },
                 }))
               }
@@ -1137,6 +1163,20 @@ export function SettingsView() {
               }
             />
             <span>{t('settings.showProgressFullscreen')}</span>
+          </label>
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              data-testid="settings-show-header-fullscreen"
+              checked={settings.showHeaderInFullscreen}
+              onChange={(e) =>
+                updateSettings((p) => ({
+                  ...p,
+                  showHeaderInFullscreen: (e.target as HTMLInputElement).checked,
+                }))
+              }
+            />
+            <span>{t('settings.showHeaderFullscreen')}</span>
           </label>
         </div>
 

@@ -89,6 +89,7 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   readingMode: 'paginated',
   pageTurnAnimation: 'slide',
   showProgressBarInFullscreen: true,
+  showHeaderInFullscreen: false,
   charsPerPage: 1024,
   fontSize: DEFAULT_BODY_FONT.sizePx,
   tapZones: { ...DEFAULT_TAP_ZONES },
@@ -100,6 +101,7 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
     heading: { ...DEFAULT_HEADING_FONT },
     statusAndNotes: { ...DEFAULT_STATUS_FONT },
     paragraphIndentEm: DEFAULT_TYPOGRAPHY.paragraphIndentEm,
+    paragraphSpacing: DEFAULT_TYPOGRAPHY.paragraphSpacing,
     textAlign: DEFAULT_TYPOGRAPHY.textAlign,
     hyphenation: DEFAULT_TYPOGRAPHY.hyphenation,
   },
@@ -199,7 +201,7 @@ function sanitizeFontStyle(
         : fallback.letterSpacingEm,
     lineHeight:
       typeof raw.lineHeight === 'number' && Number.isFinite(raw.lineHeight)
-        ? Math.max(1.0, Math.min(2.6, Math.round(raw.lineHeight * 100) / 100))
+        ? Math.max(1.0, Math.min(2.2, Math.round(raw.lineHeight * 100) / 100))
         : fallback.lineHeight,
   };
 }
@@ -225,6 +227,10 @@ function sanitizeSyncedTypography(
       typeof raw?.paragraphIndentEm === 'number' && Number.isFinite(raw.paragraphIndentEm)
         ? Math.max(0, Math.min(3.5, Math.round(raw.paragraphIndentEm * 10) / 10))
         : DEFAULT_TYPOGRAPHY.paragraphIndentEm,
+    paragraphSpacing:
+      typeof raw?.paragraphSpacing === 'number' && Number.isFinite(raw.paragraphSpacing)
+        ? Math.max(0, Math.min(1.2, Math.round(raw.paragraphSpacing * 100) / 100))
+        : DEFAULT_TYPOGRAPHY.paragraphSpacing,
     textAlign: raw?.textAlign === 'justify' || raw?.textAlign === 'left' ? raw.textAlign : DEFAULT_TYPOGRAPHY.textAlign,
     hyphenation:
       typeof raw?.hyphenation === 'boolean' ? raw.hyphenation : DEFAULT_TYPOGRAPHY.hyphenation,
@@ -260,6 +266,10 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
       typeof raw.showProgressBarInFullscreen === 'boolean'
         ? raw.showProgressBarInFullscreen
         : DEFAULT_SYNCED_SETTINGS.showProgressBarInFullscreen,
+    showHeaderInFullscreen:
+      typeof raw.showHeaderInFullscreen === 'boolean'
+        ? raw.showHeaderInFullscreen
+        : DEFAULT_SYNCED_SETTINGS.showHeaderInFullscreen,
     charsPerPage:
       typeof raw.charsPerPage === 'number'
         ? clampCharsPerPage(raw.charsPerPage, DEFAULT_SYNCED_SETTINGS.charsPerPage)
@@ -503,6 +513,7 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     readingMode: settings.readingMode,
     pageTurnAnimation: settings.pageTurnAnimation,
     showProgressBarInFullscreen: settings.showProgressBarInFullscreen,
+    showHeaderInFullscreen: settings.showHeaderInFullscreen,
     charsPerPage: settings.charsPerPage,
     fontSize: effectiveBodySize,
     tapZones: settings.tapZones,

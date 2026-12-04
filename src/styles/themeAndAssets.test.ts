@@ -130,11 +130,22 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(defaults.desktopMaxWidthMode).toBe('auto');
     expect(defaults.cacheLimitPreset).toBe('auto');
     expect(defaults.extendedReadingArea).toBe(false);
+    expect(defaults.showHeaderInFullscreen).toBe(false);
+    expect(defaults.typography.body.lineHeight).toBe(1.3);
+    expect(defaults.typography.paragraphSpacing).toBe(0.2);
+    expect(defaults.typography.paragraphIndentEm).toBe(1.0);
+    expect(defaults.typography.textAlign).toBe('justify');
+    expect(defaults.marginHorizontalPx).toBe(12);
 
     applyReaderVisualTokens(defaults, 'light', null);
     expect(document.documentElement.style.getPropertyValue('--reader-max-width')).toBe(
       'min(760px, 65vw)'
     );
+    expect(document.documentElement.style.getPropertyValue('--reader-line-height')).toBe('1.3');
+    expect(document.documentElement.style.getPropertyValue('--reader-paragraph-spacing')).toBe('0.20em');
+    expect(document.documentElement.style.getPropertyValue('--reader-indent')).toBe('1em');
+    expect(document.documentElement.style.getPropertyValue('--reader-text-align')).toBe('justify');
+    expect(document.documentElement.style.getPropertyValue('--reader-margin-x')).toBe('12px');
     expect(document.documentElement.style.getPropertyValue('--reader-safe-top')).toBe(
       'env(safe-area-inset-top, 0px)'
     );
@@ -183,6 +194,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       themeMode: 'dark' as const,
       typography: {
         ...loadSyncedSettings().typography,
+        paragraphSpacing: 0.45,
         textAlign: 'justify' as const,
       },
       desktopMaxWidthMode: 'auto',
@@ -192,6 +204,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     };
     const merged = applyRemoteSyncedSettings(remotePayload);
     expect(merged.themeMode).toBe('dark');
+    expect(merged.typography.paragraphSpacing).toBe(0.45);
     expect(merged.typography.textAlign).toBe('justify');
     expect(merged.desktopMaxWidthMode).toBe('custom');
     expect(merged.desktopMaxWidthPx).toBe(920);
@@ -202,6 +215,9 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
 
     applyReaderVisualTokens(merged, 'dark', null);
     expect(document.documentElement.style.getPropertyValue('--reader-max-width')).toBe('920px');
+    expect(document.documentElement.style.getPropertyValue('--reader-paragraph-spacing')).toBe(
+      '0.45em'
+    );
     expect(document.documentElement.dataset.extendedReadingArea).toBe('true');
   });
 

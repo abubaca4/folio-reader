@@ -2655,4 +2655,81 @@ describe('reader metrics, anchoring, search & settings', () => {
       window.history.replaceState({}, '', origHash || '#/');
     }
   });
+
+  it('hides chapter header in fullscreen by default and respects Settings showHeaderInFullscreen + paragraphSpacing', async () => {
+    const meta = makeMeta({ pathHash: 'header-fs-book', chapterCount: 1, chapterWeights: [500] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Header Test Chapter',
+        html: '<p data-block="0">First paragraph.</p><p data-block="1">Second paragraph.</p>',
+        charCount: 40,
+        cumulativeCharOffset: 0,
+        blockCount: 2,
+      },
+    ]);
+
+    const settingsHost = document.createElement('div');
+    document.body.appendChild(settingsHost);
+    const readerHost = document.createElement('div');
+    document.body.appendChild(readerHost);
+
+    try {
+      render(h(SettingsView, {}), settingsHost);
+      await new Promise((r) => setTimeout(r, 30));
+
+      const headerToggle = settingsHost.querySelector(
+        '[data-testid="settings-show-header-fullscreen"]'
+      ) as HTMLInputElement;
+      expect(headerToggle).not.toBeNull();
+      expect(headerToggle.checked).toBe(false);
+
+      const spacingSlider = settingsHost.querySelector(
+        '[data-testid="typography-paragraph-spacing"]'
+      ) as HTMLInputElement;
+      expect(spacingSlider).not.toBeNull();
+      expect(spacingSlider.value).toBe('0.2');
+      spacingSlider.value = '0.45';
+      spacingSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(loadReaderSettings().typography.paragraphSpacing).toBe(0.45);
+
+      const renderReader = (isFullscreen: boolean) =>
+        render(
+          h(ReaderView, {
+            pathHash: meta.pathHash,
+            themeMode: 'light',
+            onCycleTheme: () => {},
+            isFullscreen,
+            onFullscreenChange: () => {},
+          }),
+          readerHost
+        );
+
+      // Non-fullscreen: header visible
+      renderReader(false);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(readerHost.querySelector('[data-testid="reader-compact-header"]')).not.toBeNull();
+
+      // Fullscreen with default showHeaderInFullscreen=false: header hidden
+      renderReader(true);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(readerHost.querySelector('[data-testid="reader-compact-header"]')).toBeNull();
+
+      // Enable showHeaderInFullscreen in SettingsView -> header appears in fullscreen
+      headerToggle.checked = true;
+      headerToggle.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(loadReaderSettings().showHeaderInFullscreen).toBe(true);
+      expect(readerHost.querySelector('[data-testid="reader-compact-header"]')).not.toBeNull();
+    } finally {
+      render(null, settingsHost);
+      render(null, readerHost);
+      settingsHost.remove();
+      readerHost.remove();
+    }
+  });
 });

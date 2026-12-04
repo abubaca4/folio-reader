@@ -3,19 +3,20 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 3 Complete — Ready for Phase 4.1 (Multi-Source Cloud Storage & Dropbox)
-- **Active Task**: Pre-Phase 4 navigation & FB2 rendering fidelity complete (overlay Back-swipe stack, FB2 Front Matter chapter 0 with `PARSER_VERSION = 3`, semantic FB2 styling without `<hr>`, and normalized ISO-639-1 `lang`)
+- **Active Task**: Pre-Phase 4 typography density & fullscreen header toggle complete (`lineHeight: 1.30`, synced `paragraphSpacing: 0.20em`, `justify`, `1.0em` indent, `12px` side margins, and `showHeaderInFullscreen: false`)
 
 ## Active Work Plan (File-Level)
 
-Goal: Implement overlay history back-stack, FB2 Front Matter chapter 0, clean FB2 semantic tag styling, and ISO-639-1 book `lang` normalization before Phase 4.1.
+Goal: Apply tighter default typography, add synced `paragraphSpacing` (`0.00–1.20em`), and add `showHeaderInFullscreen` toggle (default `false`) before Phase 4.1.
 
-- [x] `src/router/overlayHistory.ts` — centralized `history.pushState` / `popstate` overlay stack + `useOverlayBackHandler` (single, nested, and same-commit replacement overlays)
-- [x] `src/components/reader/ReaderView.tsx`, `src/components/reader/BookPropertiesModal.tsx`, `src/components/ConfirmDialog.tsx`, `src/App.tsx` — wire `useOverlayBackHandler` across Side Drawer, TOC, Search, Jump-To, Book Properties, Cover Lightbox, Footnote Overlay, ConfirmDialog, and language menu; apply normalized `lang` on reader container
-- [x] `src/utils/bookLanguage.ts` — ISO-639-1 book language normalizer (`ru-RU`/`rus` -> `ru`, `en-US`/`eng` -> `en`, fallback `ru`)
-- [x] `src/parsers/registry.ts` — bump `PARSER_VERSION` to `3`
-- [x] `src/parsers/fb2Parser.ts` — synthesize FB2 Front Matter chapter 0 (centered cover + page break, title, authors, italic annotation, right-aligned series/volume), render `<empty-line/>` as `<div class="fb2-empty-line">`, avoid duplicate title blocks, normalize `language`
-- [x] `src/styles/app.css` — style FB2 Front Matter, `.fb2-empty-line`, centered `.fb2-chapter-title`/`.fb2-subtitle` (`border-bottom: none`), `.fb2-epigraph`, right-aligned italic `.fb2-text-author`, `.fb2-poem`/`.fb2-stanza`/`.fb2-verse`
-- [x] `src/router/hashRouter.test.ts`, `src/parsers/parsers.test.ts`, `src/reader/reader.test.ts` — fast Vitest regression tests for overlay back-stack, FB2 front matter, `<empty-line/>` without `<hr>`, and language normalization
+- [x] `src/types/reader.ts` — add `paragraphSpacing` to `SyncedTypographySettings` and `showHeaderInFullscreen` to `SyncedReaderSettings`
+- [x] `src/styles/themePresets.ts` & `src/styles/tokens.css` — set defaults (`lineHeight: 1.3`, `paragraphSpacing: 0.2`, `paragraphIndentEm: 1.0`, `textAlign: 'justify'`, `marginHorizontalPx: 12`) and wire `--reader-paragraph-spacing`
+- [x] `src/storage/settingsStore.ts` — add `showHeaderInFullscreen: false`, sanitize/save `paragraphSpacing` (`0..1.2`), clamp `lineHeight` (`1.0..2.2`)
+- [x] `src/i18n/en.ts` & `src/i18n/ru.ts` — add `settings.paragraphSpacing` and `settings.showHeaderFullscreen`
+- [x] `src/components/SettingsView.tsx` — update line-height slider (`1.00–2.20`, step `0.05`), add `paragraphSpacing` slider (`0.00–1.20em`, step `0.05`), add `showHeaderInFullscreen` toggle
+- [x] `src/components/reader/ReaderView.tsx` — hide `.reader-compact-header` in fullscreen unless `settings.showHeaderInFullscreen` is `true`
+- [x] `src/styles/app.css` — wire `--reader-paragraph-spacing` on `.reader-prose p`, use `var(--reader-margin-x, 12px)` on mobile, protect Document Scroll top padding when header is hidden in fullscreen
+- [x] `src/styles/themeAndAssets.test.ts` & `src/reader/reader.test.ts` — verify tighter defaults, `paragraphSpacing`, and `showHeaderInFullscreen` behavior
 
 ## Phase Checklist
 
@@ -47,8 +48,8 @@ Goal: Implement overlay history back-stack, FB2 Front Matter chapter 0, clean FB
 
 ## Last Verified State
 
-- **Last Commit**: `a295cea` -> Overlay Back-swipe history stack (`overlayHistory.ts`), FB2 Front Matter chapter 0 (`PARSER_VERSION = 3`), FB2 semantic tag styling (no `<hr>` for `<empty-line/>`), and normalized ISO-639-1 `lang` for Russian hyphenation
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 6 files, 59 tests in 5.12s), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `c81f425` -> Tighter typography defaults (`lineHeight: 1.30`, `paragraphSpacing: 0.20em`, `justify`, `1.0em` indent, `12px` side margins) and optional fullscreen chapter header (`showHeaderInFullscreen: false`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 6 files, 60 tests in 5.27s), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified direct startup resume into non-fullscreen Reader view (`topbar` omitted), unified Bottom Control Bar (all 5 buttons with SVG icons + visible labels at `1280px`; icons-only with hidden labels at `390px`), Side Drawer (`9` icon-equipped action buttons without duplicate Theme switcher, plus Reading Mode / Page Flip Cover animation / Language selector / Font Size controls), Settings topbar + numeric `charsPerPage` input, mobile `chapter-scroll` `window` scrolling (`window.scrollY = 200`) with smooth downward bottom-bar retraction (`--mobile-bottom-offset: 89px -> 49px`) and full-width alignment (`363.2px`).
   - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`, Phase 3): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence across reload.

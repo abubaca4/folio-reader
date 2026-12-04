@@ -727,7 +727,7 @@
 }
 
 .reader-prose p {
-  margin: 0 0 0.85em;
+  margin: 0 0 var(--reader-paragraph-spacing, 0.20em);
   text-indent: var(--reader-indent);
 }
 
@@ -1024,7 +1024,7 @@
   flex: 1 0 auto;
   height: auto;
   overflow: visible;
-  padding-top: calc(var(--reader-margin-y, 12px) + var(--doc-chrome-h, 0px));
+  padding-top: calc(var(--reader-margin-y, 12px) + max(var(--doc-chrome-h, 0px), var(--reader-safe-top, 0px)));
   padding-bottom: calc(var(--reader-margin-y, 12px) + var(--doc-bottom-h, 88px));
 }
 
@@ -1801,11 +1801,11 @@
   }
 
   .paginated-stage {
-    padding: var(--reader-margin-y, 12px) calc(10px + var(--reader-safe-right, 0px)) var(--reader-margin-y, 12px) calc(10px + var(--reader-safe-left, 0px));
+    padding: var(--reader-margin-y, 12px) calc(var(--reader-margin-x, 12px) + var(--reader-safe-right, 0px)) var(--reader-margin-y, 12px) calc(var(--reader-margin-x, 12px) + var(--reader-safe-left, 0px));
   }
 
   .chapter-scroll-viewport {
-    padding: 12px calc(12px + var(--reader-safe-right, 0px)) 12px calc(12px + var(--reader-safe-left, 0px));
+    padding: 12px calc(var(--reader-margin-x, 12px) + var(--reader-safe-right, 0px)) 12px calc(var(--reader-margin-x, 12px) + var(--reader-safe-left, 0px));
   }
 
   .status-book-meta {

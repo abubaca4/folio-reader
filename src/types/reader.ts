@@ -41,6 +41,7 @@ export interface SyncedTypographySettings {
   heading: FontStyleSettings;
   statusAndNotes: FontStyleSettings;
   paragraphIndentEm: number;
+  paragraphSpacing: number;
   textAlign: 'justify' | 'left';
   hyphenation: boolean;
 }
@@ -56,6 +57,7 @@ export interface SyncedReaderSettings {
   readingMode: ReadingMode;
   pageTurnAnimation: PageTurnAnimation;
   showProgressBarInFullscreen: boolean;
+  showHeaderInFullscreen: boolean;
   charsPerPage: number;
   fontSize: number;
   tapZones: TapZoneGrid;

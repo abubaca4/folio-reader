@@ -97,7 +97,7 @@ export const DEFAULT_BODY_FONT: FontStyleSettings = {
   bold: false,
   italic: false,
   letterSpacingEm: 0,
-  lineHeight: 1.65,
+  lineHeight: 1.3,
 };
 
 export const DEFAULT_HEADING_FONT: FontStyleSettings = {
@@ -122,10 +122,11 @@ export const DEFAULT_TYPOGRAPHY: TypographySettings = {
   body: { ...DEFAULT_BODY_FONT },
   heading: { ...DEFAULT_HEADING_FONT },
   statusAndNotes: { ...DEFAULT_STATUS_FONT },
-  marginHorizontalPx: 18,
+  marginHorizontalPx: 12,
   marginVerticalPx: 12,
-  paragraphIndentEm: 1.2,
-  textAlign: 'left',
+  paragraphIndentEm: 1.0,
+  paragraphSpacing: 0.2,
+  textAlign: 'justify',
   hyphenation: false,
   maxWidthPx: 760,
   wakeLock: false,
@@ -208,6 +209,7 @@ export function applyReaderVisualTokens(
   s.setProperty('--reader-margin-x', `${typo.marginHorizontalPx}px`);
   s.setProperty('--reader-margin-y', `${typo.marginVerticalPx}px`);
   s.setProperty('--reader-indent', `${typo.paragraphIndentEm}em`);
+  s.setProperty('--reader-paragraph-spacing', `${typo.paragraphSpacing.toFixed(2)}em`);
   s.setProperty('--reader-text-align', typo.textAlign);
   s.setProperty('--reader-hyphens', typo.hyphenation ? 'auto' : 'none');
   const columnWidthCss =

@@ -248,7 +248,10 @@ export function ReaderView({
     }
 
     const measure = () => {
-      const headerH = compactHeaderRef.current?.offsetHeight ?? 0;
+      const headerH =
+        !isFullscreen || settings.showHeaderInFullscreen
+          ? (compactHeaderRef.current?.offsetHeight ?? 0)
+          : 0;
       const bottomH = bottomChromeRef.current?.offsetHeight ?? 0;
 
       topChromeHeightRef.current = headerH;
@@ -280,6 +283,7 @@ export function ReaderView({
     isMobileCollapsible,
     isFullscreen,
     settings.showProgressBarInFullscreen,
+    settings.showHeaderInFullscreen,
     settings.extendedReadingArea,
     book?.pathHash,
     appShellRef,
@@ -907,11 +911,13 @@ export function ReaderView({
     settings.typography.marginHorizontalPx,
     settings.typography.marginVerticalPx,
     settings.typography.paragraphIndentEm,
+    settings.typography.paragraphSpacing,
     settings.typography.textAlign,
     settings.typography.hyphenation,
     settings.desktopMaxWidthMode,
     settings.desktopMaxWidthPx,
     settings.extendedReadingArea,
+    settings.showHeaderInFullscreen,
     isFullscreen,
   ].join('|');
 
@@ -929,7 +935,7 @@ export function ReaderView({
       lang={normalizeBookLanguage(book?.language)}
     >
       <div class="reader-article-frame">
-        {book && (
+        {book && (!isFullscreen || settings.showHeaderInFullscreen) && (
           <div ref={compactHeaderRef} class="reader-compact-header" data-testid="reader-compact-header">
             <span class="reader-compact-header-text">{headerIndicator}</span>
           </div>
