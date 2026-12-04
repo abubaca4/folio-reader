@@ -17,6 +17,7 @@ import {
 } from '@/storage/db';
 import { getPlatform } from '@/platform';
 import type { ReadingAnchor, TocItem } from '@/types/book';
+import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { computePathHash, normalizeRelativePath } from '@/utils/pathHash';
 import { loadEpubChapter } from './epubParser';
 import { ingestFromOpfs } from './ingestService';
@@ -211,16 +212,23 @@ describe('parsers & archive pipeline', () => {
     expect(meta.seriesNumber).toBe('1');
     expect(meta.year).toBe('2025');
     expect(meta.coverAssetId).toBe('cover.png');
-    expect(meta.chapterCount).toBe(2);
-    expect(meta.toc.length).toBe(1);
-    expect(meta.toc[0]?.title).toBe('Part I');
-    expect(meta.toc[0]?.children.map((c) => c.title)).toEqual(['Chapter One', 'Chapter Two']);
+    expect(meta.chapterCount).toBe(3);
+    expect(meta.toc.length).toBe(2);
+    expect(meta.toc[0]?.title).toBe('Starlight Test');
+    expect(meta.toc[0]?.chapterIndex).toBe(0);
+    expect(meta.toc[1]?.title).toBe('Part I');
+    expect(meta.toc[1]?.children.map((c) => c.title)).toEqual(['Chapter One', 'Chapter Two']);
+    expect(meta.toc[1]?.children.map((c) => c.chapterIndex)).toEqual([1, 2]);
 
     const chapters = await getBookChapters(meta.pathHash);
-    expect(chapters).toHaveLength(2);
-    expect(chapters[0]?.html).toContain('data-footnote="n1"');
-    expect(chapters[0]?.html).toContain('&lt;script&gt;safe&lt;/script&gt;');
-    expect(chapters[0]?.html).not.toContain('<script>');
+    expect(chapters).toHaveLength(3);
+    expect(chapters[0]?.chapterId).toBe('front-matter');
+    expect(chapters[0]?.html).toContain('fb2-front-cover');
+    expect(chapters[0]?.html).toContain('fb2-front-annotation');
+    expect(chapters[0]?.html).toContain('Chronicles • 1');
+    expect(chapters[1]?.html).toContain('data-footnote="n1"');
+    expect(chapters[1]?.html).toContain('&lt;script&gt;safe&lt;/script&gt;');
+    expect(chapters[1]?.html).not.toContain('<script>');
 
     const footnotes = await getBookFootnotes(meta.pathHash);
     expect(footnotes).toHaveLength(1);
@@ -384,35 +392,36 @@ describe('parsers & archive pipeline', () => {
     expect(result.kind).toBe('book');
     if (result.kind !== 'book') return;
 
-    expect(result.metadata.chapterCount).toBe(104);
+    expect(result.metadata.chapterCount).toBe(105);
     expect(result.metadata.totalChars).toBeGreaterThan(4_500_000);
     expect(result.metadata.parserVersion).toBe(PARSER_VERSION);
-    expect(result.metadata.toc).toHaveLength(104);
-    expect(result.metadata.toc[0]?.title).toBe('Анотация');
-    expect(result.metadata.toc[29]?.title).toBe('I Hate Everything About You');
-    expect(result.metadata.toc[29]?.chapterIndex).toBe(29);
-    expect(result.metadata.toc[103]?.title).toBe('КОНЕЦ');
-    expect(result.metadata.toc[103]?.chapterIndex).toBe(103);
+    expect(result.metadata.toc).toHaveLength(105);
+    expect(result.metadata.toc[0]?.chapterIndex).toBe(0);
+    expect(result.metadata.toc[1]?.title).toBe('Анотация');
+    expect(result.metadata.toc[30]?.title).toBe('I Hate Everything About You');
+    expect(result.metadata.toc[30]?.chapterIndex).toBe(30);
+    expect(result.metadata.toc[104]?.title).toBe('КОНЕЦ');
+    expect(result.metadata.toc[104]?.chapterIndex).toBe(104);
 
     const allChapters = await getBookChapters(result.metadata.pathHash);
-    expect(allChapters).toHaveLength(104);
-
-    const ch29 = allChapters[29];
-    expect(ch29?.title).toBe('I Hate Everything About You');
-    expect(ch29?.html).toContain('серебристой пылью');
-    expect(ch29?.html).toContain('...1977 год...');
+    expect(allChapters).toHaveLength(105);
 
     const ch30 = allChapters[30];
-    expect(ch30?.title).toBe('Отметины и Метки');
-    expect(ch30?.charCount).toBeGreaterThan(1000);
+    expect(ch30?.title).toBe('I Hate Everything About You');
+    expect(ch30?.html).toContain('серебристой пылью');
+    expect(ch30?.html).toContain('...1977 год...');
 
-    const ch102 = allChapters[102];
-    expect(ch102?.title).toBe('Эпилог');
-    expect(ch102?.charCount).toBeGreaterThan(1000);
+    const ch31 = allChapters[31];
+    expect(ch31?.title).toBe('Отметины и Метки');
+    expect(ch31?.charCount).toBeGreaterThan(1000);
 
     const ch103 = allChapters[103];
-    expect(ch103?.title).toBe('КОНЕЦ');
-    expect(ch103?.html).toContain('fanfics.me/fic46765');
+    expect(ch103?.title).toBe('Эпилог');
+    expect(ch103?.charCount).toBeGreaterThan(1000);
+
+    const ch104 = allChapters[104];
+    expect(ch104?.title).toBe('КОНЕЦ');
+    expect(ch104?.html).toContain('fanfics.me/fic46765');
   });
 
   it('streams TolerantXmlStreamParser cleanly across tiny arbitrary chunk boundaries', () => {
@@ -514,10 +523,11 @@ describe('parsers & archive pipeline', () => {
       );
       expect(res.kind).toBe('book');
       if (res.kind === 'book') {
-        expect(res.metadata.chapterCount).toBe(13);
-        expect(res.metadata.toc).toHaveLength(13);
-        expect(res.metadata.toc[0]).toMatchObject({ title: 'Глава 1', chapterIndex: 0 });
-        expect(res.metadata.toc[12]).toMatchObject({ title: 'Глава 13', chapterIndex: 12 });
+        expect(res.metadata.chapterCount).toBe(14);
+        expect(res.metadata.toc).toHaveLength(14);
+        expect(res.metadata.toc[0]?.chapterIndex).toBe(0);
+        expect(res.metadata.toc[1]).toMatchObject({ title: 'Глава 1', chapterIndex: 1 });
+        expect(res.metadata.toc[13]).toMatchObject({ title: 'Глава 13', chapterIndex: 13 });
       }
     }
 
@@ -536,9 +546,10 @@ describe('parsers & archive pipeline', () => {
       expect(res.kind).toBe('book');
       if (res.kind === 'book') {
         const meta = res.metadata;
-        expect(meta.toc.length).toBeGreaterThanOrEqual(7);
-        expect(meta.toc[0]?.title).toBe('ВЛАСТЕЛИН КОЛЕЦ');
+        expect(meta.toc.length).toBeGreaterThanOrEqual(8);
         expect(meta.toc[0]?.chapterIndex).toBe(0);
+        expect(meta.toc[1]?.title).toBe('ВЛАСТЕЛИН КОЛЕЦ');
+        expect(meta.toc[1]?.chapterIndex).toBe(1);
 
         const guardians = meta.toc.find((t) => t.title === 'ХРАНИТЕЛИ');
         expect(guardians).toBeDefined();
@@ -628,5 +639,95 @@ describe('parsers & archive pipeline', () => {
     const missingRawMeta = { ...upgraded, parserVersion: 0, opfsKey: 'missing_opfs_key' };
     const untouched = await ensureLatestParserVersion(missingRawMeta);
     expect(untouched.parserVersion).toBe(0);
+  });
+
+  it('renders <empty-line/> without <hr>, styles FB2 semantic tags, normalizes book language, and builds Front Matter for Zykov FB2', async () => {
+    expect(normalizeBookLanguage('rus')).toBe('ru');
+    expect(normalizeBookLanguage('ru-RU')).toBe('ru');
+    expect(normalizeBookLanguage('Russian')).toBe('ru');
+    expect(normalizeBookLanguage('en-US')).toBe('en');
+    expect(normalizeBookLanguage(undefined)).toBe('ru');
+
+    const fb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <author><first-name>Виталий</first-name><last-name>Зыков</last-name></author>
+      <book-title>Тестовая книга</book-title>
+      <annotation><p>Краткая аннотация.</p></annotation>
+      <coverpage><image l:href="#cov.png"/></coverpage>
+      <lang>rus</lang>
+      <sequence name="Дорога домой" number="10"/>
+    </title-info>
+  </description>
+  <body>
+    <section>
+      <title><p>Прологус</p></title>
+      <epigraph><p>Цитата эпиграфа.</p><text-author>Автор цитаты</text-author></epigraph>
+      <empty-line/>
+      <subtitle>* * *</subtitle>
+      <p>Основной абзац.</p>
+    </section>
+  </body>
+  <binary id="cov.png" content-type="image/png">${encodeBase64(SAMPLE_PNG)}</binary>
+</FictionBook>`;
+
+    const store = new IndexedDBFallbackFileStore();
+    await store.writeBytes('raw_semantic_fb2', new TextEncoder().encode(fb2));
+    const res = await ingestFromOpfs(
+      {
+        opfsKey: 'raw_semantic_fb2',
+        relativePath: 'local/semantic.fb2',
+        fileName: 'semantic.fb2',
+      },
+      store
+    );
+    expect(res.kind).toBe('book');
+    if (res.kind !== 'book') return;
+
+    expect(res.metadata.language).toBe('ru');
+    expect(res.metadata.chapterCount).toBe(2);
+
+    const ch0 = await getChapter(res.metadata.pathHash, 0);
+    expect(ch0?.chapterId).toBe('front-matter');
+    expect(ch0?.html).toContain('fb2-front-cover');
+    expect(ch0?.html).toContain('fb2-front-title');
+    expect(ch0?.html).toContain('fb2-front-annotation');
+    expect(ch0?.html).toContain('Дорога домой • 10');
+
+    const ch1 = await getChapter(res.metadata.pathHash, 1);
+    expect(ch1?.html).toContain('<div class="fb2-empty-line"');
+    expect(ch1?.html).not.toContain('<hr');
+    expect(ch1?.html).toContain('<blockquote class="fb2-epigraph"');
+    expect(ch1?.html).toContain('<p class="fb2-text-author"');
+    expect(ch1?.html).toContain('<h3 class="fb2-subtitle"');
+
+    // Also verify real Zykov test book if present in test-books/
+    const zykovPath = path.resolve(
+      process.cwd(),
+      'test-books/10_Великие_Спящие_Эпилог_2_Безымянный_раб_10.fb2.zip'
+    );
+    if (fs.existsSync(zykovPath)) {
+      await store.writeBytes('raw_zykov_zip', new Uint8Array(fs.readFileSync(zykovPath)));
+      const zRes = await ingestFromOpfs(
+        {
+          opfsKey: 'raw_zykov_zip',
+          relativePath: 'test-books/10_Великие_Спящие_Эпилог_2_Безымянный_раб_10.fb2.zip',
+          fileName: '10_Великие_Спящие_Эпилог_2_Безымянный_раб_10.fb2.zip',
+        },
+        store
+      );
+      expect(zRes.kind).toBe('book');
+      if (zRes.kind === 'book') {
+        expect(zRes.metadata.language).toBe('ru');
+        const zFront = await getChapter(zRes.metadata.pathHash, 0);
+        expect(zFront?.chapterId).toBe('front-matter');
+        expect(zFront?.html).toContain('fb2-front-cover');
+        expect(zFront?.html).toContain('Дорога домой • 10');
+        const zCh1 = await getChapter(zRes.metadata.pathHash, 1);
+        expect(zCh1?.title).toBe('Прологус');
+        expect(zCh1?.html).not.toContain('<hr');
+      }
+    }
   });
 });

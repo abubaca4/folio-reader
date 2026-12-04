@@ -1,4 +1,5 @@
 import { useEffect } from 'preact/hooks';
+import { useOverlayBackHandler } from '@/router/overlayHistory';
 
 export interface ConfirmDialogProps {
   title: string;
@@ -22,6 +23,8 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  useOverlayBackHandler(true, onCancel);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {

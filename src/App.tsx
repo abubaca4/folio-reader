@@ -23,6 +23,7 @@ import {
   parseHashRoute,
   resolveStartupRoute,
 } from './router/hashRouter';
+import { useOverlayBackHandler } from './router/overlayHistory';
 import {
   createBackgroundObjectUrl,
   listBooks,
@@ -95,6 +96,7 @@ export function App({
   routeRef.current = route.name;
   const locales = availableLocales ?? getRegisteredLocales();
   const useLanguageMenu = locales.length > 2;
+  useOverlayBackHandler(useLanguageMenu && langMenuOpen, () => setLangMenuOpen(false));
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
   );

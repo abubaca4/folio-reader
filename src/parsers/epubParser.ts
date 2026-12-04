@@ -16,6 +16,7 @@ import type {
   FootnoteRecord,
   TocItem,
 } from '@/types/book';
+import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { escapeAttr, escapeHtml, resolvePosixPath } from '@/utils/xmlSanitize';
 import { type BookFormatParser, PARSER_VERSION, type ParseContext } from './registry';
 import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
@@ -200,7 +201,7 @@ function parseOpfXml(xml: string, opfPath: string): ParsedOpf {
         if (val) {
           if (local === 'title' && !title) title = val;
           else if (local === 'creator') authors.push(val);
-          else if (local === 'language' && !language) language = val;
+          else if (local === 'language' && !language) language = normalizeBookLanguage(val);
           else if (local === 'date' && !year) year = val.slice(0, 10);
           else if (local === 'subject') genres.push(val);
           else if (local === 'description' && !annotation) annotation = val;

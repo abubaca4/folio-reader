@@ -11,6 +11,7 @@ import type {
   FootnoteRecord,
   TocItem,
 } from '@/types/book';
+import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { detectXmlEncoding, escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
 import { type BookFormatParser, PARSER_VERSION, type ParseContext } from './registry';
 import { TolerantXmlStreamParser } from './tolerantXmlStream';
@@ -195,6 +196,80 @@ export class Fb2Parser implements BookFormatParser {
     let bodyDepth = 0;
     let bodyMode: 'none' | 'main' | 'notes' = 'none';
     let seenMainBody = false;
+    let frontMatterEmitted = false;
+
+    const emitFrontMatterIfApplicable = () => {
+      if (frontMatterEmitted) return;
+      frontMatterEmitted = true;
+      const annotationHtml = annotationParts.join('').trim();
+      if (!coverAssetId && !annotationHtml && !series) {
+        return;
+      }
+
+      const blocks: string[] = [];
+      let blockIdx = 0;
+      let textChars = title.length;
+
+      if (coverAssetId) {
+        blocks.push(
+          `<div class="fb2-front-cover" data-block="${blockIdx++}"><img data-asset="${escapeAttr(coverAssetId)}" alt="${escapeAttr(title)}" class="folio-book-image fb2-cover-image" /></div>`
+        );
+      }
+
+      const detailsParts: string[] = [];
+      detailsParts.push(
+        `<h1 class="fb2-front-title" data-block="${blockIdx++}">${escapeHtml(title)}</h1>`
+      );
+      if (authors.length > 0) {
+        const authorLine = authors.join(', ');
+        detailsParts.push(
+          `<p class="fb2-front-authors" data-block="${blockIdx++}">${escapeHtml(authorLine)}</p>`
+        );
+        textChars += authorLine.length;
+      }
+      if (annotationHtml) {
+        detailsParts.push(
+          `<div class="fb2-front-annotation" data-block="${blockIdx++}">${annotationHtml}</div>`
+        );
+        textChars += annotationHtml.replace(/<[^>]+>/g, '').length;
+      }
+      if (series) {
+        const seriesLine = seriesNumber ? `${series} • ${seriesNumber}` : series;
+        detailsParts.push(
+          `<p class="fb2-front-series" data-block="${blockIdx++}">${escapeHtml(seriesLine)}</p>`
+        );
+        textChars += seriesLine.length;
+      }
+      blocks.push(`<div class="fb2-front-details">${detailsParts.join('')}</div>`);
+
+      const chIdx = chapterIndexCounter++;
+      const chapterId = 'front-matter';
+      const charCount = Math.max(1, textChars);
+      const record: ChapterRecord = {
+        pathHash,
+        chapterIndex: chIdx,
+        chapterId,
+        title,
+        html: blocks.join(''),
+        charCount,
+        cumulativeCharOffset: totalChars,
+        blockCount: blockIdx,
+      };
+      totalChars += charCount;
+      chapterWeights.push(charCount);
+      chapterIds.push(chapterId);
+      chaptersBatch.push(record);
+      tocRoot.push({
+        id: `toc-${tocIdCounter++}`,
+        title,
+        chapterIndex: chIdx,
+        anchorId: chapterId,
+        children: [],
+      });
+      if (chaptersBatch.length >= 10) {
+        flushChapters();
+      }
+    };
 
     // Footnote section state
     let noteSectionDepth = 0;
@@ -341,6 +416,7 @@ export class Fb2Parser implements BookFormatParser {
           bodyMode = 'notes';
         } else if (!seenMainBody) {
           seenMainBody = true;
+          emitFrontMatterIfApplicable();
           bodyMode = 'main';
         } else {
           // Additional non-note body: append to main reading flow.
@@ -502,7 +578,7 @@ export class Fb2Parser implements BookFormatParser {
           blockDepth += 1;
           break;
         case 'empty-line':
-          appendHtml(`<hr class="fb2-empty-line"${blockAttr()} />`);
+          appendHtml(`<div class="fb2-empty-line"${blockAttr()} aria-hidden="true"></div>`);
           break;
         case 'emphasis':
           markBodyContent();
@@ -693,7 +769,8 @@ export class Fb2Parser implements BookFormatParser {
         }
         if (name === 'lang') {
           inLang = false;
-          language = language?.trim();
+          const trimmedLang = language?.trim();
+          language = trimmedLang ? normalizeBookLanguage(trimmedLang) : undefined;
           return;
         }
         if (name === 'date') {

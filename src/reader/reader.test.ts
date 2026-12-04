@@ -3,6 +3,7 @@ import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { h, render } from 'preact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, resolveTopbarSwipeTab } from '@/App';
+import { resetOverlayHistoryForTests } from '@/router/overlayHistory';
 import { LibraryView } from '@/components/LibraryView';
 import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
@@ -2550,6 +2551,108 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(null, settingsHost);
       libHost.remove();
       settingsHost.remove();
+    }
+  });
+
+  it('normalizes book lang for Russian hyphenation and closes topmost Reader overlays on popstate without leaving Reader', async () => {
+    resetOverlayHistoryForTests();
+    const origHash = window.location.hash;
+    window.history.replaceState({}, '', '#/reader/back-stack-book');
+
+    const meta = makeMeta({
+      pathHash: 'back-stack-book',
+      language: 'rus',
+      coverAssetId: 'cov-1',
+      chapterCount: 1,
+      chapterWeights: [500],
+    });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Chapter',
+        html: '<p data-block="0">Текст на русском языке для проверки переносов.</p>',
+        charCount: 50,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+    await putAssetsBatch([
+      {
+        pathHash: meta.pathHash,
+        assetId: 'cov-1',
+        mimeType: 'image/png',
+        blob: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }),
+        data: new Uint8Array([137, 80, 78, 71]).buffer,
+      },
+    ]);
+
+    const origCreateObjUrl = URL.createObjectURL;
+    const origRevokeObjUrl = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:mock-cover';
+    URL.revokeObjectURL = () => {};
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    try {
+      render(
+        h(ReaderView, {
+          pathHash: meta.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen: false,
+          onFullscreenChange: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 50));
+
+      const shell = host.querySelector('[data-testid="reader-view"]') as HTMLElement;
+      expect(shell.getAttribute('lang')).toBe('ru');
+
+      // Open Side Drawer -> Book Properties -> Cover Lightbox
+      (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.querySelector('[data-testid="reader-drawer"]')).not.toBeNull();
+
+      (host.querySelector('[data-testid="toggle-info-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('[data-testid="reader-drawer"]')).toBeNull();
+      expect(host.querySelector('[data-testid="book-info-panel"]')).not.toBeNull();
+
+      (host.querySelector('[data-testid="properties-cover-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.querySelector('[data-testid="cover-lightbox"]')).not.toBeNull();
+      const lightboxDepth = window.history.state?.folioOverlayDepth;
+      expect(lightboxDepth).toBe(2);
+
+      // First Back swipe closes ONLY Cover Lightbox, keeping Book Properties open
+      window.history.replaceState(
+        { folioOverlayDepth: 1 },
+        '',
+        '#/reader/back-stack-book'
+      );
+      window.dispatchEvent(new PopStateEvent('popstate', { state: { folioOverlayDepth: 1 } }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.querySelector('[data-testid="cover-lightbox"]')).toBeNull();
+      expect(host.querySelector('[data-testid="book-info-panel"]')).not.toBeNull();
+
+      // Second Back swipe closes Book Properties, keeping Reader open
+      window.history.replaceState({}, '', '#/reader/back-stack-book');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.querySelector('[data-testid="book-info-panel"]')).toBeNull();
+      expect(window.location.hash).toBe('#/reader/back-stack-book');
+    } finally {
+      render(null, host);
+      host.remove();
+      URL.createObjectURL = origCreateObjUrl;
+      URL.revokeObjectURL = origRevokeObjUrl;
+      resetOverlayHistoryForTests();
+      window.history.replaceState({}, '', origHash || '#/');
     }
   });
 });

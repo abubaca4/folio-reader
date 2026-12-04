@@ -32,6 +32,7 @@ import { computeNextHeaderOffset, setDocumentScrollY } from '@/reader/scrollChro
 import { isTouchOrMobileViewport } from '@/reader/tapZones';
 import { createWakeLockController } from '@/reader/wakeLock';
 import { navigateTo } from '@/router/hashRouter';
+import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
   getBookChapters,
@@ -43,6 +44,7 @@ import {
   useReaderSettings,
 } from '@/storage';
 import { resolveStateConflict } from '@/sync';
+import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import type {
   BookmarkItem,
   BookMetadata,
@@ -120,7 +122,7 @@ export function ReaderView({
   onDocumentScrollChange,
   remoteStateCandidate,
 }: ReaderViewProps) {
-  const { t, locale, preference, setPreference } = useI18n();
+  const { t, preference, setPreference } = useI18n();
 
   const [settings, updateSettings] = useReaderSettings();
   const [book, setBook] = useState<BookMetadata | null>(null);
@@ -158,6 +160,13 @@ export function ReaderView({
     id: string;
     record: FootnoteRecord | null;
   } | null>(null);
+
+  useOverlayBackHandler(Boolean(book && showDrawer), () => setShowDrawer(false));
+  useOverlayBackHandler(Boolean(book && showToc), () => setShowToc(false));
+  useOverlayBackHandler(Boolean(book && showSearch), () => setShowSearch(false));
+  useOverlayBackHandler(Boolean(book && showJump), () => setShowJump(false));
+  useOverlayBackHandler(Boolean(book && showInfo), () => setShowInfo(false));
+  useOverlayBackHandler(Boolean(activeFootnote), () => setActiveFootnote(null));
 
   const [searchState, setSearchState] = useState<{
     query: string;
@@ -917,7 +926,7 @@ export function ReaderView({
       ref={readerShellRef}
       class={`reader-shell ${isFullscreen ? 'reader-shell-fullscreen' : ''} ${isFullscreen && settings.extendedReadingArea ? 'reader-shell-extended' : ''} ${isDocumentScroll ? 'reader-shell-document-scroll' : ''} ${isMobileCollapsible ? 'reader-shell-collapsible' : ''}`}
       data-testid="reader-view"
-      lang={book?.language || locale}
+      lang={normalizeBookLanguage(book?.language)}
     >
       <div class="reader-article-frame">
         {book && (

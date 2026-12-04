@@ -3,21 +3,19 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 3 Complete — Ready for Phase 4.1 (Multi-Source Cloud Storage & Dropbox)
-- **Active Task**: Pre-Phase 4 UI/Storage polish complete (tap zone default, 2-line TOC, paginated bottom gap, Book Cache vs. App/Service Data separation)
+- **Active Task**: Pre-Phase 4 navigation & FB2 rendering fidelity complete (overlay Back-swipe stack, FB2 Front Matter chapter 0 with `PARSER_VERSION = 3`, semantic FB2 styling without `<hr>`, and normalized ISO-639-1 `lang`)
 
 ## Active Work Plan (File-Level)
 
-Goal: Complete 4 focused fixes (tap zone default, 2-line TOC, paginated bottom gap, cache vs. service data separation) before starting Phase 4.1.
+Goal: Implement overlay history back-stack, FB2 Front Matter chapter 0, clean FB2 semantic tag styling, and ISO-639-1 book `lang` normalization before Phase 4.1.
 
-- [x] `src/storage/settingsStore.ts` — set `DEFAULT_TAP_ZONES.bottomCenter` to `'toggleChrome'` and allow `marginVerticalPx` down to `0`
-- [x] `src/components/SettingsView.tsx` — allow `marginVerticalPx` range slider `min={0}` and add App & Service Data breakdown + confirmation-protected reset inside Device-Local Settings
-- [x] `src/components/reader/TocModal.tsx` — 2-line chapter rows (non-truncated wrapped title + split length/position metadata) and flat-TOC indent removal with `•` only on nested leaves
-- [x] `src/components/ConfirmDialog.tsx` — shared accessible confirmation modal (`Esc`/backdrop close)
-- [x] `src/storage/cacheManager.ts` & `src/storage/db.ts` — compute `getStorageBreakdown()` (separating actual Book Cache bytes from Reading States, Custom Assets, and App Shell/Browser overhead) + `clearAppServiceData()`
-- [x] `src/components/LibraryView.tsx` — show actual Book Cache size vs. available quota and guard "Clear unpinned book cache" with `ConfirmDialog`
-- [x] `src/i18n/en.ts` & `src/i18n/ru.ts` — add i18n keys for 2-line TOC metadata, Book Cache summary, App & Service Data, and confirmation dialogs
-- [x] `src/styles/app.css` — 2-line TOC styles, paginated `orphans: 1; widows: 1;`, zero inner/outer gap between paginated viewport and progress bar, confirmation dialog styling
-- [x] `AGENTS.md`, `src/reader/reader.test.ts`, `src/storage/storage.test.ts`, `src/styles/themeAndAssets.test.ts` — update docs and add fast Vitest regression tests
+- [x] `src/router/overlayHistory.ts` — centralized `history.pushState` / `popstate` overlay stack + `useOverlayBackHandler` (single, nested, and same-commit replacement overlays)
+- [x] `src/components/reader/ReaderView.tsx`, `src/components/reader/BookPropertiesModal.tsx`, `src/components/ConfirmDialog.tsx`, `src/App.tsx` — wire `useOverlayBackHandler` across Side Drawer, TOC, Search, Jump-To, Book Properties, Cover Lightbox, Footnote Overlay, ConfirmDialog, and language menu; apply normalized `lang` on reader container
+- [x] `src/utils/bookLanguage.ts` — ISO-639-1 book language normalizer (`ru-RU`/`rus` -> `ru`, `en-US`/`eng` -> `en`, fallback `ru`)
+- [x] `src/parsers/registry.ts` — bump `PARSER_VERSION` to `3`
+- [x] `src/parsers/fb2Parser.ts` — synthesize FB2 Front Matter chapter 0 (centered cover + page break, title, authors, italic annotation, right-aligned series/volume), render `<empty-line/>` as `<div class="fb2-empty-line">`, avoid duplicate title blocks, normalize `language`
+- [x] `src/styles/app.css` — style FB2 Front Matter, `.fb2-empty-line`, centered `.fb2-chapter-title`/`.fb2-subtitle` (`border-bottom: none`), `.fb2-epigraph`, right-aligned italic `.fb2-text-author`, `.fb2-poem`/`.fb2-stanza`/`.fb2-verse`
+- [x] `src/router/hashRouter.test.ts`, `src/parsers/parsers.test.ts`, `src/reader/reader.test.ts` — fast Vitest regression tests for overlay back-stack, FB2 front matter, `<empty-line/>` without `<hr>`, and language normalization
 
 ## Phase Checklist
 
@@ -49,8 +47,8 @@ Goal: Complete 4 focused fixes (tap zone default, 2-line TOC, paginated bottom g
 
 ## Last Verified State
 
-- **Last Commit**: `2efb509` -> Pre-Phase 4 fixes: `bottomCenter` default `toggleChrome`, mobile-friendly 2-line TOC, paginated `orphans: 1; widows: 1;` & 0px vertical margin flush to progress bar, Book Cache vs. App & Service Data separation with `ConfirmDialog`, and updated `AGENTS.md`
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 6 files, 54 tests in 5.20s), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `a295cea` -> Overlay Back-swipe history stack (`overlayHistory.ts`), FB2 Front Matter chapter 0 (`PARSER_VERSION = 3`), FB2 semantic tag styling (no `<hr>` for `<empty-line/>`), and normalized ISO-639-1 `lang` for Russian hyphenation
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 6 files, 59 tests in 5.12s), `npm run build` (`dist/assets/parser.worker-*.js`, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified direct startup resume into non-fullscreen Reader view (`topbar` omitted), unified Bottom Control Bar (all 5 buttons with SVG icons + visible labels at `1280px`; icons-only with hidden labels at `390px`), Side Drawer (`9` icon-equipped action buttons without duplicate Theme switcher, plus Reading Mode / Page Flip Cover animation / Language selector / Font Size controls), Settings topbar + numeric `charsPerPage` input, mobile `chapter-scroll` `window` scrolling (`window.scrollY = 200`) with smooth downward bottom-bar retraction (`--mobile-bottom-offset: 89px -> 49px`) and full-width alignment (`363.2px`).
   - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`, Phase 3): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence across reload.

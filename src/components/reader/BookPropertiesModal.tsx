@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
+import { useOverlayBackHandler } from '@/router/overlayHistory';
 import { getAsset } from '@/storage';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
@@ -18,6 +19,8 @@ export function BookPropertiesModal({
   const { t } = useI18n();
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [coverExpanded, setCoverExpanded] = useState(false);
+
+  useOverlayBackHandler(Boolean(coverExpanded && coverUrl), () => setCoverExpanded(false));
 
   useEffect(() => {
     let active = true;

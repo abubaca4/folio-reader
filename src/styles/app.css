@@ -740,6 +740,7 @@
   letter-spacing: var(--reader-heading-spacing);
   line-height: var(--reader-heading-line-height);
   margin: 1.1em 0 0.55em;
+  border-bottom: none;
 }
 
 .reader-prose h1 {
@@ -754,11 +755,122 @@
   font-size: calc(var(--reader-heading-size) * 0.9);
 }
 
+.reader-prose h1.fb2-chapter-title,
+.reader-prose h2.fb2-chapter-title,
+.reader-prose .fb2-poem-title,
+.reader-prose h3.fb2-subtitle {
+  text-align: center;
+  border-bottom: none;
+}
+
+.reader-prose h3.fb2-subtitle {
+  font-weight: 600;
+  margin: 1.15em 0 0.7em;
+}
+
+.reader-prose .fb2-empty-line {
+  height: 1em;
+  border: none;
+  margin: 0;
+}
+
 .reader-prose blockquote {
   margin: 0.8em 1.2em;
   padding-left: 12px;
   border-left: 2px solid var(--color-border);
   font-style: italic;
+}
+
+.reader-prose blockquote.fb2-epigraph {
+  margin: 0.75em 0 1.1em 22%;
+  padding-left: 0;
+  border-left: none;
+  font-style: italic;
+  color: var(--color-text-muted);
+}
+
+.reader-prose blockquote.fb2-epigraph p {
+  text-indent: 0;
+  margin: 0 0 0.45em;
+}
+
+.reader-prose p.fb2-text-author {
+  text-align: right;
+  text-indent: 0;
+  font-style: italic;
+  margin: 0.2em 0 0.6em;
+}
+
+.reader-prose .fb2-poem {
+  margin: 0.85em 1.5em;
+  font-style: italic;
+}
+
+.reader-prose .fb2-stanza {
+  margin: 0 0 0.75em;
+}
+
+.reader-prose p.fb2-verse {
+  text-indent: 0;
+  margin: 0 0 0.25em;
+}
+
+.reader-prose .fb2-front-cover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 0 1.2em;
+}
+
+.reader-prose .fb2-cover-image {
+  max-width: 100%;
+  max-height: 82dvh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.paginated-prose .fb2-front-cover {
+  height: var(--paginated-col-height, 500px);
+  margin: 0;
+  break-inside: avoid;
+  break-after: column;
+  -webkit-column-break-after: always;
+}
+
+.paginated-prose .fb2-cover-image {
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+}
+
+.reader-prose h1.fb2-front-title {
+  text-align: center;
+  margin: 0.4em 0 0.5em;
+}
+
+.reader-prose p.fb2-front-authors {
+  text-align: center;
+  text-indent: 0;
+  color: var(--color-text-muted);
+  margin: 0 0 1em;
+}
+
+.reader-prose .fb2-front-annotation {
+  font-style: italic;
+  margin: 0.6em 0 1em;
+}
+
+.reader-prose .fb2-front-annotation p {
+  margin: 0 0 0.65em;
+}
+
+.reader-prose p.fb2-front-series {
+  text-align: right;
+  text-indent: 0;
+  color: var(--color-text-muted);
+  font-style: italic;
+  margin: 0.8em 0 0;
 }
 
 .reader-prose img.folio-book-image {
