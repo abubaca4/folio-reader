@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPlatform } from '@/platform';
 import { CacheManager, CacheQuotaExceededError } from './cacheManager';
 import {
   getBookChapters,
@@ -7,12 +8,15 @@ import {
   getBookState,
   IndexedDBFallbackFileStore,
   listBooks,
+  listCustomAssets,
   putBookMetadata,
   putBookState,
   putChaptersBatch,
+  putCustomAsset,
   resetFolioDBForTests,
 } from './db';
 import { sanitizeOpfsKey } from './opfsStore';
+import { loadReaderSettings, saveReaderSettings } from './settingsStore';
 import type { BookMetadata } from '@/types/book';
 
 function makeBook(overrides: Partial<BookMetadata>): BookMetadata {
@@ -130,5 +134,83 @@ describe('storage & LRU cache manager', () => {
         throw new DOMException('Quota exceeded', 'QuotaExceededError');
       })
     ).rejects.toBeInstanceOf(CacheQuotaExceededError);
+  });
+
+  it('separates Book Cache bytes from App & Service Data and clears each independently', async () => {
+    const store = new IndexedDBFallbackFileStore();
+    const cache = new CacheManager(store);
+    const platform = getPlatform();
+    const estSpy = vi.spyOn(platform, 'estimateStorage').mockResolvedValue({
+      usage: 5 * 1024 * 1024,
+      quota: 100 * 1024 * 1024,
+      persisted: false,
+    });
+
+    try {
+      // With 0 books cached, bookCacheBytes MUST be 0 even when browser reports 5 MB usage (e.g. SW shell).
+      await putBookState({ pathHash: 'orphan-state', updatedAt: 1000, percent: 25 });
+      await putCustomAsset({
+        id: 'font-1',
+        kind: 'font',
+        name: 'CustomFont',
+        fileName: 'custom.woff2',
+        mimeType: 'font/woff2',
+        blob: new Blob([new Uint8Array(2048)]),
+        data: new ArrayBuffer(2048),
+        addedAt: 1000,
+      });
+
+      const emptyBooksBreakdown = await cache.getStorageBreakdown();
+      expect(emptyBooksBreakdown.bookCount).toBe(0);
+      expect(emptyBooksBreakdown.bookCacheBytes).toBe(0);
+      expect(emptyBooksBreakdown.readingStatesCount).toBe(1);
+      expect(emptyBooksBreakdown.readingStatesBytes).toBeGreaterThan(0);
+      expect(emptyBooksBreakdown.customAssetsCount).toBe(1);
+      expect(emptyBooksBreakdown.customAssetsBytes).toBe(2048);
+      expect(emptyBooksBreakdown.appShellBytes).toBeGreaterThan(4 * 1024 * 1024);
+
+      // Add 1 pinned + 1 unpinned book and verify clearUnpinned() leaves states & customAssets untouched.
+      const pinned = makeBook({ pathHash: 'pinned-1', isPinned: true, fileSize: 1000 });
+      const unpinned = makeBook({ pathHash: 'unpinned-1', isPinned: false, fileSize: 2000 });
+      await putBookMetadata(pinned);
+      await putBookMetadata(unpinned);
+      await store.writeBytes(pinned.opfsKey!, new Uint8Array(1000));
+      await store.writeBytes(unpinned.opfsKey!, new Uint8Array(2000));
+      await putChaptersBatch([
+        {
+          pathHash: unpinned.pathHash,
+          chapterIndex: 0,
+          chapterId: 'c0',
+          title: 'Ch',
+          html: '<p>Hi</p>',
+          charCount: 2,
+          cumulativeCharOffset: 0,
+          blockCount: 1,
+        },
+      ]);
+
+      const withBooks = await cache.getStorageBreakdown();
+      expect(withBooks.bookCount).toBe(2);
+      expect(withBooks.pinnedBookCount).toBe(1);
+      expect(withBooks.unpinnedBookCount).toBe(1);
+      expect(withBooks.bookCacheBytes).toBe(3000 + ('<p>Hi</p>'.length + 'Ch'.length) * 2);
+      expect(withBooks.unpinnedBookCacheBytes).toBe(2000 + ('<p>Hi</p>'.length + 'Ch'.length) * 2);
+
+      await cache.clearUnpinned();
+      expect(await getBookMetadata('unpinned-1')).toBeUndefined();
+      expect(await getBookMetadata('pinned-1')).toBeDefined();
+      expect(await getBookState('orphan-state')).toBeDefined();
+      expect(await listCustomAssets()).toHaveLength(1);
+
+      // clearAppAndServiceData() clears states, customAssets & settings while preserving cached books.
+      saveReaderSettings({ ...loadReaderSettings(), fontSize: 24 });
+      await cache.clearAppAndServiceData();
+      expect(await getBookMetadata('pinned-1')).toBeDefined();
+      expect(await getBookState('orphan-state')).toBeUndefined();
+      expect(await listCustomAssets()).toHaveLength(0);
+      expect(loadReaderSettings().fontSize).toBe(18);
+    } finally {
+      estSpy.mockRestore();
+    }
   });
 });

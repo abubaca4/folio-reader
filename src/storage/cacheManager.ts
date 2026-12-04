@@ -1,13 +1,18 @@
+import { setLanguagePreference } from '@/i18n';
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import type { BookMetadata } from '@/types/book';
 import type { CacheLimitPreset } from '@/types/reader';
 import {
+  clearAppServiceData,
   deleteBookContentData,
+  estimateAppServiceData,
+  estimateParsedBooksContentBytes,
   getBookMetadata,
   listBooks,
   putBookMetadata,
 } from './db';
+import { resetAllSettingsToDefaults } from './settingsStore';
 
 export type { CacheLimitPreset };
 
@@ -52,6 +57,23 @@ export interface EvictionResult {
   evictedPathHashes: string[];
   evictedPinned: boolean;
   freedBytes: number;
+}
+
+export interface StorageBreakdown {
+  bookCount: number;
+  pinnedBookCount: number;
+  unpinnedBookCount: number;
+  bookCacheBytes: number;
+  unpinnedBookCacheBytes: number;
+  readingStatesCount: number;
+  readingStatesBytes: number;
+  customAssetsCount: number;
+  customAssetsBytes: number;
+  appShellBytes: number;
+  totalBrowserUsageBytes: number;
+  quotaBytes: number;
+  availableBytes: number;
+  persisted: boolean;
 }
 
 export class CacheManager {
@@ -114,6 +136,75 @@ export class CacheManager {
       evictedPathHashes.push(book.pathHash);
     }
     return { evictedPathHashes, evictedPinned: false, freedBytes };
+  }
+
+  /**
+   * Computes actual cached book payload sizes separately from reading states,
+   * custom fonts/backgrounds, and app shell/browser overhead.
+   */
+  async getStorageBreakdown(): Promise<StorageBreakdown> {
+    const [books, estimate, idbPerBook, serviceData] = await Promise.all([
+      listBooks(),
+      getPlatform().estimateStorage(),
+      estimateParsedBooksContentBytes(),
+      estimateAppServiceData(),
+    ]);
+
+    const seenOpfsKeys = new Set<string>();
+    let bookCacheBytes = 0;
+    let unpinnedBookCacheBytes = 0;
+    let pinnedBookCount = 0;
+    let unpinnedBookCount = 0;
+
+    for (const book of books) {
+      let rawBytes = 0;
+      if (book.opfsKey && !seenOpfsKeys.has(book.opfsKey)) {
+        seenOpfsKeys.add(book.opfsKey);
+        rawBytes = await this.fileStore.getSize(book.opfsKey);
+      }
+      const parsedBytes = idbPerBook.get(book.pathHash) ?? 0;
+      const totalForBook = rawBytes + parsedBytes;
+      bookCacheBytes += totalForBook;
+      if (book.isPinned) {
+        pinnedBookCount += 1;
+      } else {
+        unpinnedBookCount += 1;
+        unpinnedBookCacheBytes += totalForBook;
+      }
+    }
+
+    const totalBrowserUsageBytes = Math.max(0, estimate.usage);
+    const quotaBytes = Math.max(0, estimate.quota);
+    const availableBytes = Math.max(0, quotaBytes - totalBrowserUsageBytes);
+    const accountedBytes =
+      bookCacheBytes + serviceData.readingStatesBytes + serviceData.customAssetsBytes;
+    const appShellBytes = Math.max(0, totalBrowserUsageBytes - accountedBytes);
+
+    return {
+      bookCount: books.length,
+      pinnedBookCount,
+      unpinnedBookCount,
+      bookCacheBytes,
+      unpinnedBookCacheBytes,
+      readingStatesCount: serviceData.readingStatesCount,
+      readingStatesBytes: serviceData.readingStatesBytes,
+      customAssetsCount: serviceData.customAssetsCount,
+      customAssetsBytes: serviceData.customAssetsBytes,
+      appShellBytes,
+      totalBrowserUsageBytes,
+      quotaBytes,
+      availableBytes,
+      persisted: estimate.persisted,
+    };
+  }
+
+  /**
+   * Clears local reading states, custom fonts/backgrounds, and settings without deleting cached books.
+   */
+  async clearAppAndServiceData(): Promise<void> {
+    await clearAppServiceData();
+    resetAllSettingsToDefaults();
+    setLanguagePreference('auto');
   }
 
   /**

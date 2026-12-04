@@ -5,39 +5,61 @@ This document is the authoritative architectural and implementation specificatio
 ## 1. Project Vision & Non-Negotiable Constraints
 
 * **Zero Backend / Relocatable Static Hosting**:
+
   * The application MUST run entirely client-side as a static site with zero backend, proxy, or server-side routing rules.
+
   * **Path-Agnostic Build**: The compiled `dist/` bundle MUST work identically when placed at **any URL path** (e.g., `/`, `/reader/`, `/<repo-name>/` on GitHub Pages, or a subpath on a local NAS nginx HTTPS server) without rebuilding.
+
   * Enforce this via Vite `base: './'`, **hash-based routing** (`#/…`), relative asset/icon/worker URLs, relative PWA manifest paths (`start_url: "./"`, `scope: "./"`), and runtime-computed OAuth `redirectUri` (`new URL('./', window.location.href).href`, stripped of query/hash). The only per-host setup required is registering the deployment URL in the cloud provider's OAuth Redirect URI list.
 
 * **PWA & Offline-First**:
+
   * Installable on mobile devices (Android Chrome/Edge and Firefox for Android) with a valid Web App Manifest and Service Worker.
+
   * Caches the entire application shell for full offline launch.
+
   * Caches opened and user-pinned books, custom fonts, and background textures locally in **OPFS (Origin Private File System)** and **IndexedDB**.
 
 * **Cross-Browser Compatibility**: Must work reliably in **Chromium-based browsers** (Chrome, Edge, Brave) and **Mozilla Firefox** (mobile & desktop). Avoid Chromium-only APIs without a standard fallback (e.g., do not depend on the File System Access API `showDirectoryPicker` or Battery Status API).
 
 * **Low-End Hardware Performance Target**:
+
   * Must run smoothly on older mobile CPUs (**ARM Cortex-A73 and Cortex-A53**, 2–3 GB RAM).
+
   * Heavy work (archive extraction, FB2/EPUB parsing, catalog indexing, gzip compression) is allowed during book opening or manual sync, **always inside Web Workers**.
+
   * **Steady-state reading** (turning pages, scrolling, toggling chrome) MUST maintain 60 fps with minimal CPU, memory, and DOM size.
 
 * **Large-File Resilience**:
+
   * Must cleanly open and read **100% of an 8+ MB pure-text FB2** without truncation or freezing.
+
   * Must cleanly open and read **275+ MB image-heavy EPUB** files without OOM crashes on mobile browsers.
 
 ## 2. Recommended Tech Stack
 
 * **Build Tool**: Vite (`base: './'`) + TypeScript (strict mode).
-* **UI Framework**: **Preact** (tiny ~4 KB runtime, fast reconciliation on Cortex-A53) with **CSS Custom Properties** for all theming, typography, and layout tokens so future deep customization never hits framework limitations.
+
+* **UI Framework**: **Preact** (tiny \~4 KB runtime, fast reconciliation on Cortex-A53) with **CSS Custom Properties** for all theming, typography, and layout tokens so future deep customization never hits framework limitations.
+
 * **PWA**: `vite-plugin-pwa` (Workbox `generateSW` or `injectManifest`) configured with relative paths for relocatable subpath hosting.
+
 * **Local Storage**:
+
   * **OPFS** (`navigator.storage.getDirectory()`) for raw binary book files (streamed directly from network without holding 275 MB in JS heap).
+
   * **IndexedDB** (`idb` wrapper) for parsed book chapters, TOC, footnotes, cover blobs, catalog cache, progress index, and sync queue.
+
 * **Compression & Archives**:
+
   * Native `CompressionStream('gzip')` / `DecompressionStream('gzip')` for sync JSON files (supported in Chrome and Firefox).
+
   * `@zip.js/zip.js` (random-access ZIP reading directly over OPFS `File`/`Blob` handles) or `fflate` for `.zip`, `.fb2.zip`, and `.epub`.
+
   * **Lazy-loaded WASM** (`7z-wasm` or `libarchive.js`) loaded **strictly on demand** when opening `.7z` or `.rar` archives.
+
 * **FB2 Parsing**: Streaming SAX XML parser (e.g., `saxes`) inside a Web Worker — **never** `DOMParser` on the full FB2 file.
+
 * **Testing & Verification**: Vitest (unit/parser/anchor tests via timeout watchdog) + Playwright (E2E & visual verification in both Chromium/Edge and Firefox).
 
 ## 3. Cloud Storage, Multi-Source Library & Sync Architecture
@@ -47,14 +69,20 @@ This document is the authoritative architectural and implementation specificatio
 Separate **where books are stored** from **where reading progress & settings are synchronized** (`src/storage/`):
 
 * **`BookSourceProvider` (0, 1, or MANY active simultaneously)**:
+
   * Users can open books from **multiple sources at once** — local device files (drag-and-drop / file picker / cached), Dropbox, WebDAV/NAS, and future cloud providers.
+
   * Each configured cloud book source has a unique `sourceId` (e.g., `dropbox:main`, `webdav:nas-books`) and its own browsable directory tree.
+
 * **`SyncProvider` (at most 1 active at a time)**:
+
   * Stores **only** compact sync metadata (`progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `settings.json`, plus optional small custom fonts/backgrounds).
+
   * Decoupling allows using providers with strict file-access restrictions (such as **Google Drive `drive.appdata`** hidden App Data folder, which requires **no** CASA security audit) purely for state synchronization while opening books from local files, Dropbox, or WebDAV.
+
   * Full-featured cloud adapters (such as **Dropbox** or **WebDAV**) can implement **both** `BookSourceProvider` and `SyncProvider`.
 
-```ts
+```
 export interface CloudFileEntry {
   id: string;
   name: string;
@@ -91,65 +119,97 @@ export interface SyncProvider {
   writeSyncFile(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
   deleteSyncFile(relativePath: string): Promise<void>;
 }
+
+
 ```
 
 ### 3.2 Phase 4 Primary Provider: Dropbox (Book Source + Sync Backend) & Planned Adapters
 
 * **First Concrete Cloud Provider — Dropbox**:
+
   * Implement **Dropbox** first so any user can connect cloud storage out of the box without self-hosting WebDAV or needing a credit card.
+
   * **Authentication**: Pure client-side **OAuth 2.0 Authorization Code Flow with PKCE** (`token_access_type=offline` for persistent refresh tokens so users are not repeatedly asked to re-authenticate; zero backend, no `client_secret`).
+
   * Compute `redirectUri` dynamically at runtime (`new URL('./', window.location.href).href`, stripped of query/hash) so the same build works on `localhost`, a local NAS HTTPS subpath, and GitHub Pages without rebuilding.
+
   * Store a configurable public Dropbox `appKey` (allow users to override it in Settings; document free Dropbox App Console setup — App Folder or Full Dropbox + SPA Redirect URIs — in `README.md`).
+
   * Implement both `BookSourceProvider` (listing via `/2/files/list_folder` + `/continue`, metadata via `/2/files/get_metadata`, streaming download via `/2/files/download`) and `SyncProvider` (reading/writing sync files under `/.cloudreader/`).
+
   * Store per-source catalog cache (`catalog-<sourceId>.json.gz`) generated **only on manual "Refresh Catalog" button click** (prevents slow scans across 3,000–4,000+ files).
 
 * **Planned Subsequent Providers** (keep interfaces cleanly compatible; implement after Dropbox is verified):
+
   * **WebDAV (Self-Hosted NAS / Nextcloud)** — `BookSourceProvider` + `SyncProvider` (`PROPFIND`, `GET` streaming, `PUT`, `MKCOL`, `DELETE`, `HEAD` + `nginx` CORS docs).
+
   * **Google Drive (`drive.appdata`)** — dedicated `SyncProvider` (non-restricted hidden app data folder, free for unlimited public users without CASA verification, ideal for syncing progress across local/multi-source books).
+
   * **Future**: **S3-Compatible** (Backblaze B2 / Cloudflare R2 / MinIO), **Microsoft OneDrive** (MSAL PKCE), **pCloud** (OAuth Token Flow), and **Yandex Disk**.
 
 ### 3.3 Sync Data Schema & 3-Tier Book Identity Matching
 
 All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Dropbox/WebDAV or root of Google Drive `appDataFolder`):
 
-| File Path | Format | Purpose & Update Policy |
-| :--- | :--- | :--- |
-| `progress-index.json.gz` | Gzipped JSON | Compact index of **all previously opened books** (~35–50 KB gzipped for 1,000 books). Each entry stores `{ bookId, contentHash, pathSuffix, fileName, title?, author?, p, t }`. Downloaded on sync so any cloud folder or local file matches its reading `%` and last-read date in memory. |
-| `recent.json` | JSON | Ordered list of the latest 50–100 opened books (`bookId`, `sourceId?`, `relativePath?`, `fileName`, `title`, `author`, `percent`, `lastOpenedAt`). Loads the Recent view in 1 request. |
-| `states/<bookId>.json` | JSON | Detailed per-book state created **only for opened books**: structural `ReadingAnchor`, bookmarks, per-book overrides, identity metadata (`contentHash`, `pathSuffix`, `fileName`, `title`, `author`), `updatedAt`. |
-| `settings.json` | JSON | Synced reader preferences only (themes, typography, tap zones, `charsPerPage`, language override — NEVER Device-Local Settings). |
-| `fonts/` & `backgrounds/` | Binary files | Optional user-uploaded `.ttf`/`.otf`/`.woff2` fonts and `.jpg`/`.png`/`.webp` background textures loadable directly inside the app. |
+| File Path | Format | Purpose & Update Policy | 
+| ----- | ----- | ----- | 
+| `progress-index.json.gz` | Gzipped JSON | Compact index of **all previously opened books** (\~35–50 KB gzipped for 1,000 books). Each entry stores `{ bookId, contentHash, pathSuffix, fileName, title?, author?, p, t }`. Downloaded on sync so any cloud folder or local file matches its reading `%` and last-read date in memory. | 
+| `recent.json` | JSON | Ordered list of the latest 50–100 opened books (`bookId`, `sourceId?`, `relativePath?`, `fileName`, `title`, `author`, `percent`, `lastOpenedAt`). Loads the Recent view in 1 request. | 
+| `states/<bookId>.json` | JSON | Detailed per-book state created **only for opened books**: structural `ReadingAnchor`, bookmarks, per-book overrides, identity metadata (`contentHash`, `pathSuffix`, `fileName`, `title`, `author`), `updatedAt`. | 
+| `settings.json` | JSON | Synced reader preferences only (themes, typography, tap zones, `charsPerPage`, language override — NEVER Device-Local Settings). | 
+| `fonts/` & `backgrounds/` | Binary files | Optional user-uploaded `.ttf`/`.otf`/`.woff2` fonts and `.jpg`/`.png`/`.webp` background textures loadable directly inside the app. | 
 
 * **3-Tier Book Identity & Progress Matching (`src/sync/bookIdentity.ts`)**:
   Because the same book can be opened from different sources (e.g., local file on PC, Dropbox on phone, WebDAV on tablet) or replaced with a newer edition containing added chapters, match a book to an existing `bookId` in `progress-index.json.gz` using this strict priority order:
+
   1. **Priority 1 — Exact `contentHash` Match**:
+
      * Compute a fast **content fingerprint** inside the Worker on open/import: for files ≤ 256 KB, full `SHA-256`; for larger files (including 275+ MB EPUBs), `SHA-256(fileSize + first 64 KB + middle 64 KB + last 64 KB)` so hashing finishes in milliseconds on Cortex-A53.
+
      * If `contentHash` matches an entry in `progress-index.json.gz`, it is guaranteed to be the exact same book file.
+
   2. **Priority 2 — Path Suffix + Filename Match** (with optional metadata verification):
+
      * Normalize paths to lowercase POSIX segments and extract trailing segments (e.g., `books/fanfics/swvswh40k.epub`, or `folder/archive.zip::inner.fb2` for multi-book archives).
+
      * Match by longest common trailing path suffix (`>= 2` segments including filename). If `title`/`author` metadata is available on both sides, use it to confirm/rank candidates and prevent false positives.
+
      * When matched on a newly updated book edition (different `contentHash`), preserve the same `bookId`, update the stored `contentHash` to the new file's hash, and re-resolve `ReadingAnchor`.
+
   3. **Priority 3 — Filename Match (+ Metadata Confirmation)**:
+
      * Match normalized `fileName` (e.g., `swvswh40k.epub`). When `title` and/or `author` metadata is available, require or strongly prioritize metadata agreement to avoid colliding generic filenames (like `book.fb2`).
+
   * **Cloud Directory Preview (Before Download)**: When browsing a remote folder where `contentHash` is not yet known, match entries against `progress-index.json.gz` using **Priority 2 (`pathSuffix`) → Priority 3 (`fileName`)** so reading `%` and last-read date display immediately for all previously opened books without downloading them.
 
 ### 3.4 Sync Engine, 3-Way Conflict Resolution & Remote Update Detection
 
 * **Periodic & Event-Driven Sync**:
+
   * Sync dirty book state + `progress-index.json.gz` + `recent.json` periodically while reading (e.g., every 60s when dirty, on `visibilitychange` / page hide, and on book close).
+
   * If offline or network fails, **silently no-op** and keep the pending change flagged dirty in IndexedDB; flush automatically once connectivity returns.
+
   * Tapping/clicking the **status bar** triggers an immediate manual sync and updates the displayed last-sync timestamp.
 
 * **Conflict Resolution (3-Way Merge)**: Record `sessionBaseUpdatedAt` (the book's `updatedAt` timestamp when the reading session begins) and encapsulate merge decisions in `resolveStateConflict(sessionBaseUpdatedAt, localState, remoteState)` (`src/sync/conflictResolution.ts`):
+
   * If `remote.updatedAt <= sessionBaseUpdatedAt`: remote has no newer changes → local wins silently.
+
   * If `remote.updatedAt > sessionBaseUpdatedAt` and user has NOT moved locally (`local.updatedAt <= sessionBaseUpdatedAt`): remote wins silently → jump immediately to the remote position.
+
   * If `remote.updatedAt > sessionBaseUpdatedAt` and user HAS moved locally (`local.updatedAt > sessionBaseUpdatedAt`): true conflict → do NOT overwrite remote silently; present a non-blocking conflict banner/dialog comparing Remote vs. Local (% / chapter / timestamp) with **"Jump to cloud"** and **"Keep local"** actions.
 
 * **Detecting Updated Book Files in Cloud**:
+
   * Store `{ sourceId, relativePath, remoteEtag, remoteSize, remoteMtime }` alongside every cloud-cached book entry in IndexedDB.
+
   * When opening a cloud-cached book:
+
     1. Open immediately from local cache (< 200 ms, offline-first).
+
     2. If online and the book's source is authenticated, run a non-blocking background `getFileMeta(relativePath)` check (or compare against the source's latest catalog).
+
     3. If `eTag`, `size`, or `mtime` changed, download the updated file in the background to OPFS, re-parse in the Web Worker, update `contentHash`, **re-resolve the saved structural reading anchor** into the new version, update local cache metadata, and seamlessly refresh (with a subtle toast notification).
 
 ## 4. Book Formats, Archives & Large-File Pipeline
@@ -157,12 +217,19 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 ### 4.1 Extensible Format & Archive Support
 
 * Design a `BookFormatParser` registry (`src/parsers/registry.ts`). Phase 1 implements **FB2** and **EPUB**.
+
 * **Archive Handling**:
+
   * `.zip` and `.fb2.zip`: Handled via `@zip.js/zip.js` (random-access over `Blob`/OPFS).
+
   * **ZIP Filename Encoding**: Support automatic encoding detection + manual override setting (`Auto`, `UTF-8`, `CP866`, `Windows-1251`) to properly decode Cyrillic filenames in Russian `.fb2.zip` archives.
+
   * `.7z` and `.rar`: Handled via a **lazy-loaded WASM module** (`7z-wasm` or `libarchive.js`) imported dynamically only when a user opens a `.7z` or `.rar` file.
+
   * **Single vs. Multi-Book Archives**:
+
     * If an archive contains **1** supported book file → open that book directly.
+
     * If an archive contains **2+** supported book files → open the archive as a virtual directory in the file browser so the user can choose which book to read.
 
 ### 4.2 Normalized Intermediate Representation (IR) & Streaming Ingestion
@@ -170,36 +237,56 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 To guarantee fast reading on Cortex-A53 and prevent truncation/OOM on huge books:
 
 * **Download Streaming**: Stream cloud downloads via `ReadableStream` directly to an OPFS file handle (`FileSystemWritableFileStream`). Never buffer a 275 MB file in a single `ArrayBuffer`.
+
 * **Large FB2 (8+ MB pure text) Streaming Pipeline**:
+
   * Run a fault-tolerant streaming SAX XML parser (`saxes` with malformed-XML recovery) inside a dedicated **Parser Web Worker**.
+
   * Extract metadata (`<title-info>`: title, authors, language, year, sequence/series, genres, annotation, cover ref).
+
   * Emit each `<section>` (chapter) as lightweight sanitized HTML/IR blocks and write chapters incrementally into IndexedDB (`chapters` store keyed by `[bookKey, chapterIndex]`).
+
   * Extract `<body name="notes">` footnotes into a separate `footnotes` IndexedDB store keyed by `[bookKey, noteId]`.
+
   * Stream-decode `<binary>` Base64 images directly into `Blob`s stored in an `assets` store (never keep decoded images in memory during parsing).
+
   * Compute per-chapter character counts and cumulative offsets for accurate progress bars and TOC page estimates.
+
 * **Large EPUB (275+ MB with images) Lazy Pipeline**:
+
   * Keep the raw `.epub` in OPFS.
+
   * Use random-access ZIP reading (`@zip.js/zip.js`) to extract **only** `META-INF/container.xml`, `content.opf` (metadata + manifest + spine), and NCX/NAV Table of Contents on initial open.
+
   * Extract and sanitize individual spine XHTML chapters and their referenced images **on demand** (current chapter + 1 adjacent prefetch), caching parsed chapters/blobs in IndexedDB/memory with bounded LRU size.
+
   * Extract cover image blob for local cache display.
+
 * **Automatic Re-parse on Parser Upgrades**: Store `PARSER_VERSION` with every cached book entry in IndexedDB; if `cached.parserVersion !== PARSER_VERSION` and the raw file exists in OPFS, automatically re-parse in the Worker on open while preserving the user's saved `ReadingAnchor`.
 
 ### 4.3 Local Cache Quota, Pinning & LRU Eviction
 
-* **Storage Quota UI**: Use `navigator.storage.estimate()` to display used vs. available browser cache space in the library/settings UI. Call `navigator.storage.persist()` on first book cache to reduce OS eviction risk.
+* **Storage Quota UI & Logical Data Separation**: In **Library**, display the actual **Book Cache size** (sum of cached raw book files + parsed chapters/footnotes/assets, showing `0 B` when no books are cached) alongside available browser quota (`navigator.storage.estimate()`) and call `navigator.storage.persist()` on first book cache. Guard **"Clear unpinned book cache"** with an explicit confirmation dialog and strictly delete only unpinned book payloads (never reading progress, bookmarks, settings, or custom fonts/backgrounds). Report **App & Service Data** (reading progress/history, custom fonts & backgrounds, and app shell/browser overhead) separately under **Settings → Device-Local Settings**, with an explicit confirmation-protected reset action.
+
 * **Forced Caching ("Cache Offline" / Pin)**:
+
   * Each book row in the catalog/file browser displays cache status (cloud-only / cached / pinned offline) and an action button to explicitly download & cache the book.
+
 * **LRU Eviction**:
+
   * Maintain `lastOpenedAt` and `isPinned` for every cached book.
+
   * Enforce a configurable soft cache limit (e.g., Auto / 500 MB / 1 GB / 2 GB) and handle `QuotaExceededError` gracefully.
+
   * Evict the **oldest opened unpinned book first** (removing its OPFS file, IndexedDB chapters, footnotes, and assets, while retaining lightweight sync progress metadata). Only evict pinned books as a last resort with a clear warning.
+
 * **Cover Display Rule**: Render cover thumbnails in Recent and Catalog lists **only for books already cached locally on the device**. Never download uncached remote files just to fetch covers.
 
 ## 5. Resilient Reading Position Anchoring
 
 Reading position MUST survive book updates (e.g., new chapters appended to the end or inserted). Store a composite `ReadingAnchor` in `states/<bookId>.json`:
 
-```ts
+```
 export interface ReadingAnchor {
   chapterId: string;       // EPUB spine href/idref, or FB2 section id / normalized heading hash
   chapterIndex: number;    // Numeric fallback index
@@ -210,12 +297,16 @@ export interface ReadingAnchor {
   globalPercent: number;   // 0.00 - 100.00 for quick display
   updatedAt: number;       // UTC ms timestamp
 }
+
+
 ```
 
 **Resolution order when opening a book**:
 
 1. Match `chapterId` (exact match in spine/sections). If not found, fall back to `chapterIndex` clamped to valid bounds.
+
 2. Locate `blockIndex` + `charOffset`.
+
 3. Verify `contextBefore`/`contextAfter` matches the surrounding text; if the chapter was edited and text shifted, run a fast local fuzzy search within that chapter for `contextBefore + contextAfter` to snap to the exact sentence.
 
 ## 6. Reader Engine, Interaction & UI Specification
@@ -223,33 +314,53 @@ export interface ReadingAnchor {
 ### 6.1 Three Reading Modes
 
 1. **Paginated Mode (1 page = 1 screen, zero vertical scroll)**:
+
    * Renders only the active chapter, paginated into exact viewport-sized columns (`CSS multi-column` with `column-width` + `transform: translateX(...)` or measured viewport slices).
+
    * **Page-turn animations**: Configurable (`Slide`, `Fade`, `Page Flip / Cover` — AlReader-style GPU-composited cover/shadow page turn using `transform`, `opacity`, and `box-shadow` — and `None / Instant`).
-   * Strictly zero vertical scrollbar or half-clipped bottom lines.
+
+   * Strictly zero vertical scrollbar or half-clipped bottom lines (`orphans: 1; widows: 1;` on paginated prose, no reserved empty height when the page has no footnotes, and zero unnecessary inner/outer gaps so vertical margins can reach `0px` flush against the progress bar).
+
 2. **Chapter Scroll Mode**:
+
    * Standard vertical scroll for the active chapter with clean Prev/Next chapter navigation at the top/bottom of each chapter.
+
 3. **Continuous Book Scroll Mode**:
+
    * Seamless vertical scrolling across the entire book using **chapter virtualization** (only active chapter ± 1 neighbor mounted in DOM; unmounted chapters replaced with height-estimated spacers).
 
 ### 6.2 Invisible 9-Zone Tap Grid (Mobile)
 
 * On touch/mobile viewports (Paginated and Scroll modes), divide the **visible reading text container** (`viewportEl.getBoundingClientRect()`) into an **invisible 3×3 grid** (never show grid lines during reading).
+
 * **Event Priority**: Tapping a footnote link (`a[data-footnote]`), internal link, UI button, or active text selection MUST take precedence over tap zones.
+
 * Every zone is independently configurable in Settings. Default mapping:
+
   * **Top-Left**: Previous Page | **Top-Center**: Back / Navigation History | **Top-Right**: Next Page
+
   * **Middle-Left**: Previous Page | **Middle-Center**: Toggle Fullscreen / UI Chrome | **Middle-Right**: Next Page
-  * **Bottom-Left**: Previous Page | **Bottom-Center**: Next Page | **Bottom-Right**: Next Page
-* Also support optional horizontal swipe for page turns and long-press (~400ms stationary hold) for text selection. Rapid taps/double-taps disable accidental text selection on touch viewports (`user-select: none`) until a long-press unlocks selection cleanly, and desktop Paginated left/right 30% click-turn zones suppress double-click word selection (`detail >= 2`) while allowing drag selection. **Pinch-to-zoom font scaling** is **disabled in the Web PWA build** (due to conflicts with native browser/accessibility zoom in mobile Firefox, iOS Safari, and Chrome; font size remains adjustable via Settings / Quick Settings) and is reserved for the future Tauri v2 Android build (Section 11).
+
+  * **Bottom-Left**: Previous Page | **Bottom-Center**: Toggle Fullscreen / UI Chrome | **Bottom-Right**: Next Page
+
+* Also support optional horizontal swipe for page turns and long-press (\~400ms stationary hold) for text selection. Rapid taps/double-taps disable accidental text selection on touch viewports (`user-select: none`) until a long-press unlocks selection cleanly, and desktop Paginated left/right 30% click-turn zones suppress double-click word selection (`detail >= 2`) while allowing drag selection. **Pinch-to-zoom font scaling** is **disabled in the Web PWA build** (due to conflicts with native browser/accessibility zoom in mobile Firefox, iOS Safari, and Chrome; font size remains adjustable via Settings / Quick Settings) and is reserved for the future Tauri v2 Android build (Section 11).
 
 ### 6.3 Footnotes
 
 * **Inline Marker**: Displayed directly next to the word as a smaller, raised superscript link (e.g., `^[8]`), styled in link blue (`var(--color-link)`). Clicking/tapping always opens the Footnote Overlay.
+
 * **Bottom-of-Page Footnote Preview (Paginated Mode ONLY)**:
+
   * When a page contains footnote markers, render a compact 2–3 line footnote preview area at the bottom of that page (separated by a thin rule) showing the start of the page's footnote(s).
+
   * In Chapter Scroll and Continuous Scroll modes, **do not** render bottom-of-page footnote previews — only the inline superscript link is shown.
+
 * **Footnote Overlay**:
+
   * Displays full footnote text, scrollable if long, with its own **length/scroll progress counter** (e.g., `1/3` or scroll `%`) and a **Close (`×`)** button.
+
   * **Mobile**: Fullscreen overlay.
+
   * **Desktop**: Centered/floating modal dialog over the book text, closable via `×`, backdrop click, or `Esc`.
 
 ### 6.4 Reader Chrome, Navigation & Tools
@@ -259,11 +370,17 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 * **Startup Resume**: On app launch without an explicit route hash, if a recently opened cached book exists in IndexedDB, open it directly in the Reader view with **fullscreen OFF** so navigation/controls are immediately visible; otherwise open the Library view.
 
 * **Unified Full-Width Bottom Control Bar Across All Views**: Navigation stays pinned to the bottom edge in Library, Reader, and Settings so controls never jump between top and bottom, spanning the full viewport width (`width: 100%`) while leaving text column width independent:
+
   * **Library & Settings Bar**: **Left**: Tab buttons (`Library`, `Reader` enabled when a book is cached/open, `Settings`) with inline SVG icons (supports horizontal touch swipe to switch views). **Right**: **Theme** switcher and adaptive **Language** switcher (with upward popover menu when `> 2` locales are registered).
+
   * **Reader Bottom Control Bar** (pinned flush to the very bottom edge across Scroll & Paginated modes in the exact same vertical position and height as Library & Settings; hidden in fullscreen):
+
     * **Content-Attached Bars Above Control Bar**: The full-width **Chapter-Tick Progress Bar** (optionally kept visible in fullscreen) and **Bottom Status Bar** (`%`, virtual page count, Book Title • Author, **Last Sync Time / Sync Status**, clock) sit directly beneath the reading text, above the bottom control bar.
+
     * **Left**: **`[Library]`**, **`[Menu]`** (middle slot aligned with the `Reader` tab in Library/Settings, opens the Side Drawer), **`[Settings]`**, and optional Back-in-history button.
+
     * **Right**: On Desktop, OR on mobile/touch when tap zones are disabled or none are mapped to `toggleFullscreen`: **`[Fullscreen] [Theme] [TOC] [Search] [Bookmark]`**. On mobile/touch when tap zones are enabled and at least one zone toggles fullscreen, hide Fullscreen (`[Theme] [TOC] [Search] [Bookmark]`).
+
   * Displays crisp inline SVG icons + text labels on wide screens, collapsing cleanly to **icons only** at `@media (max-width: 640px)`. Bottom-bar button height (`--bottom-bar-btn-size: clamp(30px, 9.4vw, 40px)`), icon size (`--bottom-bar-icon-size: clamp(15px, 4.6vw, 20px)`), and gaps (`clamp(2px, 1vw, 8px)`) are identical across Library, Reader, and Settings so up to 8 buttons fit cleanly without wrapping or overflowing down to `320px`. In mobile Scroll modes, smoothly retracts downward (`transform: translateY(+offsetPx)`) on scroll down and reveals on scroll up while keeping `window` scrolling intact.
 
 * **Compact Chapter Header (Reader)**: Right-aligned subtle line above book text showing chapter progress and title, e.g., `[7/16] Chapter 423`.
@@ -271,58 +388,89 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 * **Side Drawer (Secondary Reader Tools)**: Opens from the bottom-bar Menu button and provides strictly non-duplicated icon-equipped reader controls (without duplicating bottom-bar Library, Settings, Fullscreen, Theme, TOC, Search, or status-bar/progress-bar Jump to % / Page controls): Book Properties, Reading Mode, Animation (`min-width: 0; flex: 1` with short label so `<select>` text fits without clipping), Language switcher, Prev/Next Chapter, and Font Size (`A-` / `A+`).
 
 * **Table of Contents (TOC)**:
-  * Hierarchical tree with **Expand All / Collapse All** controls.
-  * Highlights/underlines the current chapter; displays chapter length (pages) and start `%` / page number.
+
+  * Mobile-friendly 2-line AlReader-style rows: **Line 1** shows the full chapter title with natural multi-line wrapping (never truncated with `...`); **Line 2** shows chapter length on the left (`16 pp.` / `16 стр.`) and start position (`46.1%, p. 186` / `46.1%, стр. 186`) on the right.
+
+  * Hierarchical tree with **Expand All / Collapse All** controls when nested chapters exist; zero left indent/spacers on flat (non-hierarchical) TOCs, indentation only at `depth > 0` with a subtle bullet dot (`•`) on nested leaf items and expand/collapse carets only on parent nodes with children.
+
+  * Highlights/underlines the current chapter title.
 
 * **In-Book Search**:
+
   * Search input with option "Search from beginning of book" vs. current position; displays match list with snippets and supports Next/Prev match jumping.
 
 * **Jump to Percent / Page**:
+
   * Quick dialog with numeric `%` input, numeric page input, and range slider.
 
 * **Book Properties**:
+
   * Displays large readable cover (if cached, clickable for fullscreen lightbox), title, authors, language, year, series & volume number, genres, annotation, and file path/size/cache status.
 
 * **Library / File Browser (Multi-Source)**:
+
   * Views: **Recent**, **Sources / Cloud Folders** (switchable between all connected `BookSourceProvider`s such as Dropbox, WebDAV, etc., plus Local files), and **Cached / Offline Books**.
+
   * Each book row shows: cover thumbnail (only if cached locally), filename, `Author • Title`, format + file size + file date, **reading `%` + last read date** (matched from `progress-index.json.gz`), and a **Cache / Pin** button.
+
   * Header includes a manual **Refresh Catalog** button (for active cloud source) and a **Cache Quota** indicator.
 
 ### 6.5 Themes, Custom Cloud Resources & Typography
 
 * **3-State Theme Selector**: `Light` / `Dark` / `Auto` (tracks OS `prefers-color-scheme`).
+
 * **Independent Light & Dark Profiles**: Users MUST be able to customize Light and Dark profiles **separately** (text color, background color, link/footnote color, status bar colors, and background image). Switching to `Auto` toggles between the user's configured Light and Dark profiles.
+
 * **Built-In Presets**: Day (white/warm paper), Sepia, Night (dark gray), and **AMOLED Pure Black (`#000000` background)**.
+
 * **Custom Cloud Assets**:
+
   * Users can select `.ttf`/`.otf`/`.woff2` font files from any connected source/cloud drive; register them via `FontFace` API and cache them locally in IndexedDB/OPFS.
+
   * Users can select background texture images from any connected source/cloud drive; cache as `Blob` and apply to Light and/or Dark theme profiles.
+
 * **Typography & Layout Settings** (all wired to CSS custom properties):
+
   * Separate font settings for **Body Text**, **Headings**, and **Status Bar & Footnotes** (font family, size, weight/bold, italic, letter spacing, line height).
+
   * Margins, first-line paragraph indent, text alignment (justify/left), CSS hyphenation (`hyphens: auto` with book language `lang` attribute), synced `charsPerPage` (default `1024`), Screen Wake Lock toggle (Web Wake Lock API with graceful fallback).
 
 ### 6.6 Desktop vs. Mobile Responsive Design & Safe Area Insets
 
 * **Safe Area Protection (`viewport-fit=cover` + `env(safe-area-inset-*)`)**:
+
   * `index.html` enables `viewport-fit=cover` so `env(safe-area-inset-*)` reports real hardware insets across iOS Safari, Chrome iOS, Android, and standalone PWA mode.
+
   * Interactive chrome (the full-width Bottom Control Bar with flush background extension, Status Bar, Side Drawer, Modals, Footnote Overlay, Cover Lightbox, Toast, and Sync Conflict Banner) ALWAYS applies `env(safe-area-inset-*, 0px)` padding directly so controls and close buttons are never clipped by notches, rounded corners, or the Home Indicator (resolving automatically to `0px` when the browser address bar already occupies the bottom edge).
+
   * The reader canvas (text, compact chapter header, footnote preview, and fullscreen progress bar) reads `--reader-safe-top`, `--reader-safe-bottom`, `--reader-safe-left`, and `--reader-safe-right` (defaulting to `env(safe-area-inset-*, 0px)`). A **Device-Local** setting `extendedReadingArea` (default `false`, never synced to cloud) allows overriding those `--reader-safe-*` variables to `0px` in **fullscreen reading mode** (`reader-shell-fullscreen.reader-shell-extended` / `main-content-fullscreen.main-content-extended`) for edge-to-edge reading under notches and rounded corners, while keeping interactive chrome protected whenever visible.
 
 * **Mobile (`< 768px` / touch)**: Full-width text, fullscreen footnote overlay, 9-zone tap navigation, slide-out navigation drawer.
 
 * **Desktop (`>= 768px`)**:
+
   * Configurable **reader max text column width** (slider up to viewport width + Auto `min(760px, 65vw)` mode, strictly constraining the reading text frame while bottom control & status bars span full viewport width).
+
   * Wide **Library & Settings** container (`max-width: min(1440px, 94vw)`) with a 2-column book card grid in Library and 2 independent balanced vertical flex columns in Settings (Left: General + Typography; Right: Theme Profiles + Device-Local + Custom Assets + Reader/Tap Zones) on wide desktop screens (`>= 1024px`), collapsing to 1 column on narrow screens.
+
   * Floating modals for footnotes, search, TOC, jump-to, and book properties (or side-panel TOC).
+
   * Full keyboard controls: `ArrowRight` / `Space` / `PageDown` (next page), `ArrowLeft` / `PageUp` (prev page), `Esc` (close active modal/overlay or exit fullscreen), `Ctrl/Cmd+F` (in-book search), `T` (TOC), `F` (fullscreen), `S` (manual sync).
 
 ## 7. Internationalization (i18n)
 
 * Build with a clean key-based i18n module (`src/i18n/`) from the very start — **no hardcoded user-facing strings** in components.
+
 * **Default Language**: English (`en`).
+
 * **Second Bundled Language**: Russian (`ru`), 100% translated from day one.
+
 * **Language Setting**: `Auto` (follows `navigator.language`) / `English` / `Русский`, persisted in settings and synced.
+
 * **Adaptive Language Switcher**:
+
   * When `locales.length <= 2` (currently `en` + `ru`), clicking the language button cycles directly (`Auto → EN → RU`).
+
   * When `locales.length > 2` (as more languages are added), clicking opens a compact dropdown/popover menu listing `Auto` and all registered languages.
 
 ## 8. Implementation Roadmap (Phased Execution)
@@ -330,25 +478,37 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 Execute in clear, verifiable phases rather than building everything at once:
 
 1. **Phase 1 — App Shell, Local Storage & Streaming Parsers**:
+
    * Scaffold Vite (`base: './'`) + TypeScript + Preact + `vite-plugin-pwa` + Vitest + Playwright.
+
    * Implement OPFS file store + IndexedDB schema + LRU cache manager + `navigator.storage.estimate()` indicator.
+
    * Implement Web Worker streaming FB2 parser (`saxes`), random-access EPUB parser (`@zip.js/zip.js`), ZIP codepage handling (`Auto`/`CP866`/`Windows-1251`/`UTF-8`), and a local drag-and-drop / dev test-folder loader so the reader can be tested immediately without cloud auth.
 
 2. **Phase 2 — Reader Engine, Navigation & Ergonomics**:
+
    * Implement all 3 reading modes (Paginated with Slide/Fade/Page Flip/None animation, Chapter Scroll, Virtualized Continuous Scroll).
+
    * Implement structural `ReadingAnchor`, invisible 9-zone tap grid, footnotes (inline blue superscript + paginated bottom preview + responsive overlay), chapter-tick progress bar, status bar, TOC, in-book search, jump-to dialog, and book properties.
 
 3. **Phase 3 — Theming, Custom Assets & i18n**:
+
    * Implement 3-state theme mode (`Light`/`Dark`/`Auto`), independent Light & Dark customizable profiles, AMOLED preset, custom font & background loading, full typography controls, desktop max-width & keyboard shortcuts, and `en`/`ru` i18n.
 
 4. **Phase 4 — Multi-Source Cloud Storage (`BookSourceProvider` + `SyncProvider`), Dropbox & 3-Tier Book Matching**:
+
    * Implement decoupled `BookSourceProvider` (supporting multiple simultaneous sources: Local + clouds) and `SyncProvider` (single active sync backend) interfaces.
+
    * Implement 3-tier book identity matcher (`contentHash` → `pathSuffix` → `fileName` + metadata) in `src/sync/bookIdentity.ts` with comprehensive Vitest unit tests.
+
    * Implement **Dropbox** as the first concrete adapter (PKCE + refresh tokens, usable as both a Book Source and the Sync Backend) with manual per-source `catalog-<sourceId>.json.gz` builder, `progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `settings.json`, periodic/manual offline-safe 3-way sync, and background remote file update detection.
+
    * **Phase 4b (Follow-Up Providers)**: Add **Google Drive (`drive.appdata`)** as a dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** as `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`).
 
 5. **Phase 5 — Lazy WASM Archives (`.7z`/`.rar`) & Stress Testing**:
+
    * Add lazy-loaded WASM archive extractor for `.7z`/`.rar` with single-book vs. virtual-folder logic.
+
    * Run full performance, memory, and cross-browser verification on large synthetic and real test books.
 
 ## 9. Agent Self-Verification & Browser Testing Protocol
@@ -356,15 +516,23 @@ Execute in clear, verifiable phases rather than building everything at once:
 When developing and verifying UI/behavior in **Antigravity**, use **Playwright MCP** (or Playwright CLI tests) to inspect the live rendered application across engines and viewports:
 
 * **MCP Browser Configuration**:
+
   * Test in **Mozilla Firefox** (`npx @playwright/mcp@latest --browser=firefox`) AND **Chromium / Microsoft Edge** (`npx @playwright/mcp@latest --browser=msedge` or built-in Chrome DevTools MCP).
 
 * **Mandatory Verification Checklist After Each Phase**:
+
   1. **Zero Console/Runtime Errors**: Verify no uncaught exceptions or failed asset loads in both Firefox and Chromium.
+
   2. **Viewport Checks**: Inspect rendered screenshots and DOM at both **Mobile (`390×844`)** and **Desktop (`1280×800`)** viewports.
+
   3. **Pagination Integrity**: In Paginated mode, assert zero vertical overflow (`scrollHeight <= clientHeight`) and verify page turns advance cleanly without clipped lines.
+
   4. **Footnotes & Tap Zones**: Verify tapping a blue superscript footnote opens the overlay without triggering the underlying tap zone; verify `Esc` closes the overlay on desktop; verify bottom footnote preview appears *only* in Paginated mode.
+
   5. **Large-File Stress Test**: Include a `scripts/generate-test-books.mjs` script that generates a synthetic **8+ MB multi-chapter FB2** and a **large multi-chapter EPUB** into `test-books/` (gitignored), and support dropping user-provided real books (e.g., 8 MB FB2, 275 MB EPUB) into `test-books/` for local dev testing. Verify 100% of chapters parse and render without tab freeze.
+
   6. **Offline PWA Check**: Verify Service Worker registration and successful reload under Playwright offline mode (`context.setOffline(true)`).
+
   7. **i18n Check**: Switch between `en` and `ru` and verify all visible labels update with zero untranslated keys.
 
 ## 10. Git Workflow, Checkpoints & Session Continuity (`PROGRESS.md`)
@@ -372,25 +540,43 @@ When developing and verifying UI/behavior in **Antigravity**, use **Playwright M
 Because multi-phase builds may span multiple agent sessions (e.g., network disconnects or token limits), follow these mandatory continuity and rollback rules:
 
 * **Session Startup Protocol**: At the start of every session, BEFORE writing any code:
+
   1. Read `PROGRESS.md` (create it if it does not exist yet).
+
   2. Run `git status` and `git log -n 5 --oneline` to inspect the last known-good checkpoint and any uncommitted changes.
+
   3. Resume strictly from the next unfinished item in `PROGRESS.md`.
 
-* **`PROGRESS.md` Tracking File**:
-  * Maintain `PROGRESS.md` in the repository root and update it at the end of every completed subtask or before pausing.
-  * Structure `PROGRESS.md` with:
-    * **Current Phase & Active Task**
-    * **Phase Checklist** (`[x]` done, `[/]` in progress, `[ ]` pending)
-    * **Last Verified State** (last commit hash, passing commands: typecheck / build / Vitest / Playwright)
-    * **Known Issues & Exact Next Step** (concise instructions so a fresh session can continue immediately without re-discovering context).
+* **`PROGRESS.md` Live Working Checkpoint (Mid-Task Resumption)**:
+
+  * Maintain `PROGRESS.md` in the repository root not just as a post-commit summary, but as a **live execution log** so an interrupted session (disconnect / token limit) can continue directly on top of uncommitted edits without rolling back completed work.
+
+  * **Before starting any multi-file edit**, write an **Active Work Plan** into `PROGRESS.md` listing:
+
+    * The exact goal of the current subtask.
+
+    * Each specific file to create/modify and the intended change (`[ ]` pending, `[/]` editing, `[x]` done).
+
+  * **During execution**, update those file/sub-step markers incrementally as each logical piece is finished.
+
+  * On session resume, if `git status` shows uncommitted changes, cross-reference `git diff --stat` with `PROGRESS.md`'s **Active Work Plan** and finish the remaining unchecked files instead of discarding work.
+
+  * Keep the top-level sections intact: **Current Phase & Active Task**, **Active Work Plan (File-Level)**, **Phase Checklist**, **Last Verified State**, and **Known Issues & Exact Next Step**.
 
 * **Atomic Git Checkpoints & Rollback Discipline**:
+
   * Keep `.gitignore` updated so `node_modules/`, `dist/`, `test-books/`, `.env*`, and Playwright reports are never committed.
+
   * **Commit after every verified milestone** (e.g., after scaffold, after FB2 parser passes tests, after EPUB parser passes tests, after Paginated mode passes Playwright checks) using clear Conventional Commits (`feat(parser): streaming saxes FB2 worker`, `feat(reader): 9-zone tap grid and footnotes`).
+
   * **Mandatory Regression Tests for Every Bug Fix**: Whenever fixing a bug (e.g., malformed FB2 parsing, missing TOC entries, anchor drift on mode switch, pagination overflow), ALWAYS add a minimal, fast **Vitest unit/regression test** that reproduces the exact bug and passes after the fix. Run fast unit tests first during iteration and reserve heavy Playwright MCP browser runs for final phase/feature verification to avoid wasting tokens.
+
   * **Never commit broken code**: only commit after `npm run typecheck`, `npm run build`, and relevant tests pass.
+
   * **Mandatory Test Runner Watchdog**: ALWAYS run unit tests via `npm test` (or `node scripts/run-tests-with-timeout.mjs <args>`), **never** bare `vitest`, so synchronous infinite loops fail fast within 45s instead of hanging the agent session.
+
   * **Keep `AGENTS.md` Synchronized**: Whenever UI layout, navigation, sync protocol, or core architecture changes, update the corresponding sections of `AGENTS.md` in the same commit so it remains the single source of truth.
+
   * If a complex refactor breaks the build or tests and cannot be resolved quickly, roll back cleanly to the last working commit (`git checkout -- .` or `git reset --hard HEAD`) instead of piling up speculative fixes.
 
 ## 11. Future Tauri v2 Native Compatibility, CI/CD & Migration Tooling
@@ -398,24 +584,39 @@ Because multi-phase builds may span multiple agent sessions (e.g., network disco
 Start and complete the initial implementation as a **web PWA** (Phases 1–5). Design the codebase from day one so wrapping the same Vite + Preact frontend in **Tauri v2** (Desktop + Android) in a future **Phase 6** requires zero UI rewrites:
 
 * **Platform Abstraction Layer (`src/platform/`)**:
+
   * Never call OPFS, WASM archive extractors, or cloud `fetch()` directly from UI components. Route all platform-sensitive capabilities through clean TypeScript interfaces selected at runtime (`isTauri()`):
+
     * `BookSourceProvider` & `SyncProvider`: Web uses CORS-compatible cloud OAuth adapters (Dropbox, Google Drive `appDataFolder`, CORS-enabled WebDAV); Tauri can add native Rust HTTP adapters (Nextcloud/WebDAV, Yandex Disk, Google Drive, SMB without CORS) **and** a **Local Filesystem Book Source**.
+
     * `LocalFileStore`: Web uses OPFS + IndexedDB; Tauri swaps in direct native filesystem storage (bypassing browser storage quotas for 275+ MB EPUBs).
+
     * `HeavyComputeAdapter`: Isolate the heaviest workloads — archive extraction (`.zip`, `.7z`, `.rar`), gzip compression, SHA-256 hashing, and optionally streaming FB2/EPUB parsing — behind async interfaces so Web runs them in Web Workers (JS/WASM) while Tauri can offload them to **native Rust commands (`invoke`)** for maximum speed and minimal RAM on Cortex-A53/A73 phones.
+
     * **Shared Rust Core Crate (Native + `wasm32`)**: When implementing Tauri v2, extract heavy processing (FB2/EPUB streaming parsing, archive extraction, catalog indexing, and full-text search) into a single shared Rust core crate: compiled natively for Tauri Desktop/Android builds and compiled to `wasm32` (`wasm-bindgen` in Web Workers) for the Web PWA so both targets share one parser and indexing codebase.
+
     * **Touch Gestures (`isTauri()`)**: Pinch-to-zoom font scaling is disabled in the Web PWA solely because mobile browsers (Firefox, iOS Safari, Chrome) intercept two-finger pinch for native/accessibility page zoom. Re-enable pinch-to-zoom font scaling in the Tauri v2 Android build (gated via `isTauri()`), where native WebView pinch-zoom can be disabled cleanly.
+
     * **Hardware Volume Button Page-Turning (Android)**: Mobile web browsers do not expose physical volume buttons to PWAs. In the future Tauri v2 Android build, intercept `KEYCODE_VOLUME_UP` (previous page) and `KEYCODE_VOLUME_DOWN` (next page) natively in Android `MainActivity` (`onKeyDown` / `dispatchKeyEvent` when the Reader is active and configured) and forward those events to the WebView reader engine.
 
 * **Tauri Local-First Mode (Offline Reader + Optional Cloud Backup)**:
+
   * In Tauri builds (Android & Desktop), support operating as a traditional local e-book reader that opens books directly from local device folders without requiring a cloud library, with optional cloud backup/sync of reading progress (`states/`, `progress-index.json.gz`, `recent.json`, `settings.json`).
+
   * Keep the web PWA hosted on GitHub Pages fully functional as a universal zero-install client (with the subset of browser-compatible cloud providers).
 
 * **Automated Release Builds (GitHub Actions)**:
+
   * Maintain GitHub Actions workflows for:
+
     * **GitHub Pages PWA deployment** (`dist/`).
+
     * **Tauri v2 Desktop releases** (Windows, Linux, macOS via `tauri-apps/tauri-action`).
+
     * **Tauri v2 Android releases** (`.apk`/`.aab` for `aarch64` and `armv7` built on `ubuntu-latest` runners using Android SDK/NDK + release signing keystore from GitHub Secrets; local Android SDK/NDK used during active development).
 
 * **Future Post-Phase-4 Tooling: AlReader History Migration Script**:
+
   * **Do NOT implement until Phase 4 sync JSON schema is finalized.**
+
   * Build a standalone Node.js CLI utility (`scripts/import-alreader.mjs`) that takes an AlReader data directory (`catalogAR.db`, `favorAR.db`, `aliases.utf8.txt`, and `sync/` position files) plus a local folder of the user's books, maps each AlReader reading position to a normalized `ReadingAnchor` + 3-tier identity (`contentHash`, `pathSuffix`, `fileName`, `title`, `author`), and outputs ready-to-upload `progress-index.json.gz`, `recent.json`, and `states/<bookId>.json`.

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { type LanguagePreference, useI18n } from '@/i18n';
 import { isTauri } from '@/platform/env';
 import { clampColumnWidthPx } from '@/reader/scrollChrome';
 import { createWakeLockController } from '@/reader/wakeLock';
 import {
+  CacheManager,
   CHARS_PER_PAGE_STEP,
   clampCharsPerPage,
   DEFAULT_DEVICE_SETTINGS,
@@ -14,9 +16,11 @@ import {
   listCustomAssets,
   MAX_CHARS_PER_PAGE,
   MIN_CHARS_PER_PAGE,
+  type StorageBreakdown,
   useDeviceSettings,
   useReaderSettings,
 } from '@/storage';
+import { formatBytes } from '@/utils/formatBytes';
 import {
   BUILTIN_FONT_OPTIONS,
   DEFAULT_BODY_FONT,
@@ -190,6 +194,23 @@ export function SettingsView() {
   const [customFonts, setCustomFonts] = useState<CustomAssetRecord[]>([]);
   const [customBgs, setCustomBgs] = useState<CustomAssetRecord[]>([]);
   const [assetError, setAssetError] = useState<string | null>(null);
+  const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown>({
+    bookCount: 0,
+    pinnedBookCount: 0,
+    unpinnedBookCount: 0,
+    bookCacheBytes: 0,
+    unpinnedBookCacheBytes: 0,
+    readingStatesCount: 0,
+    readingStatesBytes: 0,
+    customAssetsCount: 0,
+    customAssetsBytes: 0,
+    appShellBytes: 0,
+    totalBrowserUsageBytes: 0,
+    quotaBytes: 0,
+    availableBytes: 0,
+    persisted: false,
+  });
+  const [showResetServiceConfirm, setShowResetServiceConfirm] = useState(false);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? Math.max(480, Math.floor(window.innerWidth)) : 1280
   );
@@ -232,9 +253,13 @@ export function SettingsView() {
   const wakeSupported = createWakeLockController().isSupported();
 
   const refreshCustomAssets = useCallback(async () => {
-    const all = await listCustomAssets();
+    const [all, breakdown] = await Promise.all([
+      listCustomAssets(),
+      new CacheManager().getStorageBreakdown(),
+    ]);
     setCustomFonts(all.filter((a) => a.kind === 'font'));
     setCustomBgs(all.filter((a) => a.kind === 'background'));
+    setStorageBreakdown(breakdown);
   }, []);
 
   useEffect(() => {
@@ -820,9 +845,10 @@ export function SettingsView() {
             </span>
             <input
               type="range"
-              min={4}
+              min={0}
               max={48}
               step={2}
+              data-testid="typography-margin-vertical"
               value={deviceSettings.marginVerticalPx}
               onInput={(e) =>
                 updateDeviceSettings((prev) => ({
@@ -914,6 +940,64 @@ export function SettingsView() {
             </label>
           )}
         </div>
+
+        <div class="service-data-box" data-testid="app-service-data-section">
+          <strong>{t('settings.serviceDataTitle')}</strong>
+          <p class="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+            {t('settings.serviceDataHint')}
+          </p>
+          <ul class="service-data-list">
+            <li data-testid="service-data-progress">
+              {t('settings.serviceDataProgress', {
+                count: storageBreakdown.readingStatesCount,
+                size: formatBytes(storageBreakdown.readingStatesBytes),
+              })}
+            </li>
+            <li data-testid="service-data-assets">
+              {t('settings.serviceDataAssets', {
+                count: storageBreakdown.customAssetsCount,
+                size: formatBytes(storageBreakdown.customAssetsBytes),
+              })}
+            </li>
+            <li data-testid="service-data-shell">
+              {t('settings.serviceDataShell', {
+                size: formatBytes(storageBreakdown.appShellBytes),
+                total: formatBytes(storageBreakdown.totalBrowserUsageBytes),
+                quota: formatBytes(storageBreakdown.quotaBytes),
+              })}
+            </li>
+          </ul>
+          <div class="settings-inline-controls">
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="clear-service-data-btn"
+              onClick={() => setShowResetServiceConfirm(true)}
+            >
+              {t('settings.clearServiceDataBtn')}
+            </button>
+          </div>
+        </div>
+
+        {showResetServiceConfirm && (
+          <ConfirmDialog
+            title={t('settings.clearServiceDataConfirmTitle')}
+            message={t('settings.clearServiceDataConfirmBody', {
+              size: formatBytes(
+                storageBreakdown.readingStatesBytes + storageBreakdown.customAssetsBytes
+              ),
+            })}
+            confirmLabel={t('common.confirm')}
+            cancelLabel={t('common.cancel')}
+            confirmDanger
+            onCancel={() => setShowResetServiceConfirm(false)}
+            onConfirm={async () => {
+              setShowResetServiceConfirm(false);
+              await new CacheManager().clearAppAndServiceData();
+              await refreshCustomAssets();
+            }}
+          />
+        )}
       </section>
 
       {/* Custom Fonts & Background Textures */}

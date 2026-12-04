@@ -54,6 +54,20 @@ function writeRawToStorage(
   }
 }
 
+export function resetAllSettingsToDefaults(): void {
+  syncedMemoryFallbackJson = null;
+  deviceMemoryFallbackJson = null;
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.removeItem === 'function') {
+      window.localStorage.removeItem(SETTINGS_STORAGE_KEY);
+      window.localStorage.removeItem(DEVICE_SETTINGS_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  notifyAllListeners(sanitizeSyncedSettings(undefined), { ...DEFAULT_DEVICE_SETTINGS });
+}
+
 export function resetSettingsMemoryFallbackForTests(): void {
   syncedMemoryFallbackJson = null;
   deviceMemoryFallbackJson = null;
@@ -67,7 +81,7 @@ export const DEFAULT_TAP_ZONES: TapZoneGrid = {
   middleCenter: 'toggleChrome',
   middleRight: 'nextPage',
   bottomLeft: 'prevPage',
-  bottomCenter: 'nextPage',
+  bottomCenter: 'toggleChrome',
   bottomRight: 'nextPage',
 };
 
@@ -308,9 +322,9 @@ function sanitizeDeviceSettings(
           : DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
     marginVerticalPx:
       typeof raw?.marginVerticalPx === 'number' && Number.isFinite(raw.marginVerticalPx)
-        ? Math.max(4, Math.min(48, Math.round(raw.marginVerticalPx)))
+        ? Math.max(0, Math.min(48, Math.round(raw.marginVerticalPx)))
         : typeof legacyTypo?.marginVerticalPx === 'number' && Number.isFinite(legacyTypo.marginVerticalPx)
-          ? Math.max(4, Math.min(48, Math.round(legacyTypo.marginVerticalPx)))
+          ? Math.max(0, Math.min(48, Math.round(legacyTypo.marginVerticalPx)))
           : DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
     wakeLock:
       typeof raw?.wakeLock === 'boolean'

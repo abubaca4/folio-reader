@@ -295,6 +295,107 @@ export async function getBookState(pathHash: string): Promise<BookStateRecord | 
   return db.get('states', pathHash);
 }
 
+export async function estimateParsedBooksContentBytes(): Promise<Map<string, number>> {
+  const db = await getFolioDB();
+  const perBook = new Map<string, number>();
+  const addBytes = (pathHash: string, bytes: number) => {
+    if (!pathHash || bytes <= 0) return;
+    perBook.set(pathHash, (perBook.get(pathHash) ?? 0) + bytes);
+  };
+
+  const tx = db.transaction(['chapters', 'footnotes', 'assets'], 'readonly');
+
+  let chCursor = await tx.objectStore('chapters').openCursor();
+  while (chCursor) {
+    const rec = chCursor.value;
+    addBytes(rec.pathHash, ((rec.html?.length ?? 0) + (rec.title?.length ?? 0)) * 2);
+    chCursor = await chCursor.continue();
+  }
+
+  let fnCursor = await tx.objectStore('footnotes').openCursor();
+  while (fnCursor) {
+    const rec = fnCursor.value;
+    addBytes(rec.pathHash, ((rec.html?.length ?? 0) + (rec.title?.length ?? 0)) * 2);
+    fnCursor = await fnCursor.continue();
+  }
+
+  let assetCursor = await tx.objectStore('assets').openCursor();
+  while (assetCursor) {
+    const rec = assetCursor.value;
+    const size = rec.data?.byteLength ?? rec.blob?.size ?? 0;
+    addBytes(rec.pathHash, size);
+    assetCursor = await assetCursor.continue();
+  }
+
+  await tx.done;
+  return perBook;
+}
+
+export async function estimateAppServiceData(): Promise<{
+  readingStatesCount: number;
+  readingStatesBytes: number;
+  customAssetsCount: number;
+  customAssetsBytes: number;
+}> {
+  const db = await getFolioDB();
+  const [states, queue, customAssets] = await Promise.all([
+    db.getAll('states'),
+    db.getAll('syncQueue'),
+    db.getAll('customAssets'),
+  ]);
+
+  let readingStatesBytes = 0;
+  for (const st of states) {
+    readingStatesBytes += JSON.stringify(st).length * 2;
+  }
+  for (const q of queue) {
+    readingStatesBytes += JSON.stringify(q).length * 2;
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+      for (const k of [
+        'folio-reader-settings-v1',
+        'folio-reader-device-settings-v1',
+        'folio-reader-lang-v1',
+      ]) {
+        const val = window.localStorage.getItem(k);
+        if (val) {
+          readingStatesBytes += val.length * 2;
+        }
+      }
+    }
+  } catch {
+    // Ignore localStorage access errors.
+  }
+
+  let customAssetsBytes = 0;
+  for (const ca of customAssets) {
+    customAssetsBytes += ca.data?.byteLength ?? ca.blob?.size ?? 0;
+  }
+
+  return {
+    readingStatesCount: states.length,
+    readingStatesBytes,
+    customAssetsCount: customAssets.length,
+    customAssetsBytes,
+  };
+}
+
+/**
+ * Clears reading progress (`states`), sync queue, and custom assets (`customAssets`)
+ * while leaving cached books (`books`, `chapters`, `footnotes`, `assets`, OPFS) untouched.
+ */
+export async function clearAppServiceData(): Promise<void> {
+  const db = await getFolioDB();
+  const tx = db.transaction(['states', 'syncQueue', 'customAssets'], 'readwrite');
+  await Promise.all([
+    tx.objectStore('states').clear(),
+    tx.objectStore('syncQueue').clear(),
+    tx.objectStore('customAssets').clear(),
+  ]);
+  await tx.done;
+}
+
 export async function putCustomAsset(asset: CustomAssetRecord): Promise<void> {
   const needsArrayBuffer = asset.kind === 'font' || !supportsBlobStructuredClone();
   const record: CustomAssetRecord = needsArrayBuffer

@@ -3,20 +3,25 @@ import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { h, render } from 'preact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, resolveTopbarSwipeTab } from '@/App';
+import { LibraryView } from '@/components/LibraryView';
 import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
 import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
 import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
 import { PaginatedView } from '@/components/reader/PaginatedView';
 import { ReaderView } from '@/components/reader/ReaderView';
+import { TocModal } from '@/components/reader/TocModal';
 import { SettingsView } from '@/components/SettingsView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
+import { getPlatform } from '@/platform';
 import {
   applyRemoteSyncedSettings,
   clampCharsPerPage,
   DEFAULT_TAP_ZONES,
+  getBookMetadata,
   getBookState,
   IndexedDBFallbackFileStore,
+  listCustomAssets,
   loadDeviceSettings,
   loadReaderSettings,
   loadSyncedSettings,
@@ -24,6 +29,7 @@ import {
   putBookMetadata,
   putBookState,
   putChaptersBatch,
+  putCustomAsset,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
   saveReaderSettings,
@@ -170,10 +176,11 @@ describe('reader metrics, anchoring, search & settings', () => {
     expect((fuzzy.blockEl?.textContent ?? '').slice(fuzzy.charOffset)).toMatch(/^jumps over/);
   });
 
-  it('persists tap grid defaults and overrides in ReaderSettings', () => {
+  it('persists tap grid defaults (bottomCenter -> toggleChrome) and overrides in ReaderSettings', () => {
     const defaults = loadReaderSettings();
     expect(defaults.readingMode).toBe('paginated');
     expect(defaults.tapZones).toEqual(DEFAULT_TAP_ZONES);
+    expect(defaults.tapZones.bottomCenter).toBe('toggleChrome');
 
     saveReaderSettings({
       ...defaults,
@@ -779,7 +786,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       // Disabling fullscreen tap zone restores bottom-bar Fullscreen button and fallback exit button.
       saveReaderSettings({
         ...loadReaderSettings(),
-        tapZones: { ...DEFAULT_TAP_ZONES, middleCenter: 'none' },
+        tapZones: { ...DEFAULT_TAP_ZONES, middleCenter: 'none', bottomCenter: 'none' },
       });
       await new Promise((r) => setTimeout(r, 20));
       const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
@@ -1360,6 +1367,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         tapZones: {
           ...DEFAULT_TAP_ZONES,
           middleCenter: 'nextPage',
+          bottomCenter: 'nextPage',
         },
       });
       render(
@@ -2349,6 +2357,199 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(null, readerHost);
       settingsHost.remove();
       readerHost.remove();
+    }
+  });
+
+  it('renders 2-line AlReader-style TOC rows without indent on flat TOCs and with bullets only on nested leaves', async () => {
+    const flatMeta = makeMeta({
+      pathHash: 'toc-flat',
+      chapterCount: 2,
+      chapterWeights: [16 * 1024, 1024],
+      toc: [
+        {
+          id: 't1',
+          title: 'Very Long Chapter Title That Should Wrap Across Multiple Lines Without Ellipsis',
+          chapterIndex: 0,
+          children: [],
+        },
+        { id: 't2', title: 'Second Chapter', chapterIndex: 1, children: [] },
+      ],
+    });
+    const nestedMeta = makeMeta({
+      pathHash: 'toc-nested',
+      chapterCount: 3,
+      chapterWeights: [2048, 4096, 2048],
+      toc: [
+        {
+          id: 'part-1',
+          title: 'Part One',
+          chapterIndex: 0,
+          children: [
+            { id: 'sub-1', title: 'Nested Leaf Chapter', chapterIndex: 1, children: [] },
+          ],
+        },
+        { id: 'part-2', title: 'Top-Level Leaf Chapter', chapterIndex: 2, children: [] },
+      ],
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      // 1) Flat TOC: zero toggle carets, zero spacers, zero leaf dots, zero nested lists, 2-line metadata
+      render(
+        h(TocModal, {
+          book: flatMeta,
+          metrics: buildChapterMetrics(flatMeta, undefined, 1024),
+          currentChapterIndex: 0,
+          bookmarks: [],
+          onSelectChapter: () => {},
+          onSelectBookmark: () => {},
+          onDeleteBookmark: () => {},
+          onClose: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.querySelectorAll('.toc-toggle-btn')).toHaveLength(0);
+      expect(host.querySelectorAll('.toc-toggle-spacer')).toHaveLength(0);
+      expect(host.querySelectorAll('.toc-leaf-dot')).toHaveLength(0);
+      expect(host.querySelectorAll('.toc-list-nested')).toHaveLength(0);
+      const firstBtn = host.querySelector('.toc-item-btn') as HTMLElement;
+      expect(firstBtn.querySelector('.toc-item-title')?.textContent).toContain('Without Ellipsis');
+      const metas = Array.from(firstBtn.querySelectorAll('.toc-item-meta')).map((el) => el.textContent);
+      expect(metas).toEqual(['16 pp.', '0.0%, p. 1']);
+
+      // 2) Hierarchical TOC: caret only on parent node, nested list indented, nested leaf has bullet dot
+      render(null, host);
+      render(
+        h(TocModal, {
+          book: nestedMeta,
+          metrics: buildChapterMetrics(nestedMeta, undefined, 1024),
+          currentChapterIndex: 1,
+          bookmarks: [],
+          onSelectChapter: () => {},
+          onSelectBookmark: () => {},
+          onDeleteBookmark: () => {},
+          onClose: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.querySelectorAll('.toc-toggle-btn')).toHaveLength(1);
+      expect(host.querySelectorAll('.toc-list-nested')).toHaveLength(1);
+      const dots = host.querySelectorAll('.toc-leaf-dot');
+      expect(dots).toHaveLength(1);
+      expect(dots[0]?.textContent).toBe('•');
+    } finally {
+      render(null, host);
+      host.remove();
+    }
+  });
+
+  it('reports actual Book Cache (0 B when empty) in Library and protects clear actions with confirmation dialogs', async () => {
+    const platform = getPlatform();
+    const estSpy = vi.spyOn(platform, 'estimateStorage').mockResolvedValue({
+      usage: 3 * 1024 * 1024,
+      quota: 50 * 1024 * 1024,
+      persisted: false,
+    });
+
+    await putBookState({ pathHash: 'saved-progress', updatedAt: 500, percent: 42 });
+    await putCustomAsset({
+      id: 'bg-1',
+      kind: 'background',
+      name: 'Paper',
+      fileName: 'paper.png',
+      mimeType: 'image/png',
+      blob: new Blob([new Uint8Array(1024)]),
+      data: new ArrayBuffer(1024),
+      addedAt: 500,
+    });
+
+    const libHost = document.createElement('div');
+    document.body.appendChild(libHost);
+    const settingsHost = document.createElement('div');
+    document.body.appendChild(settingsHost);
+
+    try {
+      // 1) Library with 0 cached books reports 0 B Book Cache despite 3 MB browser usage
+      render(h(LibraryView, {}), libHost);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(libHost.querySelector('[data-testid="book-cache-size"]')?.textContent).toContain('0 B');
+
+      // Add pinned + unpinned book, refresh Library
+      await putBookMetadata(makeMeta({ pathHash: 'pinned-book', isPinned: true, fileSize: 1000 }));
+      await putBookMetadata(makeMeta({ pathHash: 'unpinned-book', isPinned: false, fileSize: 2000 }));
+      await putChaptersBatch([
+        {
+          pathHash: 'unpinned-book',
+          chapterIndex: 0,
+          chapterId: 'ch0',
+          title: 'Unpinned',
+          html: '<p>Data</p>',
+          charCount: 4,
+          cumulativeCharOffset: 0,
+          blockCount: 1,
+        },
+      ]);
+      render(null, libHost);
+      render(h(LibraryView, {}), libHost);
+      await new Promise((r) => setTimeout(r, 40));
+
+      // Click Clear unpinned -> confirmation dialog opens; Cancel keeps unpinned book
+      (libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(libHost.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull();
+      (libHost.querySelector('[data-testid="confirm-dialog-cancel"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(libHost.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
+      expect(await getBookMetadata('unpinned-book')).toBeDefined();
+
+      // Confirm Clear unpinned -> deletes ONLY unpinned book, keeps pinned book, progress, custom asset
+      (libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
+      (libHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(await getBookMetadata('unpinned-book')).toBeUndefined();
+      expect(await getBookMetadata('pinned-book')).toBeDefined();
+      expect(await getBookState('saved-progress')).toBeDefined();
+      expect(await listCustomAssets()).toHaveLength(1);
+
+      // 2) Settings -> Device-Local App & Service Data reporting & confirmation-protected reset
+      render(h(SettingsView, {}), settingsHost);
+      await new Promise((r) => setTimeout(r, 40));
+      const serviceBox = settingsHost.querySelector('[data-testid="app-service-data-section"]');
+      expect(serviceBox).not.toBeNull();
+      expect(
+        settingsHost.querySelector('[data-testid="service-data-progress"]')?.textContent
+      ).toContain('1 book(s)');
+      expect(
+        settingsHost.querySelector('[data-testid="service-data-assets"]')?.textContent
+      ).toContain('1 item(s)');
+
+      // Cancel preserves states & custom assets
+      (settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(settingsHost.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull();
+      (settingsHost.querySelector('[data-testid="confirm-dialog-cancel"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(await getBookState('saved-progress')).toBeDefined();
+      expect(await listCustomAssets()).toHaveLength(1);
+
+      // Confirm deletes states & custom assets while keeping pinned-book intact
+      (settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 15));
+      (settingsHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(await getBookState('saved-progress')).toBeUndefined();
+      expect(await listCustomAssets()).toHaveLength(0);
+      expect(await getBookMetadata('pinned-book')).toBeDefined();
+    } finally {
+      estSpy.mockRestore();
+      render(null, libHost);
+      render(null, settingsHost);
+      libHost.remove();
+      settingsHost.remove();
     }
   });
 });

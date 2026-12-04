@@ -36,7 +36,8 @@
 }
 
 .nav-btn,
-.primary-btn {
+.primary-btn,
+.danger-btn {
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
@@ -53,8 +54,16 @@
   font-weight: 500;
 }
 
+.danger-btn {
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  color: #ffffff;
+  font-weight: 500;
+}
+
 .nav-btn:disabled,
-.primary-btn:disabled {
+.primary-btn:disabled,
+.danger-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -346,7 +355,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   overflow: hidden;
   position: relative;
 }
@@ -408,7 +417,7 @@
 }
 
 .reader-shell-fullscreen .reader-article-frame {
-  border-color: transparent;
+  border: none;
   border-radius: 0;
 }
 
@@ -579,6 +588,18 @@
   height: 1px;
   opacity: 0;
   pointer-events: none;
+}
+
+.paginated-prose {
+  orphans: 1;
+  widows: 1;
+}
+
+.paginated-prose p,
+.paginated-prose li,
+.paginated-prose blockquote {
+  orphans: 1;
+  widows: 1;
 }
 
 .paginated-prose > :first-child {
@@ -920,7 +941,7 @@
 .reader-progress-bar {
   position: relative;
   height: 8px;
-  margin: 2px calc(12px + var(--reader-safe-right, 0px)) 0 calc(12px + var(--reader-safe-left, 0px));
+  margin: 0 calc(12px + var(--reader-safe-right, 0px)) 0 calc(12px + var(--reader-safe-left, 0px));
   border-radius: 999px;
   background: var(--color-surface-elevated);
   border: 1px solid var(--color-border);
@@ -1171,21 +1192,37 @@
 
 .toc-list {
   list-style: none;
-  margin: 2px 0 2px 16px;
+  margin: 0;
   padding: 0;
+}
+
+.toc-list-nested {
+  margin: 2px 0 2px 16px;
 }
 
 .toc-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
 }
 
 .toc-toggle-btn,
-.toc-toggle-spacer {
+.toc-toggle-spacer,
+.toc-leaf-dot {
   width: 24px;
   height: 24px;
   flex: 0 0 24px;
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toc-leaf-dot {
+  width: 16px;
+  flex: 0 0 16px;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
 }
 
 .toc-toggle-btn {
@@ -1205,37 +1242,75 @@
   border: none;
   color: var(--color-text);
   cursor: pointer;
-  padding: 6px 8px;
+  padding: 7px 8px;
   text-align: left;
   border-radius: 4px;
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
 }
 
 .toc-item-btn:hover {
   background: var(--color-surface-elevated);
 }
 
-.toc-item-active {
+.toc-item-active .toc-item-title {
   font-weight: 700;
   color: var(--color-accent);
   text-decoration: underline;
 }
 
 .toc-item-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.toc-item-meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .toc-item-meta {
   flex: 0 0 auto;
   font-size: 0.76rem;
   color: var(--color-text-muted);
+}
+
+.confirm-modal-dialog {
+  max-width: 460px;
+}
+
+.confirm-dialog-message {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--color-text);
+}
+
+.service-data-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.service-data-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.86rem;
 }
 
 .bookmark-list,
@@ -1591,7 +1666,7 @@
   }
 
   .reader-progress-bar {
-    margin: 2px calc(6px + var(--reader-safe-right, 0px)) 0 calc(6px + var(--reader-safe-left, 0px));
+    margin: 0 calc(6px + var(--reader-safe-right, 0px)) 0 calc(6px + var(--reader-safe-left, 0px));
   }
 
   .reader-status-bar {
@@ -1614,7 +1689,7 @@
   }
 
   .paginated-stage {
-    padding: 8px calc(10px + var(--reader-safe-right, 0px)) 8px calc(10px + var(--reader-safe-left, 0px));
+    padding: var(--reader-margin-y, 12px) calc(10px + var(--reader-safe-right, 0px)) var(--reader-margin-y, 12px) calc(10px + var(--reader-safe-left, 0px));
   }
 
   .chapter-scroll-viewport {

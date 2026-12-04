@@ -50,6 +50,7 @@ function TocBranch({
   metrics,
   currentChapterIndex,
   expandedIds,
+  depth = 0,
   onToggleExpand,
   onSelect,
 }: {
@@ -57,14 +58,17 @@ function TocBranch({
   metrics: BookChapterMetrics;
   currentChapterIndex: number;
   expandedIds: Set<string>;
+  depth?: number;
   onToggleExpand: (id: string) => void;
   onSelect: (chapterIndex: number) => void;
 }) {
   const { t } = useI18n();
   if (items.length === 0) return null;
 
+  const hasLevelParents = items.some((it) => it.children.length > 0);
+
   return (
-    <ul class="toc-list">
+    <ul class={`toc-list ${depth > 0 ? 'toc-list-nested' : ''}`}>
       {items.map((item) => {
         const hasChildren = item.children.length > 0;
         const isExpanded = expandedIds.has(item.id);
@@ -86,9 +90,11 @@ function TocBranch({
                 >
                   {isExpanded ? '▾' : '▸'}
                 </button>
-              ) : (
+              ) : depth > 0 ? (
+                <span class="toc-leaf-dot" aria-hidden="true">•</span>
+              ) : hasLevelParents ? (
                 <span class="toc-toggle-spacer" aria-hidden="true" />
-              )}
+              ) : null}
 
               <button
                 type="button"
@@ -96,12 +102,16 @@ function TocBranch({
                 onClick={() => onSelect(item.chapterIndex)}
               >
                 <span class="toc-item-title">{item.title}</span>
-                <span class="toc-item-meta">
-                  {t('reader.tocEntryStats', {
-                    page: stats.startPage,
-                    percent: stats.startPercent.toFixed(1),
-                    length: stats.pageLength,
-                  })}
+                <span class="toc-item-meta-row">
+                  <span class="toc-item-meta">
+                    {t('reader.tocEntryLength', { length: stats.pageLength })}
+                  </span>
+                  <span class="toc-item-meta">
+                    {t('reader.tocEntryPosition', {
+                      percent: stats.startPercent.toFixed(1),
+                      page: stats.startPage,
+                    })}
+                  </span>
                 </span>
               </button>
             </div>
@@ -112,6 +122,7 @@ function TocBranch({
                 metrics={metrics}
                 currentChapterIndex={currentChapterIndex}
                 expandedIds={expandedIds}
+                depth={depth + 1}
                 onToggleExpand={onToggleExpand}
                 onSelect={onSelect}
               />
@@ -274,7 +285,9 @@ export function TocModal({
                       }}
                     >
                       <span class="toc-item-title">{bm.label}</span>
-                      <span class="toc-item-meta">{bm.anchor.globalPercent.toFixed(2)}%</span>
+                      <span class="toc-item-meta-row">
+                        <span class="toc-item-meta">{bm.anchor.globalPercent.toFixed(2)}%</span>
+                      </span>
                     </button>
                     <button
                       type="button"

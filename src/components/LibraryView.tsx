@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useI18n } from '@/i18n';
 import type { IngestResult, ParseProgress, ZipBookEntry } from '@/parsers';
 import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/parserClient';
-import { getPlatform, type StorageEstimate } from '@/platform';
 import { navigateTo } from '@/router/hashRouter';
-import { CacheManager, getAsset, listBooks } from '@/storage';
+import { CacheManager, getAsset, listBooks, type StorageBreakdown } from '@/storage';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
 
@@ -53,11 +53,23 @@ export function LibraryView() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [books, setBooks] = useState<BookMetadata[]>([]);
-  const [storageEstimate, setStorageEstimate] = useState<StorageEstimate>({
-    usage: 0,
-    quota: 0,
+  const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown>({
+    bookCount: 0,
+    pinnedBookCount: 0,
+    unpinnedBookCount: 0,
+    bookCacheBytes: 0,
+    unpinnedBookCacheBytes: 0,
+    readingStatesCount: 0,
+    readingStatesBytes: 0,
+    customAssetsCount: 0,
+    customAssetsBytes: 0,
+    appShellBytes: 0,
+    totalBrowserUsageBytes: 0,
+    quotaBytes: 0,
+    availableBytes: 0,
     persisted: false,
   });
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [devBooks, setDevBooks] = useState<DevTestBookFile[]>([]);
   const [zipCodepage, setZipCodepage] = useState<ZipCodepage>('auto');
   const [isDragging, setIsDragging] = useState(false);
@@ -71,12 +83,13 @@ export function LibraryView() {
   } | null>(null);
 
   const refreshLibrary = async () => {
-    const [cachedList, estimate] = await Promise.all([
+    const cacheMgr = new CacheManager();
+    const [cachedList, breakdown] = await Promise.all([
       listBooks(),
-      getPlatform().estimateStorage(),
+      cacheMgr.getStorageBreakdown(),
     ]);
     setBooks(cachedList);
-    setStorageEstimate(estimate);
+    setStorageBreakdown(breakdown);
   };
 
   useEffect(() => {
@@ -291,27 +304,54 @@ export function LibraryView() {
         <div class="storage-summary" data-testid="storage-quota">
           <div>
             <strong>{t('library.storageQuota')}:</strong>{' '}
-            <span>
+            <span data-testid="book-cache-size">
               {t('library.storageEstimate', {
-                used: formatBytes(storageEstimate.usage),
-                quota: formatBytes(storageEstimate.quota),
+                used: formatBytes(storageBreakdown.bookCacheBytes),
+                available: formatBytes(storageBreakdown.availableBytes),
               })}
             </span>{' '}
             <span class="muted">
-              ({storageEstimate.persisted ? t('library.storagePersisted') : t('library.storageBestEffort')})
+              ({storageBreakdown.persisted ? t('library.storagePersisted') : t('library.storageBestEffort')})
             </span>
           </div>
           <button
             type="button"
             class="nav-btn"
-            onClick={async () => {
-              await cache.clearUnpinned();
-              await refreshLibrary();
-            }}
+            data-testid="clear-unpinned-cache-btn"
+            onClick={() => setShowClearConfirm(true)}
           >
             {t('library.evictOld')}
           </button>
         </div>
+
+        {showClearConfirm && (
+          <ConfirmDialog
+            title={t('library.clearUnpinnedConfirmTitle')}
+            message={
+              storageBreakdown.unpinnedBookCount > 0
+                ? t('library.clearUnpinnedConfirmBody', {
+                    count: storageBreakdown.unpinnedBookCount,
+                    size: formatBytes(storageBreakdown.unpinnedBookCacheBytes),
+                  })
+                : t('library.clearUnpinnedNone')
+            }
+            confirmLabel={
+              storageBreakdown.unpinnedBookCount > 0
+                ? t('common.confirm')
+                : t('common.close')
+            }
+            cancelLabel={t('common.cancel')}
+            confirmDanger={storageBreakdown.unpinnedBookCount > 0}
+            onCancel={() => setShowClearConfirm(false)}
+            onConfirm={async () => {
+              setShowClearConfirm(false);
+              if (storageBreakdown.unpinnedBookCount > 0) {
+                await cache.clearUnpinned();
+                await refreshLibrary();
+              }
+            }}
+          />
+        )}
       </section>
 
       {archiveChoice && (

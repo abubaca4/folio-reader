@@ -157,9 +157,11 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       desktopMaxWidthPx: 920,
       cacheLimitPreset: '2gb',
       marginHorizontalPx: 32,
+      marginVerticalPx: 0,
       wakeLock: true,
       extendedReadingArea: true,
     });
+    expect(loadDeviceSettings().marginVerticalPx).toBe(0);
 
     // Verify synced settings object/storage does NOT contain device-local fields.
     const syncedObj = loadSyncedSettings() as unknown as Record<string, unknown>;
@@ -223,5 +225,9 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(appCss).toContain('--reader-safe-bottom: 0px;');
     expect(appCss).toContain('.reader-drawer');
     expect(appCss).toContain('.modal-backdrop');
+    expect(appCss).toContain('orphans: 1;');
+    expect(appCss).toContain('widows: 1;');
+    expect(appCss).toContain('white-space: normal;');
+    expect(appCss).toContain('.toc-list-nested');
   });
 });

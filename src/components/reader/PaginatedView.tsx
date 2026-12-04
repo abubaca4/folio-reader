@@ -263,7 +263,7 @@ export function PaginatedView({
       return;
     }
 
-    const previewKey = `${chapter.chapterIndex}:${pageIndex}:${layout.pageWidth}:${fontSize}`;
+    const previewKey = `${chapter.chapterIndex}:${pageIndex}:${layout.pageWidth}:${layout.pageHeight}:${fontSize}`;
     const stride = layout.pageWidth + COLUMN_GAP;
     const colsRect = cols.getBoundingClientRect();
     const links = prose.querySelectorAll<HTMLAnchorElement>('a[data-footnote]');
@@ -324,7 +324,7 @@ export function PaginatedView({
     return () => {
       active = false;
     };
-  }, [book.pathHash, chapter, pageIndex, layout.pageWidth, fontSize]);
+  }, [book.pathHash, chapter, pageIndex, layout.pageWidth, layout.pageHeight, fontSize]);
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor => {
     const prose = proseRef.current;
