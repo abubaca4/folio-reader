@@ -2,18 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Deletion Tombstones & Large-Library Incremental Rendering
-- **Active Task**: Adding compact `tombstones` deletion sync in `progress-index.json.gz`, documenting tombstone semantics in `AGENTS.md`, raising `MAX_RECENT_BOOKS` to 1,000, and adding batch-of-40 `IntersectionObserver` incremental rendering + lazy image loading in `LibraryView`
+- **Current Phase**: Standalone Tooling — AlReader `.cloudreader/` Migration Exporter
+- **Active Task**: Reverse-engineering AlReader SQLite + `sync/` binary format against 3 reference books (`docs/alreader-format.md`) and building `scripts/import-alreader.mjs` to export full reading history into `./alreader-export/` (`progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `import-report.txt`)
 
 ## Active Work Plan (File-Level)
 
-Goal: Sync "Remove from history" cleanly across devices without resurrection, allow 1,000-entry `recent.json`, and keep large 600+ book Recent lists 60 fps.
+Goal: Document AlReader's data schemas/offsets and produce a standalone CLI migration tool under `scripts/` without modifying or bloating `dist/`.
 
-- [x] `AGENTS.md` & `src/storage/db.ts` — document tombstone-based history deletion in Sections 3.3/3.4 and add `getPersistedTombstones`/`putPersistedTombstones` in `syncCache`
-- [x] `src/sync/syncEngine.ts` — extend `progress-index.json.gz` schema with optional `tombstones?: Record<string, number>`, propagate deletions cleanly on sync, prune tombstones when a book is re-opened later (`> deletedAt`), and raise `MAX_RECENT_BOOKS` to `1000`
-- [x] `src/components/LibraryView.tsx` & `src/styles/app.css` — render Recent list incrementally in batches of 40 via `IntersectionObserver` bottom sentinel and add `loading="lazy" decoding="async"` on cover `<img>`
-- [x] `src/sync/syncEngine.test.ts` & `src/components/LibraryView.test.ts` — update `MAX_RECENT_BOOKS` test and add Vitest tests for tombstone deletion propagation, re-open tombstone cleanup, and 600+ item batch-of-40 lazy rendering
-- [x] Run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
+- [x] Inspect `./alreader-import/` (`catalogAR.db`, `favorAR.db`, `aliases.utf8.txt`, `1_1`–`1_4`, `sync/*`) and verify offsets against the 3 reference books in `F:\Разное\BOOKS`; document in `docs/alreader-format.md`
+- [x] Build `scripts/import-alreader.mjs` supporting `--alreader-dir`, `--books-dir`, `--out-dir`, `--dry-run`, `--verify-samples` and reusing project `bookIdentity` + FB2/EPUB parsers
+- [x] Run `--verify-samples` on the 3 reference books, generate full `./alreader-export/`, inspect `import-report.txt`
+- [x] Verify `.gitignore`, `npm run typecheck`, `npm test`, update `PROGRESS.md`, and commit `scripts/import-alreader.mjs` + `docs/alreader-format.md`
 
 ## Phase Checklist
 
@@ -46,8 +45,8 @@ Goal: Sync "Remove from history" cleanly across devices without resurrection, al
 
 ## Last Verified State
 
-- **Last Commit**: `25dfaf7` -> committing Phase 4.2 deletion tombstones (`progress-index.json.gz`), 1,000-entry `recent.json`, and batch-of-40 lazy Recent rendering
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 94 tests passed in 5.54s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `79dbc00` -> committing standalone AlReader migration exporter (`scripts/import-alreader.mjs`) & format specification (`docs/alreader-format.md`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 94 tests passed in 5.51s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries), `node scripts/import-alreader.mjs --verify-samples` (3/3 ground-truth anchors verified), `node scripts/import-alreader.mjs` (267/267 matched books exported to `./alreader-export/`, 0 parse errors)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

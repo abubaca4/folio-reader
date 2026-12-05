@@ -6,3 +6,5 @@ test-books/
 playwright-report/
 test-results/
 .playwright-mcp/
+alreader-import/
+alreader-export/
