@@ -1087,6 +1087,9 @@ describe('reader metrics, anchoring, search & settings', () => {
     try {
       render(h(SettingsView, {}), host);
       await new Promise((r) => setTimeout(r, 20));
+      const versionBadge = host.querySelector('[data-testid="settings-app-version"]');
+      expect(versionBadge).not.toBeNull();
+      expect(versionBadge?.textContent).toMatch(/^Folio Reader v\d+\.\d+\.\d+$/);
       const spinInput = host.querySelector('[data-testid="settings-chars-per-page"]') as HTMLInputElement;
       const decBtn = host.querySelector('[data-testid="settings-chars-per-page-dec"]') as HTMLButtonElement;
       const incBtn = host.querySelector('[data-testid="settings-chars-per-page-inc"]') as HTMLButtonElement;

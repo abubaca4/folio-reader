@@ -593,6 +593,16 @@ Because multi-phase builds may span multiple agent sessions (e.g., network disco
 
   * **Mandatory Test Runner Watchdog**: ALWAYS run unit tests via `npm test` (or `node scripts/run-tests-with-timeout.mjs <args>`), **never** bare `vitest`, so synchronous infinite loops fail fast within 45s instead of hanging the agent session.
 
+  * **Semantic Versioning (`MAJOR.MINOR.PATCH`)**: Maintain the application version in `package.json` (synced with top-level `package-lock.json`) using `MAJOR.MINOR.PATCH` and bump it **in the same commit** for every shipped behavioral/visual change:
+
+    * **`MAJOR`**: stays `0` until the first stable `1.0.0` release; after `1.0.0`, increment ONLY on breaking changes (e.g., breaking backward compatibility with older synced history or config files).
+
+    * **`MINOR`**: increment and reset `PATCH` to `0` whenever adding **new functionality** (`feat:` commits, e.g. `0.2.11` → `0.3.0`).
+
+    * **`PATCH`**: increment on **bug fixes, UI polish, and performance/behavior fixes** (`fix:`, `perf:`, `style:`, `refactor:` commits affecting shipped app behavior, e.g. `0.2.11` → `0.2.12`).
+
+    * **No bump** on docs-only, test-only, standalone tooling, or repo-chore commits (`docs:`, `test:`, `chore:`, `ci:`) that do not change shipped app behavior.
+
   * **Keep `AGENTS.md` Synchronized**: Whenever UI layout, navigation, sync protocol, or core architecture changes, update the corresponding sections of `AGENTS.md` in the same commit so it remains the single source of truth.
 
   * If a complex refactor breaks the build or tests and cannot be resolved quickly, roll back cleanly to the last working commit (`git checkout -- .` or `git reset --hard HEAD`) instead of piling up speculative fixes.

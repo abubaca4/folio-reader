@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Bundle Optimization, Dependency Hygiene & Docs
-- **Active Task**: Code-splitting secondary views and heavy parser fallbacks via dynamic `import()` + Rollup `manualChunks`, safely updating outdated/deprecated direct dependencies, and adding live link & code-splitting spec to `README.md` and `AGENTS.md`
+- **Current Phase**: Phase 4.2 — Semantic Versioning & Build Version Display
+- **Active Task**: Adding SemVer (`MAJOR.MINOR.PATCH`) policy to `AGENTS.md`, backfilling `package.json`/`package-lock.json` version from `git log`, injecting `__APP_VERSION__`, and displaying the app version in Settings
 
 ## Active Work Plan (File-Level)
 
-Goal: Drop the main startup JS chunk well below 300 kB with zero Vite chunk-size warnings (keeping Workbox precaching complete), safely refresh direct dependencies, and document the live app URL and code-splitting standard.
+Goal: Maintain deterministic `MAJOR.MINOR.PATCH` versioning tied to commit semantics and surface the active build version in Settings for easy mobile PWA verification.
 
-- [x] `src/App.tsx`, `src/components/lazyView.tsx`, `src/parsers/parserClient.ts`, `src/sync/syncEngine.ts`, `src/reader/chapterLoader.ts`, `src/reader/bookSearch.ts`, `src/components/LibraryView.tsx`, `src/components/SettingsView.tsx`, `vite.config.ts` — lazily load secondary views (`LibraryView`, `ReaderView`, `SettingsView`, `CloudBrowserView`, `CloudConnectionsModal`), defer non-worker `ingestService` and EPUB/search parser imports, fix `<label>` spinbox semantics in `SettingsView`, and configure `manualChunks` (`index` down to `146.07 kB` / `42.43 kB` gzip, 0 warnings, `29` Workbox precached entries)
-- [x] `package.json`, `package-lock.json` — inspect `npm outdated` / `npm audit` and safely update direct dependencies (`@zip.js/zip.js`, `idb`, `@preact/preset-vite`, `fake-indexeddb`, plus `happy-dom@^21.0.4` & `vite-plugin-pwa@^2.0.0`) with zero regressions
-- [x] `README.md`, `AGENTS.md` — add **Live App** link (`https://abubaca4.github.io/folio-reader/`) to `README.md` and dynamic `import()` code-splitting requirement to `AGENTS.md` Section 2
-- [x] Verification & commit — run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
+- [x] `AGENTS.md` — document Semantic Versioning (`MAJOR.MINOR.PATCH`) and per-commit bump rules in Section 10
+- [x] `package.json`, `package-lock.json` — backfill current version from `git log --reverse --oneline` (`0.22.1` up to `a65975d`, `0.23.0` for this Settings version feature)
+- [x] `vite.config.ts`, `vitest.config.ts`, `src/vite-env.d.ts`, `src/components/SettingsView.tsx`, `src/reader/reader.test.ts` — inject `__APP_VERSION__` from `package.json` via Vite `define`, display `Folio Reader vX.Y.Z` in Settings, and test it
+- [x] Verification & commit — run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -45,8 +45,8 @@ Goal: Drop the main startup JS chunk well below 300 kB with zero Vite chunk-size
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of bundle code-splitting, dependency updates, and README/AGENTS updates (on top of `32f7837`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 99 tests passed in 6.07s), `npm run build` (0 warnings; main entry `dist/assets/index-CT9o08pm.js` `146.07 kB` / `42.43 kB` gzip, `dist/assets/parser.worker-DIZfo1Dj.js` `199.66 kB`, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 29 entries / `739.38 KiB`)
+- **Last Commit**: pending commit of SemVer `0.23.0` policy, version backfill, and Settings version badge (on top of `a65975d`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 99 tests passed in 6.06s), `npm run build` (0 warnings; `folio-reader@0.23.0`, main entry `dist/assets/index-5JPcYxUH.js` `146.07 kB` / `42.44 kB` gzip, `dist/assets/parser.worker-DIZfo1Dj.js` `199.66 kB`, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 29 entries / `739.59 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

@@ -41,6 +41,8 @@ import type {
   ThemeProfile,
 } from '@/types/reader';
 
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+
 const TAP_ZONE_KEYS: TapZoneKey[] = [
   'topLeft',
   'topCenter',
@@ -364,7 +366,16 @@ export function SettingsView() {
       <div class="settings-column" data-testid="settings-col-left">
       {/* Language & Theme Selector */}
       <section class="card">
-        <h1 style={{ marginTop: 0 }}>{t('nav.settings')}</h1>
+        <div class="library-header-row" style={{ marginBottom: '12px' }}>
+          <h1 style={{ margin: 0 }}>{t('nav.settings')}</h1>
+          <span
+            class="badge"
+            data-testid="settings-app-version"
+            style={{ fontSize: '0.8rem', opacity: 0.85 }}
+          >
+            {`${t('app.name')} v${APP_VERSION}`}
+          </span>
+        </div>
 
         <div class="settings-section-grid">
           <label class="settings-field">
