@@ -6,7 +6,8 @@ Reverse-engineered from `./alreader-import/` against `F:\Разное\BOOKS` and
 
 | File / Folder | Format | Contents & Purpose |
 | --- | --- | --- |
-| `sync/<name>.<hex>` | UTF-8 text (17–25 B) | Per-book reading position snapshots (`623` files covering `311` unique sanitized book filenames). |
+| `alreader.ab` → `adb-extracted/apps/com.neverland.alreader/db/alreader.db` | Android ADB backup (`24`-byte header + `zlib` tar) → SQLite 3 | **Authoritative Recent Books DB**: `RLIST` (`289` entries with real `2021-07-25`–`2026-12-05` `DF` last-read timestamps, exact `FNAME` paths, `POS` & `SZ`), `BLIST` (`0` rows). |
+| `sync/<name>.<hex>` | UTF-8 text (17–25 B) | Fallback per-book reading position snapshots (`623` files covering `311` unique sanitized filenames; useful for books outside `RLIST`, though file `mtime`s reset to the phone-copy timestamp `2026-11-09` for untouched older files). |
 | `sync/cites/` | Directory | Bookmark/quote sync directory (`0` files in this export). |
 | `catalogAR.db` | SQLite 3 | AlReader device library catalog (`listall`: `5,416` books, `libstate`: `1` row). |
 | `favorAR.db` | SQLite 3 | Favorites & bookmarks (`FAVORLIST`: `3` rows, `BOOKMARKLIST`: `236` bookmarks). |
@@ -15,6 +16,20 @@ Reverse-engineered from `./alreader-import/` against `F:\Разное\BOOKS` and
 | `backup/*.alrbackup` | UTF-16BE INI/len-prefixed text | App profile & UI skin settings backups (`last-config.alrbackup`, etc.; contains `PROFILE_SKIN*`, OPDS URLs, no reading history). |
 
 ## 2. SQLite Schemas
+
+### `alreader.db` (Inside `alreader.ab` — Primary History & Timestamp Source)
+Unpacked from `alreader.ab` (24-byte `ANDROID BACKUP\n5\n1\nnone\n` header followed by raw `zlib`-compressed `tar` stream) into `adb-extracted/apps/com.neverland.alreader/`:
+- **`RLIST`** (`289` rows spanning `2021-07-25T20:49:09Z` through `2026-12-05T19:57:27Z`):
+  - Schema: `_ID INTEGER PRIMARY KEY, FNAME TEXT, CP INTEGER, POS INTEGER, SZ INTEGER, TM INTEGER, TP INTEGER, DF INTEGER, R1 INTEGER, R2 TEXT, R3 TEXT`.
+  - `FNAME`: Full Android storage path:
+    - Plain file: `/storage/emulated/0/Books/Сергей Плотников/Последний экзорцист/2. Воплощение.fb2`
+    - FB2 inside ZIP: `/storage/emulated/0/Books/.../10_...fb2.zip:/10_...fb2`
+    - EPUB: `/storage/emulated/0/Books/ranobe/LEE JUNGMIN - Хвала Орку! (Новелла).epub:/EPUB/package.opf:/LEE JUNGMIN - Хвала Орку! (Новелла).epub`
+  - `POS` / `SZ`: Authoritative AlReader character offset and total character length `alTotal`.
+  - `DF`: Real last-read timestamp in UTC milliseconds (`2021`: 3, `2022`: 41, `2023`: 15, `2024`: 58, `2025`: 73, `2026`: 99).
+  - `R2`: Short filename (`basename`), useful as a secondary fallback key.
+- **`BLIST`** (`0` rows in this backup): Schema `_ID, BOOKID, BNAME, BODY, POS, SZ, DF, R1, R2, R3` (app-internal bookmarks).
+- **`sp/com.neverland.alreader_preferences.xml`**: SharedPreferences XML (`LIBPATH`, `TTSTIMER`, `ALLNETLIB`).
 
 ### `catalogAR.db`
 - **`listall`** (`5,416` rows — library index, NOT read state):
@@ -30,9 +45,13 @@ Reverse-engineered from `./alreader-import/` against `F:\Разное\BOOKS` and
   - `POS` / `SZ`: AlReader character offset and total character length.
   - `DF`: Unix ms timestamp when bookmark was created.
 
-## 3. `sync/` Position Files (Authoritative Reading Progress Source)
+## 3. Reading Position & Timestamp Resolution (`RLIST` First, `sync/` Fallback)
 
-### Payload Format
+### Precedence Rules
+1. **Primary (`alreader.db` → `RLIST`)**: When extracted/present, every `RLIST` row provides the exact device relative path (`FNAME` stripped of `/storage/emulated/0/Books/` or `/storage/sdcard*/Books/` and `:/...` suffixes), exact `POS`, exact `SZ` (`alTotal`), and real historical `DF` timestamp (`2021–2026`). This also recovers books present in `RLIST` that lack a `sync/` file.
+2. **Fallback (`sync/<name>.<hex>`)**: Used only for books **outside** `RLIST` (older books rotated out of `RLIST` or non-book stub files like `.docx`/`.txt`/`.log`), falling back to the snapshot's filesystem `mtime` and parsed `alTotal`.
+
+### `sync/` Payload Format
 Each file inside `sync/` contains a single ASCII string of `17–25` bytes with **no embedded timestamp**:
 
 ```text

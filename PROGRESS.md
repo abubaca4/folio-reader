@@ -2,18 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Unified `progress-index.json.gz` Sync Schema Consolidation
-- **Active Task**: Eliminating redundant `recent.json` and using `progress-index.json.gz` as the single source of truth for both Recent Books history and folder `%` matching across sync engine, Library UI, AlReader importer, docs, and tests
+- **Current Phase**: Phase 4.2 — AlReader Internal DB (`alreader.db`) Real Historical Timestamps
+- **Active Task**: Unpacking `./alreader-import/alreader.ab`, documenting `alreader.db` (`RLIST` table with 289 entries spanning 2021–2026) in `docs/alreader-format.md`, updating `scripts/import-alreader.mjs` to source real `DF` timestamps + exact paths/offsets from `RLIST` (falling back to `sync/` `mtime` only outside `RLIST`), and re-exporting `./alreader-export/`
 
 ## Active Work Plan (File-Level)
 
-Goal: Consolidate `recent.json` into `progress-index.json.gz` everywhere (saving 1 remote roundtrip & removing duplicate metadata), update AlReader export + `./alreader-export/`, and verify tests + build.
+Goal: Replace the bulk `2026-11-09` file-copy `mtime`s with real 2021–2026 reading timestamps from `alreader.db` (`RLIST.DF`) and emit clean `./alreader-export/` (`progress-index.json.gz`, `states/*.json`, `import-report.txt`).
 
-- [x] `AGENTS.md` — remove `recent.json` from Sections 3.1, 3.3, 3.4, 8, and 11; document `progress-index.json.gz` (entries sorted newest-first + tombstones) as the single unified history & `%` index
-- [x] `src/sync/bookIdentity.ts`, `src/storage/db.ts`, `src/sync/syncEngine.ts` — add optional `sourceId?: string` on `ProgressIndexEntry`, remove `RecentBookEntry` / `recent.json` reads, writes & `syncCache` key, sort `progress-index.json.gz` newest-first by `t`, strip legacy `cloud/<sourceId>/` prefixes cleanly, and update offline tombstone queueing/pruning
-- [x] `src/components/LibraryView.tsx` — build Recent Books list directly from merged `progress-index.json.gz` entries sorted by `lastReadAt`/`t` descending
-- [x] `scripts/import-alreader.mjs` — stop outputting `recent.json`, remove any stale `alreader-export/recent.json`, and re-run export into `./alreader-export`
-- [x] `src/sync/syncEngine.test.ts` & `src/components/LibraryView.test.ts` — update tests to verify `progress-index.json.gz` single source of truth (no `recent.json` writes, >1,000 entries newest-first, legacy prefix cleanup, tombstones, pruning, reload persistence, batch-40 rendering, unsupported-format stubs); run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
+- [x] Unpack `./alreader-import/alreader.ab` into `./alreader-import/adb-extracted/` and verify `apps/com.neverland.alreader/db/alreader.db` (`RLIST`: 289 rows, `2021-07-25`..`2026-12-05`)
+- [x] `docs/alreader-format.md` — document the `.ab` container layout, `alreader.db` SQLite schema (`RLIST`, `BLIST`), timestamp precedence (`RLIST.DF` -> `sync/` `mtime`), and updated ground-truth metrics
+- [x] `scripts/import-alreader.mjs` — load `RLIST` from `alreader.db` (auto-detected under `--alreader-dir` or `--alreader-db`), prioritize `RLIST` entries (`FNAME` path match, `POS`/`SZ`, `DF` timestamp), fall back to `sync/` only for books outside `RLIST`, keep no `recent.json`, and re-run export into `./alreader-export`
+- [x] Verify exported `progress-index.json.gz` & `import-report.txt` contain real 2021–2026 date distribution, update `PROGRESS.md`, and commit `scripts/import-alreader.mjs`, `docs/alreader-format.md`, and `PROGRESS.md`
 
 ## Phase Checklist
 
@@ -46,8 +45,8 @@ Goal: Consolidate `recent.json` into `progress-index.json.gz` everywhere (saving
 
 ## Last Verified State
 
-- **Last Commit**: `d6d9442` -> committing unified `progress-index.json.gz` sync consolidation (eliminating redundant `recent.json` across `CloudSyncEngine`, `LibraryView`, `import-alreader.mjs`, `AGENTS.md`, and tests)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 96 tests passed in 5.62s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries / `726.73 KiB`), `node scripts/import-alreader.mjs` (274 total entries exported into `./alreader-export/` without `recent.json`: 267 matched FB2/EPUB + 7 unsupported-format stubs, 0 parse errors)
+- **Last Commit**: `bea4027` -> committing AlReader `alreader.db` (`RLIST`) real 2021–2026 timestamp import & format documentation
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 96 tests passed in 5.62s — app code unchanged), `npm run build`, `node scripts/import-alreader.mjs --verify-samples` (3/3 ground-truth anchors verified against `RLIST#119`, `RLIST#388`, `RLIST#169`), `node scripts/import-alreader.mjs` (319 books exported into `./alreader-export/`: 289 `RLIST` matches spanning `2021`–`2026` + 23 extra `sync/` matches + 7 stubs, 0 parse errors, `progress-index.json.gz` + `states/*.json` + `import-report.txt`, no `recent.json`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

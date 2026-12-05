@@ -55,6 +55,7 @@ const VERIFY_SAMPLE_SPECS = [
 function parseCliArgs(argv) {
   const args = {
     alreaderDir: './alreader-import',
+    alreaderDb: '',
     booksDir: 'F:\\Разное\\BOOKS',
     outDir: './alreader-export',
     dryRun: false,
@@ -66,6 +67,8 @@ function parseCliArgs(argv) {
     const token = argv[i];
     if (token === '--alreader-dir' && argv[i + 1]) {
       args.alreaderDir = argv[++i];
+    } else if (token === '--alreader-db' && argv[i + 1]) {
+      args.alreaderDb = argv[++i];
     } else if (token === '--books-dir' && argv[i + 1]) {
       args.booksDir = argv[++i];
     } else if (token === '--out-dir' && argv[i + 1]) {
@@ -273,6 +276,7 @@ async function indexBooksDirectory(booksDir) {
     }
   }
 
+  const byRelPathLower = new Map();
   const bySanitizedExact = new Map();
   const bySanitizedCollapsed = new Map();
 
@@ -287,6 +291,7 @@ async function indexBooksDirectory(booksDir) {
   };
 
   for (const item of candidates) {
+    byRelPathLower.set(item.relPosix.toLowerCase(), item);
     const outerSan = sanitizeAlReaderName(item.fileName);
     addMapping(bySanitizedExact, outerSan, { ...item, matchSize: item.fileSize, archiveInnerPath: undefined });
     addMapping(bySanitizedCollapsed, collapseUnderscores(outerSan), {
@@ -340,7 +345,118 @@ async function indexBooksDirectory(booksDir) {
     }
   }
 
-  return { absRoot, candidates, bySanitizedExact, bySanitizedCollapsed };
+  return { absRoot, candidates, byRelPathLower, bySanitizedExact, bySanitizedCollapsed };
+}
+
+function resolveAlReaderDbPath(alreaderDir, explicitDbPath) {
+  const candidates = [
+    explicitDbPath ? path.resolve(explicitDbPath) : null,
+    path.join(path.resolve(alreaderDir), 'adb-extracted', 'apps', 'com.neverland.alreader', 'db', 'alreader.db'),
+    path.join(path.resolve(alreaderDir), 'alreader.db'),
+  ].filter(Boolean);
+
+  for (const p of candidates) {
+    if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+      return p;
+    }
+  }
+  return null;
+}
+
+function parseRlistFname(fname) {
+  const raw = String(fname ?? '');
+  const archiveIdx = raw.indexOf(':/');
+  const outerFull = archiveIdx >= 0 ? raw.slice(0, archiveIdx) : raw;
+  const relPath = outerFull
+    .replace(/^\/storage\/emulated\/\d+\/books\//i, '')
+    .replace(/^\/storage\/sdcard\d+\/books\//i, '');
+
+  let innerName = path.posix.basename(outerFull);
+  let archiveInnerPath;
+  if (archiveIdx >= 0) {
+    const rest = raw.slice(archiveIdx + 2);
+    if (!rest.includes(':/') && rest.trim()) {
+      archiveInnerPath = rest.replace(/^\/+/, '');
+      innerName = path.posix.basename(archiveInnerPath);
+    }
+  }
+  return {
+    relPath,
+    outerName: path.posix.basename(outerFull),
+    innerName,
+    archiveInnerPath,
+  };
+}
+
+function readAlReaderHistoryDb(alreaderDir, explicitDbPath) {
+  const dbPath = resolveAlReaderDbPath(alreaderDir, explicitDbPath);
+  if (!dbPath) {
+    return { dbPath: null, entries: [] };
+  }
+
+  const db = new DatabaseSync(dbPath, { open: true, readOnly: true });
+  try {
+    const rows = db
+      .prepare('SELECT _ID, FNAME, POS, SZ, DF, R2 FROM RLIST ORDER BY DF DESC')
+      .all();
+    const entries = [];
+    for (const row of rows) {
+      const df = Number(row.DF ?? 0);
+      if (!Number.isFinite(df) || df <= 0) continue;
+      const parsed = parseRlistFname(row.FNAME);
+      const baseName = sanitizeAlReaderName(parsed.innerName || parsed.outerName);
+      const r2BaseName = row.R2 ? sanitizeAlReaderName(String(row.R2)) : undefined;
+      entries.push({
+        id: Number(row._ID ?? 0),
+        syncFileName: `RLIST#${row._ID}`,
+        source: 'alreader.db:RLIST',
+        relPathHint: parsed.relPath,
+        archiveInnerHint: parsed.archiveInnerPath,
+        baseName,
+        r2BaseName,
+        hexToken: '',
+        alPos: Number(row.POS ?? 0),
+        alTotalOverride: Number(row.SZ ?? 0),
+        mtimeMs: Math.round(df),
+      });
+    }
+    return { dbPath, entries };
+  } finally {
+    db.close();
+  }
+}
+
+function matchRlistEntryToDisk(rec, diskIndex) {
+  const relHit = rec.relPathHint
+    ? diskIndex.byRelPathLower.get(rec.relPathHint.toLowerCase())
+    : undefined;
+  if (relHit) {
+    let matchSize = relHit.fileSize;
+    let archiveInnerPath;
+    if (relHit.innerEntries.length > 0) {
+      const targetInner = rec.archiveInnerHint?.toLowerCase();
+      const matchedInner = targetInner
+        ? relHit.innerEntries.find(
+            (ze) => ze.filename.replace(/\\/g, '/').toLowerCase() === targetInner
+          )
+        : undefined;
+      if (matchedInner) {
+        matchSize = matchedInner.uncompressedSize;
+      }
+      if (relHit.innerEntries.length > 1) {
+        archiveInnerPath = matchedInner?.filename ?? relHit.innerEntries[0]?.filename;
+      }
+    }
+    return {
+      disk: {
+        ...relHit,
+        matchSize,
+        archiveInnerPath,
+      },
+      snapshot: rec,
+    };
+  }
+  return matchSyncRecordToDisk(rec, diskIndex);
 }
 
 function readAlReaderSyncFiles(alreaderDir) {
@@ -721,10 +837,10 @@ async function processSingleMatchedBook({
   const fns = await bridge.getBookFootnotes(meta.pathHash);
   const footnotesChars = fns.reduce((acc, f) => acc + stripTagsPlainText(f.html).length, 0);
 
-  const alTotal = parseAlTotalChars(snapshot.hexToken, snapshot.alPos, [
-    disk.matchSize,
-    disk.fileSize,
-  ]);
+  const alTotal =
+    snapshot.alTotalOverride && snapshot.alTotalOverride > 0
+      ? snapshot.alTotalOverride
+      : parseAlTotalChars(snapshot.hexToken, snapshot.alPos, [disk.matchSize, disk.fileSize]);
   const targetBodyChar = mapAlReaderPosToFolioChar(
     snapshot.alPos,
     alTotal,
@@ -739,7 +855,10 @@ async function processSingleMatchedBook({
   );
 
   // Convert any AlReader BOOKMARKLIST rows for this book
-  const rawBookmarks = bookmarksMap.get(snapshot.baseName) ?? [];
+  const rawBookmarks =
+    bookmarksMap.get(snapshot.baseName) ??
+    (snapshot.r2BaseName ? bookmarksMap.get(snapshot.r2BaseName) : undefined) ??
+    [];
   const bookmarks = rawBookmarks.map((bm, idx) => {
     const bmAlTotal = bm.alTotal > 0 ? bm.alTotal : alTotal;
     const bmTargetChar = mapAlReaderPosToFolioChar(
@@ -901,10 +1020,11 @@ async function main() {
   const win = new Window();
 
   try {
-    const [bridge, syncScan, diskIndex] = await Promise.all([
+    const [bridge, syncScan, diskIndex, rlistScan] = await Promise.all([
       buildFolioBridge(tempDir),
       Promise.resolve(readAlReaderSyncFiles(args.alreaderDir)),
       indexBooksDirectory(args.booksDir),
+      Promise.resolve(readAlReaderHistoryDb(args.alreaderDir, args.alreaderDb)),
     ]);
     const bookmarksMap = readAlReaderBookmarks(args.alreaderDir);
 
@@ -912,17 +1032,63 @@ async function main() {
     bridge.setPlatformFileStore(fileStore);
 
     const matchedPairs = [];
+    const unmatchedRlist = [];
+    const matchedDiskRelLower = new Set();
+    const coveredSanBases = new Set();
+
+    const markDiskCovered = (disk, snapshot) => {
+      matchedDiskRelLower.add(disk.relPosix.toLowerCase());
+      const addSan = (s) => {
+        if (!s) return;
+        coveredSanBases.add(s);
+        coveredSanBases.add(collapseUnderscores(s));
+      };
+      addSan(snapshot?.baseName);
+      addSan(snapshot?.r2BaseName);
+      addSan(sanitizeAlReaderName(disk.fileName));
+      const stripped = stripArchiveExtensionForFb2(disk.fileName);
+      if (stripped) addSan(sanitizeAlReaderName(stripped));
+      for (const ze of disk.innerEntries ?? []) {
+        addSan(sanitizeAlReaderName(path.posix.basename(ze.filename.replace(/\\/g, '/'))));
+      }
+    };
+
+    let rlistMatchedCount = 0;
+    for (const rec of rlistScan.entries) {
+      const m = matchRlistEntryToDisk(rec, diskIndex);
+      if (m) {
+        const key = m.disk.relPosix.toLowerCase();
+        if (!matchedDiskRelLower.has(key)) {
+          matchedPairs.push(m);
+          rlistMatchedCount += 1;
+        }
+        markDiskCovered(m.disk, rec);
+      } else {
+        unmatchedRlist.push(rec);
+      }
+    }
+
+    let syncFallbackMatchedCount = 0;
     const unmatchedBooks = [];
     for (const rec of syncScan.bookEntries) {
       const m = matchSyncRecordToDisk(rec, diskIndex);
       if (m) {
+        const key = m.disk.relPosix.toLowerCase();
+        if (matchedDiskRelLower.has(key)) {
+          continue;
+        }
         matchedPairs.push(m);
-      } else {
+        syncFallbackMatchedCount += 1;
+        markDiskCovered(m.disk, rec);
+      } else if (
+        !coveredSanBases.has(rec.baseName) &&
+        !coveredSanBases.has(collapseUnderscores(rec.baseName))
+      ) {
         unmatchedBooks.push(rec);
       }
     }
 
-    // If `--verify-samples` ONLY (without explicit full export? If user ran `--verify-samples`, test the 3 ground-truth books!)
+    // If `--verify-samples` ONLY, test the 3 ground-truth books.
     const targetPairs = args.verifySamples
       ? matchedPairs.filter((m) =>
           VERIFY_SAMPLE_SPECS.some((spec) => m.disk.relPosix.includes(spec.matchSub))
@@ -930,13 +1096,16 @@ async function main() {
       : matchedPairs;
 
     console.log(
-      `[import-alreader] Sync files: ${syncScan.totalRawSyncFiles} raw -> ${syncScan.uniqueBases} unique bases (${syncScan.bookEntries.length} FB2/EPUB/ZIP, ${syncScan.unsupportedEntries.length} unsupported-format stubs).`
+      `[import-alreader] RLIST DB (${rlistScan.dbPath ?? 'none'}): ${rlistScan.entries.length} entries (${rlistMatchedCount} matched on disk, ${unmatchedRlist.length} unmatched).`
+    );
+    console.log(
+      `[import-alreader] Sync files: ${syncScan.totalRawSyncFiles} raw -> ${syncScan.uniqueBases} unique bases (${syncFallbackMatchedCount} extra FB2/EPUB matched outside RLIST, ${syncScan.unsupportedEntries.length} unsupported-format stubs).`
     );
     console.log(
       `[import-alreader] Indexed ${diskIndex.candidates.length} files under ${diskIndex.absRoot}.`
     );
     console.log(
-      `[import-alreader] Matched ${matchedPairs.length}/${syncScan.bookEntries.length} FB2/EPUB books (${unmatchedBooks.length} unmatched). Processing ${targetPairs.length} book(s) + ${args.verifySamples ? 0 : syncScan.unsupportedEntries.length} stub(s)...`
+      `[import-alreader] Processing ${targetPairs.length} matched book(s) + ${args.verifySamples ? 0 : syncScan.unsupportedEntries.length} stub(s) (${unmatchedBooks.length} unmatched sync entries)...`
     );
 
     const resultsByBookId = new Map();
@@ -1022,19 +1191,32 @@ async function main() {
       return;
     }
 
+    const yearCounts = new Map();
+    for (const item of exported) {
+      const yr = item.progressEntry.t ? String(new Date(item.progressEntry.t).getFullYear()) : 'unknown';
+      yearCounts.set(yr, (yearCounts.get(yr) ?? 0) + 1);
+    }
+    const yearSummary = Array.from(yearCounts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([yr, cnt]) => `${yr}: ${cnt}`);
+
     const reportLines = [
       '=== AlReader -> Folio Reader Import Report ===',
       `Generated: ${new Date().toISOString()}`,
       `AlReader dir: ${path.resolve(args.alreaderDir)}`,
+      `AlReader DB:  ${rlistScan.dbPath ?? '(not found — fell back to sync/ mtime)'}`,
       `Books root:   ${diskIndex.absRoot}`,
       `Output dir:   ${path.resolve(args.outDir)}${args.dryRun ? ' (DRY RUN — no files written)' : ''}`,
       '',
-      `Raw sync/ files found:            ${syncScan.totalRawSyncFiles}`,
-      `Unique book sync bases:           ${syncScan.bookEntries.length} FB2/EPUB/ZIP + ${syncScan.unsupportedEntries.length} unsupported-format stubs`,
+      `RLIST entries (alreader.db):      ${rlistScan.entries.length} (${rlistMatchedCount} matched on disk, ${unmatchedRlist.length} unmatched)`,
+      `Raw sync/ files found:            ${syncScan.totalRawSyncFiles} (${syncScan.uniqueBases} unique bases; ${syncFallbackMatchedCount} extra FB2/EPUB matched outside RLIST)`,
       `Disk files scanned:               ${diskIndex.candidates.length}`,
       `Matched FB2/EPUB + stubs exported:${exported.length} (${exportedStubsDiagnostics.length} stub entries)`,
       `Unmatched FB2/EPUB sync entries:  ${unmatchedBooks.length}`,
       `Parse errors / multi-archives:    ${parseErrors.length}`,
+      '',
+      '--- Exported History by Year ---',
+      ...yearSummary,
       '',
       '--- Reference Book Anchor Verification ---',
       ...sampleReports,
