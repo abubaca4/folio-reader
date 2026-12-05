@@ -400,8 +400,10 @@ export function SettingsView() {
             </div>
           </div>
 
-          <label class="settings-field">
-            <span>{t('settings.charsPerPage', { value: settings.charsPerPage })}</span>
+          <div class="settings-field">
+            <label for="settings-chars-per-page">
+              {t('settings.charsPerPage', { value: settings.charsPerPage })}
+            </label>
             <div class="spinbox-row" data-testid="settings-chars-per-page-spinbox">
               <button
                 type="button"
@@ -414,6 +416,7 @@ export function SettingsView() {
                 −
               </button>
               <input
+                id="settings-chars-per-page"
                 type="number"
                 inputMode="numeric"
                 class="text-input spinbox-input"
@@ -451,7 +454,7 @@ export function SettingsView() {
                 +
               </button>
             </div>
-          </label>
+          </div>
         </div>
       </section>
 

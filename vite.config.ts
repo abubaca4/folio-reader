@@ -109,6 +109,18 @@ export default defineConfig({
   worker: {
     format: 'es',
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/preact')) return 'vendor-preact';
+          if (id.includes('node_modules/idb')) return 'vendor-idb';
+          if (id.includes('/src/storage/dropbox/')) return 'cloud-dropbox';
+          return undefined;
+        },
+      },
+    },
+  },
   plugins: [
     preact(),
     devTestBooksPlugin(),

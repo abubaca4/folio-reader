@@ -4,7 +4,6 @@ import { loadDeviceSettings } from '@/storage/settingsStore';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parser.worker';
-import { ingestFromOpfs } from './ingestService';
 import { type IngestResult, PARSER_VERSION, type ParseProgress } from './registry';
 
 let workerInstance: Worker | null = null;
@@ -28,7 +27,9 @@ function runWorkerIngest(
 ): Promise<IngestResult> {
   const worker = getParserWorker();
   if (!worker) {
-    return ingestFromOpfs({ ...payload, onProgress });
+    return import('./ingestService').then(({ ingestFromOpfs }) =>
+      ingestFromOpfs({ ...payload, onProgress })
+    );
   }
 
   return new Promise<IngestResult>((resolve, reject) => {

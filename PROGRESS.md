@@ -2,16 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — GitHub Pages CI/CD Deployment Workflow
-- **Active Task**: Adding automated GitHub Pages deployment via GitHub Actions (`.github/workflows/deploy-pages.yml`) and deployment documentation in `README.md`
+- **Current Phase**: Phase 4.2 — Bundle Optimization, Dependency Hygiene & Docs
+- **Active Task**: Code-splitting secondary views and heavy parser fallbacks via dynamic `import()` + Rollup `manualChunks`, safely updating outdated/deprecated direct dependencies, and adding live link & code-splitting spec to `README.md` and `AGENTS.md`
 
 ## Active Work Plan (File-Level)
 
-Goal: Automate building, testing, and deploying Folio Reader to GitHub Pages when application files change, with optional `VITE_DROPBOX_APP_KEY` repository variable support.
+Goal: Drop the main startup JS chunk well below 300 kB with zero Vite chunk-size warnings (keeping Workbox precaching complete), safely refresh direct dependencies, and document the live app URL and code-splitting standard.
 
-- [x] `.github/workflows/deploy-pages.yml` — add path-filtered (`main`/`master`, `workflow_dispatch`) build & deploy workflow using latest 2026 actions (`checkout@v7`, `setup-node@v7`, `configure-pages@v6`, `upload-pages-artifact@v5`, `deploy-pages@v5`) and minimal permissions
-- [x] `README.md` — add "Deploying to GitHub Pages" section covering Source = GitHub Actions, optional `VITE_DROPBOX_APP_KEY` variable, and Dropbox Redirect URIs
-- [x] Verification & commit — run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
+- [x] `src/App.tsx`, `src/components/lazyView.tsx`, `src/parsers/parserClient.ts`, `src/sync/syncEngine.ts`, `src/reader/chapterLoader.ts`, `src/reader/bookSearch.ts`, `src/components/LibraryView.tsx`, `src/components/SettingsView.tsx`, `vite.config.ts` — lazily load secondary views (`LibraryView`, `ReaderView`, `SettingsView`, `CloudBrowserView`, `CloudConnectionsModal`), defer non-worker `ingestService` and EPUB/search parser imports, fix `<label>` spinbox semantics in `SettingsView`, and configure `manualChunks` (`index` down to `146.07 kB` / `42.43 kB` gzip, 0 warnings, `29` Workbox precached entries)
+- [x] `package.json`, `package-lock.json` — inspect `npm outdated` / `npm audit` and safely update direct dependencies (`@zip.js/zip.js`, `idb`, `@preact/preset-vite`, `fake-indexeddb`, plus `happy-dom@^21.0.4` & `vite-plugin-pwa@^2.0.0`) with zero regressions
+- [x] `README.md`, `AGENTS.md` — add **Live App** link (`https://abubaca4.github.io/folio-reader/`) to `README.md` and dynamic `import()` code-splitting requirement to `AGENTS.md` Section 2
+- [x] Verification & commit — run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -44,8 +45,8 @@ Goal: Automate building, testing, and deploying Folio Reader to GitHub Pages whe
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of GitHub Pages deployment workflow & README docs (on top of `c12283a`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 99 tests passed in 5.99s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 137 modules, Workbox `dist/sw.js` with 14 precached entries / `732.72 KiB`)
+- **Last Commit**: pending commit of bundle code-splitting, dependency updates, and README/AGENTS updates (on top of `32f7837`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 99 tests passed in 6.07s), `npm run build` (0 warnings; main entry `dist/assets/index-CT9o08pm.js` `146.07 kB` / `42.43 kB` gzip, `dist/assets/parser.worker-DIZfo1Dj.js` `199.66 kB`, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 29 entries / `739.38 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

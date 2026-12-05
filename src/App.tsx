@@ -7,9 +7,7 @@ import {
   SettingsIcon,
   ThemeModeIcon,
 } from './components/icons';
-import { LibraryView } from './components/LibraryView';
-import { ReaderView } from './components/reader/ReaderView';
-import { SettingsView } from './components/SettingsView';
+import { lazyView } from './components/lazyView';
 import {
   getNextCycledLanguage,
   getRegisteredLocales,
@@ -43,6 +41,31 @@ import {
 import { applyReaderVisualTokens, resolveEffectiveThemeMode } from './styles/themePresets';
 import { configureCloudSyncEngine } from './sync';
 import type { ThemeMode } from './types/reader';
+
+const LazyLibraryView = lazyView(
+  () => import('./components/LibraryView').then((m) => m.LibraryView),
+  () => (
+    <div class="card" role="status" style={{ padding: '1rem', opacity: 0.7 }}>
+      Loading…
+    </div>
+  )
+);
+const LazyReaderView = lazyView(
+  () => import('./components/reader/ReaderView').then((m) => m.ReaderView),
+  () => (
+    <div class="card" role="status" style={{ padding: '1rem', opacity: 0.7 }}>
+      Loading…
+    </div>
+  )
+);
+const LazySettingsView = lazyView(
+  () => import('./components/SettingsView').then((m) => m.SettingsView),
+  () => (
+    <div class="card" role="status" style={{ padding: '1rem', opacity: 0.7 }}>
+      Loading…
+    </div>
+  )
+);
 
 const TOPBAR_TAB_ORDER: AppRoute['name'][] = ['library', 'reader', 'settings'];
 
@@ -541,11 +564,11 @@ export function App({
         )}
 
         {route.name === 'library' && (
-          <LibraryView openMenuSeq={libraryMenuSeq} hasBottomMenuButton />
+          <LazyLibraryView openMenuSeq={libraryMenuSeq} hasBottomMenuButton />
         )}
 
         {route.name === 'reader' && (
-          <ReaderView
+          <LazyReaderView
             pathHash={route.pathHash}
             themeMode={settings.themeMode}
             onCycleTheme={() =>
@@ -562,7 +585,7 @@ export function App({
           />
         )}
 
-        {route.name === 'settings' && <SettingsView />}
+        {route.name === 'settings' && <LazySettingsView />}
       </main>
 
       {isGlobalDragging && (

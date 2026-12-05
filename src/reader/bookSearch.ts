@@ -1,4 +1,3 @@
-import { scanEpubChaptersForSearch } from '@/parsers';
 import { getChapter } from '@/storage';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import type { SearchMatch } from '@/types/reader';
@@ -121,6 +120,7 @@ export async function searchBook(options: SearchBookOptions): Promise<SearchMatc
   let scanned = 0;
 
   if (book.format === 'epub') {
+    const { scanEpubChaptersForSearch } = await import('@/parsers/epubParser');
     await scanEpubChaptersForSearch(
       book,
       startIdx,

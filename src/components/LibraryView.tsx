@@ -9,9 +9,8 @@ import {
   MoreVerticalIcon,
   PinIcon,
 } from '@/components/icons';
+import { lazyView } from '@/components/lazyView';
 import { BookContextMenu } from '@/components/library/BookContextMenu';
-import { CloudBrowserView } from '@/components/library/CloudBrowserView';
-import { CloudConnectionsModal } from '@/components/library/CloudConnectionsModal';
 import {
   type DevTestBookItem,
   LibrarySideDrawer,
@@ -51,6 +50,19 @@ import {
 } from '@/sync';
 import type { BookFormat, BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
+
+const LazyCloudBrowserView = lazyView(
+  () => import('@/components/library/CloudBrowserView').then((m) => m.CloudBrowserView),
+  () => (
+    <section class="card" role="status" style={{ padding: '1rem', opacity: 0.7 }}>
+      Loading…
+    </section>
+  )
+);
+
+const LazyCloudConnectionsModal = lazyView(() =>
+  import('@/components/library/CloudConnectionsModal').then((m) => m.CloudConnectionsModal)
+);
 
 function inferFormatFromName(fileName: string, explicitFormat?: string): string {
   const explicit = explicitFormat?.trim().toLowerCase();
@@ -932,7 +944,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       )}
 
       {activeCloudProvider ? (
-        <CloudBrowserView
+        <LazyCloudBrowserView
           sourceProvider={activeCloudProvider}
           syncEngine={getCloudSyncEngine()}
           cachedBooks={books}
@@ -1285,13 +1297,15 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         onClose={() => setDrawerOpen(false)}
       />
 
-      <CloudConnectionsModal
-        open={connectionsOpen}
-        onClose={() => {
-          setConnectionsOpen(false);
-          void refreshLibrary();
-        }}
-      />
+      {connectionsOpen && (
+        <LazyCloudConnectionsModal
+          open={connectionsOpen}
+          onClose={() => {
+            setConnectionsOpen(false);
+            void refreshLibrary();
+          }}
+        />
+      )}
 
       {localPromptState && (
         <LocalBookPromptModal

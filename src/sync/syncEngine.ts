@@ -3,7 +3,6 @@ import {
   type LanguagePreference,
   setLanguagePreference,
 } from '@/i18n';
-import { ingestFromOpfs } from '@/parsers/ingestService';
 import { getPlatform } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
@@ -1278,6 +1277,7 @@ export class CloudSyncEngine {
         const outerName = target.archiveInnerPath
           ? basePath.split('/').pop() || target.fileName
           : target.fileName;
+        const { ingestFromOpfs } = await import('@/parsers/ingestService');
         const result = await ingestFromOpfs(
           {
             opfsKey: target.opfsKey!,

@@ -2,6 +2,8 @@
 
 Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2** and **EPUB** (including `.zip` / `.fb2.zip` archives), built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chrome, Edge, Firefox, Safari).
 
+**Live App**: [https://abubaca4.github.io/folio-reader/](https://abubaca4.github.io/folio-reader/)
+
 ## Key Features
 
 - **Zero Backend & Path-Agnostic Hosting**: Static `dist/` bundle works cleanly at `/`, `/<repo>/` on GitHub Pages, or any HTTPS subpath without rebuilding (`base: './'`, hash routing `#/...`, runtime OAuth `redirectUri`).

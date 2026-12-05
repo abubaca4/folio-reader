@@ -1,4 +1,3 @@
-import { loadEpubChapter } from '@/parsers';
 import { getAsset, getChapter } from '@/storage';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 
@@ -10,6 +9,7 @@ export async function loadBookChapter(
     return undefined;
   }
   if (book.format === 'epub') {
+    const { loadEpubChapter } = await import('@/parsers/epubParser');
     return loadEpubChapter(book, chapterIndex);
   }
   return getChapter(book.pathHash, chapterIndex);
@@ -21,8 +21,9 @@ export function prefetchAdjacentChapters(book: BookMetadata, chapterIndex: numbe
     (idx) => idx >= 0 && idx < book.chapterCount
   );
   for (const idx of targets) {
-    void getChapter(book.pathHash, idx).then((cached) => {
+    void getChapter(book.pathHash, idx).then(async (cached) => {
       if (!cached) {
+        const { loadEpubChapter } = await import('@/parsers/epubParser');
         return loadEpubChapter(book, idx).catch(() => {
           // Prefetch failures are non-fatal; chapter will load on demand if opened.
         });
