@@ -16,6 +16,7 @@ import {
   getConnectionStore,
   putBookMetadata,
   putBookState,
+  putPersistedSyncRecent,
   resetConnectionStoreForTests,
   resetFolioDBForTests,
   setConnectionStoreForTests,
@@ -931,5 +932,56 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(syncUpdatedEvents.length).toBeGreaterThan(0);
     expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_hydrated"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_reload"]')).not.toBeNull();
+  });
+
+  it('renders 650+ Recent books incrementally in batches of 40 via IntersectionObserver with lazy cover attributes', async () => {
+    const entries = Array.from({ length: 650 }, (_, i) => ({
+      bookId: `bk_bulk_${i}`,
+      sourceUri: `alex@dropbox:/books/book_${i}.epub`,
+      relativePath: `books/book_${i}.epub`,
+      fileName: `book_${i}.epub`,
+      title: `Bulk Book ${i}`,
+      author: 'Bulk Author',
+      percent: (i % 100),
+      lastOpenedAt: 100_000 + i,
+    }));
+    await putPersistedSyncRecent(entries.reverse());
+
+    let observerCallback: ((entries: Array<{ isIntersecting: boolean }>) => void) | null = null;
+    const origIO = globalThis.IntersectionObserver;
+    class MockIntersectionObserver {
+      constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) {
+        observerCallback = cb;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+
+    try {
+      render(h(LibraryView, {}), host);
+      await new Promise((r) => setTimeout(r, 60));
+
+      const initialRows = host.querySelectorAll('[data-testid="cached-books-list"] > li');
+      expect(initialRows.length).toBe(40);
+      expect(host.querySelector('[data-testid="library-scroll-sentinel"]')).not.toBeNull();
+      expect(observerCallback).not.toBeNull();
+
+      // Intersecting bottom sentinel renders next batch of 40 (80 total)
+      observerCallback!([{ isIntersecting: true }]);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelectorAll('[data-testid="cached-books-list"] > li').length).toBe(80);
+      expect(host.querySelector('[data-testid="library-scroll-sentinel"]')).not.toBeNull();
+    } finally {
+      if (origIO) {
+        vi.stubGlobal('IntersectionObserver', origIO);
+      } else {
+        vi.unstubAllGlobals();
+      }
+    }
   });
 });

@@ -144,6 +144,21 @@ export function resetFolioDBForTests(): void {
   dbPromise = null;
 }
 
+export async function clearFolioDBDataForTests(): Promise<void> {
+  const db = await getFolioDB();
+  await Promise.all([
+    db.clear('books'),
+    db.clear('chapters'),
+    db.clear('footnotes'),
+    db.clear('assets'),
+    db.clear('states'),
+    db.clear('syncQueue'),
+    db.clear('rawFilesFallback'),
+    db.clear('customAssets'),
+    db.clear('syncCache'),
+  ]);
+}
+
 export async function putBookMetadata(book: BookMetadata): Promise<void> {
   const db = await getFolioDB();
   await db.put('books', book);
@@ -573,6 +588,32 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
 
 const SYNC_CACHE_RECENT_IDB_KEY = 'recent';
 const SYNC_CACHE_INDEX_IDB_KEY = 'progressIndex';
+const SYNC_CACHE_TOMBSTONES_IDB_KEY = 'tombstones';
+
+export async function getPersistedTombstones(): Promise<Record<string, number>> {
+  const db = await getFolioDB();
+  const row = await db.get('syncCache', SYNC_CACHE_TOMBSTONES_IDB_KEY);
+  const raw = row?.value;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const out: Record<string, number> = {};
+  for (const [bookId, ts] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+      out[bookId] = ts;
+    }
+  }
+  return out;
+}
+
+export async function putPersistedTombstones(tombstones: Record<string, number>): Promise<void> {
+  const db = await getFolioDB();
+  await db.put('syncCache', {
+    key: SYNC_CACHE_TOMBSTONES_IDB_KEY,
+    value: tombstones,
+    updatedAt: Date.now(),
+  });
+}
 
 export async function getPersistedSyncRecent(): Promise<RecentBookEntry[]> {
   const db = await getFolioDB();

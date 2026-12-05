@@ -262,6 +262,11 @@
   gap: 10px;
 }
 
+.library-scroll-sentinel {
+  width: 100%;
+  height: 1px;
+}
+
 .book-row {
   min-width: 0;
   display: flex;

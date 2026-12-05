@@ -4,10 +4,15 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
+  clearFolioDBDataForTests,
   clearSyncQueue,
   ConnectionStore,
+  deleteBookContentData,
+  deleteBookState,
   getBookMetadata,
   getBookState,
+  getPersistedTombstones,
+  listBooks,
   listSyncQueue,
   loadDeviceSettings,
   loadSyncedSettings,
@@ -24,12 +29,14 @@ import type { BookMetadata } from '@/types/book';
 import type { ProgressIndexEntry } from './bookIdentity';
 import {
   CloudSyncEngine,
+  type DeletionTombstones,
   getBookStateSyncPath,
   getCatalogSyncPath,
   MAX_RECENT_BOOKS,
   PROGRESS_INDEX_PATH,
   RECENT_BOOKS_PATH,
   type RemoteBookStateFile,
+  type RemoteProgressIndexFile,
   type RemoteRecentFile,
   type RemoteSettingsFile,
   type SourceCatalogFile,
@@ -242,6 +249,7 @@ describe('CloudSyncEngine', () => {
   beforeEach(async () => {
     resetFolioDBForTests();
     resetSettingsMemoryFallbackForTests();
+    await clearFolioDBDataForTests();
     await clearSyncQueue();
   });
 
@@ -329,11 +337,12 @@ describe('CloudSyncEngine', () => {
     expect(recentJson.items[0]!.sourceUri).toBe('alex@dropbox:/BOOKS/Dune.epub');
   });
 
-  it('caps recent.json at 100 entries ordered newest first', async () => {
+  it('caps recent.json at MAX_RECENT_BOOKS (1000) entries ordered newest first', async () => {
     const syncProvider = createMemorySyncProvider(true);
+    const totalCount = MAX_RECENT_BOOKS + 5;
     const existingRecent: RemoteRecentFile = {
       updatedAt: 1000,
-      items: Array.from({ length: 105 }, (_, i) => ({
+      items: Array.from({ length: totalCount }, (_, i) => ({
         bookId: `bk_${i}`,
         fileName: `book_${i}.epub`,
         title: `Book ${i}`,
@@ -356,8 +365,9 @@ describe('CloudSyncEngine', () => {
     const readBack = await engine.readRemoteRecent(syncProvider);
     await engine.writeRemoteRecent(syncProvider, readBack);
     const saved = await engine.readRemoteRecent(syncProvider);
+    expect(MAX_RECENT_BOOKS).toBe(1000);
     expect(saved).toHaveLength(MAX_RECENT_BOOKS);
-    expect(saved[0]!.bookId).toBe('bk_104');
+    expect(saved[0]!.bookId).toBe(`bk_${totalCount - 1}`);
     expect(saved[MAX_RECENT_BOOKS - 1]!.bookId).toBe('bk_5');
   });
 
@@ -730,6 +740,8 @@ describe('CloudSyncEngine', () => {
       title: 'Pre-Existing Local Book',
       sourceId: undefined,
       sourceUri: undefined,
+      providerHash: undefined,
+      remoteEtag: undefined,
       syncBookId: undefined,
       contentHash: 'hash-pre-local',
       lastOpenedAt: 4_000,
@@ -741,6 +753,7 @@ describe('CloudSyncEngine', () => {
       title: 'Case Sensitive Cloud Book',
       sourceId: 'dropbox:default',
       sourceUri: 'dropbox:/cloud/dropbox:default/SciFi/CaseSensitive Book.fb2',
+      providerHash: 'dbx-hash-pre-cloud',
       syncBookId: undefined,
       contentHash: 'hash-pre-cloud',
       lastOpenedAt: 6_000,
@@ -886,5 +899,94 @@ describe('CloudSyncEngine', () => {
     const cleanedRecent = await engine.readRemoteRecent(syncProvider);
     expect(cleanedRecent[0]!.relativePath).toBe('Nested Folder/Legacy Book.fb2');
     expect(cleanedRecent[0]!.sourceUri).toBe('alex@dropbox:/Nested Folder/Legacy Book.fb2');
+  });
+
+  it('propagates history deletion tombstones across devices without resurrection and clears tombstone on re-open', async () => {
+    const syncProvider = createMemorySyncProvider(true);
+
+    // 1. Device A creates and syncs bk_tomb_1 at t = 4000
+    let clockA = 4_000;
+    const fileStoreA = createMemoryFileStore();
+    await fileStoreA.writeBytes('raw_tomb_a', new Uint8Array([1, 2, 3]));
+    const bookA = makeBook({
+      pathHash: 'hash_tomb_a',
+      syncBookId: 'bk_tomb_1',
+      contentHash: 'content_tomb_1',
+      title: 'Ephemeral Tale',
+      lastOpenedAt: 4_000,
+    });
+    await putBookMetadata(bookA);
+    await putBookState({ pathHash: bookA.pathHash, updatedAt: 4_000, percent: 25, syncBookId: 'bk_tomb_1' });
+
+    const engineA = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      fileStore: fileStoreA,
+      compute: nodeCompute,
+      now: () => clockA,
+    });
+    await engineA.markBookStateDirty(bookA.pathHash);
+    expect((await engineA.syncNow()).outcome).toBe('synced');
+    expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(true);
+
+    // 2. Back on Device A: user removes bk_tomb_1 from history at t = 5000
+    clockA = 5_000;
+    await engineA.removeBookFromHistory({ bookId: 'bk_tomb_1' });
+    await deleteBookContentData(bookA.pathHash);
+    await deleteBookState(bookA.pathHash);
+
+    const rawAfterDelete = syncProvider.files.get(PROGRESS_INDEX_PATH)!;
+    const idxAfterDelete = JSON.parse(
+      new TextDecoder().decode(await nodeCompute.gzipDecompress(rawAfterDelete))
+    ) as RemoteProgressIndexFile;
+    expect(idxAfterDelete.entries).toHaveLength(0);
+    expect(idxAfterDelete.tombstones).toEqual({ bk_tomb_1: 5_000 } satisfies DeletionTombstones);
+    expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(false);
+
+    // 3. Switch to clean Device B holding an older offline copy (lastOpenedAt = 4000 < 5000) and NO local tombstones
+    await clearFolioDBDataForTests();
+    expect(await getPersistedTombstones()).toEqual({});
+
+    const fileStoreB = createMemoryFileStore();
+    await fileStoreB.writeBytes('raw_tomb_b', new Uint8Array([1, 2, 3]));
+    const bookB = makeBook({
+      pathHash: 'hash_tomb_b',
+      opfsKey: 'raw_tomb_b',
+      syncBookId: 'bk_tomb_1',
+      contentHash: 'content_tomb_1',
+      title: 'Ephemeral Tale',
+      lastOpenedAt: 4_000,
+    });
+    await putBookMetadata(bookB);
+    await putBookState({ pathHash: bookB.pathHash, updatedAt: 4_000, percent: 25, syncBookId: 'bk_tomb_1' });
+
+    // 4. Device B syncs (even with an older pending push at t = 4000) -> deletes locally, does NOT resurrect!
+    const engineB = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      fileStore: fileStoreB,
+      compute: nodeCompute,
+      now: () => 5_500,
+    });
+    await engineB.markBookStateDirty(bookB.pathHash);
+    const resB = await engineB.syncNow({ forcePull: true });
+    expect(resB.outcome).toBe('synced');
+    expect(await getBookMetadata(bookB.pathHash)).toBeUndefined();
+    expect(await getBookState(bookB.pathHash)).toBeUndefined();
+    expect((await listBooks()).some((b) => b.syncBookId === 'bk_tomb_1')).toBe(false);
+    expect(await engineB.getCachedOrLoadRecent()).toHaveLength(0);
+    expect(await getPersistedTombstones()).toEqual({ bk_tomb_1: 5_000 });
+    expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(false);
+
+    // 5. Device B re-opens the same book later at t = 7000 (> 5000) -> tombstone clears cleanly across devices!
+    await fileStoreB.writeBytes('raw_tomb_b', new Uint8Array([1, 2, 3]));
+    await putBookMetadata({ ...bookB, lastOpenedAt: 7_000 });
+    await putBookState({ pathHash: bookB.pathHash, updatedAt: 7_000, percent: 5, syncBookId: 'bk_tomb_1' });
+    await engineB.markBookStateDirty(bookB.pathHash);
+    const resReopen = await engineB.syncNow();
+    expect(resReopen.outcome).toBe('synced');
+    expect(resReopen.syncedBooks).toBe(1);
+    expect(await getPersistedTombstones()).toEqual({});
+    expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(true);
+    const recentAfterReopen = await engineB.readRemoteRecent(syncProvider);
+    expect(recentAfterReopen.map((r) => r.bookId)).toEqual(['bk_tomb_1']);
   });
 });

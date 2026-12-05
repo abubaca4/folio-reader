@@ -227,8 +227,10 @@ function BookCoverThumb({ book, format }: { book?: BookMetadata; format: BookFor
     );
   }
 
-  return <img src={url} alt="" class="book-cover-img" />;
+  return <img src={url} alt="" class="book-cover-img" loading="lazy" decoding="async" />;
 }
+
+const RECENT_RENDER_BATCH_SIZE = 40;
 
 export interface LibraryViewProps {
   /** Incremented by parent App bottom-bar Menu button to toggle the Library Side Drawer */
@@ -248,6 +250,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
 
   const [books, setBooks] = useState<BookMetadata[]>([]);
   const [historyItems, setHistoryItems] = useState<UnifiedHistoryItem[]>([]);
+  const [visibleCount, setVisibleCount] = useState(RECENT_RENDER_BATCH_SIZE);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const [progressIndex, setProgressIndex] = useState<ProgressIndexEntry[]>([]);
   const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown>({
     bookCount: 0,
@@ -913,6 +917,36 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     ? getConnectionStore().getBookSourceProvider(activeCloudSourceId) ?? null
     : null;
 
+  const visibleHistoryItems = historyItems.slice(0, visibleCount);
+  const hasMoreHistoryItems = visibleCount < historyItems.length;
+
+  useEffect(() => {
+    setVisibleCount((prev) =>
+      Math.max(
+        RECENT_RENDER_BATCH_SIZE,
+        Math.min(prev, historyItems.length || RECENT_RENDER_BATCH_SIZE)
+      )
+    );
+  }, [historyItems.length]);
+
+  useEffect(() => {
+    if (activeCloudProvider || !hasMoreHistoryItems) return;
+    const el = loadMoreSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(historyItems.length, prev + RECENT_RENDER_BATCH_SIZE));
+        }
+      },
+      { rootMargin: '200px 0px' }
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, [activeCloudProvider, hasMoreHistoryItems, historyItems.length]);
+
   return (
     <div
       class="library-stack"
@@ -1071,8 +1105,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
               {t('library.emptyRecent')}
             </p>
           ) : (
-            <ul class="book-list" data-testid="cached-books-list">
-              {historyItems.map((item) => {
+            <>
+              <ul class="book-list" data-testid="cached-books-list">
+                {visibleHistoryItems.map((item) => {
                 const dateText = formatShortDate(item.lastReadAt);
                 return (
                   <li
@@ -1239,7 +1274,16 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                   </li>
                 );
               })}
-            </ul>
+              </ul>
+              {hasMoreHistoryItems && (
+                <div
+                  ref={loadMoreSentinelRef}
+                  class="library-scroll-sentinel"
+                  data-testid="library-scroll-sentinel"
+                  aria-hidden="true"
+                />
+              )}
+            </>
           )}
         </section>
       )}
@@ -1305,15 +1349,22 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
             }
           }}
           onRemoveFromHistory={async () => {
+            const effectiveBookId =
+              contextItem.bookId ??
+              contextItem.localBook?.syncBookId ??
+              (contextItem.localBook
+                ? `bk_${(contextItem.localBook.contentHash || contextItem.localBook.pathHash).slice(0, 24)}`
+                : undefined);
             if (contextItem.localBook) {
               await cache.removeFromHistory(contextItem.localBook.pathHash);
             }
             const syncEngine = getCloudSyncEngine();
             if (syncEngine) {
               await syncEngine.removeBookFromHistory({
-                bookId: contextItem.bookId,
+                bookId: effectiveBookId,
                 sourceUri: contextItem.sourceUri,
                 pathSuffix: contextItem.relativePath,
+                pathHash: contextItem.localBook?.pathHash,
               });
             }
             await refreshLibrary();

@@ -2,16 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Sync Persistence & Startup Auto-Sync Fix
-- **Active Task**: Persisting merged `recent` & `progressIndex` in dedicated IndexedDB `syncCache` store (`DB_VERSION = 3`), awaiting `ConnectionStore` hydration on startup/Library mount, and emitting `onSyncUpdated` / `subscribeSyncUpdated` for reactive Recent refresh
+- **Current Phase**: Phase 4.2 — Deletion Tombstones & Large-Library Incremental Rendering
+- **Active Task**: Adding compact `tombstones` deletion sync in `progress-index.json.gz`, documenting tombstone semantics in `AGENTS.md`, raising `MAX_RECENT_BOOKS` to 1,000, and adding batch-of-40 `IntersectionObserver` incremental rendering + lazy image loading in `LibraryView`
 
 ## Active Work Plan (File-Level)
 
-Goal: Ensure cloud-synced books in Recent persist in IndexedDB across full page reloads/offline launches and auto-sync reactively after connection hydration.
+Goal: Sync "Remove from history" cleanly across devices without resurrection, allow 1,000-entry `recent.json`, and keep large 600+ book Recent lists 60 fps.
 
-- [x] `src/storage/db.ts`, `src/storage/connectionStore.ts` & `src/sync/syncEngine.ts` — add `syncCache` IndexedDB store (`DB_VERSION = 3`) with `getPersistedSyncRecent`/`putPersistedSyncRecent`/`getPersistedProgressIndex`/`putPersistedProgressIndex`, `ConnectionStore.waitForHydration()`, and `onSyncUpdated` + `subscribeSyncUpdated` emitter in `CloudSyncEngine`
-- [x] `src/App.tsx` & `src/components/LibraryView.tsx` — read persisted IndexedDB `recent`/`progressIndex` immediately on Library mount even before engine initialization, await `store.waitForHydration()` before startup/Library `syncIfStale()`, and subscribe reactively to `subscribeSyncUpdated`
-- [x] `src/components/LibraryView.test.ts` — add Vitest regression test simulating remote `recent.json` pull → IndexedDB persistence → full reload (`resetFolioDBForTests` preserving IDB, resetting in-memory singletons) → async `ConnectionStore` hydration + startup auto-sync
+- [x] `AGENTS.md` & `src/storage/db.ts` — document tombstone-based history deletion in Sections 3.3/3.4 and add `getPersistedTombstones`/`putPersistedTombstones` in `syncCache`
+- [x] `src/sync/syncEngine.ts` — extend `progress-index.json.gz` schema with optional `tombstones?: Record<string, number>`, propagate deletions cleanly on sync, prune tombstones when a book is re-opened later (`> deletedAt`), and raise `MAX_RECENT_BOOKS` to `1000`
+- [x] `src/components/LibraryView.tsx` & `src/styles/app.css` — render Recent list incrementally in batches of 40 via `IntersectionObserver` bottom sentinel and add `loading="lazy" decoding="async"` on cover `<img>`
+- [x] `src/sync/syncEngine.test.ts` & `src/components/LibraryView.test.ts` — update `MAX_RECENT_BOOKS` test and add Vitest tests for tombstone deletion propagation, re-open tombstone cleanup, and 600+ item batch-of-40 lazy rendering
 - [x] Run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
@@ -45,8 +46,8 @@ Goal: Ensure cloud-synced books in Recent persist in IndexedDB across full page 
 
 ## Last Verified State
 
-- **Last Commit**: `1de620d` -> committing Phase 4.2 IndexedDB `syncCache` persistence, async `ConnectionStore` hydration & reactive `onSyncUpdated` auto-sync fix
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 92 tests passed in 5.50s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `25dfaf7` -> committing Phase 4.2 deletion tombstones (`progress-index.json.gz`), 1,000-entry `recent.json`, and batch-of-40 lazy Recent rendering
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 94 tests passed in 5.54s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

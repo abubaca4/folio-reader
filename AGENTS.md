@@ -155,8 +155,8 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 | File Path | Format | Purpose & Update Policy | 
 | ----- | ----- | ----- | 
-| `progress-index.json.gz` | Gzipped JSON | Compact index of **all previously opened books** (\~35–50 KB gzipped for 1,000 books). Each entry stores `{ bookId, contentHash, pathSuffix, fileName, sourceUri?, providerHashes?, title?, author?, p, t }` (with canonical `sourceUri` `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>`, plus optional `providerHashes` like Dropbox `content_hash`). Downloaded on sync so any cloud folder or local file matches its reading `%` and last-read date in memory. | 
-| `recent.json` | JSON | Ordered list of the latest 50–100 opened books (`bookId`, `sourceId?`, `relativePath?`, `fileName`, `title`, `author`, `percent`, `lastOpenedAt`). Loads the Recent view in 1 request. | 
+| `progress-index.json.gz` | Gzipped JSON | Compact index of **all previously opened books** (\~35–50 KB gzipped for 1,000 books), plus optional `tombstones?: Record<string, number>` mapping `bookId -> deletedAt` (UTC ms) for multi-device "Remove from history" propagation. Each entry stores `{ bookId, contentHash, pathSuffix, fileName, sourceUri?, providerHashes?, title?, author?, p, t }` (with canonical `sourceUri` `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>`, plus optional `providerHashes` like Dropbox `content_hash`). Downloaded on sync so any cloud folder or local file matches its reading `%` and last-read date in memory. | 
+| `recent.json` | JSON | Ordered list of up to 1,000 opened books (`bookId`, `sourceId?`, `relativePath?`, `fileName`, `title`, `author`, `percent`, `lastOpenedAt`) sorted newest first. Loads the Recent view in 1 request. | 
 | `states/<bookId>.json` | JSON | Detailed per-book state created **only for opened books**: structural `ReadingAnchor`, bookmarks, per-book overrides, identity metadata (`contentHash`, `pathSuffix`, `fileName`, `title`, `author`), `updatedAt`. | 
 | `settings.json` | JSON | Synced reader preferences only (themes, typography, tap zones, `charsPerPage`, language override — NEVER Device-Local Settings). | 
 | `fonts/` & `backgrounds/` | Binary files | Optional user-uploaded `.ttf`/`.otf`/`.woff2` fonts and `.jpg`/`.png`/`.webp` background textures loadable directly inside the app. | 
@@ -201,6 +201,14 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
   * If `remote.updatedAt > sessionBaseUpdatedAt` and user has NOT moved locally (`local.updatedAt <= sessionBaseUpdatedAt`): remote wins silently → jump immediately to the remote position.
 
   * If `remote.updatedAt > sessionBaseUpdatedAt` and user HAS moved locally (`local.updatedAt > sessionBaseUpdatedAt`): true conflict → do NOT overwrite remote silently; present a non-blocking conflict banner/dialog comparing Remote vs. Local (% / chapter / timestamp) with **"Jump to cloud"** and **"Keep local"** actions.
+
+* **Tombstone-Based Multi-Device History Deletion**:
+
+  * Triggering **"Remove from history"** records `tombstones[bookId] = Date.now()` inside `progress-index.json.gz` (and IndexedDB `syncCache`), removes the book from local cache, local/remote `recent.json`, and `progress-index.json.gz` entries, and deletes `states/<bookId>.json` on cloud storage without touching the user's actual cloud book binary.
+
+  * During sync merges, if `tombstones[bookId]` exists and a remote or local entry's `lastOpenedAt` / `updatedAt` is `<= tombstones[bookId]` (older than deletion), deletion propagates cleanly and the book is NEVER resurrected from stale devices.
+
+  * If a book is **re-opened** later (`newOpenedAt > tombstones[bookId]`), `tombstones[bookId]` is automatically deleted so the book cleanly re-enters synced history across all devices.
 
 * **Detecting Updated Book Files in Cloud**:
 
