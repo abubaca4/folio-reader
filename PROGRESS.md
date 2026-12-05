@@ -2,16 +2,15 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Desktop Exit Fullscreen Outer-Margin Positioning Fix
-- **Active Task**: Moving desktop floating Exit Fullscreen button outside the reading column into the outer viewport margin (with compact translucent `×` collapse when `rightGutter < 190px`), bumping PATCH version (`0.23.1`), and adding unit tests
+- **Current Phase**: Phase 4.2 — CI Test Timing Fix (`LibraryView.test.ts`)
+- **Active Task**: Fixing flaky Preact `afterPaint` `IntersectionObserver` timing in `src/components/LibraryView.test.ts` on loaded CI runners
 
 ## Active Work Plan (File-Level)
 
-Goal: Prevent the desktop Exit Fullscreen button from overlapping book text in Paginated and Scroll fullscreen modes by placing it in the outer viewport margin or collapsing to a subtle translucent `×` when wide columns leave `< 190px` right gutter.
+Goal: Eliminate the CI `IntersectionObserver` effect timing race in `src/components/LibraryView.test.ts` and verify repeated deterministic runs + full build.
 
-- [x] `src/components/reader/ReaderView.tsx`, `src/styles/app.css` — place desktop Exit Fullscreen button outside `.reader-article-frame` at fixed outer viewport coordinates, compute `rightGutter = window.innerWidth - columnRight` on resize & column-width changes, and collapse to compact translucent `×` (`opacity: 0.35` -> `0.95` on hover/focus-visible) when `rightGutter < 190px`
-- [x] `src/reader/reader.test.ts` — add Vitest unit test covering outer-margin labeled button (`rightGutter >= 190px`) vs. compact translucent `×` button (`rightGutter < 190px`) and resize/column-width updates
-- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump PATCH version to `0.23.1`, run `npm run typecheck`, `npm test`, `npm run build`, and commit
+- [x] `src/components/LibraryView.test.ts` — poll/flush macrotasks cleanly until Preact's `useEffect` registers `observerCallback`, stub `IntersectionObserver` on both `globalThis` and `window`, and keep test isolation strict
+- [x] Verification & commit — run `npm run typecheck`, repeated `LibraryView.test.ts` runs, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -44,8 +43,8 @@ Goal: Prevent the desktop Exit Fullscreen button from overlapping book text in P
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.23.1` desktop Exit Fullscreen outer-margin positioning fix (on top of `5206bba`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 100 tests passed in 6.20s), `npm run build` (0 warnings; `folio-reader@0.23.1`, main entry `dist/assets/index-GaYri6rn.js` `146.07 kB` / `42.44 kB` gzip, `dist/assets/parser.worker-DIZfo1Dj.js` `199.66 kB`, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 29 entries / `741.77 KiB`)
+- **Last Commit**: pending commit of CI timing fix in `LibraryView.test.ts` (on top of `08847f5`, version stays `0.23.1`)
+- **Passing Commands**: `npm run typecheck`, 5 consecutive runs of `src/components/LibraryView.test.ts` (10/10 passed), `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 100 tests passed in 6.19s), `npm run build` (0 warnings; `folio-reader@0.23.1`, main entry `dist/assets/index-GaYri6rn.js` `146.07 kB` / `42.44 kB` gzip, `dist/assets/parser.worker-DIZfo1Dj.js` `199.66 kB`, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 29 entries / `741.77 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

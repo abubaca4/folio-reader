@@ -904,7 +904,8 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await putPersistedProgressIndex(entries.reverse());
 
     let observerCallback: ((entries: Array<{ isIntersecting: boolean }>) => void) | null = null;
-    const origIO = globalThis.IntersectionObserver;
+    const origGlobalIO = globalThis.IntersectionObserver;
+    const origWindowIO = window.IntersectionObserver;
     class MockIntersectionObserver {
       constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) {
         observerCallback = cb;
@@ -917,10 +918,27 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }
     }
     vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+    Object.defineProperty(window, 'IntersectionObserver', {
+      value: MockIntersectionObserver,
+      configurable: true,
+      writable: true,
+    });
+
+    const waitForCondition = async (predicate: () => boolean, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!predicate() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
 
     try {
       render(h(LibraryView, {}), host);
-      await new Promise((r) => setTimeout(r, 60));
+      await waitForCondition(
+        () =>
+          host.querySelectorAll('[data-testid="cached-books-list"] > li').length === 40 &&
+          host.querySelector('[data-testid="library-scroll-sentinel"]') !== null &&
+          observerCallback !== null
+      );
 
       const initialRows = host.querySelectorAll('[data-testid="cached-books-list"] > li');
       expect(initialRows.length).toBe(40);
@@ -929,14 +947,23 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
       // Intersecting bottom sentinel renders next batch of 40 (80 total)
       observerCallback!([{ isIntersecting: true }]);
-      await new Promise((r) => setTimeout(r, 30));
+      await waitForCondition(
+        () => host.querySelectorAll('[data-testid="cached-books-list"] > li').length === 80
+      );
       expect(host.querySelectorAll('[data-testid="cached-books-list"] > li').length).toBe(80);
       expect(host.querySelector('[data-testid="library-scroll-sentinel"]')).not.toBeNull();
     } finally {
-      if (origIO) {
-        vi.stubGlobal('IntersectionObserver', origIO);
+      if (origGlobalIO) {
+        vi.stubGlobal('IntersectionObserver', origGlobalIO);
       } else {
         vi.unstubAllGlobals();
+      }
+      if (origWindowIO) {
+        Object.defineProperty(window, 'IntersectionObserver', {
+          value: origWindowIO,
+          configurable: true,
+          writable: true,
+        });
       }
     }
   });
