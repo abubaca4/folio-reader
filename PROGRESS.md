@@ -2,19 +2,18 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.1 — Decoupled Storage Interfaces, 3-Tier Book Identity & Dropbox Adapter
-- **Active Task**: Fixing mobile edge-scroll in Settings and implementing Phase 4.1 (`BookSourceProvider` & `SyncProvider` interfaces, canonical `sourceUri`, 3-tier `bookIdentity.ts` + sampled `contentHash` + `providerHashes`, `DropboxProvider` with PKCE & App Folder support, unit tests, and Dropbox `README.md` docs)
+- **Current Phase**: Phase 4.2a — Cloud Sync Engine, OAuth Callback & Connection Store
+- **Active Task**: Implementing Cloud Connection Registry (`connectionStore.ts`), Dropbox OAuth 2.0 PKCE startup callback wiring, Sync Engine (`progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `settings.json`, offline queue, 3-way conflict handling, background remote file update detection, manual `catalog-<sourceId>.json.gz`), Reader/App lifecycle hooks, and Vitest unit tests
 
 ## Active Work Plan (File-Level)
 
-Goal: Fix mobile outer-margin vertical scroll in Settings and implement Phase 4.1 (decoupled storage provider interfaces, 3-tier book identity matcher, and Dropbox App Folder + PKCE adapter with unit tests and setup documentation), stopping cleanly before Phase 4.2.
+Goal: Implement Phase 4.2a (Cloud Connection Registry, Dropbox PKCE OAuth startup callback, and Cloud Sync Engine with unit tests), stopping cleanly before Phase 4.2b (Library UI Redesign).
 
-- [x] `src/styles/app.css`, `src/styles/tokens.css` & `src/styles/themeAndAssets.test.ts` — fix mobile outer-margin vertical scroll in Settings (`max-width: 100%` on mobile `.main-content`, `touch-action: pan-y`, `overflow-x: clip`, `min-width: 0` on `.settings-columns`/`.card`) + regression test
-- [x] `src/storage/providers.ts` & `src/storage/index.ts` — define `CloudFileEntry` (with optional `providerHash?: string`), `BookSourceProvider`, `SyncProvider`, and canonical `sourceUri` helpers (`<accountOrLabel>@<providerType>:/<relativePath>`)
-- [x] `src/sync/bookIdentity.ts`, `src/sync/index.ts` & `src/sync/bookIdentity.test.ts` — implement fast sampled `contentHash` (`SHA-256`, full `<= 256 KB` else `size + 64KB head/mid/tail`), `ProgressIndexEntry` (with `sourceUri` & `providerHashes`), 3-tier book identity matcher (`contentHash` → `providerHashes` → `pathSuffix` → `fileName` + metadata), and unit tests
-- [x] `src/storage/dropbox/DropboxProvider.ts`, `src/storage/dropbox/DropboxProvider.test.ts` & `src/storage/index.ts` — implement Dropbox `BookSourceProvider` & `SyncProvider` (App Folder root `/` + optional subfolder prefix, PKCE with `token_access_type=offline`, runtime `redirectUri`, `VITE_DROPBOX_APP_KEY` default, `list_folder`/`continue` with `providerHash`, `get_metadata`, `download` stream, `/.cloudreader/` sync files) + mocked `fetch` Vitest suite
-- [x] `README.md` & `AGENTS.md` — document Dropbox App Console setup (`App Folder`, public App key only, Permissions, SPA Redirect URIs, `.env.local` `VITE_DROPBOX_APP_KEY`) and align Section 3 sync schema (`providerHash`, `sourceUri`, `providerHashes`)
-- [x] Verify `npm run typecheck`, `npm test`, and `npm run build`, finalize `PROGRESS.md`, and commit Phase 4.1 before stopping ahead of Phase 4.2
+- [x] `src/types/book.ts` & `src/storage/db.ts` — add optional cloud identity fields (`sourceId`, `sourceUri`, `contentHash`, `providerHash`, `syncBookId`) on `BookMetadata` and IndexedDB helpers for `states` & `syncQueue` (`listBookStates`, `enqueueSyncItem`, `listSyncQueue`, `deleteSyncQueueItems`, `clearSyncQueue`)
+- [x] `src/storage/connectionStore.ts` & `src/storage/index.ts` — implement persistent Cloud Connection Registry (`BookSourceProvider[]` multi-source list + active `SyncProvider` selection) and startup Dropbox PKCE OAuth callback handler (`?code=...&state=...` -> token exchange -> `history.replaceState` cleanup)
+- [x] `src/sync/syncEngine.ts`, `src/sync/index.ts` & `src/sync/syncEngine.test.ts` — implement `CloudSyncEngine` (`progress-index.json.gz`, `recent.json` 50–100 items, `states/<bookId>.json`, `settings.json` synced-only filter, offline silent queue, 60s/`visibilitychange`/`pagehide`/close/status-tap triggers, 3-way conflict resolution, background remote file update detection, manual `catalog-<sourceId>.json.gz`) + Vitest test suite
+- [x] `src/App.tsx`, `src/storage/settingsStore.ts` & `src/components/reader/ReaderView.tsx` — wire startup OAuth callback handling, `settings` dirty marking + timestamp tracking, and Reader sync triggers (book open conflict check, dirty state queuing, periodic/visibility/close flush, manual status-bar sync, background book update refresh)
+- [x] Run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md` & `AGENTS.md` (if needed), and commit Phase 4.2a before stopping ahead of Phase 4.2b
 
 ## Phase Checklist
 
@@ -37,7 +36,8 @@ Goal: Fix mobile outer-margin vertical scroll in Settings and implement Phase 4.
 
 ### Phase 4 — Multi-Source Cloud Storage (`BookSourceProvider` + `SyncProvider`), Dropbox & Sync Engine
 - [x] **4.1 Interfaces, 3-Tier Book Identity & Dropbox Adapter**: Mobile Settings edge-scroll fix, decoupled `BookSourceProvider` & `SyncProvider` interfaces (`src/storage/providers.ts`), `providerHash` & canonical `sourceUri` (`<accountOrLabel>@<providerType>:/<relativePath>`), sampled `contentHash` & 3-tier `matchBookIdentity` (`src/sync/bookIdentity.ts`), client-side PKCE `DropboxProvider` for App Folder + `/.cloudreader/` (`src/storage/dropbox/DropboxProvider.ts`), unit tests, and Dropbox setup docs in `README.md`
-- [ ] **4.2 Sync Engine & Multi-Source Library UI**: Dropbox OAuth callback/connect UI & multi-source folder browser, manual per-source `catalog-<sourceId>.json.gz`, gzipped `progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `settings.json`, periodic/manual offline-safe 3-way sync, and background remote file update detection
+- [x] **4.2a Cloud Sync Engine, OAuth Callback & Connection Store**: Persistent multi-source `ConnectionStore` (`src/storage/connectionStore.ts`), startup Dropbox PKCE callback (`?code=...&state=...` -> `history.replaceState`), `CloudSyncEngine` (`progress-index.json.gz`, `recent.json` 50–100 entries with `sourceUri`, `states/<bookId>.json`, synced-only `settings.json`, offline IndexedDB queue, 60s/`visibilitychange`/`pagehide`/close/status-tap sync, 3-way conflict resolution, background remote update detection, manual `catalog-<sourceId>.json.gz`), unit tests, and `App.tsx`/`ReaderView.tsx` wiring
+- [ ] **4.2b Multi-Source Library UI Redesign & Dropbox Connect Flow**: Dropbox connect/disconnect/account config UI, multi-source library & folder browser (Local + Clouds), Recent/Catalog views with download-free `%` & local-only covers, "Cache Offline" / Pin actions, manual "Refresh Catalog" button, and cloud conflict/update UI polish
 - [ ] **4.3 Phase 4b Follow-Up Providers**: **Google Drive (`drive.appdata`)** dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`)
 
 ### Phase 5 — Lazy WASM Archives (`.7z`/`.rar`) & Stress Testing
@@ -46,8 +46,8 @@ Goal: Fix mobile outer-margin vertical scroll in Settings and implement Phase 4.
 
 ## Last Verified State
 
-- **Last Commit**: `5efb804` -> Pre-Phase 4.1 typography/fullscreen commit; verified Phase 4.1 working tree on top
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 8 files, 74 tests in 5.60s), `npm run build` (`dist/assets/parser.worker--I35h1lq.js`, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `3a3f585` -> Phase 4.1 committed; verified Phase 4.2a working tree on top
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 9 files, 81 tests in 5.45s), `npm run build` (`dist/assets/parser.worker-ClNUjj9M.js`, 130 modules, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified direct startup resume into non-fullscreen Reader view (`topbar` omitted), unified Bottom Control Bar (all 5 buttons with SVG icons + visible labels at `1280px`; icons-only with hidden labels at `390px`), Side Drawer (`9` icon-equipped action buttons without duplicate Theme switcher, plus Reading Mode / Page Flip Cover animation / Language selector / Font Size controls), Settings topbar + numeric `charsPerPage` input, mobile `chapter-scroll` `window` scrolling (`window.scrollY = 200`) with smooth downward bottom-bar retraction (`--mobile-bottom-offset: 89px -> 49px`) and full-width alignment (`363.2px`).
   - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`, Phase 3): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence across reload.
@@ -55,4 +55,4 @@ Goal: Fix mobile outer-margin vertical scroll in Settings and implement Phase 4.
 ## Known Issues & Exact Next Step
 
 - **Known Issues**: None.
-- **Exact Next Step**: Begin Phase 4.2 — wire Dropbox OAuth callback/connect flow, Settings cloud source config UI, Multi-Source Library folder/catalog browser (`catalog-<sourceId>.json.gz`), and Sync Engine (`progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `settings.json`, periodic/manual 3-way sync, background update detection).
+- **Exact Next Step**: Begin **Phase 4.2b** — Multi-Source Library UI Redesign, Dropbox connect/settings controls, multi-source folder browser, `recent.json` / `catalog-<sourceId>.json.gz` views with instant `%` previews, and manual "Refresh Catalog" flow.

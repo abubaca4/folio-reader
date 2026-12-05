@@ -31,6 +31,11 @@ export interface BookMetadata {
   isPinned: boolean;
   lastOpenedAt: number;
   addedAt: number;
+  sourceId?: string;
+  sourceUri?: string;
+  contentHash?: string;
+  providerHash?: string;
+  syncBookId?: string;
   remoteEtag?: string;
   remoteSize?: number;
   remoteMtime?: number;
@@ -94,6 +99,8 @@ export interface BookStateRecord {
   percent: number;
   anchor?: ReadingAnchor;
   bookmarks?: BookmarkItem[];
+  syncBookId?: string;
+  perBookOverrides?: Record<string, unknown>;
 }
 
 export interface SyncQueueItem {

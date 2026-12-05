@@ -26,11 +26,13 @@ import {
 import { useOverlayBackHandler } from './router/overlayHistory';
 import {
   createBackgroundObjectUrl,
+  getConnectionStore,
   listBooks,
   registerAllStoredCustomFonts,
   useReaderSettings,
 } from './storage';
 import { applyReaderVisualTokens, resolveEffectiveThemeMode } from './styles/themePresets';
+import { configureCloudSyncEngine } from './sync';
 import type { ThemeMode } from './types/reader';
 
 const TOPBAR_TAB_ORDER: AppRoute['name'][] = ['library', 'reader', 'settings'];
@@ -149,12 +151,32 @@ export function App({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let active = true;
-    const initialHash = window.location.hash;
-    if (initialHash.replace(/^#\/?/, '').trim()) return;
-    void resolveStartupRoute(initialHash, async () => {
-      const books = await listBooks();
-      return books[0]?.pathHash;
-    }).then((startupRoute) => {
+
+    const store = getConnectionStore();
+    const engine = configureCloudSyncEngine({
+      getSyncProvider: () => store.getActiveSyncProvider(),
+      getBookSourceProvider: (sourceId) => store.getBookSourceProvider(sourceId),
+    });
+    const stopLifecycle = engine.startLifecycleListeners();
+
+    void (async () => {
+      // Handle OAuth 2.0 PKCE redirect callback (`?code=...&state=...`) cleanly before hash routing.
+      const oauthOutcome = await store.completeOAuthRedirectCallback();
+      if (!active) return;
+
+      if (oauthOutcome.handled && !oauthOutcome.error) {
+        void engine.syncNow({ forcePull: true });
+      } else {
+        void engine.flushIfDirty();
+      }
+
+      const initialHash = window.location.hash;
+      if (initialHash.replace(/^#\/?/, '').trim()) return;
+
+      const startupRoute = await resolveStartupRoute(initialHash, async () => {
+        const books = await listBooks();
+        return books[0]?.pathHash;
+      });
       if (!active) return;
       if (window.location.hash.replace(/^#\/?/, '').trim()) return;
       setRoute(startupRoute);
@@ -167,9 +189,11 @@ export function App({
           window.location.hash = targetHash;
         }
       }
-    });
+    })();
+
     return () => {
       active = false;
+      stopLifecycle();
     };
   }, []);
 

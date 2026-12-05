@@ -20,13 +20,53 @@ import type {
 } from '@/types/reader';
 
 const SETTINGS_STORAGE_KEY = 'folio-reader-settings-v1';
+const SETTINGS_TS_STORAGE_KEY = 'folio-reader-settings-ts-v1';
 const DEVICE_SETTINGS_STORAGE_KEY = 'folio-reader-device-settings-v1';
 
 let syncedMemoryFallbackJson: string | null = null;
+let syncedTsMemoryFallback = 0;
 let deviceMemoryFallbackJson: string | null = null;
 
 const settingsListeners = new Set<(next: ReaderSettings) => void>();
+const syncedSettingsDirtyListeners = new Set<(updatedAt: number) => void>();
 const deviceSettingsListeners = new Set<(next: DeviceLocalSettings) => void>();
+
+export function getSyncedSettingsUpdatedAt(): number {
+  const raw = readRawFromStorage(SETTINGS_TS_STORAGE_KEY, String(syncedTsMemoryFallback || ''));
+  const n = raw ? Number(raw) : 0;
+  return Number.isFinite(n) && n > 0 ? n : syncedTsMemoryFallback;
+}
+
+export function setSyncedSettingsUpdatedAt(ts: number): void {
+  const safe = Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0;
+  syncedTsMemoryFallback = safe;
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      window.localStorage.setItem(SETTINGS_TS_STORAGE_KEY, String(safe));
+    }
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+export function subscribeSyncedSettingsDirty(listener: (updatedAt: number) => void): () => void {
+  syncedSettingsDirtyListeners.add(listener);
+  return () => {
+    syncedSettingsDirtyListeners.delete(listener);
+  };
+}
+
+function recordLocalSyncedSettingsMutation(
+  prevSerialized: string | null,
+  nextSerialized: string
+): void {
+  if (prevSerialized === nextSerialized) return;
+  const now = Date.now();
+  setSyncedSettingsUpdatedAt(now);
+  for (const listener of syncedSettingsDirtyListeners) {
+    listener(now);
+  }
+}
 
 function readRawFromStorage(key: string, fallback: string | null): string | null {
   try {
@@ -56,10 +96,12 @@ function writeRawToStorage(
 
 export function resetAllSettingsToDefaults(): void {
   syncedMemoryFallbackJson = null;
+  syncedTsMemoryFallback = 0;
   deviceMemoryFallbackJson = null;
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.removeItem === 'function') {
       window.localStorage.removeItem(SETTINGS_STORAGE_KEY);
+      window.localStorage.removeItem(SETTINGS_TS_STORAGE_KEY);
       window.localStorage.removeItem(DEVICE_SETTINGS_STORAGE_KEY);
     }
   } catch {
@@ -70,6 +112,7 @@ export function resetAllSettingsToDefaults(): void {
 
 export function resetSettingsMemoryFallbackForTests(): void {
   syncedMemoryFallbackJson = null;
+  syncedTsMemoryFallback = 0;
   deviceMemoryFallbackJson = null;
 }
 
@@ -409,10 +452,13 @@ export function loadSyncedSettings(): SyncedReaderSettings {
 }
 
 export function saveSyncedSettings(synced: SyncedReaderSettings): void {
+  const prevRaw = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
   const normalized = sanitizeSyncedSettings(synced);
-  writeRawToStorage(SETTINGS_STORAGE_KEY, JSON.stringify(normalized), (v) => {
+  const nextRaw = JSON.stringify(normalized);
+  writeRawToStorage(SETTINGS_STORAGE_KEY, nextRaw, (v) => {
     syncedMemoryFallbackJson = v;
   });
+  recordLocalSyncedSettingsMutation(prevRaw, nextRaw);
   notifyAllListeners(normalized, loadDeviceSettings());
 }
 
@@ -422,7 +468,8 @@ export function saveSyncedSettings(synced: SyncedReaderSettings): void {
  * are stored separately and are never overwritten.
  */
 export function applyRemoteSyncedSettings(
-  remote: Partial<SyncedReaderSettings>
+  remote: Partial<SyncedReaderSettings>,
+  remoteUpdatedAt?: number
 ): ReaderSettings {
   const current = loadSyncedSettings();
   const merged = sanitizeSyncedSettings({
@@ -454,6 +501,9 @@ export function applyRemoteSyncedSettings(
   writeRawToStorage(SETTINGS_STORAGE_KEY, JSON.stringify(merged), (v) => {
     syncedMemoryFallbackJson = v;
   });
+  if (typeof remoteUpdatedAt === 'number' && remoteUpdatedAt > 0) {
+    setSyncedSettingsUpdatedAt(remoteUpdatedAt);
+  }
   const device = loadDeviceSettings();
   notifyAllListeners(merged, device);
   return composeReaderSettings(merged, device);
@@ -573,9 +623,12 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     extendedReadingArea: settings.extendedReadingArea,
   });
 
-  writeRawToStorage(SETTINGS_STORAGE_KEY, JSON.stringify(nextSynced), (v) => {
+  const prevSyncedRaw = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
+  const nextSyncedRaw = JSON.stringify(nextSynced);
+  writeRawToStorage(SETTINGS_STORAGE_KEY, nextSyncedRaw, (v) => {
     syncedMemoryFallbackJson = v;
   });
+  recordLocalSyncedSettingsMutation(prevSyncedRaw, nextSyncedRaw);
   writeRawToStorage(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(nextDevice), (v) => {
     deviceMemoryFallbackJson = v;
   });

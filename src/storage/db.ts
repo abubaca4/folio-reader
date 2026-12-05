@@ -295,6 +295,46 @@ export async function getBookState(pathHash: string): Promise<BookStateRecord | 
   return db.get('states', pathHash);
 }
 
+export async function listBookStates(): Promise<BookStateRecord[]> {
+  const db = await getFolioDB();
+  return db.getAll('states');
+}
+
+export async function enqueueSyncItem(item: Omit<SyncQueueItem, 'id'>): Promise<number> {
+  const db = await getFolioDB();
+  const tx = db.transaction('syncQueue', 'readwrite');
+  const existing = await tx.store.getAll();
+  for (const row of existing) {
+    if (row.id !== undefined && row.type === item.type && row.pathHash === item.pathHash) {
+      await tx.store.delete(row.id);
+    }
+  }
+  const id = await tx.store.add(item as SyncQueueItem);
+  await tx.done;
+  return id;
+}
+
+export async function listSyncQueue(): Promise<SyncQueueItem[]> {
+  const db = await getFolioDB();
+  const items = await db.getAll('syncQueue');
+  return items.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+}
+
+export async function deleteSyncQueueItems(ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return;
+  const db = await getFolioDB();
+  const tx = db.transaction('syncQueue', 'readwrite');
+  for (const id of ids) {
+    void tx.store.delete(id);
+  }
+  await tx.done;
+}
+
+export async function clearSyncQueue(): Promise<void> {
+  const db = await getFolioDB();
+  await db.clear('syncQueue');
+}
+
 export async function estimateParsedBooksContentBytes(): Promise<Map<string, number>> {
   const db = await getFolioDB();
   const perBook = new Map<string, number>();

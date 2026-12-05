@@ -43,7 +43,7 @@ import {
   putBookState,
   useReaderSettings,
 } from '@/storage';
-import { resolveStateConflict } from '@/sync';
+import { getCloudSyncEngine, resolveStateConflict } from '@/sync';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import type {
   BookmarkItem,
@@ -374,7 +374,11 @@ export function ReaderView({
         percent: loc?.globalPercent ?? 0,
         anchor: loc?.anchor,
         bookmarks: bms,
+        syncBookId: activeBook.syncBookId,
       });
+      if (resolvedUpdatedAt > sessionBaseUpdatedAtRef.current || explicitUpdatedAt !== undefined) {
+        void getCloudSyncEngine()?.markBookStateDirty(activeBook.pathHash);
+      }
     },
     []
   );
@@ -461,6 +465,13 @@ export function ReaderView({
         setContinuousBaseChapter(startChapter);
         setNavTarget(initial);
         await new CacheManager().touchBookOpened(meta.pathHash);
+
+        const syncEngine = getCloudSyncEngine();
+        if (syncEngine) {
+          syncEngine.recordSessionBaseUpdatedAt(meta.pathHash, baseUpdatedAt);
+          void syncEngine.pullOpenedBookState(meta, baseUpdatedAt);
+          void syncEngine.checkRemoteBookUpdate(meta);
+        }
       } catch (err) {
         if (active) {
           setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -471,7 +482,7 @@ export function ReaderView({
 
     return () => {
       active = false;
-      void persistBookStateNow();
+      void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirty());
     };
   }, [pathHash, persistBookStateNow]);
 
@@ -635,7 +646,10 @@ export function ReaderView({
     const { remote } = syncConflict;
     setSyncConflict(null);
     applyAdoptedRemoteState(remote);
-  }, [syncConflict, applyAdoptedRemoteState]);
+    if (book) {
+      getCloudSyncEngine()?.recordSessionBaseUpdatedAt(book.pathHash, remote.updatedAt);
+    }
+  }, [syncConflict, applyAdoptedRemoteState, book]);
 
   const handleResolveConflictLocal = useCallback(() => {
     if (!syncConflict) return;
@@ -643,9 +657,46 @@ export function ReaderView({
     sessionBaseUpdatedAtRef.current = syncConflict.remote.updatedAt;
     localUpdatedAtRef.current = nextTs;
     setSyncConflict(null);
-    void persistBookStateNow(undefined, nextTs);
+    void persistBookStateNow(undefined, nextTs).then(() => getCloudSyncEngine()?.syncNow());
     setLastSyncAt(Date.now());
   }, [syncConflict, persistBookStateNow]);
+
+  useEffect(() => {
+    const engine = getCloudSyncEngine();
+    if (!engine) return;
+    const initialStatus = engine.getStatus();
+    if (initialStatus.lastSyncAt) {
+      setLastSyncAt(initialStatus.lastSyncAt);
+    }
+    return engine.subscribeEvents({
+      onStatusChange: (st) => {
+        if (st.lastSyncAt) {
+          setLastSyncAt(st.lastSyncAt);
+        }
+      },
+      onRemoteStateAdopted: (remote) => {
+        if (book && remote.pathHash === book.pathHash) {
+          applyAdoptedRemoteState(remote);
+        }
+      },
+      onBookConflict: (conflict) => {
+        if (book && conflict.pathHash === book.pathHash) {
+          setSyncConflict({ local: conflict.local, remote: conflict.remote });
+        }
+      },
+      onRemoteBookUpdated: (updatedMeta, updatedState) => {
+        if (!book || updatedMeta.pathHash !== book.pathHash) return;
+        setMetricsChapters(undefined);
+        setBook(updatedMeta);
+        if (updatedState?.anchor) {
+          navigateToTarget(updatedState.anchor.chapterIndex, {
+            kind: 'anchor',
+            anchor: updatedState.anchor,
+          });
+        }
+      },
+    });
+  }, [book, applyAdoptedRemoteState, navigateToTarget]);
 
   const handleRequestChapter = useCallback(
     (targetIdx: number, targetEnd: boolean) => {
@@ -719,7 +770,18 @@ export function ReaderView({
   );
 
   const handleManualSync = useCallback(() => {
-    void persistBookStateNow();
+    const syncEngine = getCloudSyncEngine();
+    const activeBook = bookRef.current;
+    if (syncEngine && activeBook) {
+      void syncEngine.markBookStateDirty(activeBook.pathHash);
+    }
+    void persistBookStateNow().then(async () => {
+      if (!syncEngine) return;
+      const res = await syncEngine.syncNow({ forcePull: true });
+      if (res.outcome === 'synced' && res.lastSyncAt) {
+        setLastSyncAt(res.lastSyncAt);
+      }
+    });
     setLastSyncAt(Date.now());
     showToast(t('reader.syncSavedLocal'));
   }, [persistBookStateNow, showToast, t]);
