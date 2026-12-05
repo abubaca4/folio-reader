@@ -3,9 +3,7 @@ import type { LocalFileStore } from '@/platform/types';
 import { deleteChaptersFrom, getBookMetadata, putBookMetadata } from '@/storage/db';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
-import { ensureDefaultParsersRegistered, parserRegistry } from './index';
-import type { IngestResult, ParseProgress } from './registry';
-import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
+import { type IngestResult, type ParseProgress, parserRegistry } from './registry';
 
 export interface IngestRequest {
   opfsKey: string;
@@ -52,8 +50,6 @@ export async function ingestFromOpfs(
   req: IngestRequest,
   fileStore: LocalFileStore = getPlatform().fileStore
 ): Promise<IngestResult> {
-  ensureDefaultParsersRegistered();
-
   const rawBlob = await fileStore.getFile(req.opfsKey);
   if (!rawBlob) {
     throw new Error(`Source file not found in local store: ${req.opfsKey}`);
@@ -63,6 +59,7 @@ export async function ingestFromOpfs(
   const isZip = lower.endsWith('.zip') || Boolean(req.archiveInnerPath);
 
   if (isZip) {
+    const { inspectZipArchive, extractZipEntryBlob } = await import('./zipArchive');
     const codepage = req.zipCodepage ?? 'auto';
     req.onProgress?.({ stage: 'reading', percent: 5 });
     const entries = await inspectZipArchive(rawBlob, codepage);
@@ -101,7 +98,7 @@ export async function ingestFromOpfs(
     const virtualPath = `${baseArchivePath}::${chosen.decodedPath}`;
     const pathHash = await computePathHash(virtualPath);
     const existing = await getBookMetadata(pathHash);
-    const parser = parserRegistry.getByFormat(chosen.format);
+    const parser = await parserRegistry.getOrLoadByFormat(chosen.format);
     if (!parser) {
       throw new Error(`No parser registered for format: ${chosen.format}`);
     }
@@ -124,7 +121,7 @@ export async function ingestFromOpfs(
     };
   }
 
-  const parser = parserRegistry.findForFileName(req.fileName);
+  const parser = await parserRegistry.findOrLoadForFileName(req.fileName);
   if (!parser) {
     throw new Error(`Unsupported book format: ${req.fileName}`);
   }

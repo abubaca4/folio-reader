@@ -2,17 +2,16 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Build Target, Dependabot & Bundle Analyzer Hygiene
-- **Active Task**: Setting explicit Vite `build.target` & prod-only `debugger` drop, configuring patch-only weekly Dependabot + PR verification in `.github/workflows/deploy-pages.yml`, and adding `rollup-plugin-visualizer` (`build:analyze`) + `scripts/check-bundle-budget.mjs`
+- **Current Phase**: Phase 4.2 — Thin Parser Worker & Lazy Per-Format Chunks
+- **Active Task**: Refactoring `parser.worker.ts` / `ingestService.ts` / `registry.ts` into a thin dispatcher that dynamically imports `fb2Parser`, `epubParser`, and `zipArchive` (`@zip.js/zip.js`) only on demand, bumping `PATCH` (`0.23.2`), and documenting the rule in `AGENTS.md` Section 4.1
 
 ## Active Work Plan (File-Level)
 
-Goal: Lock browser baseline target, strip `debugger` only in production, automate patch-only Dependabot checks without deploying PRs, and provide quick startup chunk visibility via `build:analyze` and `check-bundle-budget.mjs`.
+Goal: Reduce `parser.worker-*.js` to a tiny dispatcher chunk and emit separate lazy Workbox-precached chunks for `fb2Parser`, `epubParser`, `saxes`, and `@zip.js/zip.js`.
 
-- [x] `vite.config.ts`, `package.json`, `package-lock.json` — set `build.target` (`['es2020', 'chrome108', 'edge108', 'firefox113', 'safari16.4']`), `esbuild` production-only `drop: ['debugger']`, install `rollup-plugin-visualizer`, add `build:analyze` & post-build `check-bundle-budget.mjs`
-- [x] `.github/dependabot.yml`, `.github/workflows/deploy-pages.yml` — configure weekly patch-only grouped `npm` + `github-actions` Dependabot, add `pull_request` trigger to `build`, and keep `configure-pages` / `upload-pages-artifact` / `deploy` gated to `github.event_name != 'pull_request'`
-- [x] `scripts/check-bundle-budget.mjs`, `AGENTS.md` — print top JS chunks (raw + gzip) & warn cleanly if entry `dist/assets/index-*.js` exceeds `300 kB` raw / `100 kB` gzip; document `npm run build:analyze` in `AGENTS.md` Section 2
-- [x] Verification & commit — run `npm run typecheck`, `npm test`, `npm run build`, and `npm run build:analyze`, update `PROGRESS.md`, and commit
+- [x] `src/parsers/registry.ts`, `src/parsers/ingestService.ts`, `src/workers/parser.worker.ts` — add lazy per-format loader (`getOrLoadByFormat` / `findOrLoadForFileName`) in `registry.ts`, drop static `./index` and `./zipArchive` imports in `ingestService.ts`, and dispatch lazily in `parser.worker.ts`
+- [x] `AGENTS.md` — document the per-format lazy worker chunk requirement in Section 4.1 for upcoming Phase 5 formats
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump `PATCH` version to `0.23.2`, run `npm run typecheck`, `npm test`, and `npm run build` (verify separate `fb2Parser`/`epubParser`/`saxes`/`zip` chunks + precache), and commit
 
 ## Phase Checklist
 
@@ -45,8 +44,8 @@ Goal: Lock browser baseline target, strip `debugger` only in production, automat
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of build target, Dependabot & bundle analyzer CI hygiene (on top of `3dc56be`, version stays `0.23.1`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 100 tests passed), `npm run build:analyze` (generated gitignored `dist/stats.html`), `npm run build` (0 warnings; `folio-reader@0.23.1`, main entry `dist/assets/index-BSfzI4ku.js` `142.82 kB` / `41.46 kB` gzip, `dist/assets/parser.worker-Boo3q1ug.js` `199.18 kB`, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 29 entries / `735.18 KiB`)
+- **Last Commit**: pending commit of `0.23.2` thin parser worker dispatcher & lazy per-format chunks (on top of `e34d2e7`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 100 tests passed in 6.22s), `npm run build` (0 warnings; `folio-reader@0.23.2`, `parser.worker-r7bdX8r2.js` down to `9.46 kB` with separate `fb2Parser`/`epubParser`/`saxes`/`zip-fs-wasm` chunks, main entry `dist/assets/index-Cj6vNM1D.js` `143.74 kB` / `41.73 kB` gzip, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 38 entries / `608.95 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

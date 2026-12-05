@@ -1,4 +1,4 @@
-import { ingestFromOpfs, type IngestRequest } from '@/parsers/ingestService';
+import type { IngestRequest } from '@/parsers/ingestService';
 import type { IngestResult, ParseProgress } from '@/parsers/registry';
 import { IndexedDBFallbackFileStore } from '@/storage/db';
 import { OPFSFileStore } from '@/storage/opfsStore';
@@ -18,6 +18,7 @@ const workerFileStore = new OPFSFileStore(new IndexedDBFallbackFileStore());
 self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
   const { id, payload } = event.data;
   try {
+    const { ingestFromOpfs } = await import('@/parsers/ingestService');
     const result = await ingestFromOpfs(
       {
         ...payload,

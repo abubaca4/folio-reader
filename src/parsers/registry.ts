@@ -44,6 +44,13 @@ export interface BookFormatParser {
   ingest(ctx: ParseContext): Promise<BookMetadata>;
 }
 
+export function inferBookFormatFromFileName(fileName: string): BookFormat | undefined {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.fb2') || lower.endsWith('.fb2.zip')) return 'fb2';
+  if (lower.endsWith('.epub')) return 'epub';
+  return undefined;
+}
+
 class ParserRegistry {
   private readonly parsers = new Map<BookFormat, BookFormatParser>();
 
@@ -55,6 +62,25 @@ class ParserRegistry {
     return this.parsers.get(format);
   }
 
+  async getOrLoadByFormat(format: BookFormat): Promise<BookFormatParser | undefined> {
+    const existing = this.parsers.get(format);
+    if (existing) return existing;
+
+    if (format === 'fb2') {
+      const { Fb2Parser } = await import('./fb2Parser');
+      const parser = new Fb2Parser();
+      this.register(parser);
+      return parser;
+    }
+    if (format === 'epub') {
+      const { EpubParser } = await import('./epubParser');
+      const parser = new EpubParser();
+      this.register(parser);
+      return parser;
+    }
+    return undefined;
+  }
+
   findForFileName(fileName: string): BookFormatParser | undefined {
     for (const parser of this.parsers.values()) {
       if (parser.canParse(fileName)) {
@@ -62,6 +88,14 @@ class ParserRegistry {
       }
     }
     return undefined;
+  }
+
+  async findOrLoadForFileName(fileName: string): Promise<BookFormatParser | undefined> {
+    const existing = this.findForFileName(fileName);
+    if (existing) return existing;
+    const inferred = inferBookFormatFromFileName(fileName);
+    if (!inferred) return undefined;
+    return this.getOrLoadByFormat(inferred);
   }
 
   listSupportedExtensions(): string[] {

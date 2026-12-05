@@ -226,6 +226,8 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 * Design a `BookFormatParser` registry (`src/parsers/registry.ts`). Phase 1 implements **FB2** and **EPUB**.
 
+* **Thin Worker Dispatcher & Per-Format Lazy Chunks**: Keep `src/workers/parser.worker.ts` as a thin message/orchestration dispatcher and dynamically `import()` every format parser (`./fb2Parser`, `./epubParser`, plus upcoming Phase 5 `.txt`, `.docx`, `.rtf`, `.doc`, `.7z`/`.rar` handlers) and archive library (`./zipArchive` / `@zip.js/zip.js`) on demand inside `ingestService.ts` / `registry.ts`. With Vite `worker.format: 'es'`, each format and parser dependency emits its own lazy chunk precached by Workbox rather than inflating `parser.worker-*.js`.
+
 * **Archive Handling**:
 
   * `.zip` and `.fb2.zip`: Handled via `@zip.js/zip.js` (random-access over `Blob`/OPFS).
