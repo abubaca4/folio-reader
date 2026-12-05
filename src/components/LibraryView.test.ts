@@ -202,6 +202,18 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       )
     ).not.toBeNull();
 
+    // Cached row shows Cached badge AND source icon; uncached EPUB placeholder shows 'EPUB'
+    expect(
+      host.querySelector(
+        '[data-testid="book-row-local-dune"] [data-testid="book-status-source"][data-source-type="local"]'
+      )
+    ).not.toBeNull();
+    expect(
+      host.querySelector(
+        '[data-testid="book-row-cloud:bk_cloud_only"] .book-cover-placeholder'
+      )?.textContent?.trim()
+    ).toBe('EPUB');
+
     // No separate "Open" or "Delete" text buttons on rows
     const rowButtons = Array.from(
       host.querySelectorAll('[data-testid="book-row-local-dune"] button')
@@ -582,5 +594,156 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const cssText = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8');
     expect(cssText).toMatch(/@media\s*\(max-width:\s*640px\)[\s\S]*\.cloud-conn-toolbar[\s\S]*flex-direction:\s*column/);
     expect(cssText).toMatch(/\.cloud-connections-dialog[\s\S]*overflow-x:\s*hidden/);
+  });
+
+  it('auto-syncs Recent list on Library mount (throttled), distinguishes local-source icons, and opens cross-device prompt to relink local files at synced position', async () => {
+    const fileStore = createMemoryFileStore();
+    setPlatformFileStore(fileStore);
+
+    const localFb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description><title-info>
+    <author><first-name>Stanislaw</first-name><last-name>Lem</last-name></author>
+    <book-title>Solaris</book-title>
+  </title-info></description>
+  <body><section><title><p>The Arrival</p></title><p>Ocean surface below.</p></section></body>
+</FictionBook>`;
+
+    const syncFiles = new Map<string, Uint8Array>();
+    const idxEntries: ProgressIndexEntry[] = [
+      {
+        bookId: 'bk_local_cross',
+        contentHash: 'other-hash-same-book',
+        pathSuffix: 'local/solaris.fb2',
+        fileName: 'Solaris.fb2',
+        sourceUri: 'local:/local/Solaris.fb2',
+        title: 'Solaris',
+        author: 'Stanislaw Lem',
+        p: 67.5,
+        t: 9500,
+      },
+    ];
+    syncFiles.set(
+      'progress-index.json.gz',
+      new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(idxEntries))))
+    );
+    syncFiles.set(
+      RECENT_BOOKS_PATH,
+      new TextEncoder().encode(
+        JSON.stringify({
+          updatedAt: 9500,
+          items: [
+            {
+              bookId: 'bk_local_cross',
+              sourceUri: 'local:/local/Solaris.fb2',
+              relativePath: 'local/Solaris.fb2',
+              fileName: 'Solaris.fb2',
+              title: 'Solaris',
+              author: 'Stanislaw Lem',
+              percent: 67.5,
+              lastOpenedAt: 9500,
+            },
+          ],
+        })
+      )
+    );
+    syncFiles.set(
+      'states/bk_local_cross.json',
+      new TextEncoder().encode(
+        JSON.stringify({
+          bookId: 'bk_local_cross',
+          updatedAt: 9500,
+          percent: 67.5,
+          anchor: {
+            chapterId: 'sec-0',
+            chapterIndex: 0,
+            blockIndex: 1,
+            charOffset: 4,
+            contextBefore: 'Ocean',
+            contextAfter: 'surface',
+            globalPercent: 67.5,
+            updatedAt: 9500,
+          },
+          sourceUri: 'local:/local/Solaris.fb2',
+        })
+      )
+    );
+
+    let readCalls = 0;
+    const syncProvider: SyncProvider = {
+      providerType: 'dropbox',
+      displayName: 'Mock Sync',
+      async isAuthenticated() {
+        return true;
+      },
+      async authenticate() {},
+      async logout() {},
+      async readSyncFile(p) {
+        readCalls += 1;
+        return syncFiles.get(p) ?? null;
+      },
+      async writeSyncFile(p, d) {
+        syncFiles.set(p, new Uint8Array(d));
+      },
+      async deleteSyncFile(p) {
+        syncFiles.delete(p);
+      },
+    };
+
+    let fakeClock = 50_000;
+    configureCloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      fileStore,
+      compute: nodeCompute,
+      now: () => fakeClock,
+    });
+
+    // Navigating to Library automatically pulls Recent items without manual Sync click.
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 80));
+
+    const callsAfterFirstMount = readCalls;
+    expect(callsAfterFirstMount).toBeGreaterThan(0);
+
+    // Remounting immediately within throttle window (20s) does NOT spam background sync calls.
+    render(null, host);
+    fakeClock = 55_000;
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(readCalls).toBe(callsAfterFirstMount);
+
+    // Local-origin uncached row displays distinct local icon (never cloud icon).
+    const solarisRow = host.querySelector('[data-testid="book-row-cloud:bk_local_cross"]') as HTMLElement;
+    expect(solarisRow).not.toBeNull();
+    expect(solarisRow.querySelector('[data-testid="book-status-local"]')).not.toBeNull();
+    expect(solarisRow.querySelector('[data-testid="book-status-cloud"]')).toBeNull();
+
+    // Tapping uncached local-origin row opens cross-device prompt instead of error banner.
+    solarisRow.click();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(host.querySelector('[data-testid="parse-error"]')).toBeNull();
+    const promptModal = host.querySelector('[data-testid="local-book-prompt-modal"]');
+    expect(promptModal).not.toBeNull();
+    expect(promptModal?.textContent).toContain('Solaris');
+    expect(promptModal?.textContent).toContain('67.5%');
+
+    // Click "Choose file on this device", pick the local file -> relinks & opens at synced 67.5%.
+    (host.querySelector('[data-testid="choose-local-file-btn"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const fileInput = host.querySelector('[data-testid="file-input"]') as HTMLInputElement;
+    const pickedFile = new File([localFb2], 'Solaris.fb2', { type: 'application/xml' });
+    Object.defineProperty(fileInput, 'files', {
+      configurable: true,
+      value: [pickedFile],
+    });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(window.location.hash.startsWith('#/reader/')).toBe(true);
+    const importedHash = window.location.hash.replace('#/reader/', '');
+    const restoredState = await getBookState(importedHash);
+    expect(restoredState?.syncBookId).toBe('bk_local_cross');
+    expect(restoredState?.percent).toBe(67.5);
   });
 });

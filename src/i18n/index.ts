@@ -88,12 +88,20 @@ export function getLanguagePreference(): LanguagePreference {
   return currentPreference;
 }
 
+export function syncDocumentLanguage(pref: LanguagePreference = currentPreference): Locale {
+  const resolved = getEffectiveLocale(pref);
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = resolved;
+  }
+  return resolved;
+}
+
+syncDocumentLanguage(currentPreference);
+
 export function setLanguagePreference(pref: LanguagePreference): void {
   currentPreference = pref;
   persistLanguage(pref);
-  if (typeof document !== 'undefined') {
-    document.documentElement.lang = getEffectiveLocale(pref);
-  }
+  syncDocumentLanguage(pref);
   for (const listener of listeners) {
     listener();
   }

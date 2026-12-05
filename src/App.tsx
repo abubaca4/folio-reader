@@ -168,6 +168,8 @@ export function App({
 
       if (oauthOutcome.handled && !oauthOutcome.error) {
         void engine.syncNow({ forcePull: true, fullPush: true });
+      } else if (store.getActiveSyncProvider()) {
+        void engine.syncIfStale(20_000);
       } else {
         void engine.flushIfDirty();
       }

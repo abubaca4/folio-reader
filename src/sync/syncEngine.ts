@@ -337,6 +337,7 @@ export class CloudSyncEngine {
 
   private readonly sessionBaseMap = new Map<string, number>();
   private activeSyncPromise: Promise<SyncCycleResult> | null = null;
+  private lastBackgroundPullAt = 0;
   private timerId: ReturnType<typeof setInterval> | null = null;
   private cleanupListeners: (() => void) | null = null;
   private cachedProgressIndex: ProgressIndexEntry[] | null = null;
@@ -847,6 +848,25 @@ export class CloudSyncEngine {
     return this.syncNow();
   }
 
+  /**
+   * Throttled lightweight background sync for startup and Library navigation.
+   * Pulls latest remote updates without spamming requests on rapid tab switches.
+   */
+  async syncIfStale(minIntervalMs = 20_000): Promise<SyncCycleResult | null> {
+    if (!this.getSyncProvider() || !this.isOnline()) {
+      return null;
+    }
+    if (this.activeSyncPromise) {
+      return this.activeSyncPromise;
+    }
+    const elapsed = this.now() - this.lastBackgroundPullAt;
+    if (this.lastBackgroundPullAt > 0 && elapsed >= 0 && elapsed < minIntervalMs) {
+      return null;
+    }
+    this.lastBackgroundPullAt = this.now();
+    return this.syncNow({ forcePull: true });
+  }
+
   private async runSyncCycle(options?: {
     forcePull?: boolean;
     fullPush?: boolean;
@@ -1214,6 +1234,7 @@ export class CloudSyncEngine {
       await deleteSyncQueueItems(completedItemIds);
       const remainingQueue = await listSyncQueue();
       const finishedAt = this.now();
+      this.lastBackgroundPullAt = finishedAt;
       writePersistedLastSyncAt(finishedAt);
 
       this.updateStatus({

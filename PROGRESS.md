@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Cross-Device Sync & Mobile Modal Fixes
-- **Active Task**: Fixing mobile Cloud Connections modal header layout, cross-device Dropbox `relativePath` resolution (`cloud/<sourceId>/` prefix & case preservation), full initial/manual sync of pre-existing local book states, and Library Drawer Sync loading + toast feedback
+- **Current Phase**: Phase 4.2 — Library UX, i18n & Cross-Device Local-Book Polish
+- **Active Task**: Syncing `<html lang>` on boot and locale changes, throttled background auto-sync on Library navigation & startup, distinct local-file/source badges + accurate format placeholders, and graceful cross-device prompt for uncached local-origin books
 
 ## Active Work Plan (File-Level)
 
-Goal: Fix the 4 reported Phase 4.2 sync & UI issues with regression tests before moving to Phase 4.3.
+Goal: Deliver all 4 Library/i18n/cross-device UX polish improvements with Vitest regression tests before Phase 4.3.
 
-- [x] `src/components/library/CloudConnectionsModal.tsx` & `src/styles/app.css` — stack Sync Backend selector and `+ Add Dropbox Account` vertically under `@media (max-width: 640px)` with `overflow-x: hidden` while preserving side-by-side desktop layout
-- [x] `src/sync/cloudBookLoader.ts`, `src/sync/syncEngine.ts`, `src/components/LibraryView.tsx` & `src/storage/providers.ts` — keep clean case-preserving remote `relativePath` in `recent.json`/`states/<bookId>.json`/`checkRemoteBookUpdate`, strip any legacy `cloud/<sourceId>/` prefix defensively, and resolve connected provider by `sourceId`/`accountLabel`/`providerType` when opening cloud-only Recent items on a second device
-- [x] `src/sync/syncEngine.ts` & `src/sync/syncEngine.test.ts` — add `fullPush` support on initial connect & manual sync to upload all pre-existing local book states (`states/<bookId>.json`, `progress-index.json.gz`, `recent.json`, `settings.json`), pull `recent.json` on `forcePull`, and add Vitest regression tests
-- [x] `src/components/library/LibrarySideDrawer.tsx`, `src/components/LibraryView.tsx`, `src/components/reader/ReaderView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` & `src/components/LibraryView.test.ts` — add spinning loading state + result toast on Library Drawer Sync button and verify cross-device cloud path + fullPush tests
+- [x] `src/i18n/index.ts` & `src/main.tsx` — add `syncDocumentLanguage()` and update `document.documentElement.lang` on module init, app boot, and language changes
+- [x] `src/sync/syncEngine.ts`, `src/App.tsx` & `src/components/LibraryView.tsx` — add throttled `syncIfStale()` background pull on startup and Library navigation with reactive Recent list refresh
+- [x] `src/components/icons.tsx`, `src/components/LibraryView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` & `src/styles/app.css` — add `LocalFileIcon`, always display source icon after green `Cached` badge, fix uncached `BookCoverThumb` format placeholder, and add cross-device local-book prompt with 3-tier identity + synced state restore on file pick
+- [x] `src/i18n/i18n.test.ts` & `src/components/LibraryView.test.ts` — add Vitest tests for `document.documentElement.lang` syncing, throttled Library auto-sync, format placeholder label (`EPUB`), local-source icon vs. cloud icon, and local-origin cross-device prompt + relink
 - [x] Run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
@@ -46,8 +46,8 @@ Goal: Fix the 4 reported Phase 4.2 sync & UI issues with regression tests before
 
 ## Last Verified State
 
-- **Last Commit**: `6f7fefe` (Phase 4.2 bugfix & UX polish) -> committing Phase 4.2 cross-device sync, `fullPush`, mobile modal layout & drawer sync feedback fixes
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 90 tests passed in 5.43s), `npm run build` (`dist/assets/parser.worker-uJBzVPvC.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `b238334` -> committing Phase 4.2 Library UX, `<html lang>` sync, throttled auto-sync, local-source badges & cross-device local-book prompt polish
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 91 tests passed in 5.70s), `npm run build` (`dist/assets/parser.worker-uJBzVPvC.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

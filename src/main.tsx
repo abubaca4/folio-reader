@@ -1,9 +1,12 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { registerSW } from 'virtual:pwa-register';
+import { syncDocumentLanguage } from './i18n';
 import { App } from './App';
 import './styles/tokens.css';
 import './styles/app.css';
+
+syncDocumentLanguage();
 
 function Root() {
   const [offlineReady, setOfflineReady] = useState(false);

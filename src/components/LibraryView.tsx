@@ -4,6 +4,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
   CloudIcon,
   DropboxIcon,
+  LocalFileIcon,
   MenuIcon,
   MoreVerticalIcon,
   PinIcon,
@@ -19,19 +20,27 @@ import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { useI18n } from '@/i18n';
 import type { IngestResult, ParseProgress, ZipBookEntry } from '@/parsers';
 import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/parserClient';
+import { getPlatform } from '@/platform';
+import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { navigateTo } from '@/router/hashRouter';
+import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
+  formatSourceUri,
   getAsset,
+  getBookState,
   getConnectionStore,
   listBooks,
   listBookStates,
   parseSourceUri,
+  putBookMetadata,
+  putBookState,
   type StorageBreakdown,
   stripLocalCloudCachePrefix,
 } from '@/storage';
 import type { CloudFileEntry } from '@/storage/providers';
 import {
+  computeSampledContentHash,
   getCloudSyncEngine,
   matchBookIdentity,
   openOrCacheCloudBook,
@@ -95,7 +104,96 @@ interface UnifiedHistoryItem {
   providerType?: string;
 }
 
-function BookCoverThumb({ book }: { book?: BookMetadata; format: BookFormat }) {
+function isLocalOriginItem(
+  item: Pick<UnifiedHistoryItem, 'providerType' | 'sourceId' | 'sourceUri'>
+): boolean {
+  if (item.sourceId) return false;
+  if (item.providerType) return item.providerType === 'local';
+  if (item.sourceUri) {
+    const parsed = parseSourceUri(item.sourceUri);
+    return parsed ? parsed.providerType === 'local' : false;
+  }
+  return true;
+}
+
+function renderSourceIcon(providerType: string | undefined) {
+  if (providerType === 'dropbox') {
+    return <DropboxIcon className="cloud-source-icon" />;
+  }
+  if (providerType && providerType !== 'local') {
+    return <CloudIcon className="cloud-source-icon" />;
+  }
+  return <LocalFileIcon className="cloud-source-icon" />;
+}
+
+function LocalBookPromptModal({
+  item,
+  onChooseFile,
+  onCancel,
+}: {
+  item: UnifiedHistoryItem;
+  onChooseFile: () => void;
+  onCancel: () => void;
+}) {
+  const { t } = useI18n();
+  useOverlayBackHandler(true, onCancel);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onCancel]);
+
+  return (
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('library.localBookPromptTitle')}
+      data-testid="local-book-prompt-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
+    >
+      <div class="modal-dialog card confirm-modal-dialog">
+        <div class="modal-header-row">
+          <strong>{t('library.localBookPromptTitle')}</strong>
+          <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onCancel}>
+            ×
+          </button>
+        </div>
+        <p class="confirm-dialog-message">
+          {t('library.localBookPromptBody', {
+            title: item.title,
+            fileName: item.fileName,
+            percent: item.percent,
+          })}
+        </p>
+        <div class="confirm-dialog-actions">
+          <button type="button" class="nav-btn" onClick={onCancel}>
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            class="primary-btn"
+            data-testid="choose-local-file-btn"
+            onClick={onChooseFile}
+          >
+            {t('library.chooseLocalFileBtn')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BookCoverThumb({ book, format }: { book?: BookMetadata; format: BookFormat }) {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -121,7 +219,7 @@ function BookCoverThumb({ book }: { book?: BookMetadata; format: BookFormat }) {
   if (!url) {
     return (
       <div class="book-cover-placeholder" aria-hidden="true">
-        {(book?.format ?? 'fb2').toUpperCase()}
+        {(book?.format ?? format ?? 'fb2').toUpperCase()}
       </div>
     );
   }
@@ -171,6 +269,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [contextItem, setContextItem] = useState<UnifiedHistoryItem | null>(null);
   const [propertiesBook, setPropertiesBook] = useState<BookMetadata | null>(null);
+  const [localPromptState, setLocalPromptState] = useState<{
+    item: UnifiedHistoryItem;
+    pinAfterImport?: boolean;
+  } | null>(null);
+  const pendingLocalMatchRef = useRef<{
+    item: UnifiedHistoryItem;
+    pinAfterImport?: boolean;
+  } | null>(null);
 
   const [devBooks, setDevBooks] = useState<DevTestBookItem[]>([]);
   const [zipCodepage, setZipCodepage] = useState<ZipCodepage>(() => loadSavedZipCodepage());
@@ -242,6 +348,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       const useRemoteMeta = remoteUpdated > localUpdated;
 
       const parsedUri = book.sourceUri ? parseSourceUri(book.sourceUri) : null;
+      const resolvedProviderType =
+        parsedUri?.providerType ??
+        (book.sourceId
+          ? book.sourceId.split(':')[0]
+          : syncedEntry?.sourceUri
+            ? parseSourceUri(syncedEntry.sourceUri)?.providerType
+            : undefined) ??
+        'local';
       merged.push({
         key: `local:${book.pathHash}`,
         title: book.title,
@@ -258,7 +372,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         sourceUri: book.sourceUri ?? syncedEntry?.sourceUri,
         relativePath: book.relativePath,
         fileName: book.fileName,
-        providerType: parsedUri?.providerType,
+        providerType: resolvedProviderType,
       });
     }
 
@@ -286,7 +400,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         sourceUri: rec.sourceUri,
         relativePath: cleanRelPath,
         fileName: rec.fileName,
-        providerType: parsedUri?.providerType ?? (rec.sourceId?.split(':')[0] || 'dropbox'),
+        providerType: parsedUri?.providerType ?? (rec.sourceId ? rec.sourceId.split(':')[0] : 'local'),
       });
     }
 
@@ -311,7 +425,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         sourceUri: idx.sourceUri,
         relativePath: cleanRelPath,
         fileName: idx.fileName,
-        providerType: parsedUri?.providerType ?? (idx.providerHashes ? Object.keys(idx.providerHashes)[0] : undefined),
+        providerType:
+          parsedUri?.providerType ??
+          (idx.providerHashes && Object.keys(idx.providerHashes).length > 0
+            ? Object.keys(idx.providerHashes)[0]
+            : 'local'),
       });
     }
 
@@ -338,16 +456,121 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
 
     const syncEngine = getCloudSyncEngine();
     if (!syncEngine) return;
-    return syncEngine.subscribeEvents({
+    const unsubscribe = syncEngine.subscribeEvents({
       onStatusChange: (st) => {
         if (!st.isSyncing && st.lastOutcome === 'synced') {
           void refreshLibrary();
         }
       },
+      onRemoteStateAdopted: () => {
+        void refreshLibrary();
+      },
     });
+    void syncEngine.syncIfStale(20_000).then((res) => {
+      if (res?.outcome === 'synced') {
+        void refreshLibrary();
+      }
+    });
+    return unsubscribe;
   }, [refreshLibrary]);
 
-  const handleIngestResult = async (result: IngestResult, autoOpen: boolean) => {
+  const linkLocalBookWithSyncIdentity = async (
+    initialMeta: BookMetadata,
+    promptMatch: { item: UnifiedHistoryItem; pinAfterImport?: boolean } | null
+  ): Promise<BookMetadata> => {
+    let meta = initialMeta;
+    let contentHash = meta.contentHash ?? '';
+    if (!contentHash && meta.opfsKey) {
+      try {
+        const blob = await getPlatform().fileStore.getFile(meta.opfsKey);
+        if (blob) {
+          contentHash = await computeSampledContentHash(blob);
+        }
+      } catch {
+        // Ignore OPFS read errors for optional content hash computation.
+      }
+    }
+
+    const syncEngine = getCloudSyncEngine();
+    let matchedBookId = meta.syncBookId;
+    if (syncEngine) {
+      const idxList = await syncEngine.getCachedOrLoadProgressIndex();
+      const match =
+        idxList.length > 0
+          ? matchBookIdentity(idxList, {
+              contentHash: contentHash || undefined,
+              pathOrUri: meta.sourceUri ?? meta.relativePath,
+              fileName: meta.fileName,
+              title: meta.title,
+              author: meta.authors[0],
+            })
+          : null;
+      matchedBookId = match?.entry.bookId ?? promptMatch?.item.bookId ?? matchedBookId;
+    } else if (promptMatch?.item.bookId) {
+      matchedBookId = promptMatch.item.bookId;
+    }
+
+    const sourceUri =
+      meta.sourceUri ??
+      formatSourceUri({
+        providerType: 'local',
+        relativePath: meta.relativePath,
+      });
+
+    if (
+      meta.syncBookId !== matchedBookId ||
+      (contentHash && meta.contentHash !== contentHash) ||
+      meta.sourceUri !== sourceUri
+    ) {
+      meta = {
+        ...meta,
+        syncBookId: matchedBookId ?? meta.syncBookId,
+        contentHash: contentHash || meta.contentHash,
+        sourceUri,
+      };
+      await putBookMetadata(meta);
+    }
+
+    if (syncEngine && matchedBookId) {
+      try {
+        const pullRes = await syncEngine.pullOpenedBookState(meta, 0);
+        if (pullRes.outcome === 'remote-adopted' && pullRes.state.anchor) {
+          const resolvedCh = resolveChapterIndexForAnchor(meta, pullRes.state.anchor);
+          if (resolvedCh !== pullRes.state.anchor.chapterIndex) {
+            await putBookState({
+              ...pullRes.state,
+              anchor: { ...pullRes.state.anchor, chapterIndex: resolvedCh },
+            });
+          }
+        }
+      } catch {
+        // Offline or unreadable remote state; proceed with local metadata.
+      }
+    }
+
+    if (promptMatch?.pinAfterImport) {
+      const updated = await new CacheManager().setPinned(meta.pathHash, true);
+      if (updated) meta = updated;
+    } else if (meta.pathHash) {
+      const existingState = await getBookState(meta.pathHash);
+      if (!existingState && promptMatch?.item && promptMatch.item.percent > 0) {
+        await putBookState({
+          pathHash: meta.pathHash,
+          updatedAt: promptMatch.item.lastReadAt || Date.now(),
+          percent: promptMatch.item.percent,
+          syncBookId: matchedBookId,
+        });
+      }
+    }
+
+    return meta;
+  };
+
+  const handleIngestResult = async (
+    result: IngestResult,
+    autoOpen: boolean,
+    promptMatch: { item: UnifiedHistoryItem; pinAfterImport?: boolean } | null = null
+  ) => {
     if (result.kind === 'archive-directory') {
       setArchiveChoice({
         opfsKey: result.opfsKey,
@@ -357,15 +580,18 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       });
       return;
     }
+    const linkedMeta = await linkLocalBookWithSyncIdentity(result.metadata, promptMatch);
     await refreshLibrary();
-    if (autoOpen) {
-      navigateTo({ name: 'reader', pathHash: result.metadata.pathHash });
+    if (autoOpen && !promptMatch?.pinAfterImport) {
+      navigateTo({ name: 'reader', pathHash: linkedMeta.pathHash });
     }
   };
 
   const importLocalFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     if (files.length === 0) return;
+    const promptMatch = pendingLocalMatchRef.current;
+    pendingLocalMatchRef.current = null;
     setErrorMsg(null);
     for (let i = 0; i < files.length; i++) {
       const file = files[i]!;
@@ -382,7 +608,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           zipCodepage,
           onProgress,
         });
-        await handleIngestResult(result, files.length === 1);
+        await handleIngestResult(result, files.length === 1, i === 0 ? promptMatch : null);
       } catch (err) {
         setErrorMsg(
           t('library.parseError', {
@@ -602,6 +828,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       navigateTo({ name: 'reader', pathHash: item.localBook.pathHash });
       return;
     }
+    if (isLocalOriginItem(item)) {
+      setLocalPromptState({ item, pinAfterImport: false });
+      return;
+    }
     if (!item.relativePath) return;
     const provider = await resolveProviderForCloudItem(item);
     if (!provider) {
@@ -623,6 +853,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     if (item.localBook) {
       await cacheMgr.setPinned(item.localBook.pathHash, !item.localBook.isPinned);
       await refreshLibrary();
+      return;
+    }
+    if (isLocalOriginItem(item)) {
+      setLocalPromptState({ item, pinAfterImport: true });
       return;
     }
     if (!item.relativePath) return;
@@ -895,23 +1129,53 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                         <strong>{t('library.percentComplete', { percent: item.percent })}</strong>
                         {' • '}
                         {item.isCached ? (
+                          <>
+                            <span
+                              class={item.isPinned ? 'badge-pinned' : 'badge-cached-green'}
+                              data-testid="book-status-cached"
+                            >
+                              {item.isPinned ? t('library.pinned') : t('library.cached')}
+                            </span>
+                            <span
+                              class={
+                                isLocalOriginItem(item)
+                                  ? 'badge-local-source'
+                                  : 'badge-cloud-source'
+                              }
+                              title={
+                                isLocalOriginItem(item)
+                                  ? t('library.sourceLocalBadge')
+                                  : item.providerType === 'dropbox'
+                                    ? 'Dropbox'
+                                    : t('library.sourceCloudBadge')
+                              }
+                              data-testid="book-status-source"
+                              data-source-type={item.providerType ?? 'local'}
+                            >
+                              {renderSourceIcon(item.providerType)}
+                            </span>
+                          </>
+                        ) : isLocalOriginItem(item) ? (
                           <span
-                            class={item.isPinned ? 'badge-pinned' : 'badge-cached-green'}
-                            data-testid="book-status-cached"
+                            class="badge-local-source"
+                            title={t('library.sourceLocalBadge')}
+                            data-testid="book-status-local"
+                            data-source-type="local"
                           >
-                            {item.isPinned ? t('library.pinned') : t('library.cached')}
+                            <LocalFileIcon className="cloud-source-icon" />
                           </span>
                         ) : (
                           <span
                             class="badge-cloud-source"
-                            title={t('library.sourceCloudBadge')}
+                            title={
+                              item.providerType === 'dropbox'
+                                ? 'Dropbox'
+                                : t('library.sourceCloudBadge')
+                            }
                             data-testid="book-status-cloud"
+                            data-source-type={item.providerType ?? 'cloud'}
                           >
-                            {item.providerType === 'dropbox' ? (
-                              <DropboxIcon className="cloud-source-icon" />
-                            ) : (
-                              <CloudIcon className="cloud-source-icon" />
-                            )}
+                            {renderSourceIcon(item.providerType)}
                           </span>
                         )}
                       </div>
@@ -1066,7 +1330,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           setZipCodepage(nextCp);
           saveZipCodepage(nextCp);
         }}
-        onTriggerLocalFilePicker={() => fileInputRef.current?.click()}
+        onTriggerLocalFilePicker={() => {
+          pendingLocalMatchRef.current = null;
+          fileInputRef.current?.click();
+        }}
         onOpenCloudSource={(sourceId) => setActiveCloudSourceId(sourceId)}
         onOpenCloudConnections={() => setConnectionsOpen(true)}
         onImportDevBook={(entry) => void importDevTestBook(entry)}
@@ -1083,6 +1350,20 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           void refreshLibrary();
         }}
       />
+
+      {localPromptState && (
+        <LocalBookPromptModal
+          item={localPromptState.item}
+          onChooseFile={() => {
+            pendingLocalMatchRef.current = localPromptState;
+            setLocalPromptState(null);
+            fileInputRef.current?.click();
+          }}
+          onCancel={() => {
+            setLocalPromptState(null);
+          }}
+        />
+      )}
 
       {toastMsg && (
         <div class="reader-toast" role="status" data-testid="library-toast">

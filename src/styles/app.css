@@ -426,6 +426,12 @@
   color: var(--color-accent);
 }
 
+.badge-local-source {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-muted);
+}
+
 .cloud-source-icon {
   width: 15px;
   height: 15px;
