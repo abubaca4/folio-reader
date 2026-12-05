@@ -2,17 +2,16 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Streamlined Single-File `progress-index.json.gz` Sync (`states/` Consolidation)
-- **Active Task**: Folding per-book `states/<bookId>.json` (`anchor`, `bookmarks`, `perBookOverrides`) directly into `progress-index.json.gz` so the entire reading state syncs in 2 core files (`progress-index.json.gz` + `settings.json`), updating `scripts/import-alreader.mjs`, `AGENTS.md`, and Vitest tests
+- **Current Phase**: Phase 4.2 — UI Ergonomics Polish (`YY-MM-DD` Dates & Uniform Bottom Bar Width)
+- **Active Task**: Switching Library row dates to unambiguous zero-padded `YY-MM-DD` local format and locking desktop labeled Bottom Control Bar buttons to uniform fixed width (`136px`) with a clean icon-only collapse breakpoint (`max-width: 1220px`)
 
 ## Active Work Plan (File-Level)
 
-Goal: Inline `anchor`, `bookmarks`, and `perBookOverrides` into `progress-index.json.gz`, eliminate all `states/<bookId>.json` reads/writes/deletes, re-run `./alreader-export/`, and verify all tests + build.
+Goal: Make multi-year Library dates unambiguous (`YY-MM-DD`) and keep left/right Bottom Control Bar slots at identical pixel coordinates across Library, Reader, and Settings.
 
-- [x] `AGENTS.md` — update Sections 3.1, 3.3, 3.4, 5, 8, and 11 for the 2-file sync layout (`progress-index.json.gz` with inline `anchor`/`bookmarks`/`tombstones` + `settings.json`)
-- [x] `src/sync/bookIdentity.ts`, `src/sync/syncEngine.ts`, `src/sync/cloudBookLoader.ts`, `src/components/LibraryView.tsx` — inline `anchor`, `bookmarks`, and `perBookOverrides` on `ProgressIndexEntry`, remove `states/<bookId>.json` remote I/O from `CloudSyncEngine`, keep `pullOpenedBookState` + 3-way conflict resolution + tombstones + offline anchor restoration working seamlessly
-- [x] `scripts/import-alreader.mjs` — embed `anchor` and `bookmarks` inside `progress-index.json.gz`, remove `states/` output + stale `alreader-export/states/`, and re-run export into `./alreader-export`
-- [x] `src/sync/syncEngine.test.ts` & `src/components/LibraryView.test.ts` — update unit tests for inline `anchor`/`bookmarks` in `progress-index.json.gz` and absence of `states/` remote I/O; run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
+- [x] `src/components/LibraryView.tsx` — update `formatShortDate(ts)` to return zero-padded local `YY-MM-DD` (export helper for direct unit testing)
+- [x] `src/styles/app.css` & `AGENTS.md` — give `.bar-icon-btn:has(.bottom-bar-label)` uniform fixed `width: 136px; justify-content: center; white-space: nowrap;` on desktop and collapse `.bottom-bar-label` to square icon-only buttons at `@media (max-width: 1220px)` while keeping `.cloud-conn-toolbar` modal stacking at `640px`
+- [x] `src/components/LibraryView.test.ts` & `src/styles/themeAndAssets.test.ts` — test `formatShortDate` (`YY-MM-DD` across multiple years & padding) and assert uniform desktop bottom-bar button CSS rules + collapse breakpoint; run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -45,8 +44,8 @@ Goal: Inline `anchor`, `bookmarks`, and `perBookOverrides` into `progress-index.
 
 ## Last Verified State
 
-- **Last Commit**: `32bc728` -> committing streamlined 2-file sync schema (folding `states/<bookId>.json` inline into `progress-index.json.gz` across sync engine, loaders, `import-alreader.mjs`, `AGENTS.md`, and unit tests)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 96 tests passed in 5.62s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries / `726.61 KiB`), `node scripts/import-alreader.mjs` (319 books with inline `anchor`s exported into `./alreader-export/progress-index.json.gz` [`52,386` B], `2021`–`2026` timestamps, 0 parse errors, no `states/` or `recent.json`)
+- **Last Commit**: `cc99d6f` -> committing UI ergonomics polish (`YY-MM-DD` Library dates and uniform `136px` fixed-width desktop bottom-bar buttons collapsing cleanly at `max-width: 1220px`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 97 tests passed in 5.61s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries / `726.91 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

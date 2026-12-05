@@ -252,5 +252,13 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(appCss).toContain('overflow-x: clip;');
     expect(appCss).toMatch(/\.settings-columns\s*\{[^}]*touch-action:\s*pan-y;/s);
     expect(appCss).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.main-content\s*\{[^}]*max-width:\s*100%;/);
+
+    // Desktop labeled Bottom Control Bar buttons lock to a uniform fixed width and collapse cleanly to icon-only at <= 1220px.
+    expect(appCss).toMatch(
+      /\.bar-icon-btn:has\(\.bottom-bar-label\)\s*\{[^}]*width:\s*136px;[^}]*flex:\s*0 0 136px;[^}]*justify-content:\s*center;[^}]*white-space:\s*nowrap;/s
+    );
+    expect(appCss).toMatch(
+      /@media\s*\(max-width:\s*1220px\)[\s\S]*\.bottom-bar-label\s*\{[^}]*display:\s*none;/
+    );
   });
 });

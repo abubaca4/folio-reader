@@ -32,7 +32,7 @@ import {
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { CloudBrowserView } from './library/CloudBrowserView';
-import { LibraryView } from './LibraryView';
+import { formatShortDate, LibraryView } from './LibraryView';
 
 function createMemoryFileStore(): LocalFileStore {
   const files = new Map<string, Uint8Array>();
@@ -963,5 +963,38 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(host.querySelector('[data-testid="parse-error"]')).toBeNull();
     expect(host.querySelector('[data-testid="local-book-prompt-modal"]')).toBeNull();
     expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain('.docx');
+  });
+
+  it('formats multi-year history dates unambiguously as zero-padded YY-MM-DD in rows and helper', async () => {
+    const dt2022 = new Date(2022, 4, 11, 14, 30, 0).getTime();
+    const dt2026 = new Date(2026, 11, 5, 23, 15, 0).getTime();
+    const dt2009 = new Date(2009, 0, 3, 8, 0, 0).getTime();
+
+    expect(formatShortDate(dt2022)).toBe('22-05-11');
+    expect(formatShortDate(dt2026)).toBe('26-12-05');
+    expect(formatShortDate(dt2009)).toBe('09-01-03');
+    expect(formatShortDate(0)).toBe('');
+    expect(formatShortDate(Number.NaN)).toBe('');
+
+    await putPersistedProgressIndex([
+      {
+        bookId: 'bk_date_2022',
+        contentHash: 'hash_date_2022',
+        pathSuffix: 'books/old_2022.fb2',
+        fileName: 'old_2022.fb2',
+        sourceUri: 'local:/Books/old_2022.fb2',
+        format: 'fb2',
+        title: 'Old 2022 Book',
+        p: 92.6,
+        t: dt2022,
+      },
+    ]);
+
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const row = host.querySelector('[data-testid="book-row-cloud:bk_date_2022"]') as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(row.textContent).toContain('22-05-11');
   });
 });

@@ -90,13 +90,14 @@ function isSupportedReaderFormat(format: string): boolean {
   return lower === 'fb2' || lower === 'epub';
 }
 
-function formatShortDate(ts: number): string {
-  if (!ts) return '';
-  try {
-    return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
-  } catch {
-    return '';
-  }
+export function formatShortDate(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const yy = String(d.getFullYear() % 100).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
 }
 
 interface UnifiedHistoryItem {
