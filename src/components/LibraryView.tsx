@@ -31,7 +31,6 @@ import {
   getBookState,
   getConnectionStore,
   getPersistedProgressIndex,
-  getPersistedSyncRecent,
   listBooks,
   listBookStates,
   parseSourceUri,
@@ -322,12 +321,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const refreshLibrary = useCallback(async () => {
     const cacheMgr = new CacheManager();
     const syncEngine = getCloudSyncEngine();
-    const [cachedList, statesList, breakdown, idxList, recentList] = await Promise.all([
+    const [cachedList, statesList, breakdown, idxList] = await Promise.all([
       listBooks(),
       listBookStates(),
       cacheMgr.getStorageBreakdown(),
       syncEngine ? syncEngine.getCachedOrLoadProgressIndex() : getPersistedProgressIndex(),
-      syncEngine ? syncEngine.getCachedOrLoadRecent() : getPersistedSyncRecent(),
     ]);
 
     setBooks(cachedList);
@@ -395,34 +393,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       });
     }
 
-    // Merge cloud-only entries from recent.json and progress-index.json.gz
+    // Merge cloud-only / uncached history entries directly from progress-index.json.gz
     const cloudByBookId = new Map<string, UnifiedHistoryItem>();
-    for (const rec of recentList) {
-      if (matchedIndexBookIds.has(rec.bookId)) continue;
-      const parsedUri = rec.sourceUri ? parseSourceUri(rec.sourceUri) : null;
-      const cleanRelPath = rec.relativePath
-        ? stripLocalCloudCachePrefix(rec.relativePath)
-        : parsedUri
-          ? stripLocalCloudCachePrefix(parsedUri.relativePath)
-          : undefined;
-      cloudByBookId.set(rec.bookId, {
-        key: `cloud:${rec.bookId}`,
-        title: rec.title || rec.fileName,
-        author: rec.author,
-        format: inferFormatFromName(rec.fileName, rec.format),
-        percent: Math.round(rec.percent * 10) / 10,
-        lastReadAt: rec.lastOpenedAt,
-        isCached: false,
-        isPinned: false,
-        bookId: rec.bookId,
-        sourceId: rec.sourceId,
-        sourceUri: rec.sourceUri,
-        relativePath: cleanRelPath,
-        fileName: rec.fileName,
-        providerType: parsedUri?.providerType ?? (rec.sourceId ? rec.sourceId.split(':')[0] : 'local'),
-      });
-    }
-
     for (const idx of idxList) {
       if (matchedIndexBookIds.has(idx.bookId) || cloudByBookId.has(idx.bookId)) continue;
       const parsedUri = idx.sourceUri ? parseSourceUri(idx.sourceUri) : null;
@@ -431,21 +403,24 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         : idx.pathSuffix
           ? stripLocalCloudCachePrefix(idx.pathSuffix)
           : undefined;
+      const displayFileName = cleanRelPath?.split('/').pop()?.trim() || idx.fileName;
       cloudByBookId.set(idx.bookId, {
         key: `cloud:${idx.bookId}`,
-        title: idx.title || idx.fileName,
+        title: idx.title || displayFileName,
         author: idx.author,
-        format: inferFormatFromName(idx.fileName, idx.format),
+        format: inferFormatFromName(displayFileName, idx.format),
         percent: Math.round(idx.p * 10) / 10,
         lastReadAt: idx.t,
         isCached: false,
         isPinned: false,
         bookId: idx.bookId,
+        sourceId: idx.sourceId,
         sourceUri: idx.sourceUri,
         relativePath: cleanRelPath,
-        fileName: idx.fileName,
+        fileName: displayFileName,
         providerType:
           parsedUri?.providerType ??
+          (idx.sourceId ? idx.sourceId.split(':')[0] : undefined) ??
           (idx.providerHashes && Object.keys(idx.providerHashes).length > 0
             ? Object.keys(idx.providerHashes)[0]
             : 'local'),

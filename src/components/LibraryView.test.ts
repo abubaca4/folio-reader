@@ -16,7 +16,7 @@ import {
   getConnectionStore,
   putBookMetadata,
   putBookState,
-  putPersistedSyncRecent,
+  putPersistedProgressIndex,
   resetConnectionStoreForTests,
   resetFolioDBForTests,
   setConnectionStoreForTests,
@@ -25,8 +25,8 @@ import type { BookSourceProvider, CloudFileEntry, SyncProvider } from '@/storage
 import { DropboxProvider } from '@/storage/dropbox/DropboxProvider';
 import {
   configureCloudSyncEngine,
+  PROGRESS_INDEX_PATH,
   type ProgressIndexEntry,
-  RECENT_BOOKS_PATH,
   resetCloudSyncEngineForTests,
   type SourceCatalogFile,
 } from '@/sync';
@@ -440,31 +440,28 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 </FictionBook>`;
 
     const syncFiles = new Map<string, Uint8Array>();
+    const hobbitEntries: ProgressIndexEntry[] = [
+      {
+        bookId: 'bk_hobbit',
+        contentHash: 'ch-hobbit',
+        pathSuffix: 'fantasy/the hobbit.fb2',
+        fileName: 'the hobbit.fb2',
+        sourceId: 'dropbox:deviceA',
+        sourceUri: 'alex@dropbox:/cloud/dropbox:deviceA/Fantasy/The Hobbit.fb2',
+        title: 'The Hobbit',
+        author: 'J.R.R. Tolkien',
+        p: 42.5,
+        t: 9000,
+      },
+    ];
     syncFiles.set(
-      RECENT_BOOKS_PATH,
-      new TextEncoder().encode(
-        JSON.stringify({
-          updatedAt: 9000,
-          items: [
-            {
-              bookId: 'bk_hobbit',
-              sourceId: 'dropbox:deviceA',
-              sourceUri: 'alex@dropbox:/cloud/dropbox:deviceA/Fantasy/The Hobbit.fb2',
-              relativePath: 'cloud/dropbox:deviceA/Fantasy/The Hobbit.fb2',
-              fileName: 'The Hobbit.fb2',
-              title: 'The Hobbit',
-              author: 'J.R.R. Tolkien',
-              percent: 42.5,
-              lastOpenedAt: 9000,
-            },
-          ],
-        })
-      )
+      PROGRESS_INDEX_PATH,
+      new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(hobbitEntries))))
     );
 
-    let releaseRecentRead!: () => void;
-    const recentReadGate = new Promise<void>((resolveGate) => {
-      releaseRecentRead = resolveGate;
+    let releaseIndexRead!: () => void;
+    const indexReadGate = new Promise<void>((resolveGate) => {
+      releaseIndexRead = resolveGate;
     });
 
     const syncProvider: SyncProvider = {
@@ -476,8 +473,8 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       async authenticate() {},
       async logout() {},
       async readSyncFile(p) {
-        if (p === RECENT_BOOKS_PATH) {
-          await recentReadGate;
+        if (p === PROGRESS_INDEX_PATH) {
+          await indexReadGate;
         }
         return syncFiles.get(p) ?? null;
       },
@@ -575,7 +572,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       expect(syncBtn.textContent).toContain('Syncing');
       expect(syncBtn.querySelector('svg')?.className).toContain('icon-spin');
 
-      releaseRecentRead();
+      releaseIndexRead();
       await new Promise((r) => setTimeout(r, 60));
 
       expect(syncBtn.disabled).toBe(false);
@@ -632,26 +629,6 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     syncFiles.set(
       'progress-index.json.gz',
       new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(idxEntries))))
-    );
-    syncFiles.set(
-      RECENT_BOOKS_PATH,
-      new TextEncoder().encode(
-        JSON.stringify({
-          updatedAt: 9500,
-          items: [
-            {
-              bookId: 'bk_local_cross',
-              sourceUri: 'local:/local/Solaris.fb2',
-              relativePath: 'local/Solaris.fb2',
-              fileName: 'Solaris.fb2',
-              title: 'Solaris',
-              author: 'Stanislaw Lem',
-              percent: 67.5,
-              lastOpenedAt: 9500,
-            },
-          ],
-        })
-      )
     );
     syncFiles.set(
       'states/bk_local_cross.json',
@@ -769,29 +746,8 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       },
     ];
     syncFiles.set(
-      'progress-index.json.gz',
+      PROGRESS_INDEX_PATH,
       new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(remoteIndexInitial))))
-    );
-    syncFiles.set(
-      RECENT_BOOKS_PATH,
-      new TextEncoder().encode(
-        JSON.stringify({
-          updatedAt: 8000,
-          items: [
-            {
-              bookId: 'bk_remote_reload',
-              sourceId: 'dropbox:main',
-              sourceUri: 'alex@dropbox:/books/hyperion.epub',
-              relativePath: 'books/hyperion.epub',
-              fileName: 'hyperion.epub',
-              title: 'Hyperion',
-              author: 'Dan Simmons',
-              percent: 33.3,
-              lastOpenedAt: 8000,
-            },
-          ],
-        })
-      )
     );
 
     const syncProvider: SyncProvider = {
@@ -848,35 +804,38 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     // Add a second remote book on cloud that hasn't been cached locally yet.
     syncFiles.set(
-      RECENT_BOOKS_PATH,
-      new TextEncoder().encode(
-        JSON.stringify({
-          updatedAt: 9900,
-          items: [
-            {
-              bookId: 'bk_remote_hydrated',
-              sourceId: 'dropbox:main',
-              sourceUri: 'alex@dropbox:/books/anathem.fb2',
-              relativePath: 'books/anathem.fb2',
-              fileName: 'anathem.fb2',
-              title: 'Anathem',
-              author: 'Neal Stephenson',
-              percent: 51.0,
-              lastOpenedAt: 9900,
-            },
-            {
-              bookId: 'bk_remote_reload',
-              sourceId: 'dropbox:main',
-              sourceUri: 'alex@dropbox:/books/hyperion.epub',
-              relativePath: 'books/hyperion.epub',
-              fileName: 'hyperion.epub',
-              title: 'Hyperion',
-              author: 'Dan Simmons',
-              percent: 33.3,
-              lastOpenedAt: 8000,
-            },
-          ],
-        })
+      PROGRESS_INDEX_PATH,
+      new Uint8Array(
+        gzipSync(
+          new TextEncoder().encode(
+            JSON.stringify([
+              {
+                bookId: 'bk_remote_hydrated',
+                contentHash: 'hash-remote-hydrated',
+                pathSuffix: 'books/anathem.fb2',
+                fileName: 'anathem.fb2',
+                sourceId: 'dropbox:main',
+                sourceUri: 'alex@dropbox:/books/anathem.fb2',
+                title: 'Anathem',
+                author: 'Neal Stephenson',
+                p: 51.0,
+                t: 9900,
+              },
+              {
+                bookId: 'bk_remote_reload',
+                contentHash: 'hash-remote-reload',
+                pathSuffix: 'books/hyperion.epub',
+                fileName: 'hyperion.epub',
+                sourceId: 'dropbox:main',
+                sourceUri: 'alex@dropbox:/books/hyperion.epub',
+                title: 'Hyperion',
+                author: 'Dan Simmons',
+                p: 33.3,
+                t: 8000,
+              },
+            ] satisfies ProgressIndexEntry[])
+          )
+        )
       )
     );
 
@@ -935,17 +894,18 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   });
 
   it('renders 650+ Recent books incrementally in batches of 40 via IntersectionObserver with lazy cover attributes', async () => {
-    const entries = Array.from({ length: 650 }, (_, i) => ({
+    const entries: ProgressIndexEntry[] = Array.from({ length: 650 }, (_, i) => ({
       bookId: `bk_bulk_${i}`,
-      sourceUri: `alex@dropbox:/books/book_${i}.epub`,
-      relativePath: `books/book_${i}.epub`,
+      contentHash: `hash_bulk_${i}`,
+      pathSuffix: `books/book_${i}.epub`,
       fileName: `book_${i}.epub`,
+      sourceUri: `alex@dropbox:/books/book_${i}.epub`,
       title: `Bulk Book ${i}`,
       author: 'Bulk Author',
-      percent: (i % 100),
-      lastOpenedAt: 100_000 + i,
+      p: i % 100,
+      t: 100_000 + i,
     }));
-    await putPersistedSyncRecent(entries.reverse());
+    await putPersistedProgressIndex(entries.reverse());
 
     let observerCallback: ((entries: Array<{ isIntersecting: boolean }>) => void) | null = null;
     const origIO = globalThis.IntersectionObserver;
@@ -986,16 +946,17 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   });
 
   it('displays unsupported-format stub entries cleanly and shows toast without error when clicked', async () => {
-    await putPersistedSyncRecent([
+    await putPersistedProgressIndex([
       {
         bookId: 'bk_stub_docx',
-        sourceUri: 'local:/Docs/отчёт.docx',
-        relativePath: 'Docs/отчёт.docx',
+        contentHash: 'hash_stub_docx',
+        pathSuffix: 'docs/отчёт.docx',
         fileName: 'отчёт.docx',
+        sourceUri: 'local:/Docs/отчёт.docx',
         format: 'docx',
         title: 'отчёт',
-        percent: 38.4,
-        lastOpenedAt: 50_000,
+        p: 38.4,
+        t: 50_000,
       },
     ]);
 

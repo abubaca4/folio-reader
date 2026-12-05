@@ -11,7 +11,6 @@ import type {
 
 import type { CustomAssetRecord } from '@/types/reader';
 import type { ProgressIndexEntry } from '@/sync/bookIdentity';
-import type { RecentBookEntry } from '@/sync/syncEngine';
 
 export interface SyncCacheRecord {
   key: string;
@@ -586,7 +585,6 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
   }
 }
 
-const SYNC_CACHE_RECENT_IDB_KEY = 'recent';
 const SYNC_CACHE_INDEX_IDB_KEY = 'progressIndex';
 const SYNC_CACHE_TOMBSTONES_IDB_KEY = 'tombstones';
 
@@ -611,21 +609,6 @@ export async function putPersistedTombstones(tombstones: Record<string, number>)
   await db.put('syncCache', {
     key: SYNC_CACHE_TOMBSTONES_IDB_KEY,
     value: tombstones,
-    updatedAt: Date.now(),
-  });
-}
-
-export async function getPersistedSyncRecent(): Promise<RecentBookEntry[]> {
-  const db = await getFolioDB();
-  const row = await db.get('syncCache', SYNC_CACHE_RECENT_IDB_KEY);
-  return Array.isArray(row?.value) ? (row.value as RecentBookEntry[]) : [];
-}
-
-export async function putPersistedSyncRecent(items: RecentBookEntry[]): Promise<void> {
-  const db = await getFolioDB();
-  await db.put('syncCache', {
-    key: SYNC_CACHE_RECENT_IDB_KEY,
-    value: items,
     updatedAt: Date.now(),
   });
 }

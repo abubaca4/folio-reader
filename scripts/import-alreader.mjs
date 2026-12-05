@@ -778,18 +778,6 @@ async function processSingleMatchedBook({
     t: snapshot.mtimeMs,
   };
 
-  const recentEntry = {
-    bookId,
-    sourceUri,
-    relativePath: relPathForLocal,
-    fileName: disk.fileName,
-    format: meta.format,
-    title,
-    author,
-    percent: resolved.anchor.globalPercent,
-    lastOpenedAt: snapshot.mtimeMs,
-  };
-
   const stateFile = {
     bookId,
     updatedAt: snapshot.mtimeMs,
@@ -808,7 +796,6 @@ async function processSingleMatchedBook({
   return {
     bookId,
     progressEntry,
-    recentEntry,
     stateFile,
     diagnostics: {
       relPosix: relPathForLocal,
@@ -878,16 +865,6 @@ async function buildUnsupportedStubEntry({ rec, diskMatch, bridge }) {
       title,
       p: percent,
       t: snapshot.mtimeMs,
-    },
-    recentEntry: {
-      bookId,
-      sourceUri,
-      relativePath: relPosix,
-      fileName: displayFileName,
-      format,
-      title,
-      percent,
-      lastOpenedAt: snapshot.mtimeMs,
     },
     stateFile: {
       bookId,
@@ -1012,7 +989,7 @@ async function main() {
     }
 
     const exported = Array.from(resultsByBookId.values()).sort(
-      (a, b) => b.recentEntry.lastOpenedAt - a.recentEntry.lastOpenedAt
+      (a, b) => b.progressEntry.t - a.progressEntry.t
     );
 
     const sampleReports = [];
@@ -1088,21 +1065,13 @@ async function main() {
     const absOut = path.resolve(args.outDir);
     const statesDir = path.join(absOut, 'states');
     fs.mkdirSync(statesDir, { recursive: true });
+    fs.rmSync(path.join(absOut, 'recent.json'), { force: true });
 
     const progressIndex = exported.map((e) => e.progressEntry);
-    const recentFile = {
-      updatedAt: Date.now(),
-      items: exported.map((e) => e.recentEntry),
-    };
 
     fs.writeFileSync(
       path.join(absOut, 'progress-index.json.gz'),
       zlib.gzipSync(Buffer.from(JSON.stringify(progressIndex), 'utf8'))
-    );
-    fs.writeFileSync(
-      path.join(absOut, 'recent.json'),
-      JSON.stringify(recentFile, null, 2),
-      'utf8'
     );
     for (const item of exported) {
       fs.writeFileSync(
@@ -1114,7 +1083,7 @@ async function main() {
     fs.writeFileSync(path.join(absOut, 'import-report.txt'), reportText, 'utf8');
 
     console.log(
-      `[import-alreader] Exported ${exported.length} books into ${absOut} (progress-index.json.gz, recent.json, states/*.json, import-report.txt).`
+      `[import-alreader] Exported ${exported.length} books into ${absOut} (progress-index.json.gz, states/*.json, import-report.txt).`
     );
   } finally {
     await Promise.resolve(win.close?.()).catch(() => {});

@@ -33,10 +33,8 @@ import {
   getBookStateSyncPath,
   getCatalogSyncPath,
   PROGRESS_INDEX_PATH,
-  RECENT_BOOKS_PATH,
   type RemoteBookStateFile,
   type RemoteProgressIndexFile,
-  type RemoteRecentFile,
   type RemoteSettingsFile,
   type SourceCatalogFile,
   SYNC_SETTINGS_PATH,
@@ -252,7 +250,7 @@ describe('CloudSyncEngine', () => {
     await clearSyncQueue();
   });
 
-  it('queues offline dirty state safely in IndexedDB and flushes gzipped index, recent.json, and states/<bookId>.json when online', async () => {
+  it('queues offline dirty state safely in IndexedDB and flushes gzipped index and states/<bookId>.json without writing recent.json', async () => {
     const syncProvider = createMemorySyncProvider(true);
     const fileStore = createMemoryFileStore();
     await fileStore.writeBytes('raw_book_1', new Uint8Array([1, 2, 3, 4, 5]));
@@ -327,31 +325,25 @@ describe('CloudSyncEngine', () => {
     expect(stateJson.percent).toBe(42.5);
     expect(stateJson.anchor?.chapterId).toBe('ch2');
     expect(stateJson.bookmarks).toHaveLength(1);
-
-    // Verify recent.json includes sourceUri
-    const recentJson = JSON.parse(
-      new TextDecoder().decode(syncProvider.files.get(RECENT_BOOKS_PATH)!)
-    ) as RemoteRecentFile;
-    expect(recentJson.items).toHaveLength(1);
-    expect(recentJson.items[0]!.sourceUri).toBe('alex@dropbox:/BOOKS/Dune.epub');
+    expect(syncProvider.files.has('recent.json')).toBe(false);
   });
 
-  it('preserves >1,000 entries in recent.json without truncation ordered newest first', async () => {
+  it('preserves >1,000 entries in progress-index.json.gz without truncation ordered newest first', async () => {
     const syncProvider = createMemorySyncProvider(true);
     const totalCount = 1050;
-    const existingRecent: RemoteRecentFile = {
-      updatedAt: 1000,
-      items: Array.from({ length: totalCount }, (_, i) => ({
-        bookId: `bk_${i}`,
-        fileName: `book_${i}.epub`,
-        title: `Book ${i}`,
-        percent: i,
-        lastOpenedAt: 100 + i,
-      })),
-    };
+    const existingEntries: ProgressIndexEntry[] = Array.from({ length: totalCount }, (_, i) => ({
+      bookId: `bk_${i}`,
+      contentHash: `hash_${i}`,
+      pathSuffix: `books/book_${i}.epub`,
+      fileName: `book_${i}.epub`,
+      sourceUri: `alex@dropbox:/books/book_${i}.epub`,
+      title: `Book ${i}`,
+      p: i % 100,
+      t: 100 + i,
+    }));
     await syncProvider.writeSyncFile(
-      RECENT_BOOKS_PATH,
-      new TextEncoder().encode(JSON.stringify(existingRecent))
+      PROGRESS_INDEX_PATH,
+      await nodeCompute.gzipCompress(new TextEncoder().encode(JSON.stringify(existingEntries)))
     );
 
     const engine = new CloudSyncEngine({
@@ -361,9 +353,9 @@ describe('CloudSyncEngine', () => {
       now: () => 9999,
     });
 
-    const readBack = await engine.readRemoteRecent(syncProvider);
-    await engine.writeRemoteRecent(syncProvider, readBack);
-    const saved = await engine.readRemoteRecent(syncProvider);
+    const readBack = await engine.readRemoteProgressIndex(syncProvider);
+    await engine.writeRemoteProgressIndex(syncProvider, readBack);
+    const saved = await engine.readRemoteProgressIndex(syncProvider);
     expect(saved).toHaveLength(totalCount);
     expect(saved[0]!.bookId).toBe(`bk_${totalCount - 1}`);
     expect(saved[totalCount - 1]!.bookId).toBe('bk_0');
@@ -648,7 +640,7 @@ describe('CloudSyncEngine', () => {
     expect(decoded.entries[0]!.providerHash).toBe('ph-3');
   });
 
-  it('writes states/<bookId>.json, progress-index.json.gz, recent.json, and settings.json via real DropboxProvider SyncProvider', async () => {
+  it('writes states/<bookId>.json, progress-index.json.gz, and settings.json via real DropboxProvider SyncProvider', async () => {
     const uploadedPaths: Array<{ path: string; contentType: string | null }> = [];
     const remoteFiles = new Map<string, Uint8Array>();
 
@@ -718,7 +710,6 @@ describe('CloudSyncEngine', () => {
     expect(uploadedPaths.map((u) => u.path)).toEqual([
       '/.cloudreader/states/bk_dbx_sync_1.json',
       '/.cloudreader/progress-index.json.gz',
-      '/.cloudreader/recent.json',
       '/.cloudreader/settings.json',
     ]);
     expect(uploadedPaths.every((u) => u.contentType === 'application/octet-stream')).toBe(true);
@@ -780,15 +771,16 @@ describe('CloudSyncEngine', () => {
     expect(pushRes.conflicts).toBe(0);
     expect(syncProvider.files.has(SYNC_SETTINGS_PATH)).toBe(true);
 
-    const recentPayload = JSON.parse(
-      new TextDecoder().decode(syncProvider.files.get(RECENT_BOOKS_PATH)!)
-    ) as RemoteRecentFile;
-    expect(recentPayload.items).toHaveLength(2);
-    const syncedCloudEntry = recentPayload.items.find((i) => i.fileName === 'CaseSensitive Book.fb2');
+    const rawIdx = syncProvider.files.get(PROGRESS_INDEX_PATH)!;
+    const idxPayload = JSON.parse(
+      new TextDecoder().decode(await nodeCompute.gzipDecompress(rawIdx))
+    ) as ProgressIndexEntry[];
+    expect(idxPayload).toHaveLength(2);
+    const syncedCloudEntry = idxPayload.find((i) => i.fileName === 'casesensitive book.fb2');
     expect(syncedCloudEntry).toBeDefined();
-    expect(syncedCloudEntry!.relativePath).toBe('SciFi/CaseSensitive Book.fb2');
     expect(syncedCloudEntry!.sourceUri).toBe('dropbox:/SciFi/CaseSensitive Book.fb2');
-    expect(syncedCloudEntry!.relativePath).not.toContain('cloud/dropbox:default');
+    expect(syncedCloudEntry!.pathSuffix).toBe('scifi/casesensitive book.fb2');
+    expect(syncedCloudEntry!.sourceUri).not.toContain('cloud/dropbox:default');
 
     // Second device with empty local DB pulls both entries
     resetFolioDBForTests();
@@ -802,12 +794,12 @@ describe('CloudSyncEngine', () => {
     const pullRes = await engineB.syncNow({ forcePull: true, fullPush: true });
     expect(pullRes.outcome).toBe('synced');
     expect(pullRes.pulledBooks).toBe(2);
-    const pulledRecent = await engineB.getCachedOrLoadRecent();
-    expect(pulledRecent).toHaveLength(2);
-    expect(pulledRecent[0]!.relativePath).toBe('SciFi/CaseSensitive Book.fb2');
+    const pulledIndex = await engineB.getCachedOrLoadProgressIndex();
+    expect(pulledIndex).toHaveLength(2);
+    expect(pulledIndex[0]!.sourceUri).toBe('dropbox:/SciFi/CaseSensitive Book.fb2');
   });
 
-  it('openOrCacheCloudBook and readRemoteRecent strip legacy cloud/<sourceId>/ prefix while preserving case', async () => {
+  it('openOrCacheCloudBook and readRemoteProgressIndex strip legacy cloud/<sourceId>/ prefix while preserving case', async () => {
     const fileStore = createMemoryFileStore();
     setPlatformFileStore(fileStore);
 
@@ -867,26 +859,26 @@ describe('CloudSyncEngine', () => {
       expect(result.metadata.sourceUri).toBe('dropbox:/Nested Folder/Dune Messiah.fb2');
     }
 
-    // Legacy remote recent.json is also cleaned defensively when read.
+    // Legacy remote progress-index.json.gz entries are also cleaned defensively when read.
     const syncProvider = createMemorySyncProvider(true);
     await syncProvider.writeSyncFile(
-      RECENT_BOOKS_PATH,
-      new TextEncoder().encode(
-        JSON.stringify({
-          updatedAt: 5000,
-          items: [
+      PROGRESS_INDEX_PATH,
+      await nodeCompute.gzipCompress(
+        new TextEncoder().encode(
+          JSON.stringify([
             {
               bookId: 'bk_legacy_1',
+              contentHash: 'ch-legacy-1',
+              pathSuffix: 'cloud/dropbox:default/nested folder/legacy book.fb2',
+              fileName: 'legacy book.fb2',
               sourceId: 'dropbox:default',
               sourceUri: 'alex@dropbox:/cloud/dropbox:default/Nested Folder/Legacy Book.fb2',
-              relativePath: 'cloud/dropbox:default/Nested Folder/Legacy Book.fb2',
-              fileName: 'Legacy Book.fb2',
               title: 'Legacy Book',
-              percent: 12,
-              lastOpenedAt: 5000,
+              p: 12,
+              t: 5000,
             },
-          ],
-        })
+          ] satisfies ProgressIndexEntry[])
+        )
       )
     );
     const engine = new CloudSyncEngine({
@@ -894,9 +886,9 @@ describe('CloudSyncEngine', () => {
       fileStore,
       compute: nodeCompute,
     });
-    const cleanedRecent = await engine.readRemoteRecent(syncProvider);
-    expect(cleanedRecent[0]!.relativePath).toBe('Nested Folder/Legacy Book.fb2');
-    expect(cleanedRecent[0]!.sourceUri).toBe('alex@dropbox:/Nested Folder/Legacy Book.fb2');
+    const cleanedIndex = await engine.readRemoteProgressIndex(syncProvider);
+    expect(cleanedIndex[0]!.pathSuffix).toBe('nested folder/legacy book.fb2');
+    expect(cleanedIndex[0]!.sourceUri).toBe('alex@dropbox:/Nested Folder/Legacy Book.fb2');
   });
 
   it('propagates history deletion tombstones across devices without resurrection and clears tombstone on re-open', async () => {
@@ -970,7 +962,7 @@ describe('CloudSyncEngine', () => {
     expect(await getBookMetadata(bookB.pathHash)).toBeUndefined();
     expect(await getBookState(bookB.pathHash)).toBeUndefined();
     expect((await listBooks()).some((b) => b.syncBookId === 'bk_tomb_1')).toBe(false);
-    expect(await engineB.getCachedOrLoadRecent()).toHaveLength(0);
+    expect(await engineB.getCachedOrLoadProgressIndex()).toHaveLength(0);
     expect(await getPersistedTombstones()).toEqual({ bk_tomb_1: 5_000 });
     expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(false);
 
@@ -984,8 +976,8 @@ describe('CloudSyncEngine', () => {
     expect(resReopen.syncedBooks).toBe(1);
     expect(await getPersistedTombstones()).toEqual({});
     expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(true);
-    const recentAfterReopen = await engineB.readRemoteRecent(syncProvider);
-    expect(recentAfterReopen.map((r) => r.bookId)).toEqual(['bk_tomb_1']);
+    const indexAfterReopen = await engineB.readRemoteProgressIndex(syncProvider);
+    expect(indexAfterReopen.map((r) => r.bookId)).toEqual(['bk_tomb_1']);
   });
 
   it('prunes old unpinned history entries cleanly while recording tombstones and preserving recent items', async () => {
@@ -1003,6 +995,7 @@ describe('CloudSyncEngine', () => {
               contentHash: 'h-old',
               pathSuffix: 'old.fb2',
               fileName: 'old.fb2',
+              title: 'Very Old Book',
               p: 15,
               t: nowTs - oneYearMs - 10_000,
             },
@@ -1011,35 +1004,12 @@ describe('CloudSyncEngine', () => {
               contentHash: 'h-new',
               pathSuffix: 'new.fb2',
               fileName: 'new.fb2',
+              title: 'Recent Book',
               p: 45,
               t: nowTs - 10_000,
             },
           ] satisfies ProgressIndexEntry[])
         )
-      )
-    );
-    await syncProvider.writeSyncFile(
-      RECENT_BOOKS_PATH,
-      new TextEncoder().encode(
-        JSON.stringify({
-          updatedAt: nowTs - 10_000,
-          items: [
-            {
-              bookId: 'bk_recent_keep',
-              fileName: 'new.fb2',
-              title: 'Recent Book',
-              percent: 45,
-              lastOpenedAt: nowTs - 10_000,
-            },
-            {
-              bookId: 'bk_very_old',
-              fileName: 'old.fb2',
-              title: 'Very Old Book',
-              percent: 15,
-              lastOpenedAt: nowTs - oneYearMs - 10_000,
-            },
-          ],
-        } satisfies RemoteRecentFile)
       )
     );
 
@@ -1053,7 +1023,7 @@ describe('CloudSyncEngine', () => {
 
     const pruneRes = await engine.pruneOldHistoryEntries(oneYearMs);
     expect(pruneRes.removedCount).toBe(1);
-    const remaining = await engine.getCachedOrLoadRecent();
+    const remaining = await engine.getCachedOrLoadProgressIndex();
     expect(remaining.map((r) => r.bookId)).toEqual(['bk_recent_keep']);
     expect(await getPersistedTombstones()).toEqual({ bk_very_old: nowTs });
   });

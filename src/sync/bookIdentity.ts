@@ -10,6 +10,8 @@ export interface ProgressIndexEntry {
   fileName: string;
   /** Canonical origin URI: `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>` */
   sourceUri?: string;
+  /** Optional source ID (`<providerType>:<id>`) for direct multi-account routing */
+  sourceId?: string;
   /** Provider-computed content hashes (e.g. `{ dropbox: '...' }` or `{ 'dropbox:main': '...' }`) */
   providerHashes?: Record<string, string>;
   format?: string;

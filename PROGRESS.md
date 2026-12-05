@@ -2,17 +2,18 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Unlimited History, Unsupported-Format Stubs & Exporter Update
-- **Active Task**: Removing the 1,000-entry `recent.json` cap (with optional manual prune button in Settings), preserving unsupported formats (`.txt`/`.docx`/`.log`) as minimal stub entries with non-blocking toast on open, and re-exporting `./alreader-export/` including those stubs
+- **Current Phase**: Phase 4.2 — Unified `progress-index.json.gz` Sync Schema Consolidation
+- **Active Task**: Eliminating redundant `recent.json` and using `progress-index.json.gz` as the single source of truth for both Recent Books history and folder `%` matching across sync engine, Library UI, AlReader importer, docs, and tests
 
 ## Active Work Plan (File-Level)
 
-Goal: Never silently truncate reading history, preserve unsupported-format progress stubs cleanly, and re-run `./alreader-export`.
+Goal: Consolidate `recent.json` into `progress-index.json.gz` everywhere (saving 1 remote roundtrip & removing duplicate metadata), update AlReader export + `./alreader-export/`, and verify tests + build.
 
-- [x] `AGENTS.md`, `src/sync/bookIdentity.ts`, `src/sync/syncEngine.ts` — remove `MAX_RECENT_BOOKS` truncation (`recent.json` holds unlimited sorted entries), add optional `format?: string` on history/state types, and add `pruneOldHistoryEntries()` helper
-- [/] `src/components/LibraryView.tsx`, `src/components/SettingsView.tsx`, `src/i18n/en.ts` & `src/i18n/ru.ts` — display stub formats accurately (`TXT`, `DOCX`, `LOG`, etc.), show informative toast instead of error when opening unsupported formats, and add guarded "Prune old history entries (>1 yr)" button in Settings → Storage
-- [x] `scripts/import-alreader.mjs` — remove 1,000 cap and export unsupported-format entries from `sync/` (`.txt`/`.docx`/`.log`) as minimal stub records (matching on disk for `contentHash`/`sourceUri` when present, or filename/percent fallback); re-run export into `./alreader-export`
-- [x] `src/sync/syncEngine.test.ts` & `src/components/LibraryView.test.ts` — test >1,000-entry `recent.json` preservation, manual history pruning, and unsupported-format stub rendering + toast; run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
+- [x] `AGENTS.md` — remove `recent.json` from Sections 3.1, 3.3, 3.4, 8, and 11; document `progress-index.json.gz` (entries sorted newest-first + tombstones) as the single unified history & `%` index
+- [x] `src/sync/bookIdentity.ts`, `src/storage/db.ts`, `src/sync/syncEngine.ts` — add optional `sourceId?: string` on `ProgressIndexEntry`, remove `RecentBookEntry` / `recent.json` reads, writes & `syncCache` key, sort `progress-index.json.gz` newest-first by `t`, strip legacy `cloud/<sourceId>/` prefixes cleanly, and update offline tombstone queueing/pruning
+- [x] `src/components/LibraryView.tsx` — build Recent Books list directly from merged `progress-index.json.gz` entries sorted by `lastReadAt`/`t` descending
+- [x] `scripts/import-alreader.mjs` — stop outputting `recent.json`, remove any stale `alreader-export/recent.json`, and re-run export into `./alreader-export`
+- [x] `src/sync/syncEngine.test.ts` & `src/components/LibraryView.test.ts` — update tests to verify `progress-index.json.gz` single source of truth (no `recent.json` writes, >1,000 entries newest-first, legacy prefix cleanup, tombstones, pruning, reload persistence, batch-40 rendering, unsupported-format stubs); run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -35,7 +36,7 @@ Goal: Never silently truncate reading history, preserve unsupported-format progr
 
 ### Phase 4 — Multi-Source Cloud Storage (`BookSourceProvider` + `SyncProvider`), Dropbox & Sync Engine
 - [x] **4.1 Interfaces, 3-Tier Book Identity & Dropbox Adapter**: Mobile Settings edge-scroll fix, decoupled `BookSourceProvider` & `SyncProvider` interfaces (`src/storage/providers.ts`), `providerHash` & canonical `sourceUri` (`<accountOrLabel>@<providerType>:/<relativePath>`), sampled `contentHash` & 3-tier `matchBookIdentity` (`src/sync/bookIdentity.ts`), client-side PKCE `DropboxProvider` for App Folder + `/.cloudreader/` (`src/storage/dropbox/DropboxProvider.ts`), unit tests, and Dropbox setup docs in `README.md`
-- [x] **4.2a Cloud Sync Engine, OAuth Callback & Connection Store**: Persistent multi-source `ConnectionStore` (`src/storage/connectionStore.ts`), startup Dropbox PKCE callback (`?code=...&state=...` -> `history.replaceState`), `CloudSyncEngine` (`progress-index.json.gz`, `recent.json` 50–100 entries with `sourceUri`, `states/<bookId>.json`, synced-only `settings.json`, offline IndexedDB queue, 60s/`visibilitychange`/`pagehide`/close/status-tap sync, 3-way conflict resolution, background remote update detection, manual `catalog-<sourceId>.json.gz`), unit tests, and `App.tsx`/`ReaderView.tsx` wiring
+- [x] **4.2a Cloud Sync Engine, OAuth Callback & Connection Store**: Persistent multi-source `ConnectionStore` (`src/storage/connectionStore.ts`), startup Dropbox PKCE callback (`?code=...&state=...` -> `history.replaceState`), `CloudSyncEngine` (unified `progress-index.json.gz` for history/`%`/tombstones with `sourceUri`, `states/<bookId>.json`, synced-only `settings.json`, offline IndexedDB queue, 60s/`visibilitychange`/`pagehide`/close/status-tap sync, 3-way conflict resolution, background remote update detection, manual `catalog-<sourceId>.json.gz`), unit tests, and `App.tsx`/`ReaderView.tsx` wiring
 - [x] **4.2b Multi-Source Library UI Redesign & Dropbox Connect Flow**: Recent-First Library Home Screen, slim Top Book Cache bar with clear confirmation, tap-to-open rows with green `Cached` badge vs. cloud source indicator, Pin icon, long-press/right-click/`⋮` Context Menu (`Book Properties`, `Remove from cache`, `Remove from history`), Library Side Drawer in bottom-bar Menu slot (`Open from file`, `Open from cloud`, Cloud Connections with `"Books + Sync"` / `"Sync only"` capability badges, ZIP encoding), and `CloudBrowserView` (`catalog-<sourceId>.json.gz` + live fallback, Refresh Catalog button, download-free `%` preview, cache/pin offline)
 - [ ] **4.3 Phase 4b Follow-Up Providers**: **Google Drive (`drive.appdata`)** dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`)
 
@@ -45,8 +46,8 @@ Goal: Never silently truncate reading history, preserve unsupported-format progr
 
 ## Last Verified State
 
-- **Last Commit**: `6ae8557` -> committing unlimited `recent.json` history, unsupported-format progress stubs, guarded old-history prune action, and updated `./alreader-export/` run
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 96 tests passed in 5.56s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries), `node scripts/import-alreader.mjs` (274 total entries exported into `./alreader-export/`: 267 matched FB2/EPUB + 7 unsupported-format stubs, 0 parse errors)
+- **Last Commit**: `d6d9442` -> committing unified `progress-index.json.gz` sync consolidation (eliminating redundant `recent.json` across `CloudSyncEngine`, `LibraryView`, `import-alreader.mjs`, `AGENTS.md`, and tests)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 96 tests passed in 5.62s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries / `726.73 KiB`), `node scripts/import-alreader.mjs` (274 total entries exported into `./alreader-export/` without `recent.json`: 267 matched FB2/EPUB + 7 unsupported-format stubs, 0 parse errors)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).
