@@ -22,6 +22,8 @@ import {
 import {
   type BookSourceProvider,
   formatSourceUri,
+  parseSourceUri,
+  stripLocalCloudCachePrefix,
   type SyncProvider,
 } from '@/storage/providers';
 import {
@@ -126,6 +128,7 @@ export interface SyncCycleResult {
   outcome: SyncOutcome;
   lastSyncAt: number | null;
   syncedBooks: number;
+  pulledBooks: number;
   conflicts: number;
   error?: string;
 }
@@ -195,6 +198,56 @@ function getProviderTypeFromSourceId(sourceId?: string): string | undefined {
   if (!sourceId) return undefined;
   const idx = sourceId.indexOf(':');
   return (idx >= 0 ? sourceId.slice(0, idx) : sourceId).toLowerCase();
+}
+
+function extractCleanRemotePath(meta: Pick<BookMetadata, 'relativePath' | 'sourceUri'>): string {
+  if (meta.sourceUri) {
+    const parsed = parseSourceUri(meta.sourceUri);
+    if (parsed) {
+      return stripLocalCloudCachePrefix(parsed.relativePath);
+    }
+  }
+  return stripLocalCloudCachePrefix(meta.relativePath);
+}
+
+function buildCleanSourceUri(meta: BookMetadata): string {
+  const providerType = getProviderTypeFromSourceId(meta.sourceId) ?? 'local';
+  const cleanPath = extractCleanRemotePath(meta);
+  if (meta.sourceUri) {
+    const parsed = parseSourceUri(meta.sourceUri);
+    if (parsed) {
+      return formatSourceUri({
+        providerType: parsed.providerType,
+        accountLabel: parsed.accountLabel,
+        relativePath: cleanPath,
+      });
+    }
+  }
+  return formatSourceUri({
+    providerType,
+    relativePath: cleanPath,
+  });
+}
+
+function normalizeRecentEntry(entry: RecentBookEntry): RecentBookEntry {
+  const parsedUri = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
+  const cleanPath = entry.relativePath
+    ? stripLocalCloudCachePrefix(entry.relativePath)
+    : parsedUri
+      ? stripLocalCloudCachePrefix(parsedUri.relativePath)
+      : undefined;
+  const cleanSourceUri = parsedUri
+    ? formatSourceUri({
+        providerType: parsedUri.providerType,
+        accountLabel: parsedUri.accountLabel,
+        relativePath: cleanPath ?? stripLocalCloudCachePrefix(parsedUri.relativePath),
+      })
+    : entry.sourceUri;
+  return {
+    ...entry,
+    sourceUri: cleanSourceUri,
+    relativePath: cleanPath,
+  };
 }
 
 function isNetworkOrOfflineError(err: unknown): boolean {
@@ -431,12 +484,7 @@ export class CloudSyncEngine {
     }
 
     const providerType = getProviderTypeFromSourceId(meta.sourceId);
-    const sourceUri =
-      meta.sourceUri ??
-      formatSourceUri({
-        providerType: providerType ?? 'local',
-        relativePath: meta.relativePath,
-      });
+    const sourceUri = buildCleanSourceUri(meta);
 
     let bookId = meta.syncBookId;
     if (!bookId && remoteIndex.length > 0) {
@@ -556,12 +604,17 @@ export class CloudSyncEngine {
     if (!raw) return [];
     await this.writeLocalCacheBytes(SYNC_CACHE_RECENT_KEY, raw);
     const parsed = decodeJsonUtf8<RecentBookEntry[] | RemoteRecentFile>(raw);
-    if (Array.isArray(parsed)) return parsed;
-    return Array.isArray(parsed?.items) ? parsed.items : [];
+    const items = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.items)
+        ? parsed.items
+        : [];
+    return items.map(normalizeRecentEntry);
   }
 
   async writeRemoteRecent(provider: SyncProvider, items: RecentBookEntry[]): Promise<void> {
-    const sorted = [...items]
+    const sorted = items
+      .map(normalizeRecentEntry)
       .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
       .slice(0, MAX_RECENT_BOOKS);
     const payload: RemoteRecentFile = {
@@ -583,7 +636,7 @@ export class CloudSyncEngine {
           : Array.isArray(parsed?.items)
             ? parsed.items
             : [];
-        if (items.length > 0) return items;
+        if (items.length > 0) return items.map(normalizeRecentEntry);
       } catch {
         // Ignore malformed local cache.
       }
@@ -625,12 +678,7 @@ export class CloudSyncEngine {
     const providerType = getProviderTypeFromSourceId(meta.sourceId);
     const providerHashes =
       meta.providerHash && providerType ? { [providerType]: meta.providerHash } : undefined;
-    const sourceUri =
-      meta.sourceUri ??
-      formatSourceUri({
-        providerType: providerType ?? 'local',
-        relativePath: meta.relativePath,
-      });
+    const sourceUri = buildCleanSourceUri(meta);
 
     return {
       bookId,
@@ -651,18 +699,13 @@ export class CloudSyncEngine {
     state: BookStateRecord,
     bookId: string
   ): RecentBookEntry {
-    const providerType = getProviderTypeFromSourceId(meta.sourceId);
-    const sourceUri =
-      meta.sourceUri ??
-      formatSourceUri({
-        providerType: providerType ?? 'local',
-        relativePath: meta.relativePath,
-      });
+    const cleanRemotePath = extractCleanRemotePath(meta);
+    const sourceUri = buildCleanSourceUri(meta);
     return {
       bookId,
       sourceId: meta.sourceId,
       sourceUri,
-      relativePath: meta.relativePath,
+      relativePath: cleanRemotePath,
       fileName: meta.fileName,
       title: meta.title,
       author: meta.authors[0],
@@ -778,7 +821,7 @@ export class CloudSyncEngine {
    * Flushes pending dirty items in IndexedDB `syncQueue` AND pulls latest remote index/settings.
    * Silently no-ops while offline or unauthenticated without losing dirty queue items.
    */
-  async syncNow(options?: { forcePull?: boolean }): Promise<SyncCycleResult> {
+  async syncNow(options?: { forcePull?: boolean; fullPush?: boolean }): Promise<SyncCycleResult> {
     if (this.activeSyncPromise) {
       return this.activeSyncPromise;
     }
@@ -797,15 +840,23 @@ export class CloudSyncEngine {
         outcome: 'noop-clean',
         lastSyncAt: this.status.lastSyncAt,
         syncedBooks: 0,
+        pulledBooks: 0,
         conflicts: 0,
       };
     }
     return this.syncNow();
   }
 
-  private async runSyncCycle(options?: { forcePull?: boolean }): Promise<SyncCycleResult> {
+  private async runSyncCycle(options?: {
+    forcePull?: boolean;
+    fullPush?: boolean;
+  }): Promise<SyncCycleResult> {
     const queue = await listSyncQueue();
     const provider = this.getSyncProvider();
+    const forcePull = Boolean(options?.forcePull || options?.fullPush);
+    const shouldFullPush = Boolean(
+      options?.fullPush || (options?.forcePull && this.status.lastSyncAt === null)
+    );
 
     if (!provider) {
       this.updateStatus({ pendingCount: queue.length, lastOutcome: 'no-provider' });
@@ -813,6 +864,7 @@ export class CloudSyncEngine {
         outcome: 'no-provider',
         lastSyncAt: this.status.lastSyncAt,
         syncedBooks: 0,
+        pulledBooks: 0,
         conflicts: 0,
       };
     }
@@ -823,15 +875,17 @@ export class CloudSyncEngine {
         outcome: 'offline',
         lastSyncAt: this.status.lastSyncAt,
         syncedBooks: 0,
+        pulledBooks: 0,
         conflicts: 0,
       };
     }
 
-    if (queue.length === 0 && !options?.forcePull) {
+    if (queue.length === 0 && !forcePull && !shouldFullPush) {
       return {
         outcome: 'noop-clean',
         lastSyncAt: this.status.lastSyncAt,
         syncedBooks: 0,
+        pulledBooks: 0,
         conflicts: 0,
       };
     }
@@ -848,6 +902,7 @@ export class CloudSyncEngine {
         outcome: 'unauthenticated',
         lastSyncAt: this.status.lastSyncAt,
         syncedBooks: 0,
+        pulledBooks: 0,
         conflicts: 0,
       };
     }
@@ -872,9 +927,72 @@ export class CloudSyncEngine {
         }
       }
 
+      const preExistingBookHashes = new Set<string>();
+      if (shouldFullPush) {
+        const [allLocalBooks, allLocalStates] = await Promise.all([
+          listBooks(),
+          listBookStates(),
+        ]);
+        const localStateSet = new Set(allLocalStates.map((s) => s.pathHash));
+        for (const meta of allLocalBooks) {
+          if (!localStateSet.has(meta.pathHash) && !(meta.lastOpenedAt > 0)) {
+            continue;
+          }
+          if (!dirtyBookPathHashes.has(meta.pathHash)) {
+            preExistingBookHashes.add(meta.pathHash);
+            dirtyBookPathHashes.add(meta.pathHash);
+          }
+        }
+        if (getSyncedSettingsUpdatedAt() > 0) {
+          settingsDirty = true;
+        }
+        if (dirtyBookPathHashes.size > 0) {
+          recentDirty = true;
+        }
+      }
+
+      let prevIndexIds = new Set<string>();
+      let prevRecentIds = new Set<string>();
+      if (forcePull) {
+        const [cachedIdxBytes, cachedRecentBytes] = await Promise.all([
+          this.readLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY),
+          this.readLocalCacheBytes(SYNC_CACHE_RECENT_KEY),
+        ]);
+        if (cachedIdxBytes) {
+          try {
+            const parsed = await decodeJsonGzip<
+              ProgressIndexEntry[] | { entries?: ProgressIndexEntry[] }
+            >(cachedIdxBytes, this.compute);
+            const list = Array.isArray(parsed)
+              ? parsed
+              : Array.isArray(parsed?.entries)
+                ? parsed.entries
+                : [];
+            prevIndexIds = new Set(list.map((entry) => entry.bookId));
+          } catch {
+            // Ignore malformed local index cache.
+          }
+        }
+        if (cachedRecentBytes) {
+          try {
+            const decodedRecent = decodeJsonUtf8<RecentBookEntry[] | RemoteRecentFile>(
+              cachedRecentBytes
+            );
+            const items = Array.isArray(decodedRecent)
+              ? decodedRecent
+              : Array.isArray(decodedRecent?.items)
+                ? decodedRecent.items
+                : [];
+            prevRecentIds = new Set(items.map((entry) => entry.bookId));
+          } catch {
+            // Ignore malformed local recent cache.
+          }
+        }
+      }
+
       const [remoteIndexRaw, remoteRecentRaw] = await Promise.all([
         this.readRemoteProgressIndex(provider),
-        dirtyBookPathHashes.size > 0 || recentDirty
+        forcePull || dirtyBookPathHashes.size > 0 || recentDirty
           ? this.readRemoteRecent(provider)
           : Promise.resolve<RecentBookEntry[]>([]),
       ]);
@@ -893,18 +1011,34 @@ export class CloudSyncEngine {
       let recentChanged = false;
       let syncedBooks = 0;
       let conflicts = 0;
+      const pushedBookIds = new Set<string>();
+      const pulledBookIds = new Set<string>();
 
-      // Sync ONLY opened books that were queued in `syncQueue` (never non-opened catalog books).
       for (const pathHash of dirtyBookPathHashes) {
         const queueItemsForBook = queue.filter(
           (q): q is SyncQueueItem & { id: number } =>
             q.type === QUEUE_TYPE_BOOK_STATE && q.pathHash === pathHash && q.id !== undefined
         );
-        const [meta, localState] = await Promise.all([
+        const [meta, existingLocalState] = await Promise.all([
           getBookMetadata(pathHash),
           getBookState(pathHash),
         ]);
-        if (!meta || !localState) {
+        if (!meta) {
+          completedItemIds.push(...queueItemsForBook.map((q) => q.id));
+          continue;
+        }
+
+        let localState = existingLocalState;
+        if (!localState && meta.lastOpenedAt > 0) {
+          localState = {
+            pathHash: meta.pathHash,
+            updatedAt: meta.lastOpenedAt,
+            percent: 0,
+            syncBookId: meta.syncBookId,
+          };
+          await putBookState(localState);
+        }
+        if (!localState) {
           completedItemIds.push(...queueItemsForBook.map((q) => q.id));
           continue;
         }
@@ -927,26 +1061,67 @@ export class CloudSyncEngine {
             syncBookId: bookId,
             perBookOverrides: existingRemote.perBookOverrides,
           };
-          const resolution = resolveStateConflict(sessionBase, localState, remoteAsRecord);
 
-          if (resolution.outcome === 'conflict') {
-            conflicts += 1;
-            this.emitBookConflict({
-              pathHash,
-              bookId,
-              local: resolution.local,
-              remote: resolution.remote,
-            });
-            // Keep queue item until user picks "Jump to cloud" or "Keep local".
-            continue;
-          }
+          if (shouldFullPush && (preExistingBookHashes.has(pathHash) || sessionBase === 0)) {
+            if (remoteAsRecord.updatedAt > localState.updatedAt) {
+              await putBookState(remoteAsRecord);
+              this.recordSessionBaseUpdatedAt(pathHash, remoteAsRecord.updatedAt);
+              this.emitRemoteStateAdopted(remoteAsRecord);
+              pulledBookIds.add(bookId);
+              if (!indexMap.has(bookId)) {
+                indexMap.set(
+                  bookId,
+                  this.buildProgressIndexEntry(updatedMeta, remoteAsRecord, bookId, contentHash)
+                );
+                indexChanged = true;
+              }
+              if (!recentMap.has(bookId)) {
+                recentMap.set(bookId, this.buildRecentEntry(updatedMeta, remoteAsRecord, bookId));
+                recentChanged = true;
+              }
+              completedItemIds.push(...queueItemsForBook.map((q) => q.id));
+              continue;
+            }
+            if (remoteAsRecord.updatedAt === localState.updatedAt) {
+              this.recordSessionBaseUpdatedAt(pathHash, remoteAsRecord.updatedAt);
+              if (!indexMap.has(bookId)) {
+                indexMap.set(
+                  bookId,
+                  this.buildProgressIndexEntry(updatedMeta, localState, bookId, contentHash)
+                );
+                indexChanged = true;
+              }
+              if (!recentMap.has(bookId)) {
+                recentMap.set(bookId, this.buildRecentEntry(updatedMeta, localState, bookId));
+                recentChanged = true;
+              }
+              completedItemIds.push(...queueItemsForBook.map((q) => q.id));
+              continue;
+            }
+            // Local is strictly newer -> fall through to push local state.
+          } else {
+            const resolution = resolveStateConflict(sessionBase, localState, remoteAsRecord);
 
-          if (resolution.outcome === 'remote-silent') {
-            await putBookState(resolution.winner);
-            this.recordSessionBaseUpdatedAt(pathHash, resolution.winner.updatedAt);
-            this.emitRemoteStateAdopted(resolution.winner);
-            completedItemIds.push(...queueItemsForBook.map((q) => q.id));
-            continue;
+            if (resolution.outcome === 'conflict') {
+              conflicts += 1;
+              this.emitBookConflict({
+                pathHash,
+                bookId,
+                local: resolution.local,
+                remote: resolution.remote,
+              });
+              // Keep queue item until user picks "Jump to cloud" or "Keep local".
+              continue;
+            }
+
+            if (resolution.outcome === 'remote-silent') {
+              await putBookState(resolution.winner);
+              this.recordSessionBaseUpdatedAt(pathHash, resolution.winner.updatedAt);
+              this.emitRemoteStateAdopted(resolution.winner);
+              pulledBookIds.add(bookId);
+              completedItemIds.push(...queueItemsForBook.map((q) => q.id));
+              continue;
+            }
           }
         }
 
@@ -979,6 +1154,7 @@ export class CloudSyncEngine {
         recentMap.set(bookId, this.buildRecentEntry(updatedMeta, localState, bookId));
         recentChanged = true;
 
+        pushedBookIds.add(bookId);
         syncedBooks += 1;
         completedItemIds.push(...queueItemsForBook.map((q) => q.id));
       }
@@ -996,6 +1172,19 @@ export class CloudSyncEngine {
           );
           recentMap.set(bookId, this.buildRecentEntry(updatedMeta, st, bookId));
           recentChanged = true;
+        }
+      }
+
+      if (forcePull) {
+        for (const entry of remoteRecentRaw) {
+          if (!prevRecentIds.has(entry.bookId) && !pushedBookIds.has(entry.bookId)) {
+            pulledBookIds.add(entry.bookId);
+          }
+        }
+        for (const entry of remoteIndexRaw) {
+          if (!prevIndexIds.has(entry.bookId) && !pushedBookIds.has(entry.bookId)) {
+            pulledBookIds.add(entry.bookId);
+          }
         }
       }
 
@@ -1038,6 +1227,7 @@ export class CloudSyncEngine {
         outcome: 'synced',
         lastSyncAt: finishedAt,
         syncedBooks,
+        pulledBooks: pulledBookIds.size,
         conflicts,
       };
     } catch (err) {
@@ -1058,6 +1248,7 @@ export class CloudSyncEngine {
         outcome,
         lastSyncAt: this.status.lastSyncAt,
         syncedBooks: 0,
+        pulledBooks: 0,
         conflicts: 0,
         error: offlineLike ? undefined : msg,
       };
@@ -1084,9 +1275,10 @@ export class CloudSyncEngine {
       return { status: 'skipped', reason: 'unauthenticated' };
     }
 
-    const archiveSep = book.relativePath.indexOf('::');
+    const cleanRemotePath = extractCleanRemotePath(book);
+    const archiveSep = cleanRemotePath.indexOf('::');
     const outerRelativePath =
-      archiveSep >= 0 ? book.relativePath.slice(0, archiveSep) : book.relativePath;
+      archiveSep >= 0 ? cleanRemotePath.slice(0, archiveSep) : cleanRemotePath;
 
     const remoteMeta = await sourceProvider.getFileMeta(outerRelativePath);
     if (!remoteMeta || remoteMeta.isFolder) {

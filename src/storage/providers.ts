@@ -120,12 +120,23 @@ export function parseSourceUri(uri: string): ParsedSourceUri | null {
   };
 }
 
+const LOCAL_CLOUD_CACHE_PREFIX_RE = /^cloud\/[^/]+\//i;
+
+/**
+ * Strip any legacy internal local-cache prefix (`cloud/<sourceId>/`) from a remote
+ * path while preserving original character casing.
+ */
+export function stripLocalCloudCachePrefix(rawPath: string): string {
+  const normalized = normalizeRelativePosixPath(rawPath);
+  return normalized.replace(LOCAL_CLOUD_CACHE_PREFIX_RE, '');
+}
+
 /**
  * Strip any `<accountOrLabel>@<providerType>:/` (or `<providerType>:/`) prefix so
  * cross-source path-suffix matching compares only normalized relative POSIX paths.
  */
 export function stripSourceUriPrefix(uriOrPath: string): string {
   const parsed = parseSourceUri(uriOrPath);
-  if (parsed) return parsed.relativePath;
-  return normalizeRelativePosixPath(uriOrPath);
+  if (parsed) return stripLocalCloudCachePrefix(parsed.relativePath);
+  return stripLocalCloudCachePrefix(uriOrPath);
 }

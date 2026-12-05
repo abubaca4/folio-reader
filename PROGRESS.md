@@ -2,26 +2,18 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Focused Bugfixes & UX Polish
-- **Active Task**: Fixing 3-slot Bottom Control Bar in Library, FB2 multi-author field concatenation bug (+ `PARSER_VERSION` bump), Dropbox subfolder auto-creation (`/2/files/create_folder_v2`), Dropbox cloud sync wiring + real Reader Status Bar sync indicator/time, and extracting Cloud Connections Management into a dedicated responsive Modal Dialog
+- **Current Phase**: Phase 4.2 — Cross-Device Sync & Mobile Modal Fixes
+- **Active Task**: Fixing mobile Cloud Connections modal header layout, cross-device Dropbox `relativePath` resolution (`cloud/<sourceId>/` prefix & case preservation), full initial/manual sync of pre-existing local book states, and Library Drawer Sync loading + toast feedback
 
 ## Active Work Plan (File-Level)
 
-Goal: Resolve the 5 Phase 4.2 UX & cloud sync issues cleanly before Phase 4.3.
+Goal: Fix the 4 reported Phase 4.2 sync & UI issues with regression tests before moving to Phase 4.3.
 
-- [x] `src/App.tsx` — keep strictly 3 left-side buttons in the Bottom Control Bar (`[Menu] [Reader] [Settings]` on Library; `[Library] [Reader] [Settings]` on Settings; `[Library] [Menu] [Settings]` in Reader)
-- [x] `src/parsers/fb2Parser.ts`, `src/parsers/registry.ts` & `src/parsers/parsers.test.ts` — fix multiple `<author>` / repeated `<first-name>` concatenation inside `<title-info>`, join multiple authors cleanly with `", "`, bump `PARSER_VERSION` (`3 -> 4`), and add multi-author FB2 Vitest regression test
-- [x] `src/storage/dropbox/DropboxProvider.ts` & `src/storage/dropbox/DropboxProvider.test.ts` — auto-create configured Dropbox `booksSubfolder` via `/2/files/create_folder_v2` (ignoring `path/conflict`), force Dropbox `/2/files/upload` `Content-Type: application/octet-stream`, normalize sync paths cleanly, and add unit tests
-- [x] `src/sync/syncEngine.ts`, `src/components/reader/ReaderView.tsx`, `src/components/reader/ReaderBars.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` & `src/sync/syncEngine.test.ts` — fix end-to-end cloud sync wiring (mark state dirty on manual/book-open sync when unpushed, await enqueue before `syncNow`, persist `lastSyncAt`, surface sync errors via console + toast, display actual `HH:MM` sync time vs. `Local` only when no `SyncProvider` is configured) + test all 4 sync files written via mocked Dropbox `SyncProvider`
-- [x] `src/components/library/CloudConnectionsModal.tsx`, `src/components/library/LibrarySideDrawer.tsx`, `src/components/LibraryView.tsx` & `src/components/LibraryView.test.ts` — extract Cloud Connections manager into a dedicated Back-swipe modal dialog triggered by a single `"Cloud Connections"` button in `LibrarySideDrawer`
+- [x] `src/components/library/CloudConnectionsModal.tsx` & `src/styles/app.css` — stack Sync Backend selector and `+ Add Dropbox Account` vertically under `@media (max-width: 640px)` with `overflow-x: hidden` while preserving side-by-side desktop layout
+- [x] `src/sync/cloudBookLoader.ts`, `src/sync/syncEngine.ts`, `src/components/LibraryView.tsx` & `src/storage/providers.ts` — keep clean case-preserving remote `relativePath` in `recent.json`/`states/<bookId>.json`/`checkRemoteBookUpdate`, strip any legacy `cloud/<sourceId>/` prefix defensively, and resolve connected provider by `sourceId`/`accountLabel`/`providerType` when opening cloud-only Recent items on a second device
+- [x] `src/sync/syncEngine.ts` & `src/sync/syncEngine.test.ts` — add `fullPush` support on initial connect & manual sync to upload all pre-existing local book states (`states/<bookId>.json`, `progress-index.json.gz`, `recent.json`, `settings.json`), pull `recent.json` on `forcePull`, and add Vitest regression tests
+- [x] `src/components/library/LibrarySideDrawer.tsx`, `src/components/LibraryView.tsx`, `src/components/reader/ReaderView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` & `src/components/LibraryView.test.ts` — add spinning loading state + result toast on Library Drawer Sync button and verify cross-device cloud path + fullPush tests
 - [x] Run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
-
-- [x] `src/storage/db.ts`, `src/storage/cacheManager.ts`, `src/sync/syncEngine.ts` & `src/sync/cloudBookLoader.ts` — add history removal (`deleteBookState`, `removeBookFromHistory`), cached `catalog-<sourceId>.json.gz` / `progress-index` / `recent` local persistence, and `openOrCacheCloudBook` stream-to-OPFS + Worker ingest + anchor restore helper
-- [x] `src/components/icons.tsx`, `src/i18n/en.ts` & `src/i18n/ru.ts` — add compact UI icons (`PinIcon`, `MoreVerticalIcon`, `CloudIcon`, `DropboxIcon`, `FolderIcon`, `RefreshIcon`, `PlusIcon`, `DownloadIcon`) and full `en`/`ru` localization strings
-- [x] `src/components/library/LibrarySideDrawer.tsx`, `src/components/library/CloudBrowserView.tsx` & `src/components/library/BookContextMenu.tsx` — build Library Side Drawer (file picker, Open from cloud, Connections manager with `"Books + Sync"` / `"Sync only"` capability badges, ZIP codepage), Cloud Folder Browser (`catalog-<sourceId>.json.gz` + live fallback + Refresh Catalog + download-free `%` match + cache/pin), and 3-action Context Menu (`Book Properties`, `Remove from cache`, `Remove from history`) integrated with Back-swipe overlay stack
-- [x] `src/components/LibraryView.tsx`, `src/App.tsx` & `src/styles/app.css` — redesign Library home screen (Recent-First list, slim Top Cache Bar, tap-to-open rows, desktop drag-and-drop, Pin icon, long-press/right-click/`⋮` context menu), add bottom-bar Menu slot for Library in `App.tsx`, and style responsive layout
-- [x] `src/components/LibraryView.test.ts` — add unit tests covering Library Recent-First rows, slim cache bar, tap-to-open, green `Cached` vs cloud source badges, Pin icon, context menu cache vs. history removal, Library Drawer capability badges, and Cloud Browser download-free `%` preview
-- [x] Run `npm run typecheck`, `npm test`, `npm run build`, verify desktop & mobile in Playwright (Edge & Firefox), update `PROGRESS.md`, and commit Phase 4.2b
 
 ## Phase Checklist
 
@@ -54,8 +46,8 @@ Goal: Resolve the 5 Phase 4.2 UX & cloud sync issues cleanly before Phase 4.3.
 
 ## Last Verified State
 
-- **Last Commit**: `2e76091` -> Phase 4.2b committed; verified Phase 4.2 bugfix & UX polish working tree on top
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 87 tests in 5.88s), `npm run build` (`dist/assets/parser.worker-uJBzVPvC.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `6f7fefe` (Phase 4.2 bugfix & UX polish) -> committing Phase 4.2 cross-device sync, `fullPush`, mobile modal layout & drawer sync feedback fixes
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 90 tests passed in 5.43s), `npm run build` (`dist/assets/parser.worker-uJBzVPvC.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

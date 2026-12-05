@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { gzipSync, gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
   clearSyncQueue,
@@ -34,6 +35,7 @@ import {
   type SourceCatalogFile,
   SYNC_SETTINGS_PATH,
 } from './syncEngine';
+import { openOrCacheCloudBook } from './cloudBookLoader';
 
 function createMemoryKV(initial: Record<string, string> = {}): DropboxKeyValueStorage {
   const map = new Map<string, string>(Object.entries(initial));
@@ -712,5 +714,177 @@ describe('CloudSyncEngine', () => {
       '/.cloudreader/settings.json',
     ]);
     expect(uploadedPaths.every((u) => u.contentType === 'application/octet-stream')).toBe(true);
+  });
+
+  it('fullPush uploads pre-existing local book states with clean case-preserving relativePath and pulls them on a second device', async () => {
+    const syncProvider = createMemorySyncProvider(true);
+    const fileStoreA = createMemoryFileStore();
+    await fileStoreA.writeBytes('raw_pre_local', new Uint8Array([1, 2, 3]));
+    await fileStoreA.writeBytes('raw_pre_cloud', new Uint8Array([4, 5, 6]));
+
+    // Seed Device A BEFORE any sync provider was connected (empty syncQueue).
+    const preLocalBook = makeBook({
+      pathHash: 'pre_local_hash',
+      relativePath: 'local/PreExisting.fb2',
+      fileName: 'PreExisting.fb2',
+      title: 'Pre-Existing Local Book',
+      sourceId: undefined,
+      sourceUri: undefined,
+      syncBookId: undefined,
+      contentHash: 'hash-pre-local',
+      lastOpenedAt: 4_000,
+    });
+    const preCloudBook = makeBook({
+      pathHash: 'pre_cloud_hash',
+      relativePath: 'cloud/dropbox:default/SciFi/CaseSensitive Book.fb2',
+      fileName: 'CaseSensitive Book.fb2',
+      title: 'Case Sensitive Cloud Book',
+      sourceId: 'dropbox:default',
+      sourceUri: 'dropbox:/cloud/dropbox:default/SciFi/CaseSensitive Book.fb2',
+      syncBookId: undefined,
+      contentHash: 'hash-pre-cloud',
+      lastOpenedAt: 6_000,
+    });
+    await putBookMetadata(preLocalBook);
+    await putBookMetadata(preCloudBook);
+    await putBookState({ pathHash: preLocalBook.pathHash, updatedAt: 4_500, percent: 28.4 });
+    await putBookState({ pathHash: preCloudBook.pathHash, updatedAt: 6_500, percent: 61.2 });
+    await clearSyncQueue();
+
+    saveSyncedSettings({
+      ...loadSyncedSettings(),
+      fontSize: 21,
+    });
+
+    const engineA = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      fileStore: fileStoreA,
+      compute: nodeCompute,
+      now: () => 90_000,
+    });
+
+    const pushRes = await engineA.syncNow({ forcePull: true, fullPush: true });
+    expect(pushRes.outcome).toBe('synced');
+    expect(pushRes.syncedBooks).toBe(2);
+    expect(pushRes.conflicts).toBe(0);
+    expect(syncProvider.files.has(SYNC_SETTINGS_PATH)).toBe(true);
+
+    const recentPayload = JSON.parse(
+      new TextDecoder().decode(syncProvider.files.get(RECENT_BOOKS_PATH)!)
+    ) as RemoteRecentFile;
+    expect(recentPayload.items).toHaveLength(2);
+    const syncedCloudEntry = recentPayload.items.find((i) => i.fileName === 'CaseSensitive Book.fb2');
+    expect(syncedCloudEntry).toBeDefined();
+    expect(syncedCloudEntry!.relativePath).toBe('SciFi/CaseSensitive Book.fb2');
+    expect(syncedCloudEntry!.sourceUri).toBe('dropbox:/SciFi/CaseSensitive Book.fb2');
+    expect(syncedCloudEntry!.relativePath).not.toContain('cloud/dropbox:default');
+
+    // Second device with empty local DB pulls both entries
+    resetFolioDBForTests();
+    await clearSyncQueue();
+    const engineB = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      fileStore: createMemoryFileStore(),
+      compute: nodeCompute,
+      now: () => 95_000,
+    });
+    const pullRes = await engineB.syncNow({ forcePull: true, fullPush: true });
+    expect(pullRes.outcome).toBe('synced');
+    expect(pullRes.pulledBooks).toBe(2);
+    const pulledRecent = await engineB.getCachedOrLoadRecent();
+    expect(pulledRecent).toHaveLength(2);
+    expect(pulledRecent[0]!.relativePath).toBe('SciFi/CaseSensitive Book.fb2');
+  });
+
+  it('openOrCacheCloudBook and readRemoteRecent strip legacy cloud/<sourceId>/ prefix while preserving case', async () => {
+    const fileStore = createMemoryFileStore();
+    setPlatformFileStore(fileStore);
+
+    const sampleFb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description><title-info>
+    <author><first-name>Frank</first-name><last-name>Herbert</last-name></author>
+    <book-title>Dune Messiah</book-title>
+  </title-info></description>
+  <body><section><title><p>Chapter 1</p></title><p>Hello desert world.</p></section></body>
+</FictionBook>`;
+
+    const requestedDownloadPaths: string[] = [];
+    const sourceProvider: BookSourceProvider = {
+      sourceId: 'dropbox:second',
+      providerType: 'dropbox',
+      displayName: 'Dropbox (second)',
+      async isAuthenticated() {
+        return true;
+      },
+      async authenticate() {},
+      async logout() {},
+      async listDirectory() {
+        return [];
+      },
+      async getFileMeta() {
+        return null;
+      },
+      async downloadFileStream(relativePath) {
+        requestedDownloadPaths.push(relativePath);
+        const bytes = new TextEncoder().encode(sampleFb2);
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        });
+      },
+    };
+
+    const result = await openOrCacheCloudBook({
+      sourceProvider,
+      entry: {
+        id: 'id:legacy-1',
+        name: 'Dune Messiah.fb2',
+        relativePath: 'cloud/dropbox:default/Nested Folder/Dune Messiah.fb2',
+        isFolder: false,
+        size: sampleFb2.length,
+        mtime: 1000,
+      },
+    });
+
+    expect(result.kind).toBe('book');
+    expect(requestedDownloadPaths).toEqual(['Nested Folder/Dune Messiah.fb2']);
+    if (result.kind === 'book') {
+      expect(result.metadata.relativePath).toBe('cloud/dropbox:second/Nested Folder/Dune Messiah.fb2');
+      expect(result.metadata.sourceUri).toBe('dropbox:/Nested Folder/Dune Messiah.fb2');
+    }
+
+    // Legacy remote recent.json is also cleaned defensively when read.
+    const syncProvider = createMemorySyncProvider(true);
+    await syncProvider.writeSyncFile(
+      RECENT_BOOKS_PATH,
+      new TextEncoder().encode(
+        JSON.stringify({
+          updatedAt: 5000,
+          items: [
+            {
+              bookId: 'bk_legacy_1',
+              sourceId: 'dropbox:default',
+              sourceUri: 'alex@dropbox:/cloud/dropbox:default/Nested Folder/Legacy Book.fb2',
+              relativePath: 'cloud/dropbox:default/Nested Folder/Legacy Book.fb2',
+              fileName: 'Legacy Book.fb2',
+              title: 'Legacy Book',
+              percent: 12,
+              lastOpenedAt: 5000,
+            },
+          ],
+        })
+      )
+    );
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      fileStore,
+      compute: nodeCompute,
+    });
+    const cleanedRecent = await engine.readRemoteRecent(syncProvider);
+    expect(cleanedRecent[0]!.relativePath).toBe('Nested Folder/Legacy Book.fb2');
+    expect(cleanedRecent[0]!.sourceUri).toBe('alex@dropbox:/Nested Folder/Legacy Book.fb2');
   });
 });

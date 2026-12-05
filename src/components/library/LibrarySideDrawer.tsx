@@ -24,6 +24,7 @@ export interface LibrarySideDrawerProps {
   zipCodepage: ZipCodepage;
   devBooks: DevTestBookItem[];
   busy: boolean;
+  syncing?: boolean;
   onChangeZipCodepage: (cp: ZipCodepage) => void;
   onTriggerLocalFilePicker: () => void;
   onOpenCloudSource: (sourceId: string) => void;
@@ -38,6 +39,7 @@ export function LibrarySideDrawer({
   zipCodepage,
   devBooks,
   busy,
+  syncing = false,
   onChangeZipCodepage,
   onTriggerLocalFilePicker,
   onOpenCloudSource,
@@ -179,12 +181,14 @@ export function LibrarySideDrawer({
               type="button"
               class="nav-btn drawer-action-btn"
               data-testid="drawer-sync-now"
+              disabled={syncing}
+              aria-busy={syncing ? 'true' : undefined}
               onClick={() => {
-                onSyncNow();
+                if (!syncing) onSyncNow();
               }}
             >
-              <RefreshIcon className="ui-icon" />
-              <span>{t('library.syncNow')}</span>
+              <RefreshIcon className={`ui-icon ${syncing ? 'icon-spin' : ''}`} />
+              <span>{syncing ? t('library.syncingDrawerBtn') : t('library.syncNow')}</span>
             </button>
           )}
         </div>

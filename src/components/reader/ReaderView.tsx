@@ -808,7 +808,7 @@ export function ReaderView({
         if (activeBook) {
           await syncEngine.markBookStateDirty(activeBook.pathHash);
         }
-        const res = await syncEngine.syncNow({ forcePull: true });
+        const res = await syncEngine.syncNow({ forcePull: true, fullPush: true });
         if (res.outcome === 'synced') {
           if (res.lastSyncAt) setLastSyncAt(res.lastSyncAt);
           showToast(t('reader.syncCompletedCloud'));

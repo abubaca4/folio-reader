@@ -167,7 +167,7 @@ export function App({
       if (!active) return;
 
       if (oauthOutcome.handled && !oauthOutcome.error) {
-        void engine.syncNow({ forcePull: true });
+        void engine.syncNow({ forcePull: true, fullPush: true });
       } else {
         void engine.flushIfDirty();
       }

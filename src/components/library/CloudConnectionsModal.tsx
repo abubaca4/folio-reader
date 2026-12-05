@@ -3,6 +3,7 @@ import { DropboxIcon } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import { DEFAULT_DROPBOX_APP_KEY, useCloudConnections } from '@/storage';
+import { getCloudSyncEngine } from '@/sync';
 
 export interface CloudConnectionsModalProps {
   open: boolean;
@@ -89,7 +90,7 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div class="modal-dialog card">
+      <div class="modal-dialog card cloud-connections-dialog">
         <div class="modal-header-row">
           <strong>{t('library.cloudConnections')}</strong>
           <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onClose}>
@@ -98,8 +99,8 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
         </div>
 
         <div class="modal-scroll-body" data-testid="drawer-cloud-connections">
-          <div class="modal-header-row" style={{ marginBottom: '10px' }}>
-            <label class="settings-field" style={{ flex: 1 }}>
+          <div class="cloud-conn-toolbar">
+            <label class="settings-field cloud-conn-toolbar-field">
               <span class="muted" style={{ fontSize: '0.82rem' }}>
                 {t('library.syncBackendLabel')}
               </span>
@@ -110,6 +111,9 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
                 onChange={(e) => {
                   const val = (e.target as HTMLSelectElement).value;
                   connStore.setActiveSyncSourceId(val || null);
+                  if (val) {
+                    void getCloudSyncEngine()?.syncNow({ forcePull: true, fullPush: true });
+                  }
                 }}
               >
                 <option value="">{t('library.syncBackendNone')}</option>
@@ -123,8 +127,7 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
 
             <button
               type="button"
-              class="primary-btn"
-              style={{ alignSelf: 'flex-end', fontSize: '0.84rem' }}
+              class="primary-btn cloud-conn-add-btn"
               data-testid="toggle-add-dropbox-btn"
               onClick={() => setShowAddDropbox((v) => !v)}
             >

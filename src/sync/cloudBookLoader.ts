@@ -13,6 +13,7 @@ import {
   type BookSourceProvider,
   type CloudFileEntry,
   formatSourceUri,
+  stripLocalCloudCachePrefix,
 } from '@/storage/providers';
 import { DropboxProvider } from '@/storage/dropbox/DropboxProvider';
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
@@ -72,7 +73,8 @@ export async function openOrCacheCloudBook(
   const { sourceProvider, entry, zipCodepage = 'auto', pinAfterCache, syncEngine, onProgress, signal } =
     options;
   const cache = new CacheManager();
-  const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, entry.relativePath);
+  const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
+  const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, cleanRemotePath);
   const expectedPathHash = await computePathHash(localRelPath);
 
   const existingMeta = await getBookMetadata(expectedPathHash);
@@ -86,7 +88,7 @@ export async function openOrCacheCloudBook(
   }
 
   onProgress?.({ stage: 'reading', percent: 2 });
-  const stream = await sourceProvider.downloadFileStream(entry.relativePath, signal);
+  const stream = await sourceProvider.downloadFileStream(cleanRemotePath, signal);
   const ingestRes = await importBookStream({
     relativePath: localRelPath,
     fileName: entry.name,
@@ -107,7 +109,7 @@ export async function openOrCacheCloudBook(
   }
 
   let meta = ingestRes.metadata;
-  const sourceUri = resolveSourceUri(sourceProvider, entry.relativePath);
+  const sourceUri = resolveSourceUri(sourceProvider, cleanRemotePath);
 
   let contentHash = meta.contentHash ?? '';
   if (!contentHash && meta.opfsKey) {

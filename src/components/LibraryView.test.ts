@@ -1,7 +1,10 @@
 import 'fake-indexeddb/auto';
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { h, render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
   clearSyncQueue,
@@ -14,11 +17,13 @@ import {
   resetFolioDBForTests,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry, SyncProvider } from '@/storage/providers';
+import { DropboxProvider } from '@/storage/dropbox/DropboxProvider';
 import {
   configureCloudSyncEngine,
+  type ProgressIndexEntry,
+  RECENT_BOOKS_PATH,
   resetCloudSyncEngineForTests,
   type SourceCatalogFile,
-  type ProgressIndexEntry,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { CloudBrowserView } from './library/CloudBrowserView';
@@ -401,5 +406,181 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await new Promise((r) => setTimeout(r, 50));
     expect(listSpy).toHaveBeenCalledTimes(1);
     expect(syncFiles.has('catalog-dropbox_main.json.gz')).toBe(true);
+  });
+
+  it('shows spinning drawer Sync feedback + toast, pulls remote items, and downloads clean case-preserving Dropbox path across devices', async () => {
+    const fileStore = createMemoryFileStore();
+    setPlatformFileStore(fileStore);
+
+    const sampleFb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description><title-info>
+    <author><first-name>J.R.R.</first-name><last-name>Tolkien</last-name></author>
+    <book-title>The Hobbit</book-title>
+  </title-info></description>
+  <body><section><title><p>An Unexpected Party</p></title><p>In a hole in the ground.</p></section></body>
+</FictionBook>`;
+
+    const syncFiles = new Map<string, Uint8Array>();
+    syncFiles.set(
+      RECENT_BOOKS_PATH,
+      new TextEncoder().encode(
+        JSON.stringify({
+          updatedAt: 9000,
+          items: [
+            {
+              bookId: 'bk_hobbit',
+              sourceId: 'dropbox:deviceA',
+              sourceUri: 'alex@dropbox:/cloud/dropbox:deviceA/Fantasy/The Hobbit.fb2',
+              relativePath: 'cloud/dropbox:deviceA/Fantasy/The Hobbit.fb2',
+              fileName: 'The Hobbit.fb2',
+              title: 'The Hobbit',
+              author: 'J.R.R. Tolkien',
+              percent: 42.5,
+              lastOpenedAt: 9000,
+            },
+          ],
+        })
+      )
+    );
+
+    let releaseRecentRead!: () => void;
+    const recentReadGate = new Promise<void>((resolveGate) => {
+      releaseRecentRead = resolveGate;
+    });
+
+    const syncProvider: SyncProvider = {
+      providerType: 'dropbox',
+      displayName: 'Mock Sync',
+      async isAuthenticated() {
+        return true;
+      },
+      async authenticate() {},
+      async logout() {},
+      async readSyncFile(p) {
+        if (p === RECENT_BOOKS_PATH) {
+          await recentReadGate;
+        }
+        return syncFiles.get(p) ?? null;
+      },
+      async writeSyncFile(p, d) {
+        syncFiles.set(p, new Uint8Array(d));
+      },
+      async deleteSyncFile(p) {
+        syncFiles.delete(p);
+      },
+    };
+
+    const store = getConnectionStore();
+    store.upsertDropboxConnection({
+      sourceId: 'dropbox:deviceB',
+      displayName: 'Personal Dropbox',
+      appKey: 'public-key-123',
+      booksSubfolder: '',
+      accountLabel: 'alex',
+      enabled: true,
+    });
+    store.setActiveSyncSourceId('dropbox:deviceB');
+
+    const dropboxDownloadPaths: string[] = [];
+    const tokenKey = 'folio-reader:dropbox:tokens:dropbox:deviceB';
+    const tokenMap = new Map<string, string>([
+      [
+        tokenKey,
+        JSON.stringify({
+          accessToken: 'valid-token-b',
+          expiresAt: Date.now() + 3_600_000,
+          accountLabel: 'alex',
+        }),
+      ],
+    ]);
+    const realDbxProvider = new DropboxProvider({
+      sourceId: 'dropbox:deviceB',
+      appKey: 'public-key-123',
+      displayName: 'Personal Dropbox',
+      accountLabel: 'alex',
+      tokenStorage: {
+        getItem: (k) => tokenMap.get(k) ?? null,
+        setItem: (k, v) => {
+          tokenMap.set(k, v);
+        },
+        removeItem: (k) => {
+          tokenMap.delete(k);
+        },
+      },
+      pkceStorage: {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      },
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        if (url === 'https://content.dropboxapi.com/2/files/download') {
+          const headers = new Headers(init?.headers);
+          const arg = JSON.parse(headers.get('Dropbox-API-Arg') ?? '{}') as { path: string };
+          dropboxDownloadPaths.push(arg.path);
+          return new Response(new TextEncoder().encode(sampleFb2), { status: 200 });
+        }
+        throw new Error(`Unexpected Dropbox fetch: ${url}`);
+      },
+    });
+
+    const listProvidersSpy = vi
+      .spyOn(store, 'getBookSourceProviders')
+      .mockReturnValue([realDbxProvider]);
+    const getProviderSpy = vi
+      .spyOn(store, 'getBookSourceProvider')
+      .mockImplementation((id) => (id === 'dropbox:deviceB' ? realDbxProvider : undefined));
+
+    try {
+      configureCloudSyncEngine({
+        getSyncProvider: () => syncProvider,
+        getBookSourceProvider: (id) => store.getBookSourceProvider(id),
+        fileStore,
+        compute: nodeCompute,
+        now: () => 12_000,
+      });
+
+      render(h(LibraryView, {}), host);
+      await new Promise((r) => setTimeout(r, 30));
+
+      // Open drawer and click Sync Now
+      (host.querySelector('[data-testid="library-menu-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 20));
+      const syncBtn = host.querySelector('[data-testid="drawer-sync-now"]') as HTMLButtonElement;
+      expect(syncBtn).not.toBeNull();
+      syncBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+
+      // Active loading / spinning state while sync is running
+      expect(syncBtn.disabled).toBe(true);
+      expect(syncBtn.textContent).toContain('Syncing');
+      expect(syncBtn.querySelector('svg')?.className).toContain('icon-spin');
+
+      releaseRecentRead();
+      await new Promise((r) => setTimeout(r, 60));
+
+      expect(syncBtn.disabled).toBe(false);
+      expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain(
+        'Synced: uploaded 0, updated 1'
+      );
+
+      // Remote Recent item is now visible in Library and tapping it downloads clean case-preserving path!
+      const hobbitRow = host.querySelector('[data-testid="book-row-cloud:bk_hobbit"]') as HTMLElement;
+      expect(hobbitRow).not.toBeNull();
+      hobbitRow.click();
+      await new Promise((r) => setTimeout(r, 80));
+
+      expect(dropboxDownloadPaths).toEqual(['/Fantasy/The Hobbit.fb2']);
+      expect(dropboxDownloadPaths[0]).not.toContain('cloud/dropbox:');
+    } finally {
+      listProvidersSpy.mockRestore();
+      getProviderSpy.mockRestore();
+    }
+
+    // Verify CloudConnectionsModal mobile responsive stacking rules exist in app.css
+    const cssText = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8');
+    expect(cssText).toMatch(/@media\s*\(max-width:\s*640px\)[\s\S]*\.cloud-conn-toolbar[\s\S]*flex-direction:\s*column/);
+    expect(cssText).toMatch(/\.cloud-connections-dialog[\s\S]*overflow-x:\s*hidden/);
   });
 });

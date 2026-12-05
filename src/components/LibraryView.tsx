@@ -28,6 +28,7 @@ import {
   listBookStates,
   parseSourceUri,
   type StorageBreakdown,
+  stripLocalCloudCachePrefix,
 } from '@/storage';
 import type { CloudFileEntry } from '@/storage/providers';
 import {
@@ -176,6 +177,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const [isDragging, setIsDragging] = useState(false);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSyncingDrawer, setIsSyncingDrawer] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [archiveChoice, setArchiveChoice] = useState<{
     opfsKey: string;
     archivePath: string;
@@ -263,6 +267,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     for (const rec of recentList) {
       if (matchedIndexBookIds.has(rec.bookId)) continue;
       const parsedUri = rec.sourceUri ? parseSourceUri(rec.sourceUri) : null;
+      const cleanRelPath = rec.relativePath
+        ? stripLocalCloudCachePrefix(rec.relativePath)
+        : parsedUri
+          ? stripLocalCloudCachePrefix(parsedUri.relativePath)
+          : undefined;
       cloudByBookId.set(rec.bookId, {
         key: `cloud:${rec.bookId}`,
         title: rec.title || rec.fileName,
@@ -275,7 +284,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         bookId: rec.bookId,
         sourceId: rec.sourceId,
         sourceUri: rec.sourceUri,
-        relativePath: parsedUri?.relativePath ?? rec.relativePath,
+        relativePath: cleanRelPath,
         fileName: rec.fileName,
         providerType: parsedUri?.providerType ?? (rec.sourceId?.split(':')[0] || 'dropbox'),
       });
@@ -284,6 +293,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     for (const idx of idxList) {
       if (matchedIndexBookIds.has(idx.bookId) || cloudByBookId.has(idx.bookId)) continue;
       const parsedUri = idx.sourceUri ? parseSourceUri(idx.sourceUri) : null;
+      const cleanRelPath = parsedUri
+        ? stripLocalCloudCachePrefix(parsedUri.relativePath)
+        : idx.pathSuffix
+          ? stripLocalCloudCachePrefix(idx.pathSuffix)
+          : undefined;
       cloudByBookId.set(idx.bookId, {
         key: `cloud:${idx.bookId}`,
         title: idx.title || idx.fileName,
@@ -295,7 +309,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         isPinned: false,
         bookId: idx.bookId,
         sourceUri: idx.sourceUri,
-        relativePath: parsedUri?.relativePath ?? idx.pathSuffix,
+        relativePath: cleanRelPath,
         fileName: idx.fileName,
         providerType: parsedUri?.providerType ?? (idx.providerHashes ? Object.keys(idx.providerHashes)[0] : undefined),
       });
@@ -454,14 +468,92 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     }
     const parsedUri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
     const candidates = store.getBookSourceProviders();
+    const connectionsById = new Map(store.getState().connections.map((c) => [c.sourceId, c]));
+
+    if (parsedUri?.accountLabel) {
+      const targetLabel = parsedUri.accountLabel.toLowerCase();
+      for (const p of candidates) {
+        if (p.providerType !== parsedUri.providerType) continue;
+        const conn = connectionsById.get(p.sourceId);
+        const acctMatch =
+          conn?.accountLabel?.toLowerCase() === targetLabel ||
+          p.displayName.toLowerCase().includes(targetLabel);
+        if (acctMatch && (await p.isAuthenticated().catch(() => false))) {
+          return p;
+        }
+      }
+    }
+
     for (const p of candidates) {
       if (parsedUri && p.providerType !== parsedUri.providerType) continue;
       if (await p.isAuthenticated().catch(() => false)) {
         return p;
       }
     }
-    return null;
+
+    const authedProviders = [];
+    for (const p of candidates) {
+      if (await p.isAuthenticated().catch(() => false)) {
+        authedProviders.push(p);
+      }
+    }
+    return authedProviders.length === 1 ? authedProviders[0]! : null;
   };
+
+  const showToast = useCallback((message: string) => {
+    setToastMsg(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleManualLibrarySync = useCallback(async () => {
+    const engine = getCloudSyncEngine();
+    if (!engine || isSyncingDrawer) return;
+    setIsSyncingDrawer(true);
+    try {
+      const res = await engine.syncNow({ forcePull: true, fullPush: true });
+      await refreshLibrary();
+      if (res.outcome === 'synced') {
+        if (res.syncedBooks > 0 || res.pulledBooks > 0) {
+          showToast(
+            t('library.syncSummaryToast', {
+              uploaded: res.syncedBooks,
+              updated: res.pulledBooks,
+            })
+          );
+        } else {
+          showToast(t('reader.syncCompletedCloud'));
+        }
+      } else if (res.outcome === 'offline') {
+        showToast(t('library.syncOfflineToast'));
+      } else if (res.outcome === 'unauthenticated') {
+        showToast(t('library.cloudNotConnectedError'));
+      } else if (res.outcome === 'error') {
+        showToast(t('reader.syncCloudError', { message: res.error ?? 'Unknown error' }));
+      }
+    } catch (err) {
+      showToast(
+        t('reader.syncCloudError', {
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    } finally {
+      setIsSyncingDrawer(false);
+    }
+  }, [isSyncingDrawer, refreshLibrary, showToast, t]);
 
   const openCloudEntry = async (
     sourceProvider: NonNullable<ReturnType<ReturnType<typeof getConnectionStore>['getBookSourceProvider']>>,
@@ -519,7 +611,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     await openCloudEntry(provider, {
       id: item.bookId ?? item.relativePath,
       name: item.fileName,
-      relativePath: item.relativePath,
+      relativePath: stripLocalCloudCachePrefix(item.relativePath),
       isFolder: false,
       size: item.fileSize ?? 0,
       mtime: item.lastReadAt,
@@ -544,7 +636,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       {
         id: item.bookId ?? item.relativePath,
         name: item.fileName,
-        relativePath: item.relativePath,
+        relativePath: stripLocalCloudCachePrefix(item.relativePath),
         isFolder: false,
         size: item.fileSize ?? 0,
         mtime: item.lastReadAt,
@@ -969,6 +1061,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         zipCodepage={zipCodepage}
         devBooks={devBooks}
         busy={busyLabel !== null}
+        syncing={isSyncingDrawer}
         onChangeZipCodepage={(nextCp) => {
           setZipCodepage(nextCp);
           saveZipCodepage(nextCp);
@@ -978,9 +1071,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         onOpenCloudConnections={() => setConnectionsOpen(true)}
         onImportDevBook={(entry) => void importDevTestBook(entry)}
         onSyncNow={() => {
-          void getCloudSyncEngine()
-            ?.syncNow({ forcePull: true })
-            .then(() => refreshLibrary());
+          void handleManualLibrarySync();
         }}
         onClose={() => setDrawerOpen(false)}
       />
@@ -992,6 +1083,12 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           void refreshLibrary();
         }}
       />
+
+      {toastMsg && (
+        <div class="reader-toast" role="status" data-testid="library-toast">
+          {toastMsg}
+        </div>
+      )}
     </div>
   );
 }
