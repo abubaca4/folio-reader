@@ -44,7 +44,11 @@ import {
   putBookState,
   useReaderSettings,
 } from '@/storage';
-import { getCloudSyncEngine, resolveStateConflict } from '@/sync';
+import {
+  getCloudSyncEngine,
+  resolveStateConflict,
+  upsertLocalProgressIndexForBook,
+} from '@/sync';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import type {
   BookmarkItem,
@@ -376,14 +380,18 @@ export function ReaderView({
       const resolvedUpdatedAt =
         explicitUpdatedAt ??
         (localUpdatedAtRef.current > 0 ? localUpdatedAtRef.current : Date.now());
-      await putBookState({
+      const nextState: BookStateRecord = {
         pathHash: activeBook.pathHash,
         updatedAt: resolvedUpdatedAt,
         percent: loc?.globalPercent ?? 0,
         anchor: loc?.anchor,
         bookmarks: bms,
         syncBookId: activeBook.syncBookId,
-      });
+      };
+      await putBookState(nextState);
+      await upsertLocalProgressIndexForBook(activeBook, nextState, { skipMetaWrite: true }).catch(
+        () => {}
+      );
       if (resolvedUpdatedAt > sessionBaseUpdatedAtRef.current || explicitUpdatedAt !== undefined) {
         void getCloudSyncEngine()?.markBookStateDirty(activeBook.pathHash);
       }
@@ -473,6 +481,7 @@ export function ReaderView({
         setContinuousBaseChapter(startChapter);
         setNavTarget(initial);
         await new CacheManager().touchBookOpened(meta.pathHash);
+        await upsertLocalProgressIndexForBook(meta.pathHash, savedState).catch(() => {});
 
         const syncEngine = getCloudSyncEngine();
         if (syncEngine) {

@@ -7,15 +7,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
+  CacheManager,
+  clearFolioDBDataForTests,
   clearPersistedSyncCache,
   clearSyncQueue,
   ConnectionStore,
   type DropboxKeyValueStorage,
+  getBookChapters,
   getBookMetadata,
   getBookState,
   getConnectionStore,
+  getPersistedProgressIndex,
   putBookMetadata,
   putBookState,
+  putChaptersBatch,
   putPersistedProgressIndex,
   resetConnectionStoreForTests,
   resetFolioDBForTests,
@@ -29,6 +34,7 @@ import {
   type ProgressIndexEntry,
   resetCloudSyncEngineForTests,
   type SourceCatalogFile,
+  upsertLocalProgressIndexForBook,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { CloudBrowserView } from './library/CloudBrowserView';
@@ -126,6 +132,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   let host: HTMLDivElement;
 
   beforeEach(async () => {
+    await clearFolioDBDataForTests();
     resetFolioDBForTests();
     resetConnectionStoreForTests();
     resetCloudSyncEngineForTests();
@@ -996,5 +1003,82 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const row = host.querySelector('[data-testid="book-row-cloud:bk_date_2022"]') as HTMLElement;
     expect(row).not.toBeNull();
     expect(row.textContent).toContain('22-05-11');
+  });
+
+  it('preserves reading history, %, and anchor in Library Recent list after clearUnpinnedBookCache() even with no cloud sync connected', async () => {
+    const fileStore = createMemoryFileStore();
+    setPlatformFileStore(fileStore);
+    resetCloudSyncEngineForTests();
+    expect(getConnectionStore().getActiveSyncProvider()).toBeNull();
+
+    const opfsKey = 'raw_local_foundation';
+    const rawBytes = new TextEncoder().encode('<FictionBook><body><section><p>Hello</p></section></body></FictionBook>');
+    await fileStore.writeBytes(opfsKey, rawBytes);
+
+    const book = makeBook({
+      pathHash: 'local-foundation-hash',
+      opfsKey,
+      relativePath: 'local/Foundation.fb2',
+      fileName: 'Foundation.fb2',
+      title: 'Foundation',
+      authors: ['Isaac Asimov'],
+      chapterCount: 3,
+      isPinned: false,
+      lastOpenedAt: 80_000,
+    });
+    await putBookMetadata(book);
+    await putChaptersBatch([
+      {
+        pathHash: book.pathHash,
+        chapterIndex: 0,
+        chapterId: 'sec-0',
+        title: 'Part I',
+        html: '<p data-block="0">Hari Seldon</p>',
+        charCount: 11,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+
+    const savedState = {
+      pathHash: book.pathHash,
+      updatedAt: 90_000,
+      percent: 61.8,
+      anchor: {
+        chapterId: 'sec-2',
+        chapterIndex: 2,
+        blockIndex: 4,
+        charOffset: 7,
+        contextBefore: 'galactic ',
+        contextAfter: 'empire',
+        globalPercent: 61.8,
+        updatedAt: 90_000,
+      },
+    };
+    await putBookState(savedState);
+    await upsertLocalProgressIndexForBook(book, savedState);
+
+    const cacheMgr = new CacheManager(fileStore);
+    await cacheMgr.clearUnpinnedBookCache();
+
+    // Cached binary, book metadata row, and parsed chapters must be deleted.
+    expect(await fileStore.exists(opfsKey)).toBe(false);
+    expect(await getBookMetadata(book.pathHash)).toBeUndefined();
+    expect(await getBookChapters(book.pathHash)).toHaveLength(0);
+
+    // Reading history entry with % and ReadingAnchor MUST remain preserved locally.
+    const idxAfterClear = await getPersistedProgressIndex();
+    expect(idxAfterClear).toHaveLength(1);
+    expect(idxAfterClear[0]!.title).toBe('Foundation');
+    expect(idxAfterClear[0]!.p).toBe(61.8);
+    expect(idxAfterClear[0]!.anchor?.chapterId).toBe('sec-2');
+
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 60));
+
+    const keptRow = host.querySelector(`[data-testid="book-row-cloud:${idxAfterClear[0]!.bookId}"]`) as HTMLElement;
+    expect(keptRow).not.toBeNull();
+    expect(keptRow.textContent).toContain('Foundation');
+    expect(keptRow.textContent).toContain('61.8%');
   });
 });

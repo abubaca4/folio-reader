@@ -19,60 +19,38 @@ import {
 import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { useI18n } from '@/i18n';
 import type { IngestResult, ParseProgress, ZipBookEntry } from '@/parsers';
+import {
+  linkImportedLocalBook,
+  loadSavedZipCodepage,
+  saveZipCodepage,
+} from '@/parsers/localImportHelper';
 import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/parserClient';
-import { getPlatform } from '@/platform';
-import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { navigateTo } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
-  formatSourceUri,
   getAsset,
-  getBookState,
   getConnectionStore,
   getPersistedProgressIndex,
   listBooks,
   listBookStates,
   parseSourceUri,
-  putBookMetadata,
-  putBookState,
   type StorageBreakdown,
   stripLocalCloudCachePrefix,
 } from '@/storage';
 import type { CloudFileEntry } from '@/storage/providers';
 import {
-  computeSampledContentHash,
   getCloudSyncEngine,
   matchBookIdentity,
+  normalizePathSuffix,
   openOrCacheCloudBook,
   type ProgressIndexEntry,
+  removeLocalProgressIndexEntries,
   subscribeSyncEngineConfigured,
   subscribeSyncUpdated,
 } from '@/sync';
 import type { BookFormat, BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
-
-const ZIP_CODEPAGE_KEY = 'folio-reader-zip-codepage-v1';
-
-function loadSavedZipCodepage(): ZipCodepage {
-  try {
-    const val = window.localStorage?.getItem(ZIP_CODEPAGE_KEY);
-    if (val === 'auto' || val === 'utf-8' || val === 'cp866' || val === 'windows-1251') {
-      return val;
-    }
-  } catch {
-    // Ignore storage read errors.
-  }
-  return 'auto';
-}
-
-function saveZipCodepage(cp: ZipCodepage): void {
-  try {
-    window.localStorage?.setItem(ZIP_CODEPAGE_KEY, cp);
-  } catch {
-    // Ignore storage write errors.
-  }
-}
 
 function inferFormatFromName(fileName: string, explicitFormat?: string): string {
   const explicit = explicitFormat?.trim().toLowerCase();
@@ -299,7 +277,6 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
 
   const [devBooks, setDevBooks] = useState<DevTestBookItem[]>([]);
   const [zipCodepage, setZipCodepage] = useState<ZipCodepage>(() => loadSavedZipCodepage());
-  const [isDragging, setIsDragging] = useState(false);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSyncingDrawer, setIsSyncingDrawer] = useState(false);
@@ -487,124 +464,6 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     };
   }, [refreshLibrary]);
 
-  const linkLocalBookWithSyncIdentity = async (
-    initialMeta: BookMetadata,
-    promptMatch: { item: UnifiedHistoryItem; pinAfterImport?: boolean } | null
-  ): Promise<BookMetadata> => {
-    let meta = initialMeta;
-    let contentHash = meta.contentHash ?? '';
-    if (!contentHash && meta.opfsKey) {
-      try {
-        const blob = await getPlatform().fileStore.getFile(meta.opfsKey);
-        if (blob) {
-          contentHash = await computeSampledContentHash(blob);
-        }
-      } catch {
-        // Ignore OPFS read errors for optional content hash computation.
-      }
-    }
-
-    const syncEngine = getCloudSyncEngine();
-    let matchedBookId = meta.syncBookId;
-    let matchedIndexEntry: import('@/sync').ProgressIndexEntry | undefined;
-    if (syncEngine) {
-      const idxList = await syncEngine.getCachedOrLoadProgressIndex();
-      const match =
-        idxList.length > 0
-          ? matchBookIdentity(idxList, {
-              contentHash: contentHash || undefined,
-              pathOrUri: meta.sourceUri ?? meta.relativePath,
-              fileName: meta.fileName,
-              title: meta.title,
-              author: meta.authors[0],
-            })
-          : null;
-      matchedBookId = match?.entry.bookId ?? promptMatch?.item.bookId ?? matchedBookId;
-      matchedIndexEntry =
-        match?.entry ?? (matchedBookId ? idxList.find((e) => e.bookId === matchedBookId) : undefined);
-    } else if (promptMatch?.item.bookId) {
-      matchedBookId = promptMatch.item.bookId;
-    }
-
-    const sourceUri =
-      meta.sourceUri ??
-      formatSourceUri({
-        providerType: 'local',
-        relativePath: meta.relativePath,
-      });
-
-    if (
-      meta.syncBookId !== matchedBookId ||
-      (contentHash && meta.contentHash !== contentHash) ||
-      meta.sourceUri !== sourceUri
-    ) {
-      meta = {
-        ...meta,
-        syncBookId: matchedBookId ?? meta.syncBookId,
-        contentHash: contentHash || meta.contentHash,
-        sourceUri,
-      };
-      await putBookMetadata(meta);
-    }
-
-    if (syncEngine && matchedBookId) {
-      try {
-        const pullRes = await syncEngine.pullOpenedBookState(meta, 0);
-        if (pullRes.outcome === 'remote-adopted' && pullRes.state.anchor) {
-          const resolvedCh = resolveChapterIndexForAnchor(meta, pullRes.state.anchor);
-          if (resolvedCh !== pullRes.state.anchor.chapterIndex) {
-            await putBookState({
-              ...pullRes.state,
-              anchor: { ...pullRes.state.anchor, chapterIndex: resolvedCh },
-            });
-          }
-        } else if (
-          pullRes.outcome === 'skipped' &&
-          matchedIndexEntry &&
-          (matchedIndexEntry.anchor || matchedIndexEntry.p > 0 || matchedIndexEntry.bookmarks?.length)
-        ) {
-          const existingLocal = await getBookState(meta.pathHash);
-          if (!existingLocal || matchedIndexEntry.t > existingLocal.updatedAt) {
-            const resolvedAnchor = matchedIndexEntry.anchor
-              ? {
-                  ...matchedIndexEntry.anchor,
-                  chapterIndex: resolveChapterIndexForAnchor(meta, matchedIndexEntry.anchor),
-                }
-              : undefined;
-            await putBookState({
-              pathHash: meta.pathHash,
-              updatedAt: matchedIndexEntry.t,
-              percent: matchedIndexEntry.p,
-              anchor: resolvedAnchor,
-              bookmarks: matchedIndexEntry.bookmarks,
-              syncBookId: matchedBookId,
-              perBookOverrides: matchedIndexEntry.perBookOverrides,
-            });
-          }
-        }
-      } catch {
-        // Offline or unreadable remote state; proceed with local cached metadata.
-      }
-    }
-
-    if (promptMatch?.pinAfterImport) {
-      const updated = await new CacheManager().setPinned(meta.pathHash, true);
-      if (updated) meta = updated;
-    } else if (meta.pathHash) {
-      const existingState = await getBookState(meta.pathHash);
-      if (!existingState && promptMatch?.item && promptMatch.item.percent > 0) {
-        await putBookState({
-          pathHash: meta.pathHash,
-          updatedAt: promptMatch.item.lastReadAt || Date.now(),
-          percent: promptMatch.item.percent,
-          syncBookId: matchedBookId,
-        });
-      }
-    }
-
-    return meta;
-  };
-
   const handleIngestResult = async (
     result: IngestResult,
     autoOpen: boolean,
@@ -619,7 +478,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       });
       return;
     }
-    const linkedMeta = await linkLocalBookWithSyncIdentity(result.metadata, promptMatch);
+    const linkedMeta = await linkImportedLocalBook(result.metadata, promptMatch);
     await refreshLibrary();
     if (autoOpen && !promptMatch?.pinAfterImport) {
       navigateTo({ name: 'reader', pathHash: linkedMeta.pathHash });
@@ -978,28 +837,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   }, [activeCloudProvider, hasMoreHistoryItems, historyItems.length]);
 
   return (
-    <div
-      class="library-stack"
-      data-testid="library-view"
-      onDragOver={(e) => {
-        if (e.dataTransfer?.types?.includes('Files')) {
-          e.preventDefault();
-          setIsDragging(true);
-        }
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) {
-          setIsDragging(false);
-        }
-      }}
-      onDrop={(e) => {
-        if (e.dataTransfer?.files?.length) {
-          e.preventDefault();
-          setIsDragging(false);
-          void importLocalFiles(e.dataTransfer.files);
-        }
-      }}
-    >
+    <div class="library-stack" data-testid="library-view">
       <input
         ref={fileInputRef}
         type="file"
@@ -1015,14 +853,6 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           }
         }}
       />
-
-      {isDragging && (
-        <div class="library-drop-overlay" data-testid="book-dropzone">
-          <div class="library-drop-overlay-card card">
-            <strong>{t('library.dropOverlayHint')}</strong>
-          </div>
-        </div>
-      )}
 
       {/* Slim Top Book Cache Bar */}
       <div class="slim-cache-bar card" data-testid="storage-quota">
@@ -1397,6 +1227,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                 sourceUri: contextItem.sourceUri,
                 pathSuffix: contextItem.relativePath,
                 pathHash: contextItem.localBook?.pathHash,
+              });
+            } else {
+              await removeLocalProgressIndexEntries({
+                bookId: effectiveBookId,
+                sourceUri: contextItem.sourceUri,
+                pathSuffix: contextItem.relativePath
+                  ? normalizePathSuffix(contextItem.relativePath)
+                  : undefined,
               });
             }
             await refreshLibrary();

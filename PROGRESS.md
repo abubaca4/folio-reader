@@ -2,16 +2,16 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — UI Ergonomics Polish (`YY-MM-DD` Dates & Uniform Bottom Bar Width)
-- **Active Task**: Switching Library row dates to unambiguous zero-padded `YY-MM-DD` local format and locking desktop labeled Bottom Control Bar buttons to uniform fixed width (`136px`) with a clean icon-only collapse breakpoint (`max-width: 1220px`)
+- **Current Phase**: Phase 4.2 — Local History Preservation on Cache Clear & Global Drag-and-Drop
+- **Active Task**: Persisting opened books' progress/anchors in local IndexedDB `progressIndex` even without a cloud SyncProvider (protecting history on `clearUnpinned` / `evictBook`), and adding flicker-free global drag-and-drop file opening across both Library and Reader views
 
 ## Active Work Plan (File-Level)
 
-Goal: Make multi-year Library dates unambiguous (`YY-MM-DD`) and keep left/right Bottom Control Bar slots at identical pixel coordinates across Library, Reader, and Settings.
+Goal: Never lose reading history/progress when clearing cache in local-only mode, and enable full-viewport drag-and-drop book opening from both Library and Reader.
 
-- [x] `src/components/LibraryView.tsx` — update `formatShortDate(ts)` to return zero-padded local `YY-MM-DD` (export helper for direct unit testing)
-- [x] `src/styles/app.css` & `AGENTS.md` — give `.bar-icon-btn:has(.bottom-bar-label)` uniform fixed `width: 136px; justify-content: center; white-space: nowrap;` on desktop and collapse `.bottom-bar-label` to square icon-only buttons at `@media (max-width: 1220px)` while keeping `.cloud-conn-toolbar` modal stacking at `640px`
-- [x] `src/components/LibraryView.test.ts` & `src/styles/themeAndAssets.test.ts` — test `formatShortDate` (`YY-MM-DD` across multiple years & padding) and assert uniform desktop bottom-bar button CSS rules + collapse breakpoint; run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
+- [x] `src/sync/localHistory.ts`, `src/sync/syncEngine.ts`, `src/storage/cacheManager.ts`, `src/sync/cloudBookLoader.ts`, `src/components/reader/ReaderView.tsx` — always persist every opened book's `ProgressIndexEntry` (with `anchor`, `bookmarks`, `%`, `t`) in local IndexedDB `progressIndex` on open, progress save, and before `clearUnpinnedBookCache` / `removeBookFromCache` / `evictBook` (synced & local-only modes)
+- [x] `src/parsers/localImportHelper.ts`, `src/components/LibraryView.tsx`, `src/App.tsx`, `src/i18n/en.ts` & `ru.ts`, `src/styles/app.css` — share local import/identity-linking pipeline and add nested-counter global drag-and-drop overlay (`Drag & drop` on Library & Reader views) opening dropped books directly in Reader
+- [x] `src/sync/localHistory.test.ts` (or `src/storage/storage.test.ts`), `src/components/LibraryView.test.ts` & `src/reader/reader.test.ts` — add Vitest regression tests for cache-clear history retention without cloud sync and global drag-and-drop on Library & Reader; run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -44,8 +44,8 @@ Goal: Make multi-year Library dates unambiguous (`YY-MM-DD`) and keep left/right
 
 ## Last Verified State
 
-- **Last Commit**: `cc99d6f` -> committing UI ergonomics polish (`YY-MM-DD` Library dates and uniform `136px` fixed-width desktop bottom-bar buttons collapsing cleanly at `max-width: 1220px`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 97 tests passed in 5.61s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries / `726.91 KiB`)
+- **Last Commit**: pending commit of Phase 4.2 local history preservation on cache clear & global drag-and-drop (on top of `eb22fbb`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 99 tests passed in 5.97s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 137 modules, Workbox `dist/sw.js` with 14 precached entries / `732.72 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

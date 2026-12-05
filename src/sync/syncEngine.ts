@@ -17,6 +17,7 @@ import {
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
+  getPersistedProgressIndexRevision,
   getPersistedTombstones,
   listBooks,
   listBookStates,
@@ -26,13 +27,7 @@ import {
   putPersistedProgressIndex,
   putPersistedTombstones,
 } from '@/storage/db';
-import {
-  type BookSourceProvider,
-  formatSourceUri,
-  parseSourceUri,
-  stripLocalCloudCachePrefix,
-  type SyncProvider,
-} from '@/storage/providers';
+import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import {
   applyRemoteSyncedSettings,
   getSyncedSettingsUpdatedAt,
@@ -49,11 +44,16 @@ import type { SyncedReaderSettings } from '@/types/reader';
 import {
   computeSampledContentHash,
   matchBookIdentity,
-  normalizeFileName,
-  normalizePathSuffix,
   type ProgressIndexEntry,
 } from './bookIdentity';
 import { resolveStateConflict } from './conflictResolution';
+import {
+  buildCleanSourceUri,
+  buildLocalProgressIndexEntry,
+  extractCleanRemotePath,
+  getProviderTypeFromSourceId,
+  sortProgressIndexEntries,
+} from './localHistory';
 
 export const PROGRESS_INDEX_PATH = 'progress-index.json.gz';
 export const SYNC_SETTINGS_PATH = 'settings.json';
@@ -183,71 +183,6 @@ function entryToBookStateRecord(pathHash: string, entry: ProgressIndexEntry): Bo
     syncBookId: entry.bookId,
     perBookOverrides: entry.perBookOverrides,
   };
-}
-
-function getProviderTypeFromSourceId(sourceId?: string): string | undefined {
-  if (!sourceId) return undefined;
-  const idx = sourceId.indexOf(':');
-  return (idx >= 0 ? sourceId.slice(0, idx) : sourceId).toLowerCase();
-}
-
-function extractCleanRemotePath(meta: Pick<BookMetadata, 'relativePath' | 'sourceUri'>): string {
-  if (meta.sourceUri) {
-    const parsed = parseSourceUri(meta.sourceUri);
-    if (parsed) {
-      return stripLocalCloudCachePrefix(parsed.relativePath);
-    }
-  }
-  return stripLocalCloudCachePrefix(meta.relativePath);
-}
-
-function buildCleanSourceUri(meta: BookMetadata): string {
-  const providerType = getProviderTypeFromSourceId(meta.sourceId) ?? 'local';
-  const cleanPath = extractCleanRemotePath(meta);
-  if (meta.sourceUri) {
-    const parsed = parseSourceUri(meta.sourceUri);
-    if (parsed) {
-      return formatSourceUri({
-        providerType: parsed.providerType,
-        accountLabel: parsed.accountLabel,
-        relativePath: cleanPath,
-      });
-    }
-  }
-  return formatSourceUri({
-    providerType,
-    relativePath: cleanPath,
-  });
-}
-
-function normalizeProgressIndexEntry(entry: ProgressIndexEntry): ProgressIndexEntry {
-  if (!entry.sourceUri && !entry.pathSuffix) {
-    return entry;
-  }
-  const parsedUri = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
-  const cleanSourceUri = parsedUri
-    ? formatSourceUri({
-        providerType: parsedUri.providerType,
-        accountLabel: parsedUri.accountLabel,
-        relativePath: stripLocalCloudCachePrefix(parsedUri.relativePath),
-      })
-    : entry.sourceUri;
-  const cleanPathSuffix = cleanSourceUri
-    ? normalizePathSuffix(cleanSourceUri)
-    : entry.pathSuffix
-      ? normalizePathSuffix(stripLocalCloudCachePrefix(entry.pathSuffix))
-      : entry.pathSuffix;
-  return {
-    ...entry,
-    sourceUri: cleanSourceUri,
-    pathSuffix: cleanPathSuffix,
-  };
-}
-
-function sortProgressIndexEntries(entries: readonly ProgressIndexEntry[]): ProgressIndexEntry[] {
-  return entries
-    .map(normalizeProgressIndexEntry)
-    .sort((a, b) => (b.t || 0) - (a.t || 0));
 }
 
 function parseProgressIndexPayload(
@@ -387,6 +322,7 @@ export class CloudSyncEngine {
   private timerId: ReturnType<typeof setInterval> | null = null;
   private cleanupListeners: (() => void) | null = null;
   private cachedProgressIndex: ProgressIndexEntry[] | null = null;
+  private cachedProgressIndexRev = -1;
   private status: SyncEngineStatus = {
     isSyncing: false,
     lastSyncAt: null,
@@ -606,13 +542,20 @@ export class CloudSyncEngine {
     }
   }
 
+  private async persistAndCacheProgressIndex(entries: ProgressIndexEntry[]): Promise<ProgressIndexEntry[]> {
+    const sorted = sortProgressIndexEntries(entries);
+    await putPersistedProgressIndex(sorted);
+    this.cachedProgressIndex = sorted;
+    this.cachedProgressIndexRev = getPersistedProgressIndexRevision();
+    return sorted;
+  }
+
   async readRemoteProgressIndexBundle(
     provider: SyncProvider
   ): Promise<{ entries: ProgressIndexEntry[]; tombstones: DeletionTombstones }> {
     const raw = await provider.readSyncFile(PROGRESS_INDEX_PATH);
     if (!raw) {
-      this.cachedProgressIndex = [];
-      await putPersistedProgressIndex([]);
+      await this.persistAndCacheProgressIndex([]);
       return { entries: [], tombstones: {} };
     }
     await this.writeLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY, raw);
@@ -620,8 +563,7 @@ export class CloudSyncEngine {
       ProgressIndexEntry[] | { entries?: ProgressIndexEntry[]; tombstones?: unknown }
     >(raw, this.compute);
     const { entries, tombstones } = parseProgressIndexPayload(parsed);
-    this.cachedProgressIndex = entries;
-    await putPersistedProgressIndex(entries);
+    await this.persistAndCacheProgressIndex(entries);
     return { entries, tombstones };
   }
 
@@ -635,9 +577,7 @@ export class CloudSyncEngine {
     entries: ProgressIndexEntry[],
     tombstones?: DeletionTombstones
   ): Promise<void> {
-    const sorted = sortProgressIndexEntries(entries);
-    this.cachedProgressIndex = sorted;
-    await putPersistedProgressIndex(sorted);
+    const sorted = await this.persistAndCacheProgressIndex(entries);
     const resolvedTombstones = tombstones ?? (await getPersistedTombstones());
     const hasTombstones = Object.keys(resolvedTombstones).length > 0;
     const payload: ProgressIndexEntry[] | RemoteProgressIndexFile = hasTombstones
@@ -652,7 +592,12 @@ export class CloudSyncEngine {
   }
 
   async getCachedOrLoadProgressIndex(): Promise<ProgressIndexEntry[]> {
-    if (this.cachedProgressIndex && this.cachedProgressIndex.length > 0) {
+    const currentRev = getPersistedProgressIndexRevision();
+    if (
+      this.cachedProgressIndex &&
+      this.cachedProgressIndexRev === currentRev &&
+      this.cachedProgressIndex.length > 0
+    ) {
       return this.cachedProgressIndex;
     }
     try {
@@ -660,6 +605,7 @@ export class CloudSyncEngine {
       if (persisted.length > 0) {
         const sorted = sortProgressIndexEntries(persisted);
         this.cachedProgressIndex = sorted;
+        this.cachedProgressIndexRev = getPersistedProgressIndexRevision();
         return sorted;
       }
     } catch {
@@ -672,9 +618,8 @@ export class CloudSyncEngine {
           ProgressIndexEntry[] | { entries?: ProgressIndexEntry[]; tombstones?: unknown }
         >(cachedRaw, this.compute);
         const { entries: list } = parseProgressIndexPayload(parsed);
-        this.cachedProgressIndex = list;
         if (list.length > 0) {
-          await putPersistedProgressIndex(list).catch(() => {});
+          return await this.persistAndCacheProgressIndex(list).catch(() => list);
         }
         return list;
       } catch {
@@ -698,28 +643,7 @@ export class CloudSyncEngine {
     bookId: string,
     contentHash: string
   ): ProgressIndexEntry {
-    const providerType = getProviderTypeFromSourceId(meta.sourceId);
-    const providerHashes =
-      meta.providerHash && providerType ? { [providerType]: meta.providerHash } : undefined;
-    const sourceUri = buildCleanSourceUri(meta);
-
-    return {
-      bookId,
-      contentHash,
-      pathSuffix: normalizePathSuffix(sourceUri),
-      fileName: normalizeFileName(meta.fileName),
-      sourceUri,
-      sourceId: meta.sourceId || undefined,
-      providerHashes,
-      format: meta.format,
-      title: meta.title || undefined,
-      author: meta.authors[0] || undefined,
-      p: Math.round(state.percent * 100) / 100,
-      t: Math.max(meta.lastOpenedAt || 0, state.updatedAt || 0),
-      anchor: state.anchor,
-      bookmarks: state.bookmarks && state.bookmarks.length > 0 ? state.bookmarks : undefined,
-      perBookOverrides: state.perBookOverrides,
-    };
+    return buildLocalProgressIndexEntry(meta, state, bookId, contentHash);
   }
 
   private async syncSettingsWithProvider(
@@ -1213,10 +1137,8 @@ export class CloudSyncEngine {
         indexChanged = true;
       }
 
-      const sortedIndex = sortProgressIndexEntries(Array.from(indexMap.values()));
-      this.cachedProgressIndex = sortedIndex;
+      const sortedIndex = await this.persistAndCacheProgressIndex(Array.from(indexMap.values()));
       await putPersistedTombstones(mergedTombstones);
-      await putPersistedProgressIndex(sortedIndex);
 
       if (forcePull) {
         for (const entry of sortedIndex) {
@@ -1544,9 +1466,7 @@ export class CloudSyncEngine {
       }
     }
     if (nextIdx.length !== localIdx.length) {
-      const sortedNextIdx = sortProgressIndexEntries(nextIdx);
-      this.cachedProgressIndex = sortedNextIdx;
-      await putPersistedProgressIndex(sortedNextIdx);
+      const sortedNextIdx = await this.persistAndCacheProgressIndex(nextIdx);
       await this.writeLocalCacheBytes(
         SYNC_CACHE_PROGRESS_KEY,
         await encodeJsonGzip(sortedNextIdx, this.compute)
@@ -1646,9 +1566,7 @@ export class CloudSyncEngine {
       }
     }
 
-    const sortedNextIdx = sortProgressIndexEntries(nextIdx);
-    this.cachedProgressIndex = sortedNextIdx;
-    await putPersistedProgressIndex(sortedNextIdx);
+    const sortedNextIdx = await this.persistAndCacheProgressIndex(nextIdx);
 
     const tombstones = await getPersistedTombstones();
     for (const id of removedIds) {
@@ -1750,6 +1668,7 @@ export class CloudSyncEngine {
   async resetLocalSyncState(): Promise<void> {
     this.sessionBaseMap.clear();
     this.cachedProgressIndex = null;
+    this.cachedProgressIndexRev = -1;
     this.lastBackgroundPullAt = 0;
     writePersistedLastSyncAt(null);
     await clearSyncQueue();

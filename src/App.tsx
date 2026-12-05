@@ -18,6 +18,14 @@ import {
   useI18n,
 } from './i18n';
 import {
+  importSingleLocalFile,
+  type ImportedArchiveChoice,
+  linkImportedLocalBook,
+  loadSavedZipCodepage,
+} from './parsers/localImportHelper';
+import { importArchiveEntryFromOpfs } from './parsers/parserClient';
+import type { ZipBookEntry } from './parsers';
+import {
   type AppRoute,
   formatHashRoute,
   navigateTo,
@@ -93,6 +101,13 @@ export function App({
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [hasCachedBook, setHasCachedBook] = useState(false);
   const [libraryMenuSeq, setLibraryMenuSeq] = useState(0);
+  const [isGlobalDragging, setIsGlobalDragging] = useState(false);
+  const [globalDropBusyLabel, setGlobalDropBusyLabel] = useState<string | null>(null);
+  const [globalDropError, setGlobalDropError] = useState<string | null>(null);
+  const [globalArchiveChoice, setGlobalArchiveChoice] = useState<ImportedArchiveChoice | null>(
+    null
+  );
+  const dragDepthRef = useRef(0);
   const appShellRef = useRef<HTMLDivElement>(null);
   const langPickerRef = useRef<HTMLDivElement>(null);
   const topbarTouchRef = useRef<{ x: number; y: number } | null>(null);
@@ -147,6 +162,151 @@ export function App({
       });
     return () => {
       active = false;
+    };
+  }, [route.name]);
+
+  const handleGlobalDropFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      if (list.length === 0) return;
+      const zipCodepage = loadSavedZipCodepage();
+      setGlobalDropError(null);
+      let lastOpenedPathHash: string | null = null;
+      for (const file of list) {
+        try {
+          const res = await importSingleLocalFile({
+            file,
+            zipCodepage,
+            onProgress: (prog) => {
+              setGlobalDropBusyLabel(
+                t('library.parsingProgress', { name: file.name, percent: prog.percent })
+              );
+            },
+          });
+          if (res.kind === 'archive-directory') {
+            setGlobalArchiveChoice(res.archive);
+          } else {
+            lastOpenedPathHash = res.metadata.pathHash;
+          }
+        } catch (err) {
+          setGlobalDropError(
+            t('library.parseError', {
+              message: err instanceof Error ? err.message : String(err),
+            })
+          );
+        } finally {
+          setGlobalDropBusyLabel(null);
+        }
+      }
+      if (lastOpenedPathHash) {
+        setHasCachedBook(true);
+        navigateTo({ name: 'reader', pathHash: lastOpenedPathHash });
+      }
+    },
+    [t]
+  );
+
+  const handlePickGlobalArchiveBook = async (entry: ZipBookEntry) => {
+    if (!globalArchiveChoice) return;
+    setGlobalDropError(null);
+    const zipCodepage = loadSavedZipCodepage();
+    try {
+      const result = await importArchiveEntryFromOpfs({
+        opfsKey: globalArchiveChoice.opfsKey,
+        relativePath: globalArchiveChoice.archivePath,
+        fileName: globalArchiveChoice.archiveName,
+        zipCodepage,
+        archiveEntryIndex: entry.entryIndex,
+        onProgress: (prog) => {
+          setGlobalDropBusyLabel(
+            t('library.parsingProgress', { name: entry.fileName, percent: prog.percent })
+          );
+        },
+      });
+      setGlobalArchiveChoice(null);
+      if (result.kind === 'book') {
+        const linked = await linkImportedLocalBook(result.metadata);
+        setHasCachedBook(true);
+        navigateTo({ name: 'reader', pathHash: linked.pathHash });
+      }
+    } catch (err) {
+      setGlobalDropError(
+        t('library.parseError', {
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    } finally {
+      setGlobalDropBusyLabel(null);
+    }
+  };
+
+  const handleGlobalDropFilesRef = useRef(handleGlobalDropFiles);
+  handleGlobalDropFilesRef.current = handleGlobalDropFiles;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const enabled = route.name === 'library' || route.name === 'reader';
+    dragDepthRef.current = 0;
+    setIsGlobalDragging(false);
+    if (!enabled) return;
+
+    const isFileDrag = (e: DragEvent) =>
+      Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files'));
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setIsGlobalDragging(true);
+    };
+
+    const onDragOver = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+      }
+      if (dragDepthRef.current === 0) {
+        dragDepthRef.current = 1;
+        setIsGlobalDragging(true);
+      }
+    };
+
+    const onDragLeave = (e: DragEvent) => {
+      if (!isFileDrag(e) && dragDepthRef.current === 0) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setIsGlobalDragging(false);
+      }
+    };
+
+    const onDrop = (e: DragEvent) => {
+      const files = e.dataTransfer?.files;
+      if (!files?.length && !isFileDrag(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setIsGlobalDragging(false);
+      if (files?.length) {
+        void handleGlobalDropFilesRef.current(files);
+      }
+    };
+
+    const onBlur = () => {
+      dragDepthRef.current = 0;
+      setIsGlobalDragging(false);
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+      window.removeEventListener('blur', onBlur);
     };
   }, [route.name]);
 
@@ -371,6 +531,15 @@ export function App({
       )}
 
       <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''} ${isReaderRoute && isReaderFullscreen && settings.extendedReadingArea ? 'main-content-extended' : ''}`}>
+        {globalDropError && (
+          <div class="pwa-banner error-box" role="alert" data-testid="global-drop-error">
+            <span>{globalDropError}</span>
+            <button type="button" class="nav-btn" onClick={() => setGlobalDropError(null)}>
+              {t('common.close')}
+            </button>
+          </div>
+        )}
+
         {route.name === 'library' && (
           <LibraryView openMenuSeq={libraryMenuSeq} hasBottomMenuButton />
         )}
@@ -395,6 +564,53 @@ export function App({
 
         {route.name === 'settings' && <SettingsView />}
       </main>
+
+      {isGlobalDragging && (
+        <div class="library-drop-overlay" data-testid="book-dropzone">
+          <div class="library-drop-overlay-card card">
+            <strong>{t('library.dropOverlayHint')}</strong>
+          </div>
+        </div>
+      )}
+
+      {globalDropBusyLabel && (
+        <div class="library-drop-overlay" data-testid="global-drop-busy">
+          <div class="library-drop-overlay-card card">
+            <strong>{globalDropBusyLabel}</strong>
+          </div>
+        </div>
+      )}
+
+      {globalArchiveChoice && (
+        <div class="modal-backdrop" role="dialog" aria-modal="true" data-testid="global-archive-picker">
+          <div class="modal-card modal-card-wide card">
+            <h3 style={{ marginTop: 0 }}>
+              {t('library.archiveMultiTitle', { name: globalArchiveChoice.archiveName })}
+            </h3>
+            <ul class="archive-entry-list">
+              {globalArchiveChoice.entries.map((entry) => (
+                <li key={entry.entryIndex} class="archive-entry-row">
+                  <span>{entry.fileName}</span>
+                  <button
+                    type="button"
+                    class="nav-btn"
+                    onClick={() => void handlePickGlobalArchiveBook(entry)}
+                  >
+                    {t('library.openSelected')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              class="nav-btn"
+              onClick={() => setGlobalArchiveChoice(null)}
+            >
+              {t('library.cancelArchive')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {!hideAppChrome && (
         <nav

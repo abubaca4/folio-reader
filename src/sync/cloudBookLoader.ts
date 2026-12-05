@@ -19,6 +19,7 @@ import { DropboxProvider } from '@/storage/dropbox/DropboxProvider';
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { computeSampledContentHash, matchBookIdentity } from './bookIdentity';
+import { upsertLocalProgressIndexForBook } from './localHistory';
 import type { CloudSyncEngine } from './syncEngine';
 
 export interface OpenCloudBookOptions {
@@ -203,7 +204,11 @@ export async function openOrCacheCloudBook(
     } catch {
       restoredState = await getBookState(meta.pathHash);
     }
+  } else {
+    restoredState = await getBookState(meta.pathHash);
   }
+
+  await upsertLocalProgressIndexForBook(meta, restoredState).catch(() => {});
 
   return {
     kind: 'book',

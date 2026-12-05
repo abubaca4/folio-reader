@@ -100,7 +100,7 @@ export const en = {
   'library.syncingDrawerBtn': 'Syncing…',
   'library.syncSummaryToast': 'Synced: uploaded {uploaded}, updated {updated}',
   'library.syncOfflineToast': 'Offline — sync postponed',
-  'library.dropOverlayHint': 'Drop book files here to open',
+  'library.dropOverlayHint': 'Drop book file to open',
   'library.localBookPromptTitle': 'Book opened on another device',
   'library.localBookPromptBody': '"{title}" ({fileName}) was opened from a local file on another device with {percent}% progress saved. Choose the file on this device to continue reading from the synced position.',
   'library.chooseLocalFileBtn': 'Choose file on this device',

@@ -141,10 +141,12 @@ export function resetFolioDBForTests(): void {
   dbInstance?.close();
   dbInstance = null;
   dbPromise = null;
+  persistedProgressIndexRev += 1;
 }
 
 export async function clearFolioDBDataForTests(): Promise<void> {
   const db = await getFolioDB();
+  persistedProgressIndexRev += 1;
   await Promise.all([
     db.clear('books'),
     db.clear('chapters'),
@@ -587,6 +589,11 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
 
 const SYNC_CACHE_INDEX_IDB_KEY = 'progressIndex';
 const SYNC_CACHE_TOMBSTONES_IDB_KEY = 'tombstones';
+let persistedProgressIndexRev = 0;
+
+export function getPersistedProgressIndexRevision(): number {
+  return persistedProgressIndexRev;
+}
 
 export async function getPersistedTombstones(): Promise<Record<string, number>> {
   const db = await getFolioDB();
@@ -626,9 +633,11 @@ export async function putPersistedProgressIndex(entries: ProgressIndexEntry[]): 
     value: entries,
     updatedAt: Date.now(),
   });
+  persistedProgressIndexRev += 1;
 }
 
 export async function clearPersistedSyncCache(): Promise<void> {
   const db = await getFolioDB();
   await db.clear('syncCache');
+  persistedProgressIndexRev += 1;
 }

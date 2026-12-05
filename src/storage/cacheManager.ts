@@ -10,9 +10,15 @@ import {
   estimateAppServiceData,
   estimateParsedBooksContentBytes,
   getBookMetadata,
+  getBookState,
   listBooks,
   putBookMetadata,
 } from './db';
+import { normalizePathSuffix } from '@/sync/bookIdentity';
+import {
+  removeLocalProgressIndexEntries,
+  upsertLocalProgressIndexForBook,
+} from '@/sync/localHistory';
 import { resetAllSettingsToDefaults } from './settingsStore';
 
 export type { CacheLimitPreset };
@@ -120,6 +126,10 @@ export class CacheManager {
   async evictBook(pathHash: string): Promise<number> {
     const meta = await getBookMetadata(pathHash);
     const size = meta?.fileSize ?? 0;
+    if (meta) {
+      const state = await getBookState(pathHash);
+      await upsertLocalProgressIndexForBook(meta, state, { skipMetaWrite: true }).catch(() => {});
+    }
     if (meta?.opfsKey) {
       await this.fileStore.deleteFile(meta.opfsKey);
     }
@@ -128,13 +138,40 @@ export class CacheManager {
   }
 
   /**
-   * Deletes local cached book bytes/parsed content AND removes the book's local reading state.
-   * Does not touch any remote cloud files.
+   * Removes cached book payloads (`OPFS` binary, parsed `chapters`, `footnotes`, `assets`,
+   * and `books` metadata) while preserving the book's reading history and progress in local
+   * IndexedDB `progressIndex` + `states`.
+   */
+  async removeBookFromCache(pathHash: string): Promise<number> {
+    return this.evictBook(pathHash);
+  }
+
+  /**
+   * Deletes local cached book bytes/parsed content AND removes the book's local reading state
+   * and local history entry. Does not touch any remote cloud files.
    */
   async removeFromHistory(pathHash: string): Promise<number> {
-    const freed = await this.evictBook(pathHash);
+    const meta = await getBookMetadata(pathHash);
+    const size = meta?.fileSize ?? 0;
+    if (meta?.opfsKey) {
+      await this.fileStore.deleteFile(meta.opfsKey);
+    }
+    await deleteBookContentData(pathHash);
     await deleteBookState(pathHash);
-    return freed;
+    if (meta) {
+      await removeLocalProgressIndexEntries({
+        bookId:
+          meta.syncBookId ??
+          `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`,
+        sourceUri: meta.sourceUri,
+        pathSuffix: meta.relativePath ? normalizePathSuffix(meta.relativePath) : undefined,
+      }).catch(() => {});
+    }
+    return size;
+  }
+
+  async clearUnpinnedBookCache(): Promise<EvictionResult> {
+    return this.clearUnpinned();
   }
 
   async clearUnpinned(): Promise<EvictionResult> {

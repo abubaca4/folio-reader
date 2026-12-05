@@ -18,6 +18,7 @@ import { getPlatform } from '@/platform';
 import {
   applyRemoteSyncedSettings,
   clampCharsPerPage,
+  clearFolioDBDataForTests,
   DEFAULT_TAP_ZONES,
   getBookMetadata,
   getBookState,
@@ -86,6 +87,8 @@ function makeMeta(overrides?: Partial<BookMetadata>): BookMetadata {
 
 describe('reader metrics, anchoring, search & settings', () => {
   beforeEach(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+    await clearFolioDBDataForTests();
     resetFolioDBForTests();
     const dbs = await indexedDB.databases();
     for (const info of dbs) {
@@ -2732,6 +2735,95 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(null, readerHost);
       settingsHost.remove();
       readerHost.remove();
+    }
+  });
+
+  it('shows global drag-and-drop overlay on both Library and Reader without flicker and opens dropped books in Reader', async () => {
+    const fb2A = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description><title-info>
+    <author><first-name>Arthur</first-name><last-name>Clarke</last-name></author>
+    <book-title>Dropped Book Alpha</book-title>
+  </title-info></description>
+  <body><section><title><p>Ch 1</p></title><p>Alpha dropped content.</p></section></body>
+</FictionBook>`;
+    const fb2B = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description><title-info>
+    <author><first-name>Ursula</first-name><last-name>Le Guin</last-name></author>
+    <book-title>Dropped Book Beta</book-title>
+  </title-info></description>
+  <body><section><title><p>Ch 1</p></title><p>Beta dropped content.</p></section></body>
+</FictionBook>`;
+
+    window.location.hash = '#/library';
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const makeDragEvent = (type: string, files: File[] = []) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true }) as Event & {
+        dataTransfer: unknown;
+      };
+      ev.dataTransfer = {
+        types: ['Files'],
+        files,
+        dropEffect: 'none',
+      };
+      return ev;
+    };
+
+    try {
+      render(h(App, { offlineReady: false, needRefresh: false }), host);
+      await new Promise((r) => setTimeout(r, 60));
+
+      // Nested dragenter/dragleave on Library stays visible until final dragleave (no flicker).
+      window.dispatchEvent(makeDragEvent('dragenter'));
+      window.dispatchEvent(makeDragEvent('dragenter'));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+
+      window.dispatchEvent(makeDragEvent('dragleave'));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+
+      window.dispatchEvent(makeDragEvent('dragleave'));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(host.querySelector('[data-testid="book-dropzone"]')).toBeNull();
+
+      // Drop book Alpha while on Library -> opens directly in Reader.
+      const fileA = new File([fb2A], 'Alpha.fb2', { type: 'application/xml' });
+      window.dispatchEvent(makeDragEvent('drop', [fileA]));
+      await new Promise((r) => setTimeout(r, 120));
+
+      const hashAfterAlpha = window.location.hash;
+      expect(hashAfterAlpha.startsWith('#/reader/')).toBe(true);
+      expect(host.querySelector('[data-testid="reader-view"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="book-dropzone"]')).toBeNull();
+
+      // Drag over Reader -> global drop overlay activates over Reader too.
+      window.dispatchEvent(makeDragEvent('dragenter'));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+
+      // Drop book Beta directly onto Reader -> switches Reader to book Beta!
+      const fileB = new File([fb2B], 'Beta.fb2', { type: 'application/xml' });
+      window.dispatchEvent(makeDragEvent('drop', [fileB]));
+      await new Promise((r) => setTimeout(r, 120));
+
+      expect(window.location.hash.startsWith('#/reader/')).toBe(true);
+      expect(window.location.hash).not.toBe(hashAfterAlpha);
+      expect(host.querySelector('[data-testid="book-dropzone"]')).toBeNull();
+
+      // Drag over Settings does NOT trigger the drop overlay.
+      window.location.hash = '#/settings';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      await new Promise((r) => setTimeout(r, 30));
+      window.dispatchEvent(makeDragEvent('dragenter'));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(host.querySelector('[data-testid="book-dropzone"]')).toBeNull();
+    } finally {
+      render(null, host);
+      host.remove();
     }
   });
 });

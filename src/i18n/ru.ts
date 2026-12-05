@@ -102,7 +102,7 @@ export const ru: Record<TranslationKey, string> = {
   'library.syncingDrawerBtn': 'Синхронизация…',
   'library.syncSummaryToast': 'Синхронизировано: отправлено {uploaded}, получено {updated}',
   'library.syncOfflineToast': 'Нет сети — синхронизация отложена',
-  'library.dropOverlayHint': 'Перетащите файлы книг сюда для открытия',
+  'library.dropOverlayHint': 'Отпустите файл книги, чтобы открыть',
   'library.localBookPromptTitle': 'Книга открыта на другом устройстве',
   'library.localBookPromptBody': '«{title}» ({fileName}) была открыта из локального файла на другом устройстве (прогресс {percent}%). Выберите файл на этом устройстве, чтобы продолжить чтение с синхронизированной позиции.',
   'library.chooseLocalFileBtn': 'Выбрать файл на этом устройстве',
