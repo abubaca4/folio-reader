@@ -2,7 +2,8 @@ import { createReadStream, existsSync, readdirSync, readFileSync, statSync } fro
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import preact from '@preact/preset-vite';
-import { defineConfig, type Plugin } from 'vite';
+import { visualizer } from 'rollup-plugin-visualizer';
+import { defineConfig, type Plugin, type PluginOption } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -103,32 +104,9 @@ function devTestBooksPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
-  base: './',
-  define: {
-    __APP_VERSION__: JSON.stringify(appVersion),
-  },
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
-  },
-  worker: {
-    format: 'es',
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/preact')) return 'vendor-preact';
-          if (id.includes('node_modules/idb')) return 'vendor-idb';
-          if (id.includes('/src/storage/dropbox/')) return 'cloud-dropbox';
-          return undefined;
-        },
-      },
-    },
-  },
-  plugins: [
+export default defineConfig(({ mode }) => {
+  const analyze = process.env.ANALYZE === 'true';
+  const plugins: PluginOption[] = [
     preact(),
     devTestBooksPlugin(),
     VitePWA({
@@ -166,8 +144,51 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'],
+        globIgnores: ['stats.html'],
         navigateFallback: null,
       },
     }),
-  ],
+  ];
+
+  if (analyze) {
+    plugins.push(
+      visualizer({
+        filename: 'dist/stats.html',
+        gzipSize: true,
+        open: false,
+        template: 'treemap',
+      }) as PluginOption
+    );
+  }
+
+  return {
+    base: './',
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+    },
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    },
+    worker: {
+      format: 'es',
+    },
+    // Web API floor: OPFS + CompressionStream require Chrome/Edge 108+, Firefox 113+, Safari 16.4+.
+    build: {
+      target: ['es2020', 'chrome108', 'edge108', 'firefox113', 'safari16.4'],
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/preact')) return 'vendor-preact';
+            if (id.includes('node_modules/idb')) return 'vendor-idb';
+            if (id.includes('/src/storage/dropbox/')) return 'cloud-dropbox';
+            return undefined;
+          },
+        },
+      },
+    },
+    esbuild: mode === 'production' ? { drop: ['debugger'] } : undefined,
+    plugins,
+  };
 });

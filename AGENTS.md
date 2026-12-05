@@ -38,7 +38,7 @@ This document is the authoritative architectural and implementation specificatio
 
 ## 2. Recommended Tech Stack
 
-* **Build Tool & Code Splitting**: Vite (`base: './'`) + TypeScript (strict mode). Use dynamic `import()` code-splitting for secondary views/modals (e.g., Settings, cloud browser, connection dialogs), future cloud providers, and additional book/archive parsers so the initial startup chunk stays small and fast on Cortex-A53 and below Vite's 500 kB warning limit (with `vite-plugin-pwa` precaching all generated JS/CSS chunks).
+* **Build Tool & Code Splitting**: Vite (`base: './'`) + TypeScript (strict mode). Use dynamic `import()` code-splitting for secondary views/modals (e.g., Settings, cloud browser, connection dialogs), future cloud providers, and additional book/archive parsers so the initial startup chunk stays small and fast on Cortex-A53 and below Vite's 500 kB warning limit (with `vite-plugin-pwa` precaching all generated JS/CSS chunks). Run `npm run build:analyze` to generate a gitignored `dist/stats.html` treemap (`ANALYZE=true`) and check the `scripts/check-bundle-budget.mjs` report (`index-*.js` startup budget: `<= 300 kB` raw / `<= 100 kB` gzip).
 
 * **UI Framework**: **Preact** (tiny \~4 KB runtime, fast reconciliation on Cortex-A53) with **CSS Custom Properties** for all theming, typography, and layout tokens so future deep customization never hits framework limitations.
 

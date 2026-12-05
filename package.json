@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/check-bundle-budget.mjs",
+    "build:analyze": "node -e \"const { execSync } = require('node:child_process'); execSync('npx vite build', { stdio: 'inherit', env: { ...process.env, ANALYZE: 'true' } });\" && node scripts/check-bundle-budget.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "node scripts/run-tests-with-timeout.mjs",
@@ -24,6 +25,7 @@
     "@types/node": "^22.10.5",
     "fake-indexeddb": "^6.0.0",
     "happy-dom": "^21.0.4",
+    "rollup-plugin-visualizer": "^7.3.0",
     "typescript": "^5.7.3",
     "vite": "^6.0.11",
     "vite-plugin-pwa": "^2.0.0",

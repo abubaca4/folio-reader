@@ -2,15 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — CI Test Timing Fix (`LibraryView.test.ts`)
-- **Active Task**: Fixing flaky Preact `afterPaint` `IntersectionObserver` timing in `src/components/LibraryView.test.ts` on loaded CI runners
+- **Current Phase**: Phase 4.2 — Build Target, Dependabot & Bundle Analyzer Hygiene
+- **Active Task**: Setting explicit Vite `build.target` & prod-only `debugger` drop, configuring patch-only weekly Dependabot + PR verification in `.github/workflows/deploy-pages.yml`, and adding `rollup-plugin-visualizer` (`build:analyze`) + `scripts/check-bundle-budget.mjs`
 
 ## Active Work Plan (File-Level)
 
-Goal: Eliminate the CI `IntersectionObserver` effect timing race in `src/components/LibraryView.test.ts` and verify repeated deterministic runs + full build.
+Goal: Lock browser baseline target, strip `debugger` only in production, automate patch-only Dependabot checks without deploying PRs, and provide quick startup chunk visibility via `build:analyze` and `check-bundle-budget.mjs`.
 
-- [x] `src/components/LibraryView.test.ts` — poll/flush macrotasks cleanly until Preact's `useEffect` registers `observerCallback`, stub `IntersectionObserver` on both `globalThis` and `window`, and keep test isolation strict
-- [x] Verification & commit — run `npm run typecheck`, repeated `LibraryView.test.ts` runs, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
+- [x] `vite.config.ts`, `package.json`, `package-lock.json` — set `build.target` (`['es2020', 'chrome108', 'edge108', 'firefox113', 'safari16.4']`), `esbuild` production-only `drop: ['debugger']`, install `rollup-plugin-visualizer`, add `build:analyze` & post-build `check-bundle-budget.mjs`
+- [x] `.github/dependabot.yml`, `.github/workflows/deploy-pages.yml` — configure weekly patch-only grouped `npm` + `github-actions` Dependabot, add `pull_request` trigger to `build`, and keep `configure-pages` / `upload-pages-artifact` / `deploy` gated to `github.event_name != 'pull_request'`
+- [x] `scripts/check-bundle-budget.mjs`, `AGENTS.md` — print top JS chunks (raw + gzip) & warn cleanly if entry `dist/assets/index-*.js` exceeds `300 kB` raw / `100 kB` gzip; document `npm run build:analyze` in `AGENTS.md` Section 2
+- [x] Verification & commit — run `npm run typecheck`, `npm test`, `npm run build`, and `npm run build:analyze`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -43,8 +45,8 @@ Goal: Eliminate the CI `IntersectionObserver` effect timing race in `src/compone
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of CI timing fix in `LibraryView.test.ts` (on top of `08847f5`, version stays `0.23.1`)
-- **Passing Commands**: `npm run typecheck`, 5 consecutive runs of `src/components/LibraryView.test.ts` (10/10 passed), `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 100 tests passed in 6.19s), `npm run build` (0 warnings; `folio-reader@0.23.1`, main entry `dist/assets/index-GaYri6rn.js` `146.07 kB` / `42.44 kB` gzip, `dist/assets/parser.worker-DIZfo1Dj.js` `199.66 kB`, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 29 entries / `741.77 KiB`)
+- **Last Commit**: pending commit of build target, Dependabot & bundle analyzer CI hygiene (on top of `3dc56be`, version stays `0.23.1`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 100 tests passed), `npm run build:analyze` (generated gitignored `dist/stats.html`), `npm run build` (0 warnings; `folio-reader@0.23.1`, main entry `dist/assets/index-BSfzI4ku.js` `142.82 kB` / `41.46 kB` gzip, `dist/assets/parser.worker-Boo3q1ug.js` `199.18 kB`, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 29 entries / `735.18 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).
