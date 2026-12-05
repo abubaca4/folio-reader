@@ -65,3 +65,12 @@ Open the **Settings** tab in your Dropbox app:
   ```
 - **Runtime override**:
   Users can also enter or override the public Dropbox **App key** (and optional books subfolder inside the App Folder) directly inside the app's cloud source settings without rebuilding `dist/`.
+
+## Deploying to GitHub Pages
+
+This repository includes [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml), which automatically runs `npm run typecheck`, `npm test`, `npm run build`, and publishes `dist/` on pushes to `main`/`master` that modify app files (or when triggered manually via **workflow_dispatch**). Docs-only and script-only changes (`*.md`, `docs/**`, `scripts/**`) do not trigger deployments.
+
+1. In your GitHub repository, open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**.
+2. *(Optional)* To bake in a default public Dropbox App key, add a repository variable named `VITE_DROPBOX_APP_KEY` under **Settings → Secrets and variables → Actions → Variables** (users can also enter or override the App key at runtime in Folio Reader's Settings).
+3. In the [Dropbox App Console](https://www.dropbox.com/developers/apps) under **OAuth 2 → Redirect URIs**, add your published GitHub Pages URL (with trailing slash), for example:
+   `https://<username>.github.io/<repo-name>/`

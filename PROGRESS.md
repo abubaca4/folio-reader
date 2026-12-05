@@ -2,16 +2,16 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Local History Preservation on Cache Clear & Global Drag-and-Drop
-- **Active Task**: Persisting opened books' progress/anchors in local IndexedDB `progressIndex` even without a cloud SyncProvider (protecting history on `clearUnpinned` / `evictBook`), and adding flicker-free global drag-and-drop file opening across both Library and Reader views
+- **Current Phase**: Phase 4.2 — GitHub Pages CI/CD Deployment Workflow
+- **Active Task**: Adding automated GitHub Pages deployment via GitHub Actions (`.github/workflows/deploy-pages.yml`) and deployment documentation in `README.md`
 
 ## Active Work Plan (File-Level)
 
-Goal: Never lose reading history/progress when clearing cache in local-only mode, and enable full-viewport drag-and-drop book opening from both Library and Reader.
+Goal: Automate building, testing, and deploying Folio Reader to GitHub Pages when application files change, with optional `VITE_DROPBOX_APP_KEY` repository variable support.
 
-- [x] `src/sync/localHistory.ts`, `src/sync/syncEngine.ts`, `src/storage/cacheManager.ts`, `src/sync/cloudBookLoader.ts`, `src/components/reader/ReaderView.tsx` — always persist every opened book's `ProgressIndexEntry` (with `anchor`, `bookmarks`, `%`, `t`) in local IndexedDB `progressIndex` on open, progress save, and before `clearUnpinnedBookCache` / `removeBookFromCache` / `evictBook` (synced & local-only modes)
-- [x] `src/parsers/localImportHelper.ts`, `src/components/LibraryView.tsx`, `src/App.tsx`, `src/i18n/en.ts` & `ru.ts`, `src/styles/app.css` — share local import/identity-linking pipeline and add nested-counter global drag-and-drop overlay (`Drag & drop` on Library & Reader views) opening dropped books directly in Reader
-- [x] `src/sync/localHistory.test.ts` (or `src/storage/storage.test.ts`), `src/components/LibraryView.test.ts` & `src/reader/reader.test.ts` — add Vitest regression tests for cache-clear history retention without cloud sync and global drag-and-drop on Library & Reader; run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
+- [x] `.github/workflows/deploy-pages.yml` — add path-filtered (`main`/`master`, `workflow_dispatch`) build & deploy workflow using latest 2026 actions (`checkout@v7`, `setup-node@v7`, `configure-pages@v6`, `upload-pages-artifact@v5`, `deploy-pages@v5`) and minimal permissions
+- [x] `README.md` — add "Deploying to GitHub Pages" section covering Source = GitHub Actions, optional `VITE_DROPBOX_APP_KEY` variable, and Dropbox Redirect URIs
+- [x] Verification & commit — run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -44,8 +44,8 @@ Goal: Never lose reading history/progress when clearing cache in local-only mode
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of Phase 4.2 local history preservation on cache clear & global drag-and-drop (on top of `eb22fbb`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 99 tests passed in 5.97s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 137 modules, Workbox `dist/sw.js` with 14 precached entries / `732.72 KiB`)
+- **Last Commit**: pending commit of GitHub Pages deployment workflow & README docs (on top of `c12283a`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 99 tests passed in 5.99s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 137 modules, Workbox `dist/sw.js` with 14 precached entries / `732.72 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).
