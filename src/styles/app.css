@@ -677,6 +677,42 @@
   opacity: 1;
 }
 
+.fullscreen-exit-pill-desktop {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  z-index: 40;
+  opacity: 0.9;
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+
+.fullscreen-exit-pill-desktop:hover,
+.fullscreen-exit-pill-desktop:focus-visible {
+  opacity: 1;
+}
+
+.fullscreen-exit-pill-desktop.fullscreen-exit-pill-compact {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  line-height: 1;
+  opacity: 0.35;
+  background: var(--color-surface);
+  background: color-mix(in srgb, var(--color-surface) 72%, transparent);
+  border-color: color-mix(in srgb, var(--color-border) 70%, transparent);
+}
+
+.fullscreen-exit-pill-desktop.fullscreen-exit-pill-compact:hover,
+.fullscreen-exit-pill-desktop.fullscreen-exit-pill-compact:focus-visible {
+  opacity: 0.95;
+  background: var(--color-surface);
+  border-color: var(--color-border);
+}
+
 .reader-article-frame {
   position: relative;
   box-sizing: border-box;

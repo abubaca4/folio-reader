@@ -28,7 +28,11 @@ import {
   globalPercentToLocation,
   virtualPageToLocation,
 } from '@/reader/chapterMetrics';
-import { computeNextHeaderOffset, setDocumentScrollY } from '@/reader/scrollChrome';
+import {
+  clampColumnWidthPx,
+  computeNextHeaderOffset,
+  setDocumentScrollY,
+} from '@/reader/scrollChrome';
 import { isTouchOrMobileViewport } from '@/reader/tapZones';
 import { createWakeLockController } from '@/reader/wakeLock';
 import { navigateTo } from '@/router/hashRouter';
@@ -75,6 +79,33 @@ import { type PaginatedTarget, PaginatedView } from './PaginatedView';
 import { ChapterTickProgressBar, ReaderStatusBar } from './ReaderBars';
 import { SearchModal } from './SearchModal';
 import { TocModal } from './TocModal';
+
+export const DESKTOP_EXIT_GUTTER_MIN_PX = 190;
+
+export function resolveDesktopExitFullscreenCompact(params: {
+  isMobileViewport: boolean;
+  windowWidth: number;
+  columnRight: number | null;
+  desktopMaxWidthMode: 'auto' | 'custom';
+  desktopMaxWidthPx: number;
+}): boolean {
+  if (params.isMobileViewport) return false;
+  const safeWindowWidth = Math.max(0, params.windowWidth);
+  const hasMeasuredRect =
+    params.columnRight !== null && Number.isFinite(params.columnRight) && params.columnRight > 0;
+  const effectiveColWidth =
+    params.desktopMaxWidthMode === 'auto'
+      ? safeWindowWidth
+      : Math.min(
+          clampColumnWidthPx(params.desktopMaxWidthPx, safeWindowWidth),
+          Math.max(0, safeWindowWidth - 24)
+        );
+  const effectiveColumnRight = hasMeasuredRect
+    ? params.columnRight!
+    : Math.min(safeWindowWidth, safeWindowWidth / 2 + effectiveColWidth / 2);
+  const rightGutter = Math.max(0, safeWindowWidth - effectiveColumnRight);
+  return rightGutter < DESKTOP_EXIT_GUTTER_MIN_PX;
+}
 
 export type ThemeCycleMode = 'light' | 'dark' | 'auto';
 
@@ -193,16 +224,9 @@ export function ReaderView({
     remote: BookStateRecord;
   } | null>(null);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => isTouchOrMobileViewport());
+  const [desktopExitCompact, setDesktopExitCompact] = useState<boolean>(false);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const updateViewport = () => {
-      setIsMobileViewport(isTouchOrMobileViewport());
-    };
-    window.addEventListener('resize', updateViewport);
-    return () => window.removeEventListener('resize', updateViewport);
-  }, []);
-
+  const articleFrameRef = useRef<HTMLDivElement>(null);
   const saveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const bookRef = useRef<BookMetadata | null>(null);
@@ -225,6 +249,43 @@ export function ReaderView({
 
   const isDocumentScroll = Boolean(book && settings.readingMode !== 'paginated');
   const isMobileCollapsible = Boolean(isDocumentScroll && isMobileViewport && !isFullscreen);
+
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined') return;
+    const measureExitGutter = () => {
+      const mobile = isTouchOrMobileViewport();
+      setIsMobileViewport(mobile);
+      const colRight = articleFrameRef.current?.getBoundingClientRect().right ?? null;
+      setDesktopExitCompact(
+        resolveDesktopExitFullscreenCompact({
+          isMobileViewport: mobile,
+          windowWidth: window.innerWidth,
+          columnRight: colRight,
+          desktopMaxWidthMode: settings.desktopMaxWidthMode,
+          desktopMaxWidthPx: settings.desktopMaxWidthPx,
+        })
+      );
+    };
+
+    measureExitGutter();
+    window.addEventListener('resize', measureExitGutter);
+    const frameEl = articleFrameRef.current;
+    const ro =
+      typeof ResizeObserver !== 'undefined' && frameEl
+        ? new ResizeObserver(() => measureExitGutter())
+        : null;
+    if (ro && frameEl) ro.observe(frameEl);
+    return () => {
+      window.removeEventListener('resize', measureExitGutter);
+      ro?.disconnect();
+    };
+  }, [
+    isFullscreen,
+    settings.desktopMaxWidthMode,
+    settings.desktopMaxWidthPx,
+    settings.extendedReadingArea,
+    book?.pathHash,
+  ]);
 
   const resetMobileChromeOffset = useCallback(() => {
     bottomOffsetRef.current = 0;
@@ -1047,19 +1108,38 @@ export function ReaderView({
       data-testid="reader-view"
       lang={normalizeBookLanguage(book?.language)}
     >
-      <div class="reader-article-frame">
+      {showExitFullscreenButton && !isMobileViewport && (
+        <button
+          type="button"
+          class={`fullscreen-exit-pill fullscreen-exit-pill-desktop ${desktopExitCompact ? 'fullscreen-exit-pill-compact' : ''}`}
+          data-testid="exit-fullscreen-btn"
+          data-compact={desktopExitCompact ? 'true' : 'false'}
+          aria-label={t('reader.exitFullscreen')}
+          title={t('reader.exitFullscreen')}
+          onClick={(e) => {
+            (e.currentTarget as HTMLButtonElement).blur();
+            onFullscreenChange(false);
+          }}
+        >
+          {desktopExitCompact ? '×' : t('reader.exitFullscreen')}
+        </button>
+      )}
+
+      <div ref={articleFrameRef} class="reader-article-frame">
         {book && (!isFullscreen || settings.showHeaderInFullscreen) && (
           <div ref={compactHeaderRef} class="reader-compact-header" data-testid="reader-compact-header">
             <span class="reader-compact-header-text">{headerIndicator}</span>
           </div>
         )}
 
-        {showExitFullscreenButton && (
+        {showExitFullscreenButton && isMobileViewport && (
           <div class="fullscreen-exit-anchor">
             <button
               type="button"
               class="fullscreen-exit-pill"
               data-testid="exit-fullscreen-btn"
+              aria-label={t('reader.exitFullscreen')}
+              title={t('reader.exitFullscreen')}
               onClick={(e) => {
                 (e.currentTarget as HTMLButtonElement).blur();
                 onFullscreenChange(false);

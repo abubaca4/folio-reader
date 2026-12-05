@@ -10,7 +10,7 @@ import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
 import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
 import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
 import { PaginatedView } from '@/components/reader/PaginatedView';
-import { ReaderView } from '@/components/reader/ReaderView';
+import { ReaderView, resolveDesktopExitFullscreenCompact } from '@/components/reader/ReaderView';
 import { TocModal } from '@/components/reader/TocModal';
 import { SettingsView } from '@/components/SettingsView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
@@ -2827,6 +2827,119 @@ describe('reader metrics, anchoring, search & settings', () => {
     } finally {
       render(null, host);
       host.remove();
+    }
+  });
+
+  it('places desktop exit-fullscreen button in outer margin when gutter >= 190px and collapses to compact translucent × when narrow', async () => {
+    expect(
+      resolveDesktopExitFullscreenCompact({
+        isMobileViewport: false,
+        windowWidth: 1280,
+        columnRight: 1020,
+        desktopMaxWidthMode: 'custom',
+        desktopMaxWidthPx: 760,
+      })
+    ).toBe(false);
+
+    expect(
+      resolveDesktopExitFullscreenCompact({
+        isMobileViewport: false,
+        windowWidth: 1280,
+        columnRight: 1120,
+        desktopMaxWidthMode: 'custom',
+        desktopMaxWidthPx: 960,
+      })
+    ).toBe(true);
+
+    expect(
+      resolveDesktopExitFullscreenCompact({
+        isMobileViewport: true,
+        windowWidth: 390,
+        columnRight: 390,
+        desktopMaxWidthMode: 'auto',
+        desktopMaxWidthPx: 760,
+      })
+    ).toBe(false);
+
+    const meta = makeMeta({ pathHash: 'desktop-exit-gutter-book', chapterCount: 1, chapterWeights: [600] });
+    await putBookMetadata(meta);
+    await putChaptersBatch([
+      {
+        pathHash: meta.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Desktop Gutter Test',
+        html: '<p data-block="0">Wide monitor reading test.</p>',
+        charCount: 100,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+
+    const origInnerWidth = window.innerWidth;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+      saveReaderSettings({
+        ...loadReaderSettings(),
+        readingMode: 'paginated',
+        desktopMaxWidthMode: 'custom',
+        desktopMaxWidthPx: 760,
+      });
+
+      render(
+        h(ReaderView, {
+          pathHash: meta.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen: true,
+          onFullscreenChange: () => {},
+        }),
+        host
+      );
+      await new Promise((r) => setTimeout(r, 40));
+
+      const wideBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLButtonElement;
+      expect(wideBtn).not.toBeNull();
+      expect(wideBtn.closest('.reader-article-frame')).toBeNull();
+      expect(wideBtn.classList.contains('fullscreen-exit-pill-desktop')).toBe(true);
+      expect(wideBtn.classList.contains('fullscreen-exit-pill-compact')).toBe(false);
+      expect(wideBtn.getAttribute('data-compact')).toBe('false');
+      expect(wideBtn.textContent?.trim()).toBe('Exit Fullscreen');
+
+      // Full-width / narrow right gutter (< 190px) -> collapses to translucent compact × with accessible label
+      saveReaderSettings({
+        ...loadReaderSettings(),
+        desktopMaxWidthMode: 'auto',
+      });
+      await new Promise((r) => setTimeout(r, 40));
+
+      const compactBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLButtonElement;
+      expect(compactBtn).not.toBeNull();
+      expect(compactBtn.classList.contains('fullscreen-exit-pill-compact')).toBe(true);
+      expect(compactBtn.getAttribute('data-compact')).toBe('true');
+      expect(compactBtn.textContent?.trim()).toBe('×');
+      expect(compactBtn.getAttribute('aria-label')).toBe('Exit Fullscreen');
+      expect(compactBtn.getAttribute('title')).toBe('Exit Fullscreen');
+
+      // Shrinking window width below threshold with custom width also collapses on resize
+      saveReaderSettings({
+        ...loadReaderSettings(),
+        desktopMaxWidthMode: 'custom',
+        desktopMaxWidthPx: 760,
+      });
+      Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
+      window.dispatchEvent(new Event('resize'));
+      await new Promise((r) => setTimeout(r, 40));
+
+      const resizedBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLButtonElement;
+      expect(resizedBtn.classList.contains('fullscreen-exit-pill-compact')).toBe(true);
+      expect(resizedBtn.textContent?.trim()).toBe('×');
+    } finally {
+      render(null, host);
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
     }
   });
 });
