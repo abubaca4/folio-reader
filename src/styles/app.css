@@ -6,6 +6,13 @@
   color: var(--color-text);
 }
 
+.app-shell:not(.app-shell-reader) {
+  width: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
+  touch-action: pan-y;
+}
+
 .topbar {
   position: sticky;
   top: 0;
@@ -147,7 +154,15 @@
   padding: calc(20px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(84px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
 }
 
+.main-content:not(.main-content-reader) {
+  overflow-x: clip;
+  overflow-y: visible;
+  touch-action: pan-y;
+}
+
 .card {
+  min-width: 0;
+  max-width: 100%;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -1676,7 +1691,7 @@
 
 .settings-section-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 10px;
   margin-top: 10px;
 }
@@ -1753,6 +1768,7 @@
   }
 
   .main-content {
+    max-width: 100%;
     padding: calc(12px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) calc(76px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
   }
 
@@ -1841,6 +1857,9 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  width: 100%;
+  min-width: 0;
+  touch-action: pan-y;
 }
 
 .settings-column {
@@ -1848,6 +1867,8 @@
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+  max-width: 100%;
+  touch-action: pan-y;
 }
 
 @media (min-width: 1024px) {

@@ -1,0 +1,131 @@
+export type KnownBookProviderType = 'local' | 'dropbox' | 'webdav';
+export type KnownSyncProviderType = 'dropbox' | 'gdrive-appdata' | 'webdav';
+export type ProviderType = KnownBookProviderType | KnownSyncProviderType | (string & {});
+
+export interface CloudFileEntry {
+  id: string;
+  name: string;
+  /** Normalized POSIX path from source root, e.g. "BOOKS/fanfics/SWvsWH40K.epub" */
+  relativePath: string;
+  isFolder: boolean;
+  size: number;
+  /** Unix timestamp (ms) */
+  mtime: number;
+  /** Provider version/change tag (rev / eTag / cTag) */
+  eTag?: string;
+  /** Optional provider-computed content hash (e.g. Dropbox 4 MiB block content_hash) */
+  providerHash?: string;
+}
+
+export interface BookSourceProvider {
+  readonly sourceId: string;
+  readonly providerType: ProviderType;
+  readonly displayName: string;
+
+  isAuthenticated(): Promise<boolean>;
+  authenticate(): Promise<void>;
+  logout(): Promise<void>;
+
+  listDirectory(relativePath: string): Promise<CloudFileEntry[]>;
+  getFileMeta(relativePath: string): Promise<CloudFileEntry | null>;
+  downloadFileStream(relativePath: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
+}
+
+export interface SyncProvider {
+  readonly providerType: ProviderType;
+  readonly displayName: string;
+
+  isAuthenticated(): Promise<boolean>;
+  authenticate(): Promise<void>;
+  logout(): Promise<void>;
+
+  readSyncFile(relativePath: string): Promise<Uint8Array | null>;
+  writeSyncFile(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
+  deleteSyncFile(relativePath: string): Promise<void>;
+}
+
+export interface ParsedSourceUri {
+  sourceUri: string;
+  accountLabel?: string;
+  providerType: string;
+  relativePath: string;
+}
+
+/**
+ * Normalize a relative POSIX path (strips leading slashes, collapses duplicates, resolves `.` / `..` safely,
+ * while preserving optional `::innerPath` multi-book archive suffixes).
+ */
+export function normalizeRelativePosixPath(rawPath: string): string {
+  const archiveSep = rawPath.indexOf('::');
+  const outer = archiveSep >= 0 ? rawPath.slice(0, archiveSep) : rawPath;
+  const inner = archiveSep >= 0 ? rawPath.slice(archiveSep + 2) : null;
+
+  const normalizeSegmentPart = (part: string): string => {
+    const posix = part.replace(/\\/g, '/').trim();
+    const out: string[] = [];
+    for (const seg of posix.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') {
+        if (out.length > 0) out.pop();
+        continue;
+      }
+      out.push(seg);
+    }
+    return out.join('/');
+  };
+
+  const normOuter = normalizeSegmentPart(outer);
+  if (inner === null) return normOuter;
+  const normInner = normalizeSegmentPart(inner);
+  return normInner ? `${normOuter}::${normInner}` : normOuter;
+}
+
+const SOURCE_URI_RE = /^(?:([^/@:\s]+)@)?([a-z0-9][a-z0-9._-]*):\/(.*)$/i;
+
+/**
+ * Format a canonical sourceUri:
+ * - With account/label: `<accountOrLabel>@<providerType>:/<relativePath>` (e.g. `user@dropbox:/books/Dune.epub`)
+ * - Without account/label (e.g. local files): `<providerType>:/<relativePath>` (e.g. `local:/Dune.fb2`)
+ */
+export function formatSourceUri(params: {
+  providerType: string;
+  relativePath: string;
+  accountLabel?: string;
+}): string {
+  const provider = params.providerType.trim().toLowerCase();
+  if (!provider) {
+    throw new Error('providerType is required to format sourceUri');
+  }
+  const normalizedPath = normalizeRelativePosixPath(params.relativePath);
+  const label = params.accountLabel?.trim();
+  const authority = label ? `${label}@${provider}` : provider;
+  return `${authority}:/${normalizedPath}`;
+}
+
+/**
+ * Parse a canonical `sourceUri` into its components, or return null if input is not a `sourceUri`.
+ */
+export function parseSourceUri(uri: string): ParsedSourceUri | null {
+  const trimmed = uri.trim();
+  const match = SOURCE_URI_RE.exec(trimmed);
+  if (!match) return null;
+  const accountLabel = match[1]?.trim() || undefined;
+  const providerType = match[2]!.toLowerCase();
+  const relativePath = normalizeRelativePosixPath(match[3] ?? '');
+  return {
+    sourceUri: formatSourceUri({ providerType, relativePath, accountLabel }),
+    accountLabel,
+    providerType,
+    relativePath,
+  };
+}
+
+/**
+ * Strip any `<accountOrLabel>@<providerType>:/` (or `<providerType>:/`) prefix so
+ * cross-source path-suffix matching compares only normalized relative POSIX paths.
+ */
+export function stripSourceUriPrefix(uriOrPath: string): string {
+  const parsed = parseSourceUri(uriOrPath);
+  if (parsed) return parsed.relativePath;
+  return normalizeRelativePosixPath(uriOrPath);
+}

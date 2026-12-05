@@ -245,5 +245,12 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(appCss).toContain('widows: 1;');
     expect(appCss).toContain('white-space: normal;');
     expect(appCss).toContain('.toc-list-nested');
+
+    // Mobile Settings outer-margin / edge vertical scroll regression check.
+    expect(appCss).toContain('.app-shell:not(.app-shell-reader)');
+    expect(appCss).toContain('.main-content:not(.main-content-reader)');
+    expect(appCss).toContain('overflow-x: clip;');
+    expect(appCss).toMatch(/\.settings-columns\s*\{[^}]*touch-action:\s*pan-y;/s);
+    expect(appCss).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.main-content\s*\{[^}]*max-width:\s*100%;/);
   });
 });

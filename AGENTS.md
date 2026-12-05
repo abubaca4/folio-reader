@@ -91,6 +91,7 @@ export interface CloudFileEntry {
   size: number;
   mtime: number;        // Unix timestamp (ms)
   eTag?: string;        // Provider version/change tag (rev / eTag / cTag)
+  providerHash?: string; // Optional provider-computed content hash (e.g. Dropbox content_hash)
 }
 
 export interface BookSourceProvider {
@@ -119,6 +120,7 @@ export interface SyncProvider {
   writeSyncFile(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
   deleteSyncFile(relativePath: string): Promise<void>;
 }
+
 
 
 ```
@@ -153,7 +155,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 | File Path | Format | Purpose & Update Policy | 
 | ----- | ----- | ----- | 
-| `progress-index.json.gz` | Gzipped JSON | Compact index of **all previously opened books** (\~35–50 KB gzipped for 1,000 books). Each entry stores `{ bookId, contentHash, pathSuffix, fileName, title?, author?, p, t }`. Downloaded on sync so any cloud folder or local file matches its reading `%` and last-read date in memory. | 
+| `progress-index.json.gz` | Gzipped JSON | Compact index of **all previously opened books** (\~35–50 KB gzipped for 1,000 books). Each entry stores `{ bookId, contentHash, pathSuffix, fileName, sourceUri?, providerHashes?, title?, author?, p, t }` (with canonical `sourceUri` `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>`, plus optional `providerHashes` like Dropbox `content_hash`). Downloaded on sync so any cloud folder or local file matches its reading `%` and last-read date in memory. | 
 | `recent.json` | JSON | Ordered list of the latest 50–100 opened books (`bookId`, `sourceId?`, `relativePath?`, `fileName`, `title`, `author`, `percent`, `lastOpenedAt`). Loads the Recent view in 1 request. | 
 | `states/<bookId>.json` | JSON | Detailed per-book state created **only for opened books**: structural `ReadingAnchor`, bookmarks, per-book overrides, identity metadata (`contentHash`, `pathSuffix`, `fileName`, `title`, `author`), `updatedAt`. | 
 | `settings.json` | JSON | Synced reader preferences only (themes, typography, tap zones, `charsPerPage`, language override — NEVER Device-Local Settings). | 
@@ -180,7 +182,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
      * Match normalized `fileName` (e.g., `swvswh40k.epub`). When `title` and/or `author` metadata is available, require or strongly prioritize metadata agreement to avoid colliding generic filenames (like `book.fb2`).
 
-  * **Cloud Directory Preview (Before Download)**: When browsing a remote folder where `contentHash` is not yet known, match entries against `progress-index.json.gz` using **Priority 2 (`pathSuffix`) → Priority 3 (`fileName`)** so reading `%` and last-read date display immediately for all previously opened books without downloading them.
+  * **Cloud Directory Preview (Before Download)**: When browsing a remote folder where `contentHash` is not yet known, match entries against `progress-index.json.gz` using **provider `providerHash` (if available, e.g. Dropbox `content_hash`) → Priority 2 (`pathSuffix`, stripping any `<account>@<provider>:/` `sourceUri` prefix) → Priority 3 (`fileName`)** so reading `%` and last-read date display immediately for all previously opened books without downloading them.
 
 ### 3.4 Sync Engine, 3-Way Conflict Resolution & Remote Update Detection
 
@@ -266,7 +268,7 @@ To guarantee fast reading on Cortex-A53 and prevent truncation/OOM on huge books
 
 ### 4.3 Local Cache Quota, Pinning & LRU Eviction
 
-* **Storage Quota UI & Logical Data Separation**: In **Library**, display the actual **Book Cache size** (sum of cached raw book files + parsed chapters/footnotes/assets, showing `0 B` when no books are cached) alongside available browser quota (`navigator.storage.estimate()`) and call `navigator.storage.persist()` on first book cache. Guard **"Clear unpinned book cache"** with an explicit confirmation dialog and strictly delete only unpinned book payloads (never reading progress, bookmarks, settings, or custom fonts/backgrounds). Report **App & Service Data** (reading progress/history, custom fonts & backgrounds, and app shell/browser overhead) separately under **Settings → Device-Local Settings**, with an explicit confirmation-protected reset action.
+* **Storage Quota UI**: Use `navigator.storage.estimate()` to display used vs. available browser cache space in the library/settings UI. Call `navigator.storage.persist()` on first book cache to reduce OS eviction risk.
 
 * **Forced Caching ("Cache Offline" / Pin)**:
 
@@ -299,6 +301,7 @@ export interface ReadingAnchor {
 }
 
 
+
 ```
 
 **Resolution order when opening a book**:
@@ -319,7 +322,7 @@ export interface ReadingAnchor {
 
    * **Page-turn animations**: Configurable (`Slide`, `Fade`, `Page Flip / Cover` — AlReader-style GPU-composited cover/shadow page turn using `transform`, `opacity`, and `box-shadow` — and `None / Instant`).
 
-   * Strictly zero vertical scrollbar or half-clipped bottom lines (`orphans: 1; widows: 1;` on paginated prose, no reserved empty height when the page has no footnotes, and zero unnecessary inner/outer gaps so vertical margins can reach `0px` flush against the progress bar).
+   * Strictly zero vertical scrollbar or half-clipped bottom lines.
 
 2. **Chapter Scroll Mode**:
 
@@ -389,11 +392,9 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Table of Contents (TOC)**:
 
-  * Mobile-friendly 2-line AlReader-style rows: **Line 1** shows the full chapter title with natural multi-line wrapping (never truncated with `...`); **Line 2** shows chapter length on the left (`16 pp.` / `16 стр.`) and start position (`46.1%, p. 186` / `46.1%, стр. 186`) on the right.
+  * Hierarchical tree with **Expand All / Collapse All** controls.
 
-  * Hierarchical tree with **Expand All / Collapse All** controls when nested chapters exist; zero left indent/spacers on flat (non-hierarchical) TOCs, indentation only at `depth > 0` with a subtle bullet dot (`•`) on nested leaf items and expand/collapse carets only on parent nodes with children.
-
-  * Highlights/underlines the current chapter title.
+  * Highlights/underlines the current chapter; displays chapter length (pages) and start `%` / page number.
 
 * **In-Book Search**:
 
@@ -407,13 +408,26 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * Displays large readable cover (if cached, clickable for fullscreen lightbox), title, authors, language, year, series & volume number, genres, annotation, and file path/size/cache status.
 
-* **Library / File Browser (Multi-Source)**:
+* **Library / File Browser (Recent-First + Library Side Drawer)**:
 
-  * Views: **Recent**, **Sources / Cloud Folders** (switchable between all connected `BookSourceProvider`s such as Dropbox, WebDAV, etc., plus Local files), and **Cached / Offline Books**.
+  * **Main Screen (Recent History)**: Defaults directly to the **Recent Books** list with reading `%` and last-read date (matched from `progress-index.json.gz`). Supports drag-and-drop of local files on desktop.
 
-  * Each book row shows: cover thumbnail (only if cached locally), filename, `Author • Title`, format + file size + file date, **reading `%` + last read date** (matched from `progress-index.json.gz`), and a **Cache / Pin** button.
+  * **Compact Top Cache Bar**: A slim single-line bar at the top showing current **Book Cache** size (book payloads only, excluding service data) + a **Clear** button (clears unpinned book cache after confirmation).
 
-  * Header includes a manual **Refresh Catalog** button (for active cloud source) and a **Cache Quota** indicator.
+  * **Clean Book Row Interactions**:
+    * Clicking/tapping anywhere on a book row opens the book directly (no separate "Open" text button).
+    * Shows cover thumbnail (only if cached locally), `Title` / `Author`, format/size/date, reading `%`, and a compact status indicator: a **green "Cached" badge** if stored locally, or the **source provider icon** (e.g., Dropbox / WebDAV) if cloud-only.
+    * Compact **Pin icon button** (lights up when pinned offline; replaces text "Pin" button).
+    * **Context Menu** (triggered by **long-press** on mobile, or right-click / subtle `⋮` button on desktop):
+      1. **Book Properties** (large cover + metadata + annotation).
+      2. **Remove from cache** (deletes local cached book file/parsed chapters to free space, preserving reading history & progress).
+      3. **Remove from history** (deletes local cache AND removes the book from reading history/recent list; never deletes the remote cloud file).
+
+  * **Library Side Drawer** (same slide-out drawer pattern as Reader):
+    * **Open from file** (local file picker in Web PWA; in future Tauri local mode, opens the built-in directory browser for the configured local library folder).
+    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens its folder browser directly with manual **Refresh Catalog** button; if 2+ are connected → shows source picker first, then folder navigation).
+    * **Cloud Connections Management**: add/remove cloud providers and choose the active **Sync Backend** (`SyncProvider`). In the available providers list, clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
+    * **ZIP Filename Encoding** setting (`Auto` / `UTF-8` / `CP866` / `Windows-1251`) lives inside this drawer.
 
 ### 6.5 Themes, Custom Cloud Resources & Typography
 
@@ -495,15 +509,13 @@ Execute in clear, verifiable phases rather than building everything at once:
 
    * Implement 3-state theme mode (`Light`/`Dark`/`Auto`), independent Light & Dark customizable profiles, AMOLED preset, custom font & background loading, full typography controls, desktop max-width & keyboard shortcuts, and `en`/`ru` i18n.
 
-4. **Phase 4 — Multi-Source Cloud Storage (`BookSourceProvider` + `SyncProvider`), Dropbox & 3-Tier Book Matching**:
+4. **Phase 4 — Multi-Source Cloud Storage (`BookSourceProvider` + `SyncProvider`), Dropbox, 3-Tier Book Matching & Library Redesign**:
 
-   * Implement decoupled `BookSourceProvider` (supporting multiple simultaneous sources: Local + clouds) and `SyncProvider` (single active sync backend) interfaces.
+   * **4.1 Interfaces, 3-Tier Identity & Dropbox Adapter**: Implement decoupled `BookSourceProvider` (multi-source) and `SyncProvider` (single sync backend), 3-tier book identity matcher (`src/sync/bookIdentity.ts` with Vitest tests), and the **Dropbox** adapter (PKCE + refresh tokens, Books + Sync).
 
-   * Implement 3-tier book identity matcher (`contentHash` → `pathSuffix` → `fileName` + metadata) in `src/sync/bookIdentity.ts` with comprehensive Vitest unit tests.
+   * **4.2 Sync Engine & Library Redesign**: Implement manual per-source `catalog-<sourceId>.json.gz`, `progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `settings.json`, offline-safe 3-way sync, background remote update detection, and the redesigned **Recent-first Library + Library Side Drawer** (slim cache bar, tap-to-open rows, pin icon, long-press context menu, cloud connection manager with capability badges, and ZIP encoding inside drawer).
 
-   * Implement **Dropbox** as the first concrete adapter (PKCE + refresh tokens, usable as both a Book Source and the Sync Backend) with manual per-source `catalog-<sourceId>.json.gz` builder, `progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `settings.json`, periodic/manual offline-safe 3-way sync, and background remote file update detection.
-
-   * **Phase 4b (Follow-Up Providers)**: Add **Google Drive (`drive.appdata`)** as a dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** as `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`).
+   * **4.3 (Follow-Up Providers)**: Add **Google Drive (`drive.appdata`)** as a dedicated `SyncProvider` ("Sync only") and **WebDAV (NAS/Nextcloud)** as `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`).
 
 5. **Phase 5 — Lazy WASM Archives (`.7z`/`.rar`) & Stress Testing**:
 

@@ -1,0 +1,67 @@
+# Folio Reader
+
+Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2** and **EPUB** (including `.zip` / `.fb2.zip` archives), built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chrome, Edge, Firefox, Safari).
+
+## Key Features
+
+- **Zero Backend & Path-Agnostic Hosting**: Static `dist/` bundle works cleanly at `/`, `/<repo>/` on GitHub Pages, or any HTTPS subpath without rebuilding (`base: './'`, hash routing `#/...`, runtime OAuth `redirectUri`).
+- **Offline-First Storage**: Streams book binaries directly into **OPFS** without loading large EPUBs into JS heap, caches parsed chapters/assets in **IndexedDB**, and supports book pinning & LRU quota management.
+- **Large-File Resilience**: Streaming SAX FB2 parser (`saxes`) inside a Web Worker for 8+ MB FB2 books, plus lazy per-chapter `@zip.js/zip.js` extraction for 275+ MB image-heavy EPUBs.
+- **Three Reading Modes & Ergonomics**: Paginated (Slide / Fade / Page Flip Cover animations, zero vertical overflow), Chapter Scroll, and virtualized Continuous Book Scroll; customizable 9-zone mobile tap grid, footnotes preview/overlay, hierarchical TOC, in-book search, and safe-area-aware fullscreen chrome.
+- **Independent Light & Dark Profiles**: Presets (Day, Sepia, Night, AMOLED Black), granular typography & CSS custom properties, custom uploaded fonts/backgrounds, and `en` / `ru` localization.
+- **Decoupled Cloud Storage & Sync Architecture**: Multi-source `BookSourceProvider` + single `SyncProvider` interfaces, 3-tier cross-source book identity matching (`contentHash`, `providerHashes`, `pathSuffix`, `fileName`), and client-side Dropbox PKCE integration.
+
+## Development
+
+```bash
+npm install
+npm run dev         # Start Vite dev server
+npm run typecheck   # Strict TypeScript check (app + Vite/node config)
+npm test            # Run Vitest unit tests under timeout watchdog
+npm run build       # Build relocatable static bundle + PWA assets to dist/
+```
+
+## Dropbox Setup (App Folder + Client-Side PKCE)
+
+Folio Reader connects directly from the browser to Dropbox using **OAuth 2.0 Authorization Code Flow with PKCE** (`token_access_type=offline`) — **zero backend** and **never uses an App secret**.
+
+### 1. Create a Dropbox App
+
+1. Open the [Dropbox App Console](https://www.dropbox.com/developers/apps) and click **Create app**.
+2. **Choose an API**: select **Scoped access**.
+3. **Choose the type of access you need**: select **App folder** (limits access strictly to `/Apps/<YourAppName>/`).
+   - Dropbox API root `/` maps directly to `/Apps/<YourAppName>/`.
+   - You can optionally configure a subfolder prefix inside Settings (e.g. `Books`), while sync metadata is stored under `/.cloudreader/`.
+4. Enter an app name and click **Create app**.
+
+### 2. Configure Permissions (Scoped Access)
+
+Open the **Permissions** tab in your Dropbox app and enable:
+
+- `files.metadata.read` — list book folders and read `content_hash` / file metadata
+- `files.content.read` — stream book downloads and read sync files from `/.cloudreader/`
+- `files.content.write` — write progress index, reading states, and synced settings under `/.cloudreader/`
+- `account_info.read` *(optional)* — read account display metadata for multi-account labeling
+
+Click **Submit** at the bottom of the Permissions tab to save scopes.
+
+### 3. Configure OAuth 2 Redirect URIs (SPA / PKCE)
+
+Open the **Settings** tab in your Dropbox app:
+
+1. Copy your **App key** (public client ID). Do **not** use or expose the **App secret** anywhere in client code or `.env` files.
+2. Under **OAuth 2 → Redirect URIs**, add the exact base URL(s) where Folio Reader is hosted (including trailing slash, without `#` or query parameters — matching `new URL('./', window.location.href).href`), for example:
+   - Local development: `http://localhost:5173/`
+   - GitHub Pages: `https://<username>.github.io/<repo-name>/`
+   - Self-hosted NAS subpath: `https://nas.example.com/reader/`
+3. Ensure **Allow public clients (Implicit Grant & PKCE)** is enabled if presented in App Console settings.
+
+### 4. Configure the Public App Key in Folio Reader
+
+- **Build-time default (`.env.local`)**:
+  Create a local `.env.local` file (not committed to git) before running `npm run dev` or `npm run build`:
+  ```env
+  VITE_DROPBOX_APP_KEY=your_public_dropbox_app_key
+  ```
+- **Runtime override**:
+  Users can also enter or override the public Dropbox **App key** (and optional books subfolder inside the App Folder) directly inside the app's cloud source settings without rebuilding `dist/`.

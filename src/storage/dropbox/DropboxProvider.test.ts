@@ -1,0 +1,371 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  computeRuntimeRedirectUri,
+  DropboxApiError,
+  type DropboxKeyValueStorage,
+  DropboxProvider,
+  encodeDropboxApiArg,
+  generatePkceChallenge,
+} from './DropboxProvider';
+
+function createMockStorage(initial: Record<string, string> = {}): DropboxKeyValueStorage {
+  const store = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => {
+      store.set(k, v);
+    },
+    removeItem: (k) => {
+      store.delete(k);
+    },
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('DropboxProvider', () => {
+  it('computes dynamic runtime redirectUri without query or hash on subpaths', () => {
+    expect(computeRuntimeRedirectUri('https://user.github.io/folio-reader/?code=abc&state=1#/settings')).toBe(
+      'https://user.github.io/folio-reader/'
+    );
+    expect(computeRuntimeRedirectUri('https://nas.local/apps/reader/index.html#/library')).toBe(
+      'https://nas.local/apps/reader/'
+    );
+    expect(computeRuntimeRedirectUri('http://localhost:5173/')).toBe('http://localhost:5173/');
+  });
+
+  it('escapes Cyrillic and Unicode characters cleanly in Dropbox-API-Arg header', () => {
+    const encoded = encodeDropboxApiArg({ path: '/Книги/Дорога домой.fb2' });
+    expect(encoded).not.toMatch(/[^\x00-\x7f]/);
+    expect(JSON.parse(encoded)).toEqual({ path: '/Книги/Дорога домой.fb2' });
+  });
+
+  it('performs full client-side OAuth 2.0 PKCE authorize + code exchange without client_secret', async () => {
+    const tokenStorage = createMockStorage();
+    const pkceStorage = createMockStorage();
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe('https://api.dropboxapi.com/oauth2/token');
+      expect(init?.method).toBe('POST');
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      expect(form.get('grant_type')).toBe('authorization_code');
+      expect(form.get('code')).toBe('auth-code-123');
+      expect(form.get('client_id')).toBe('public-app-key');
+      expect(form.get('redirect_uri')).toBe('https://example.org/reader/');
+      expect(form.get('client_secret')).toBeNull();
+      expect(form.get('code_verifier')).toBeTruthy();
+
+      return jsonResponse({
+        access_token: 'dbx-access-1',
+        refresh_token: 'dbx-refresh-1',
+        expires_in: 14400,
+        account_id: 'dbid:AAA111222',
+      });
+    });
+
+    const provider = new DropboxProvider({
+      sourceId: 'dropbox:work',
+      appKey: 'public-app-key',
+      fetchFn: fetchMock,
+      tokenStorage,
+      pkceStorage,
+      now: () => 1_000_000,
+    });
+
+    expect(await provider.isAuthenticated()).toBe(false);
+
+    const req = await provider.createAuthorizationRequest('https://example.org/reader/');
+    const authUrl = new URL(req.url);
+    expect(authUrl.origin + authUrl.pathname).toBe('https://www.dropbox.com/oauth2/authorize');
+    expect(authUrl.searchParams.get('client_id')).toBe('public-app-key');
+    expect(authUrl.searchParams.get('response_type')).toBe('code');
+    expect(authUrl.searchParams.get('token_access_type')).toBe('offline');
+    expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(authUrl.searchParams.get('redirect_uri')).toBe('https://example.org/reader/');
+
+    // Verify S256 challenge matches persisted codeVerifier.
+    const savedPkce = JSON.parse(
+      pkceStorage.getItem('folio-reader:dropbox:pkce:dropbox:work') ?? '{}'
+    ) as { codeVerifier: string };
+    expect(authUrl.searchParams.get('code_challenge')).toBe(
+      await generatePkceChallenge(savedPkce.codeVerifier)
+    );
+
+    // Mismatched state rejects cleanly.
+    await expect(
+      provider.handleOAuthCallback('https://example.org/reader/?code=auth-code-123&state=wrong')
+    ).rejects.toThrow(/state mismatch/i);
+
+    const tokens = await provider.handleOAuthCallback(
+      `https://example.org/reader/?code=auth-code-123&state=${encodeURIComponent(req.state)}`
+    );
+    expect(tokens.accessToken).toBe('dbx-access-1');
+    expect(tokens.refreshToken).toBe('dbx-refresh-1');
+    expect(tokens.expiresAt).toBe(1_000_000 + 14_400_000);
+    expect(await provider.isAuthenticated()).toBe(true);
+    expect(provider.formatSourceUri('SciFi/Dune.epub')).toBe('dbid:AAA1112@dropbox:/SciFi/Dune.epub');
+  });
+
+  it('deduplicates concurrent token refreshes and retries once on 401', async () => {
+    let clock = 5_000_000;
+    const tokenStorage = createMockStorage({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'stale-access',
+        refreshToken: 'refresh-tok',
+        expiresAt: clock - 10_000,
+      }),
+    });
+
+    let refreshCount = 0;
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/oauth2/token')) {
+        refreshCount += 1;
+        return jsonResponse({
+          access_token: 'fresh-access',
+          refresh_token: 'rotated-refresh',
+          expires_in: 7200,
+        });
+      }
+      if (url.endsWith('/2/files/list_folder')) {
+        return jsonResponse({ entries: [], cursor: 'c1', has_more: false });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const provider = new DropboxProvider({
+      appKey: 'app-key',
+      fetchFn: fetchMock,
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => clock,
+    });
+
+    // Trigger two simultaneous listDirectory calls while expired -> only ONE refresh call.
+    const [r1, r2] = await Promise.all([provider.listDirectory(''), provider.listDirectory('Books')]);
+    expect(r1).toEqual([]);
+    expect(r2).toEqual([]);
+    expect(refreshCount).toBe(1);
+
+    // Even with non-expired timestamp, a 401 response forces refresh and succeeds on retry.
+    clock += 1000;
+    let listAttempt = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/oauth2/token')) {
+        refreshCount += 1;
+        return jsonResponse({ access_token: 'retried-access', expires_in: 3600 });
+      }
+      listAttempt += 1;
+      if (listAttempt === 1) {
+        return jsonResponse({ error_summary: 'expired_access_token/' }, 401);
+      }
+      return jsonResponse({ entries: [], cursor: 'c2', has_more: false });
+    });
+
+    await expect(provider.listDirectory('')).resolves.toEqual([]);
+    expect(refreshCount).toBe(2);
+    expect(listAttempt).toBe(2);
+  });
+
+  it('lists directories with continue pagination, App Folder subfolder prefix, and providerHash', async () => {
+    const tokenStorage = createMockStorage({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'valid-token',
+        refreshToken: 'refresh-tok',
+        expiresAt: 9_999_999_999,
+      }),
+    });
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      if (url.endsWith('/2/files/list_folder')) {
+        expect(body.path).toBe('/Library/SciFi');
+        return jsonResponse({
+          entries: [
+            {
+              '.tag': 'folder',
+              id: 'id:fld1',
+              name: 'Fanfics',
+              path_display: '/Library/SciFi/Fanfics',
+            },
+            {
+              '.tag': 'deleted',
+              name: 'Old.fb2',
+              path_display: '/Library/SciFi/Old.fb2',
+            },
+          ],
+          cursor: 'cursor-page-1',
+          has_more: true,
+        });
+      }
+      if (url.endsWith('/2/files/list_folder/continue')) {
+        expect(body.cursor).toBe('cursor-page-1');
+        return jsonResponse({
+          entries: [
+            {
+              '.tag': 'file',
+              id: 'id:file1',
+              name: 'SWvsWH40K.epub',
+              path_display: '/Library/SciFi/SWvsWH40K.epub',
+              size: 1234567,
+              rev: '015f0001abc',
+              content_hash: 'dbx-sha-block-hash-999',
+              server_modified: '2026-10-01T12:00:00Z',
+            },
+          ],
+          cursor: 'cursor-page-2',
+          has_more: false,
+        });
+      }
+      if (url.endsWith('/2/files/get_metadata')) {
+        if (body.path === '/Library/Missing.fb2') {
+          return jsonResponse({ error_summary: 'path/not_found/...' }, 409);
+        }
+        return jsonResponse({
+          '.tag': 'file',
+          id: 'id:file1',
+          name: 'SWvsWH40K.epub',
+          path_display: '/Library/SciFi/SWvsWH40K.epub',
+          size: 1234567,
+          rev: '015f0001abc',
+          content_hash: 'dbx-sha-block-hash-999',
+          server_modified: '2026-10-01T12:00:00Z',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const provider = new DropboxProvider({
+      appKey: 'app-key',
+      booksSubfolder: '/Library/',
+      fetchFn: fetchMock,
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+    });
+
+    const entries = await provider.listDirectory('SciFi');
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({
+      id: 'id:fld1',
+      name: 'Fanfics',
+      relativePath: 'SciFi/Fanfics',
+      isFolder: true,
+      size: 0,
+      mtime: 0,
+      eTag: undefined,
+      providerHash: undefined,
+    });
+    expect(entries[1]).toEqual({
+      id: 'id:file1',
+      name: 'SWvsWH40K.epub',
+      relativePath: 'SciFi/SWvsWH40K.epub',
+      isFolder: false,
+      size: 1234567,
+      mtime: Date.parse('2026-10-01T12:00:00Z'),
+      eTag: '015f0001abc',
+      providerHash: 'dbx-sha-block-hash-999',
+    });
+
+    const meta = await provider.getFileMeta('SciFi/SWvsWH40K.epub');
+    expect(meta?.providerHash).toBe('dbx-sha-block-hash-999');
+    expect(await provider.getFileMeta('Missing.fb2')).toBeNull();
+  });
+
+  it('streams downloads and implements SyncProvider read/write/delete under /.cloudreader/', async () => {
+    const syncFiles = new Map<string, Uint8Array>();
+    const tokenStorage = createMockStorage({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'valid-token',
+        expiresAt: 9_999_999_999,
+      }),
+    });
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+
+      if (url === 'https://content.dropboxapi.com/2/files/download') {
+        const arg = JSON.parse(headers.get('Dropbox-API-Arg') ?? '{}') as { path: string };
+        if (arg.path === '/Книги/Test.fb2') {
+          return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+        }
+        const stored = syncFiles.get(arg.path);
+        if (!stored) {
+          return jsonResponse({ error_summary: 'path/not_found/.' }, 409);
+        }
+        return new Response(new Uint8Array(stored), { status: 200 });
+      }
+
+      if (url === 'https://content.dropboxapi.com/2/files/upload') {
+        const arg = JSON.parse(headers.get('Dropbox-API-Arg') ?? '{}') as {
+          path: string;
+          mode: string;
+        };
+        expect(arg.mode).toBe('overwrite');
+        const body = init?.body as Uint8Array;
+        syncFiles.set(arg.path, new Uint8Array(body));
+        return jsonResponse({ name: arg.path });
+      }
+
+      if (url === 'https://api.dropboxapi.com/2/files/delete_v2') {
+        const { path } = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+        if (!syncFiles.has(path)) {
+          return jsonResponse({ error_summary: 'path_lookup/not_found/.' }, 409);
+        }
+        syncFiles.delete(path);
+        return jsonResponse({ metadata: { name: path } });
+      }
+
+      if (url === 'https://api.dropboxapi.com/2/auth/token/revoke') {
+        return new Response(null, { status: 200 });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const provider = new DropboxProvider({
+      appKey: 'app-key',
+      fetchFn: fetchMock,
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+    });
+
+    // BookSourceProvider downloadFileStream with Cyrillic path
+    const stream = await provider.downloadFileStream('Книги/Test.fb2');
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) chunks.push(value);
+    }
+    expect(chunks.reduce((sum, c) => sum + c.byteLength, 0)).toBe(4);
+
+    // SyncProvider operations under /.cloudreader/
+    expect(await provider.readSyncFile('recent.json')).toBeNull();
+    const payload = new TextEncoder().encode('{"recent":[]}');
+    await provider.writeSyncFile('recent.json', payload, 'application/json');
+    expect(syncFiles.has('/.cloudreader/recent.json')).toBe(true);
+
+    const readBack = await provider.readSyncFile('recent.json');
+    expect(readBack).toEqual(payload);
+
+    await provider.deleteSyncFile('recent.json');
+    expect(await provider.readSyncFile('recent.json')).toBeNull();
+    // Deleting again is idempotent (ignores 409 not_found).
+    await expect(provider.deleteSyncFile('recent.json')).resolves.toBeUndefined();
+
+    // Logout clears stored tokens cleanly.
+    await provider.logout();
+    expect(await provider.isAuthenticated()).toBe(false);
+    await expect(provider.listDirectory('')).rejects.toBeInstanceOf(DropboxApiError);
+  });
+});
