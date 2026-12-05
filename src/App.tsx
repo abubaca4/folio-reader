@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
   GlobeIcon,
   LibraryIcon,
+  MenuIcon,
   ReadingModeIcon,
   SettingsIcon,
   ThemeModeIcon,
@@ -91,6 +92,7 @@ export function App({
   const [isDocumentScroll, setIsDocumentScroll] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [hasCachedBook, setHasCachedBook] = useState(false);
+  const [libraryMenuSeq, setLibraryMenuSeq] = useState(0);
   const appShellRef = useRef<HTMLDivElement>(null);
   const langPickerRef = useRef<HTMLDivElement>(null);
   const topbarTouchRef = useRef<{ x: number; y: number } | null>(null);
@@ -364,7 +366,9 @@ export function App({
       )}
 
       <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''} ${isReaderRoute && isReaderFullscreen && settings.extendedReadingArea ? 'main-content-extended' : ''}`}>
-        {route.name === 'library' && <LibraryView />}
+        {route.name === 'library' && (
+          <LibraryView openMenuSeq={libraryMenuSeq} hasBottomMenuButton />
+        )}
 
         {route.name === 'reader' && (
           <ReaderView
@@ -411,6 +415,22 @@ export function App({
               <LibraryIcon className="bar-icon" />
               <span class="bottom-bar-label">{t('nav.library')}</span>
             </button>
+            {route.name === 'library' && (
+              <button
+                type="button"
+                class="nav-btn bar-icon-btn"
+                data-testid="library-menu-btn"
+                aria-label={t('reader.menu')}
+                title={t('reader.menu')}
+                onClick={(e) => {
+                  (e.currentTarget as HTMLButtonElement).blur();
+                  setLibraryMenuSeq((s) => s + 1);
+                }}
+              >
+                <MenuIcon className="bar-icon" />
+                <span class="bottom-bar-label">{t('reader.menu')}</span>
+              </button>
+            )}
             <button
               type="button"
               class="nav-btn bar-icon-btn"

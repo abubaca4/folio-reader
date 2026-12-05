@@ -2,18 +2,19 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2a — Cloud Sync Engine, OAuth Callback & Connection Store
-- **Active Task**: Implementing Cloud Connection Registry (`connectionStore.ts`), Dropbox OAuth 2.0 PKCE startup callback wiring, Sync Engine (`progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `settings.json`, offline queue, 3-way conflict handling, background remote file update detection, manual `catalog-<sourceId>.json.gz`), Reader/App lifecycle hooks, and Vitest unit tests
+- **Current Phase**: Phase 4.2b — Recent-First Library Redesign, Library Side Drawer & Cloud Folder Browser
+- **Active Task**: Redesigning `LibraryView` to Recent-First with slim top Book Cache bar, tap-to-open rows, green `Cached` vs. cloud source indicator, Pin icon, long-press/right-click/`⋮` context menu, Library Side Drawer (`App.tsx` Menu slot + file picker, cloud browser trigger, connection manager with capability badges, ZIP encoding), and `CloudBrowserView` (`catalog-<sourceId>.json.gz` + Refresh Catalog + instant `%` preview)
 
 ## Active Work Plan (File-Level)
 
-Goal: Implement Phase 4.2a (Cloud Connection Registry, Dropbox PKCE OAuth startup callback, and Cloud Sync Engine with unit tests), stopping cleanly before Phase 4.2b (Library UI Redesign).
+Goal: Implement Phase 4.2b (Recent-First Library redesign, Library Side Drawer, Cloud Connections UI, and Cloud Folder Browser) with full `en`/`ru` i18n, unit tests, and Playwright desktop & mobile verification.
 
-- [x] `src/types/book.ts` & `src/storage/db.ts` — add optional cloud identity fields (`sourceId`, `sourceUri`, `contentHash`, `providerHash`, `syncBookId`) on `BookMetadata` and IndexedDB helpers for `states` & `syncQueue` (`listBookStates`, `enqueueSyncItem`, `listSyncQueue`, `deleteSyncQueueItems`, `clearSyncQueue`)
-- [x] `src/storage/connectionStore.ts` & `src/storage/index.ts` — implement persistent Cloud Connection Registry (`BookSourceProvider[]` multi-source list + active `SyncProvider` selection) and startup Dropbox PKCE OAuth callback handler (`?code=...&state=...` -> token exchange -> `history.replaceState` cleanup)
-- [x] `src/sync/syncEngine.ts`, `src/sync/index.ts` & `src/sync/syncEngine.test.ts` — implement `CloudSyncEngine` (`progress-index.json.gz`, `recent.json` 50–100 items, `states/<bookId>.json`, `settings.json` synced-only filter, offline silent queue, 60s/`visibilitychange`/`pagehide`/close/status-tap triggers, 3-way conflict resolution, background remote file update detection, manual `catalog-<sourceId>.json.gz`) + Vitest test suite
-- [x] `src/App.tsx`, `src/storage/settingsStore.ts` & `src/components/reader/ReaderView.tsx` — wire startup OAuth callback handling, `settings` dirty marking + timestamp tracking, and Reader sync triggers (book open conflict check, dirty state queuing, periodic/visibility/close flush, manual status-bar sync, background book update refresh)
-- [x] Run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md` & `AGENTS.md` (if needed), and commit Phase 4.2a before stopping ahead of Phase 4.2b
+- [x] `src/storage/db.ts`, `src/storage/cacheManager.ts`, `src/sync/syncEngine.ts` & `src/sync/cloudBookLoader.ts` — add history removal (`deleteBookState`, `removeBookFromHistory`), cached `catalog-<sourceId>.json.gz` / `progress-index` / `recent` local persistence, and `openOrCacheCloudBook` stream-to-OPFS + Worker ingest + anchor restore helper
+- [x] `src/components/icons.tsx`, `src/i18n/en.ts` & `src/i18n/ru.ts` — add compact UI icons (`PinIcon`, `MoreVerticalIcon`, `CloudIcon`, `DropboxIcon`, `FolderIcon`, `RefreshIcon`, `PlusIcon`, `DownloadIcon`) and full `en`/`ru` localization strings
+- [x] `src/components/library/LibrarySideDrawer.tsx`, `src/components/library/CloudBrowserView.tsx` & `src/components/library/BookContextMenu.tsx` — build Library Side Drawer (file picker, Open from cloud, Connections manager with `"Books + Sync"` / `"Sync only"` capability badges, ZIP codepage), Cloud Folder Browser (`catalog-<sourceId>.json.gz` + live fallback + Refresh Catalog + download-free `%` match + cache/pin), and 3-action Context Menu (`Book Properties`, `Remove from cache`, `Remove from history`) integrated with Back-swipe overlay stack
+- [x] `src/components/LibraryView.tsx`, `src/App.tsx` & `src/styles/app.css` — redesign Library home screen (Recent-First list, slim Top Cache Bar, tap-to-open rows, desktop drag-and-drop, Pin icon, long-press/right-click/`⋮` context menu), add bottom-bar Menu slot for Library in `App.tsx`, and style responsive layout
+- [x] `src/components/LibraryView.test.ts` — add unit tests covering Library Recent-First rows, slim cache bar, tap-to-open, green `Cached` vs cloud source badges, Pin icon, context menu cache vs. history removal, Library Drawer capability badges, and Cloud Browser download-free `%` preview
+- [x] Run `npm run typecheck`, `npm test`, `npm run build`, verify desktop & mobile in Playwright (Edge & Firefox), update `PROGRESS.md`, and commit Phase 4.2b
 
 ## Phase Checklist
 
@@ -37,7 +38,7 @@ Goal: Implement Phase 4.2a (Cloud Connection Registry, Dropbox PKCE OAuth startu
 ### Phase 4 — Multi-Source Cloud Storage (`BookSourceProvider` + `SyncProvider`), Dropbox & Sync Engine
 - [x] **4.1 Interfaces, 3-Tier Book Identity & Dropbox Adapter**: Mobile Settings edge-scroll fix, decoupled `BookSourceProvider` & `SyncProvider` interfaces (`src/storage/providers.ts`), `providerHash` & canonical `sourceUri` (`<accountOrLabel>@<providerType>:/<relativePath>`), sampled `contentHash` & 3-tier `matchBookIdentity` (`src/sync/bookIdentity.ts`), client-side PKCE `DropboxProvider` for App Folder + `/.cloudreader/` (`src/storage/dropbox/DropboxProvider.ts`), unit tests, and Dropbox setup docs in `README.md`
 - [x] **4.2a Cloud Sync Engine, OAuth Callback & Connection Store**: Persistent multi-source `ConnectionStore` (`src/storage/connectionStore.ts`), startup Dropbox PKCE callback (`?code=...&state=...` -> `history.replaceState`), `CloudSyncEngine` (`progress-index.json.gz`, `recent.json` 50–100 entries with `sourceUri`, `states/<bookId>.json`, synced-only `settings.json`, offline IndexedDB queue, 60s/`visibilitychange`/`pagehide`/close/status-tap sync, 3-way conflict resolution, background remote update detection, manual `catalog-<sourceId>.json.gz`), unit tests, and `App.tsx`/`ReaderView.tsx` wiring
-- [ ] **4.2b Multi-Source Library UI Redesign & Dropbox Connect Flow**: Dropbox connect/disconnect/account config UI, multi-source library & folder browser (Local + Clouds), Recent/Catalog views with download-free `%` & local-only covers, "Cache Offline" / Pin actions, manual "Refresh Catalog" button, and cloud conflict/update UI polish
+- [x] **4.2b Multi-Source Library UI Redesign & Dropbox Connect Flow**: Recent-First Library Home Screen, slim Top Book Cache bar with clear confirmation, tap-to-open rows with green `Cached` badge vs. cloud source indicator, Pin icon, long-press/right-click/`⋮` Context Menu (`Book Properties`, `Remove from cache`, `Remove from history`), Library Side Drawer in bottom-bar Menu slot (`Open from file`, `Open from cloud`, Cloud Connections with `"Books + Sync"` / `"Sync only"` capability badges, ZIP encoding), and `CloudBrowserView` (`catalog-<sourceId>.json.gz` + live fallback, Refresh Catalog button, download-free `%` preview, cache/pin offline)
 - [ ] **4.3 Phase 4b Follow-Up Providers**: **Google Drive (`drive.appdata`)** dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`)
 
 ### Phase 5 — Lazy WASM Archives (`.7z`/`.rar`) & Stress Testing
@@ -46,13 +47,13 @@ Goal: Implement Phase 4.2a (Cloud Connection Registry, Dropbox PKCE OAuth startu
 
 ## Last Verified State
 
-- **Last Commit**: `3a3f585` -> Phase 4.1 committed; verified Phase 4.2a working tree on top
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 9 files, 81 tests in 5.45s), `npm run build` (`dist/assets/parser.worker-ClNUjj9M.js`, 130 modules, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `0ccd49e` -> Phase 4.2a committed; verified Phase 4.2b working tree on top
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 84 tests in 5.80s), `npm run build` (`dist/assets/parser.worker-ClNUjj9M.js`, 134 modules, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
-  - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified direct startup resume into non-fullscreen Reader view (`topbar` omitted), unified Bottom Control Bar (all 5 buttons with SVG icons + visible labels at `1280px`; icons-only with hidden labels at `390px`), Side Drawer (`9` icon-equipped action buttons without duplicate Theme switcher, plus Reading Mode / Page Flip Cover animation / Language selector / Font Size controls), Settings topbar + numeric `charsPerPage` input, mobile `chapter-scroll` `window` scrolling (`window.scrollY = 200`) with smooth downward bottom-bar retraction (`--mobile-bottom-offset: 89px -> 49px`) and full-width alignment (`363.2px`).
-  - **Mozilla Firefox** (`playwright-firefox`, `1280x800` & `390x844`, Phase 3): 0 console errors; verified independent Light Sepia preset (`#f6eedb`), `Synthetic Multi-Chapter EPUB` rendering in Continuous & Paginated (`487/487`) mobile modes (`scrollWidth === 390`), `en`/`ru` full Settings localization, and `localStorage` persistence across reload.
+  - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
+  - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).
 
 ## Known Issues & Exact Next Step
 
 - **Known Issues**: None.
-- **Exact Next Step**: Begin **Phase 4.2b** — Multi-Source Library UI Redesign, Dropbox connect/settings controls, multi-source folder browser, `recent.json` / `catalog-<sourceId>.json.gz` views with instant `%` previews, and manual "Refresh Catalog" flow.
+- **Exact Next Step**: Begin **Phase 4.3** — implement **Google Drive (`drive.appdata`)** dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** `BookSourceProvider` + `SyncProvider` (including `nginx` CORS docs in `README.md`), and wire them cleanly into `ConnectionStore` & Library Side Drawer.

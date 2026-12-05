@@ -6,6 +6,7 @@ import type { CacheLimitPreset } from '@/types/reader';
 import {
   clearAppServiceData,
   deleteBookContentData,
+  deleteBookState,
   estimateAppServiceData,
   estimateParsedBooksContentBytes,
   getBookMetadata,
@@ -124,6 +125,16 @@ export class CacheManager {
     }
     await deleteBookContentData(pathHash);
     return size;
+  }
+
+  /**
+   * Deletes local cached book bytes/parsed content AND removes the book's local reading state.
+   * Does not touch any remote cloud files.
+   */
+  async removeFromHistory(pathHash: string): Promise<number> {
+    const freed = await this.evictBook(pathHash);
+    await deleteBookState(pathHash);
+    return freed;
   }
 
   async clearUnpinned(): Promise<EvictionResult> {

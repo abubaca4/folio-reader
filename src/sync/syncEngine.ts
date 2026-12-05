@@ -166,6 +166,12 @@ export interface CloudSyncEngineOptions {
 }
 
 const SUPPORTED_CATALOG_EXTENSIONS = ['.fb2.zip', '.fb2', '.epub', '.zip', '.7z', '.rar'];
+const SYNC_CACHE_PROGRESS_KEY = '__sync_cache_progress-index.json.gz';
+const SYNC_CACHE_RECENT_KEY = '__sync_cache_recent.json';
+
+function getCatalogCacheKey(sourceId: string): string {
+  return `__sync_cache_${getCatalogSyncPath(sourceId)}`;
+}
 
 export function isSupportedCatalogFileName(name: string): boolean {
   const lower = name.trim().toLowerCase();
@@ -437,9 +443,28 @@ export class CloudSyncEngine {
     return { bookId, contentHash, updatedMeta: meta };
   }
 
+  private async readLocalCacheBytes(key: string): Promise<Uint8Array | null> {
+    try {
+      const blob = await this.fileStore.getFile(key);
+      if (!blob) return null;
+      return new Uint8Array(await blob.arrayBuffer());
+    } catch {
+      return null;
+    }
+  }
+
+  private async writeLocalCacheBytes(key: string, bytes: Uint8Array): Promise<void> {
+    try {
+      await this.fileStore.writeBytes(key, bytes);
+    } catch {
+      // Best-effort local sync cache persistence.
+    }
+  }
+
   async readRemoteProgressIndex(provider: SyncProvider): Promise<ProgressIndexEntry[]> {
     const raw = await provider.readSyncFile(PROGRESS_INDEX_PATH);
     if (!raw) return [];
+    await this.writeLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY, raw);
     const parsed = await decodeJsonGzip<ProgressIndexEntry[] | { entries?: ProgressIndexEntry[] }>(
       raw,
       this.compute
@@ -455,12 +480,47 @@ export class CloudSyncEngine {
   ): Promise<void> {
     this.cachedProgressIndex = entries;
     const compressed = await encodeJsonGzip(entries, this.compute);
+    await this.writeLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY, compressed);
     await provider.writeSyncFile(PROGRESS_INDEX_PATH, compressed, 'application/gzip');
+  }
+
+  async getCachedOrLoadProgressIndex(): Promise<ProgressIndexEntry[]> {
+    if (this.cachedProgressIndex && this.cachedProgressIndex.length > 0) {
+      return this.cachedProgressIndex;
+    }
+    const cachedRaw = await this.readLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY);
+    if (cachedRaw) {
+      try {
+        const parsed = await decodeJsonGzip<ProgressIndexEntry[] | { entries?: ProgressIndexEntry[] }>(
+          cachedRaw,
+          this.compute
+        );
+        const list = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.entries)
+            ? parsed.entries
+            : [];
+        this.cachedProgressIndex = list;
+        return list;
+      } catch {
+        // Ignore corrupt local sync cache and fall back to remote.
+      }
+    }
+    const provider = this.getSyncProvider();
+    if (provider && this.isOnline() && (await provider.isAuthenticated().catch(() => false))) {
+      try {
+        return await this.readRemoteProgressIndex(provider);
+      } catch {
+        return [];
+      }
+    }
+    return [];
   }
 
   async readRemoteRecent(provider: SyncProvider): Promise<RecentBookEntry[]> {
     const raw = await provider.readSyncFile(RECENT_BOOKS_PATH);
     if (!raw) return [];
+    await this.writeLocalCacheBytes(SYNC_CACHE_RECENT_KEY, raw);
     const parsed = decodeJsonUtf8<RecentBookEntry[] | RemoteRecentFile>(raw);
     if (Array.isArray(parsed)) return parsed;
     return Array.isArray(parsed?.items) ? parsed.items : [];
@@ -474,7 +534,35 @@ export class CloudSyncEngine {
       updatedAt: this.now(),
       items: sorted,
     };
-    await provider.writeSyncFile(RECENT_BOOKS_PATH, encodeJsonUtf8(payload), 'application/json');
+    const encoded = encodeJsonUtf8(payload);
+    await this.writeLocalCacheBytes(SYNC_CACHE_RECENT_KEY, encoded);
+    await provider.writeSyncFile(RECENT_BOOKS_PATH, encoded, 'application/json');
+  }
+
+  async getCachedOrLoadRecent(): Promise<RecentBookEntry[]> {
+    const cachedRaw = await this.readLocalCacheBytes(SYNC_CACHE_RECENT_KEY);
+    if (cachedRaw) {
+      try {
+        const parsed = decodeJsonUtf8<RecentBookEntry[] | RemoteRecentFile>(cachedRaw);
+        const items = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.items)
+            ? parsed.items
+            : [];
+        if (items.length > 0) return items;
+      } catch {
+        // Ignore malformed local cache.
+      }
+    }
+    const provider = this.getSyncProvider();
+    if (provider && this.isOnline() && (await provider.isAuthenticated().catch(() => false))) {
+      try {
+        return await this.readRemoteRecent(provider);
+      } catch {
+        return [];
+      }
+    }
+    return [];
   }
 
   async readRemoteBookState(
@@ -1099,9 +1187,11 @@ export class CloudSyncEngine {
       entries,
     };
 
+    const gz = await encodeJsonGzip(catalog, this.compute);
+    await this.writeLocalCacheBytes(getCatalogCacheKey(sourceProvider.sourceId), gz);
+
     const syncProvider = this.getSyncProvider();
     if (syncProvider && (await syncProvider.isAuthenticated())) {
-      const gz = await encodeJsonGzip(catalog, this.compute);
       await syncProvider.writeSyncFile(
         getCatalogSyncPath(sourceProvider.sourceId),
         gz,
@@ -1110,6 +1200,99 @@ export class CloudSyncEngine {
     }
 
     return catalog;
+  }
+
+  /**
+   * Reads a previously cached `catalog-<sourceId>.json.gz` (from local store first, or from
+   * active `SyncProvider` if online). Returns null if Refresh Catalog has never been run.
+   */
+  async readCachedSourceCatalog(sourceId: string): Promise<SourceCatalogFile | null> {
+    const cacheKey = getCatalogCacheKey(sourceId);
+    const localBytes = await this.readLocalCacheBytes(cacheKey);
+    if (localBytes) {
+      try {
+        return await decodeJsonGzip<SourceCatalogFile>(localBytes, this.compute);
+      } catch {
+        // Fall through to remote fetch if local copy is corrupted.
+      }
+    }
+
+    const syncProvider = this.getSyncProvider();
+    if (!syncProvider || !this.isOnline() || !(await syncProvider.isAuthenticated().catch(() => false))) {
+      return null;
+    }
+
+    const remoteBytes = await syncProvider.readSyncFile(getCatalogSyncPath(sourceId));
+    if (!remoteBytes) return null;
+    await this.writeLocalCacheBytes(cacheKey, remoteBytes);
+    return decodeJsonGzip<SourceCatalogFile>(remoteBytes, this.compute);
+  }
+
+  /**
+   * Removes a book from reading history (`progress-index`, `recent.json`, and local `states`)
+   * without touching the remote book file on cloud storage.
+   */
+  async removeBookFromHistory(params: {
+    bookId?: string;
+    sourceUri?: string;
+    pathSuffix?: string;
+  }): Promise<void> {
+    const targetBookId = params.bookId?.trim();
+    const targetUri = params.sourceUri?.trim();
+    const targetSuffix = params.pathSuffix?.trim().toLowerCase();
+
+    const matchesIndex = (entry: ProgressIndexEntry) =>
+      (targetBookId && entry.bookId === targetBookId) ||
+      (targetUri && entry.sourceUri === targetUri) ||
+      (targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix);
+
+    const matchesRecent = (entry: RecentBookEntry) =>
+      (targetBookId && entry.bookId === targetBookId) ||
+      (targetUri && entry.sourceUri === targetUri);
+
+    // Update local cached index & recent cleanly right away.
+    const localIdx = await this.getCachedOrLoadProgressIndex();
+    const nextIdx = localIdx.filter((e) => !matchesIndex(e));
+    if (nextIdx.length !== localIdx.length) {
+      this.cachedProgressIndex = nextIdx;
+      await this.writeLocalCacheBytes(
+        SYNC_CACHE_PROGRESS_KEY,
+        await encodeJsonGzip(nextIdx, this.compute)
+      );
+    }
+
+    const localRecent = await this.getCachedOrLoadRecent();
+    const nextRecent = localRecent.filter((e) => !matchesRecent(e));
+    if (nextRecent.length !== localRecent.length) {
+      await this.writeLocalCacheBytes(
+        SYNC_CACHE_RECENT_KEY,
+        encodeJsonUtf8({ updatedAt: this.now(), items: nextRecent })
+      );
+    }
+
+    // Best-effort sync deletion to cloud (never touches actual remote book binary!).
+    const provider = this.getSyncProvider();
+    if (provider && this.isOnline() && (await provider.isAuthenticated().catch(() => false))) {
+      try {
+        const remoteIdx = await this.readRemoteProgressIndex(provider);
+        const filteredIdx = remoteIdx.filter((e) => !matchesIndex(e));
+        if (filteredIdx.length !== remoteIdx.length) {
+          await this.writeRemoteProgressIndex(provider, filteredIdx);
+        }
+
+        const remoteRecent = await this.readRemoteRecent(provider);
+        const filteredRecent = remoteRecent.filter((e) => !matchesRecent(e));
+        if (filteredRecent.length !== remoteRecent.length) {
+          await this.writeRemoteRecent(provider, filteredRecent);
+        }
+
+        if (targetBookId) {
+          await provider.deleteSyncFile(getBookStateSyncPath(targetBookId));
+        }
+      } catch {
+        // Offline / transient network errors shouldn't block local history removal.
+      }
+    }
   }
 
   /**

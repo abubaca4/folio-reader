@@ -217,3 +217,80 @@ export function FontSizeIcon({ className }: IconProps) {
     </Svg>
   );
 }
+
+export function PinIcon({
+  pinned = false,
+  className,
+}: {
+  pinned?: boolean;
+  className?: string;
+}) {
+  return (
+    <Svg className={className}>
+      <path
+        d="M12 17v5M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z"
+        fill={pinned ? 'currentColor' : 'none'}
+      />
+    </Svg>
+  );
+}
+
+export function MoreVerticalIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <circle cx="12" cy="5" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+export function CloudIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M17.5 19H7a4 4 0 0 1-.8-7.92A5.5 5.5 0 0 1 16.9 9a3.5 3.5 0 0 1 .6 10z" />
+    </Svg>
+  );
+}
+
+export function DropboxIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M7 4 2 7.5 7 11l5-3.5L7 4zM17 4l-5 3.5L17 11l5-3.5L17 4zM2 14.5 7 18l5-3.5L7 11l-5 3.5zM17 11l-5 3.5L17 18l5-3.5L17 11zM7 19.5l5 3 5-3" />
+    </Svg>
+  );
+}
+
+export function FolderIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+    </Svg>
+  );
+}
+
+export function FilePlusIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6M12 18v-6m-3 3h6" />
+    </Svg>
+  );
+}
+
+export function RefreshIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M21 12a9 9 0 0 1-15.36 6.36M3 12a9 9 0 0 1 15.36-6.36" />
+      <path d="M21 3v5h-5M3 21v-5h5" />
+    </Svg>
+  );
+}
+
+export function DownloadIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M12 3v12m-5-5 5 5 5-5M5 21h14" />
+    </Svg>
+  );
+}

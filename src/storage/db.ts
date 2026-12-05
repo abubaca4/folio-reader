@@ -300,6 +300,11 @@ export async function listBookStates(): Promise<BookStateRecord[]> {
   return db.getAll('states');
 }
 
+export async function deleteBookState(pathHash: string): Promise<void> {
+  const db = await getFolioDB();
+  await db.delete('states', pathHash);
+}
+
 export async function enqueueSyncItem(item: Omit<SyncQueueItem, 'id'>): Promise<number> {
   const db = await getFolioDB();
   const tx = db.transaction('syncQueue', 'readwrite');
