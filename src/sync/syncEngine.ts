@@ -231,6 +231,35 @@ function decodeJsonUtf8<T>(raw: Uint8Array): T {
   return JSON.parse(new TextDecoder().decode(raw)) as T;
 }
 
+const LAST_SYNC_AT_STORAGE_KEY = 'folio-reader-last-sync-at-v1';
+
+function readPersistedLastSyncAt(): number | null {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+      const raw = window.localStorage.getItem(LAST_SYNC_AT_STORAGE_KEY);
+      const n = raw ? Number(raw) : 0;
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return null;
+}
+
+function writePersistedLastSyncAt(ts: number | null): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      if (ts && ts > 0) {
+        window.localStorage.setItem(LAST_SYNC_AT_STORAGE_KEY, String(ts));
+      } else {
+        window.localStorage.removeItem(LAST_SYNC_AT_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
 export class CloudSyncEngine {
   private readonly getSyncProvider: () => SyncProvider | null;
   private readonly getBookSourceProvider?: (sourceId: string) => BookSourceProvider | undefined;
@@ -280,6 +309,7 @@ export class CloudSyncEngine {
     this.onRemoteStateAdopted = options.onRemoteStateAdopted;
     this.onBookConflict = options.onBookConflict;
     this.onRemoteBookUpdated = options.onRemoteBookUpdated;
+    this.status.lastSyncAt = readPersistedLastSyncAt();
   }
 
   private get fileStore(): LocalFileStore {
@@ -288,6 +318,10 @@ export class CloudSyncEngine {
 
   private get compute(): HeavyComputeAdapter {
     return this.computeOverride ?? getPlatform().compute;
+  }
+
+  hasConfiguredSyncProvider(): boolean {
+    return Boolean(this.getSyncProvider());
   }
 
   getStatus(): SyncEngineStatus {
@@ -698,6 +732,9 @@ export class CloudSyncEngine {
     const { bookId, updatedMeta } = await this.resolveBookSyncIdentity(meta, remoteIndex);
     const remoteFile = await this.readRemoteBookState(provider, bookId);
     if (!remoteFile) {
+      // Push local opened state up cleanly when this book doesn't exist in cloud `states/` yet.
+      await this.markBookStateDirty(updatedMeta.pathHash);
+      void this.flushIfDirty();
       return { outcome: 'up-to-date' };
     }
 
@@ -988,6 +1025,7 @@ export class CloudSyncEngine {
       await deleteSyncQueueItems(completedItemIds);
       const remainingQueue = await listSyncQueue();
       const finishedAt = this.now();
+      writePersistedLastSyncAt(finishedAt);
 
       this.updateStatus({
         isSyncing: false,
@@ -1007,6 +1045,9 @@ export class CloudSyncEngine {
       const remainingQueue = await listSyncQueue();
       const offlineLike = !this.isOnline() || isNetworkOrOfflineError(err);
       const outcome: SyncOutcome = offlineLike ? 'offline' : 'error';
+      if (!offlineLike) {
+        console.error('[CloudSyncEngine] Cloud sync failed:', err);
+      }
       this.updateStatus({
         isSyncing: false,
         pendingCount: remainingQueue.length,
@@ -1359,8 +1400,9 @@ export class CloudSyncEngine {
   async resetLocalSyncState(): Promise<void> {
     this.sessionBaseMap.clear();
     this.cachedProgressIndex = null;
+    writePersistedLastSyncAt(null);
     await clearSyncQueue();
-    this.updateStatus({ pendingCount: 0, lastError: undefined });
+    this.updateStatus({ pendingCount: 0, lastSyncAt: null, lastError: undefined });
   }
 }
 

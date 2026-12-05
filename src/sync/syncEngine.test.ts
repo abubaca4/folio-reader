@@ -35,8 +35,8 @@ import {
   SYNC_SETTINGS_PATH,
 } from './syncEngine';
 
-function createMemoryKV(): DropboxKeyValueStorage {
-  const map = new Map<string, string>();
+function createMemoryKV(initial: Record<string, string> = {}): DropboxKeyValueStorage {
+  const map = new Map<string, string>(Object.entries(initial));
   return {
     getItem: (k) => map.get(k) ?? null,
     setItem: (k, v) => {
@@ -636,5 +636,81 @@ describe('CloudSyncEngine', () => {
     ) as SourceCatalogFile;
     expect(decoded.entries).toHaveLength(2);
     expect(decoded.entries[0]!.providerHash).toBe('ph-3');
+  });
+
+  it('writes states/<bookId>.json, progress-index.json.gz, recent.json, and settings.json via real DropboxProvider SyncProvider', async () => {
+    const uploadedPaths: Array<{ path: string; contentType: string | null }> = [];
+    const remoteFiles = new Map<string, Uint8Array>();
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      if (url === 'https://content.dropboxapi.com/2/files/download') {
+        const arg = JSON.parse(headers.get('Dropbox-API-Arg') ?? '{}') as { path: string };
+        const val = remoteFiles.get(arg.path);
+        if (!val) {
+          return new Response(JSON.stringify({ error_summary: 'path/not_found/.' }), { status: 409 });
+        }
+        return new Response(new Uint8Array(val), { status: 200 });
+      }
+      if (url === 'https://content.dropboxapi.com/2/files/upload') {
+        const arg = JSON.parse(headers.get('Dropbox-API-Arg') ?? '{}') as {
+          path: string;
+          mode: string;
+        };
+        expect(arg.mode).toBe('overwrite');
+        expect(arg.path.startsWith('/.cloudreader/')).toBe(true);
+        expect(arg.path.includes('//')).toBe(false);
+        uploadedPaths.push({ path: arg.path, contentType: headers.get('Content-Type') });
+        remoteFiles.set(arg.path, new Uint8Array(init?.body as Uint8Array));
+        return new Response(JSON.stringify({ name: arg.path }), { status: 200 });
+      }
+      throw new Error(`Unexpected Dropbox call: ${url}`);
+    });
+
+    const { DropboxProvider } = await import('@/storage/dropbox/DropboxProvider');
+    const dbxProvider = new DropboxProvider({
+      appKey: 'app-key',
+      fetchFn: fetchMock,
+      tokenStorage: createMemoryKV({
+        'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+          accessToken: 'valid-token',
+          expiresAt: 9_999_999_999,
+        }),
+      }),
+      pkceStorage: createMemoryKV(),
+      now: () => 1_000,
+    });
+
+    const fileStore = createMemoryFileStore();
+    await fileStore.writeBytes('raw_book_1', new Uint8Array([9, 8, 7]));
+    const book = makeBook({ syncBookId: 'bk_dbx_sync_1' });
+    await putBookMetadata(book);
+    await putBookState({
+      pathHash: book.pathHash,
+      updatedAt: 5000,
+      percent: 12.5,
+      syncBookId: 'bk_dbx_sync_1',
+    });
+
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => dbxProvider,
+      fileStore,
+      compute: nodeCompute,
+      now: () => 88_000,
+    });
+    await engine.markBookStateDirty(book.pathHash);
+    await engine.markSettingsDirty();
+
+    const res = await engine.syncNow({ forcePull: true });
+    expect(res.outcome).toBe('synced');
+    expect(res.lastSyncAt).toBe(88_000);
+    expect(uploadedPaths.map((u) => u.path)).toEqual([
+      '/.cloudreader/states/bk_dbx_sync_1.json',
+      '/.cloudreader/progress-index.json.gz',
+      '/.cloudreader/recent.json',
+      '/.cloudreader/settings.json',
+    ]);
+    expect(uploadedPaths.every((u) => u.contentType === 'application/octet-stream')).toBe(true);
   });
 });

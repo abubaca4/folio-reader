@@ -1989,7 +1989,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(hostEmpty.querySelector('.topbar')).toBeNull();
       const appBottomBar = hostEmpty.querySelector('[data-testid="app-bottom-bar"]') as HTMLElement;
       expect(appBottomBar).not.toBeNull();
-      expect(appBottomBar.querySelector('[data-testid="bottom-nav-library"]')).not.toBeNull();
+      expect(appBottomBar.querySelectorAll('.reader-bottom-bar-left > button')).toHaveLength(3);
+      expect(appBottomBar.querySelector('[data-testid="library-menu-btn"]')).not.toBeNull();
+      expect(appBottomBar.querySelector('[data-testid="bottom-nav-library"]')).toBeNull();
       expect(appBottomBar.querySelector('[data-testid="bottom-nav-settings"]')).not.toBeNull();
       const readerNavBtn = appBottomBar.querySelector('[data-testid="bottom-nav-reader"]') as HTMLButtonElement;
       expect(readerNavBtn).not.toBeNull();

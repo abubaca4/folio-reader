@@ -49,24 +49,40 @@ function formatClockHHMM(date: Date): string {
   return `${hh}:${mm}`;
 }
 
-function formatSyncTime(ts: number | null, t: (k: 'reader.syncLocalOnly' | 'reader.syncJustNow') => string): string {
-  if (!ts) return t('reader.syncLocalOnly');
-  if (Date.now() - ts < 5000) return t('reader.syncJustNow');
-  return formatClockHHMM(new Date(ts));
+function formatSyncTime(
+  hasCloudSync: boolean,
+  ts: number | null,
+  isSyncing: boolean,
+  syncError: string | undefined,
+  t: (
+    k: 'reader.syncLocalOnly' | 'reader.syncPending' | 'reader.syncInProgress' | 'reader.syncErrorShort'
+  ) => string
+): string {
+  if (!hasCloudSync) return t('reader.syncLocalOnly');
+  if (isSyncing) return t('reader.syncInProgress');
+  if (ts) return formatClockHHMM(new Date(ts));
+  if (syncError) return t('reader.syncErrorShort');
+  return t('reader.syncPending');
 }
 
 export function ReaderStatusBar({
   book,
   metrics,
   globalPercent,
+  hasCloudSync = false,
   lastSyncAt,
+  isSyncing = false,
+  syncError,
   onManualSync,
   onOpenJumpTo,
 }: {
   book: BookMetadata;
   metrics: BookChapterMetrics;
   globalPercent: number;
+  hasCloudSync?: boolean;
   lastSyncAt: number | null;
+  isSyncing?: boolean;
+  syncError?: string;
   onManualSync: () => void;
   onOpenJumpTo: () => void;
 }) {
@@ -82,6 +98,7 @@ export function ReaderStatusBar({
 
   const currentPage = getVirtualPageNumber(metrics, globalPercent);
   const authorLabel = book.authors.join(', ') || t('reader.authorUnknown');
+  const syncLabelValue = formatSyncTime(hasCloudSync, lastSyncAt, isSyncing, syncError, t);
 
   return (
     <footer class="reader-status-bar" data-testid="reader-status-bar">
@@ -103,9 +120,10 @@ export function ReaderStatusBar({
           type="button"
           class="status-bar-btn"
           data-testid="status-sync-btn"
+          title={syncError || undefined}
           onClick={onManualSync}
         >
-          {t('reader.syncStatus', { value: formatSyncTime(lastSyncAt, t) })}
+          {t('reader.syncStatus', { value: syncLabelValue })}
         </button>
         <span class="status-clock" data-testid="status-clock">
           {clock}

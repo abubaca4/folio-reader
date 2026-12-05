@@ -2,12 +2,19 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2b — Recent-First Library Redesign, Library Side Drawer & Cloud Folder Browser
-- **Active Task**: Redesigning `LibraryView` to Recent-First with slim top Book Cache bar, tap-to-open rows, green `Cached` vs. cloud source indicator, Pin icon, long-press/right-click/`⋮` context menu, Library Side Drawer (`App.tsx` Menu slot + file picker, cloud browser trigger, connection manager with capability badges, ZIP encoding), and `CloudBrowserView` (`catalog-<sourceId>.json.gz` + Refresh Catalog + instant `%` preview)
+- **Current Phase**: Phase 4.2 — Focused Bugfixes & UX Polish
+- **Active Task**: Fixing 3-slot Bottom Control Bar in Library, FB2 multi-author field concatenation bug (+ `PARSER_VERSION` bump), Dropbox subfolder auto-creation (`/2/files/create_folder_v2`), Dropbox cloud sync wiring + real Reader Status Bar sync indicator/time, and extracting Cloud Connections Management into a dedicated responsive Modal Dialog
 
 ## Active Work Plan (File-Level)
 
-Goal: Implement Phase 4.2b (Recent-First Library redesign, Library Side Drawer, Cloud Connections UI, and Cloud Folder Browser) with full `en`/`ru` i18n, unit tests, and Playwright desktop & mobile verification.
+Goal: Resolve the 5 Phase 4.2 UX & cloud sync issues cleanly before Phase 4.3.
+
+- [x] `src/App.tsx` — keep strictly 3 left-side buttons in the Bottom Control Bar (`[Menu] [Reader] [Settings]` on Library; `[Library] [Reader] [Settings]` on Settings; `[Library] [Menu] [Settings]` in Reader)
+- [x] `src/parsers/fb2Parser.ts`, `src/parsers/registry.ts` & `src/parsers/parsers.test.ts` — fix multiple `<author>` / repeated `<first-name>` concatenation inside `<title-info>`, join multiple authors cleanly with `", "`, bump `PARSER_VERSION` (`3 -> 4`), and add multi-author FB2 Vitest regression test
+- [x] `src/storage/dropbox/DropboxProvider.ts` & `src/storage/dropbox/DropboxProvider.test.ts` — auto-create configured Dropbox `booksSubfolder` via `/2/files/create_folder_v2` (ignoring `path/conflict`), force Dropbox `/2/files/upload` `Content-Type: application/octet-stream`, normalize sync paths cleanly, and add unit tests
+- [x] `src/sync/syncEngine.ts`, `src/components/reader/ReaderView.tsx`, `src/components/reader/ReaderBars.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` & `src/sync/syncEngine.test.ts` — fix end-to-end cloud sync wiring (mark state dirty on manual/book-open sync when unpushed, await enqueue before `syncNow`, persist `lastSyncAt`, surface sync errors via console + toast, display actual `HH:MM` sync time vs. `Local` only when no `SyncProvider` is configured) + test all 4 sync files written via mocked Dropbox `SyncProvider`
+- [x] `src/components/library/CloudConnectionsModal.tsx`, `src/components/library/LibrarySideDrawer.tsx`, `src/components/LibraryView.tsx` & `src/components/LibraryView.test.ts` — extract Cloud Connections manager into a dedicated Back-swipe modal dialog triggered by a single `"Cloud Connections"` button in `LibrarySideDrawer`
+- [x] Run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
 
 - [x] `src/storage/db.ts`, `src/storage/cacheManager.ts`, `src/sync/syncEngine.ts` & `src/sync/cloudBookLoader.ts` — add history removal (`deleteBookState`, `removeBookFromHistory`), cached `catalog-<sourceId>.json.gz` / `progress-index` / `recent` local persistence, and `openOrCacheCloudBook` stream-to-OPFS + Worker ingest + anchor restore helper
 - [x] `src/components/icons.tsx`, `src/i18n/en.ts` & `src/i18n/ru.ts` — add compact UI icons (`PinIcon`, `MoreVerticalIcon`, `CloudIcon`, `DropboxIcon`, `FolderIcon`, `RefreshIcon`, `PlusIcon`, `DownloadIcon`) and full `en`/`ru` localization strings
@@ -47,8 +54,8 @@ Goal: Implement Phase 4.2b (Recent-First Library redesign, Library Side Drawer, 
 
 ## Last Verified State
 
-- **Last Commit**: `0ccd49e` -> Phase 4.2a committed; verified Phase 4.2b working tree on top
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 84 tests in 5.80s), `npm run build` (`dist/assets/parser.worker-ClNUjj9M.js`, 134 modules, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `2e76091` -> Phase 4.2b committed; verified Phase 4.2 bugfix & UX polish working tree on top
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 87 tests in 5.88s), `npm run build` (`dist/assets/parser.worker-uJBzVPvC.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

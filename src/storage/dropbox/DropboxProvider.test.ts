@@ -184,6 +184,10 @@ describe('DropboxProvider', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      if (url.endsWith('/2/files/create_folder_v2')) {
+        expect(body.path).toBe('/Library');
+        return jsonResponse({ error_summary: 'path/conflict/folder/' }, 409);
+      }
       if (url.endsWith('/2/files/list_folder')) {
         expect(body.path).toBe('/Library/SciFi');
         return jsonResponse({
@@ -278,6 +282,43 @@ describe('DropboxProvider', () => {
     expect(await provider.getFileMeta('Missing.fb2')).toBeNull();
   });
 
+  it('auto-creates configured Dropbox booksSubfolder via create_folder_v2 before listing', async () => {
+    const tokenStorage = createMockStorage({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'valid-token',
+        expiresAt: 9_999_999_999,
+      }),
+    });
+
+    const calls: string[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith('/2/files/create_folder_v2')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+        expect(body.path).toBe('/Books');
+        return jsonResponse({ metadata: { name: 'Books', path_display: '/Books' } });
+      }
+      if (url.endsWith('/2/files/list_folder')) {
+        return jsonResponse({ entries: [], cursor: 'c1', has_more: false });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const provider = new DropboxProvider({
+      appKey: 'app-key',
+      booksSubfolder: '/Books',
+      fetchFn: fetchMock,
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+    });
+
+    await provider.listDirectory('');
+    await provider.listDirectory('Sub');
+    expect(calls.filter((u) => u.endsWith('/2/files/create_folder_v2'))).toHaveLength(1);
+  });
+
   it('streams downloads and implements SyncProvider read/write/delete under /.cloudreader/', async () => {
     const syncFiles = new Map<string, Uint8Array>();
     const tokenStorage = createMockStorage({
@@ -304,6 +345,7 @@ describe('DropboxProvider', () => {
       }
 
       if (url === 'https://content.dropboxapi.com/2/files/upload') {
+        expect(headers.get('Content-Type')).toBe('application/octet-stream');
         const arg = JSON.parse(headers.get('Dropbox-API-Arg') ?? '{}') as {
           path: string;
           mode: string;

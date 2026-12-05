@@ -400,22 +400,7 @@ export function App({
           onTouchEnd={handleTopbarTouchEnd}
         >
           <div class="reader-bottom-bar-left">
-            <button
-              type="button"
-              class="nav-btn bar-icon-btn"
-              data-testid="bottom-nav-library"
-              aria-current={route.name === 'library' ? 'page' : undefined}
-              aria-label={t('nav.library')}
-              title={t('nav.library')}
-              onClick={(e) => {
-                (e.currentTarget as HTMLButtonElement).blur();
-                navigateTo({ name: 'library' });
-              }}
-            >
-              <LibraryIcon className="bar-icon" />
-              <span class="bottom-bar-label">{t('nav.library')}</span>
-            </button>
-            {route.name === 'library' && (
+            {route.name === 'library' ? (
               <button
                 type="button"
                 class="nav-btn bar-icon-btn"
@@ -429,6 +414,21 @@ export function App({
               >
                 <MenuIcon className="bar-icon" />
                 <span class="bottom-bar-label">{t('reader.menu')}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                class="nav-btn bar-icon-btn"
+                data-testid="bottom-nav-library"
+                aria-label={t('nav.library')}
+                title={t('nav.library')}
+                onClick={(e) => {
+                  (e.currentTarget as HTMLButtonElement).blur();
+                  navigateTo({ name: 'library' });
+                }}
+              >
+                <LibraryIcon className="bar-icon" />
+                <span class="bottom-bar-label">{t('nav.library')}</span>
               </button>
             )}
             <button

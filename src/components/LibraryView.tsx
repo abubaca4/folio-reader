@@ -10,6 +10,7 @@ import {
 } from '@/components/icons';
 import { BookContextMenu } from '@/components/library/BookContextMenu';
 import { CloudBrowserView } from '@/components/library/CloudBrowserView';
+import { CloudConnectionsModal } from '@/components/library/CloudConnectionsModal';
 import {
   type DevTestBookItem,
   LibrarySideDrawer,
@@ -164,6 +165,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   });
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [activeCloudSourceId, setActiveCloudSourceId] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [contextItem, setContextItem] = useState<UnifiedHistoryItem | null>(null);
@@ -973,6 +975,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         }}
         onTriggerLocalFilePicker={() => fileInputRef.current?.click()}
         onOpenCloudSource={(sourceId) => setActiveCloudSourceId(sourceId)}
+        onOpenCloudConnections={() => setConnectionsOpen(true)}
         onImportDevBook={(entry) => void importDevTestBook(entry)}
         onSyncNow={() => {
           void getCloudSyncEngine()
@@ -980,6 +983,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
             .then(() => refreshLibrary());
         }}
         onClose={() => setDrawerOpen(false)}
+      />
+
+      <CloudConnectionsModal
+        open={connectionsOpen}
+        onClose={() => {
+          setConnectionsOpen(false);
+          void refreshLibrary();
+        }}
       />
     </div>
   );

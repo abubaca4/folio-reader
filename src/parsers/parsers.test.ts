@@ -730,4 +730,54 @@ describe('parsers & archive pipeline', () => {
       }
     }
   });
+
+  it('parses multiple FB2 <author> elements AND repeated <first-name> blocks inside a single <author> without concatenating fields', async () => {
+    const store = new IndexedDBFallbackFileStore();
+
+    // Case 1: Standard separate <author> elements
+    const multiStandard = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><first-name>Павел</first-name><middle-name>Николаевич</middle-name><last-name>Асс</last-name></author>
+      <author><first-name>Нестор</first-name><middle-name>Онуфриевич</middle-name><last-name>Бегемотов</last-name></author>
+      <book-title>Штирлиц или как размножаются ежики</book-title>
+    </title-info>
+  </description>
+  <body><section><title><p>Предисловие</p></title><p>Текст.</p></section></body>
+</FictionBook>`;
+
+    await store.writeBytes('raw_multi_std', new TextEncoder().encode(multiStandard));
+    const stdRes = await ingestFromOpfs(
+      { opfsKey: 'raw_multi_std', relativePath: 'local/multi_std.fb2', fileName: 'multi_std.fb2' },
+      store
+    );
+    expect(stdRes.kind).toBe('book');
+    if (stdRes.kind === 'book') {
+      expect(stdRes.metadata.authors).toEqual([
+        'Павел Николаевич Асс',
+        'Нестор Онуфриевич Бегемотов',
+      ]);
+    }
+
+    // Case 2: Multiple authors packed inside a single <author> tag (real-world malformed FB2)
+    const realShtirlitzPath = path.resolve(
+      process.cwd(),
+      'test-books/Асс Павел. Штирлиц или как размножаются ежики.fb2'
+    );
+    if (fs.existsSync(realShtirlitzPath)) {
+      await store.writeBytes('raw_shtirlitz', new Uint8Array(fs.readFileSync(realShtirlitzPath)));
+      const realRes = await ingestFromOpfs(
+        { opfsKey: 'raw_shtirlitz', relativePath: 'local/shtirlitz.fb2', fileName: 'shtirlitz.fb2' },
+        store
+      );
+      expect(realRes.kind).toBe('book');
+      if (realRes.kind === 'book') {
+        expect(realRes.metadata.authors).toEqual([
+          'Павел Николаевич Асс',
+          'Нестор Онуфриевич Бегемотов',
+        ]);
+      }
+    }
+  });
 });

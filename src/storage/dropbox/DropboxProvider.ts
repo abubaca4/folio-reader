@@ -250,6 +250,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   private cachedTokens: DropboxAuthTokens | null | undefined = undefined;
   private refreshPromise: Promise<DropboxAuthTokens> | null = null;
+  private readonly ensuredFolders = new Set<string>();
 
   constructor(options: DropboxProviderOptions = {}) {
     this.sourceId = options.sourceId?.trim() || 'dropbox:default';
@@ -287,7 +288,11 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   }
 
   setBooksSubfolder(subfolder: string): void {
-    this.booksSubfolder = normalizeRelativePosixPath(subfolder);
+    const next = normalizeRelativePosixPath(subfolder);
+    if (next !== this.booksSubfolder) {
+      this.booksSubfolder = next;
+      this.ensuredFolders.clear();
+    }
   }
 
   /** Account label used in `<accountLabel>@dropbox:/<relativePath>` URIs. */
@@ -577,6 +582,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   async logout(): Promise<void> {
     const tokens = this.readTokens();
     this.writePendingPkce(null);
+    this.ensuredFolders.clear();
     if (tokens?.accessToken) {
       try {
         await this.fetchFn(`${DROPBOX_API_BASE}/auth/token/revoke`, {
@@ -636,7 +642,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     if (!norm) {
       throw new Error('Sync relativePath must be non-empty');
     }
-    return `/${this.syncFolder}/${norm}`;
+    return `/${this.syncFolder}/${norm}`.replace(/\/+/g, '/');
   }
 
   private mapMetadataToCloudEntry(item: DropboxMetadataItem): CloudFileEntry {
@@ -705,7 +711,43 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   // -------------------- BookSourceProvider --------------------
 
+  async ensureFolderExists(apiFolderPath: string): Promise<void> {
+    const cleaned = apiFolderPath.trim().replace(/\/+/g, '/');
+    if (!cleaned || cleaned === '/') return;
+    const normalized = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+    if (this.ensuredFolders.has(normalized)) return;
+
+    const response = await this.authorizedFetch((token) =>
+      this.fetchFn(`${DROPBOX_API_BASE}/files/create_folder_v2`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          path: normalized,
+          autorename: false,
+        }),
+      })
+    );
+
+    if (response.ok) {
+      this.ensuredFolders.add(normalized);
+      return;
+    }
+
+    const err = await this.buildApiError(response, `Dropbox create_folder_v2 failed for ${normalized}`);
+    if (response.status === 409 && err.summary?.includes('path/conflict')) {
+      this.ensuredFolders.add(normalized);
+      return;
+    }
+    throw err;
+  }
+
   async listDirectory(relativePath: string): Promise<CloudFileEntry[]> {
+    if (this.booksSubfolder) {
+      await this.ensureFolderExists(`/${this.booksSubfolder}`);
+    }
     const apiPath = this.toBooksApiPath(relativePath);
     const items: DropboxMetadataItem[] = [];
 
@@ -811,7 +853,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   async writeSyncFile(
     relativePath: string,
     data: Uint8Array,
-    contentType = 'application/octet-stream'
+    _contentType = 'application/octet-stream'
   ): Promise<void> {
     const apiPath = this.toSyncApiPath(relativePath);
     const bodyCopy = new Uint8Array(data.byteLength);
@@ -822,7 +864,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
-          'Content-Type': contentType,
+          // Dropbox /2/files/upload strictly requires application/octet-stream (not application/json or gzip).
+          'Content-Type': 'application/octet-stream',
           'Dropbox-API-Arg': encodeDropboxApiArg({
             path: apiPath,
             mode: 'overwrite',

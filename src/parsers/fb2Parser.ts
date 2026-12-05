@@ -193,6 +193,21 @@ export class Fb2Parser implements BookFormatParser {
     let currentAuthor: AuthorBuilder | null = null;
     let authorField: keyof AuthorBuilder | null = null;
 
+    const flushCurrentAuthor = () => {
+      if (!currentAuthor) return;
+      const full = [
+        currentAuthor.firstName.trim(),
+        currentAuthor.middleName.trim(),
+        currentAuthor.lastName.trim(),
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const finalName = full || currentAuthor.nickname.trim();
+      if (finalName) authors.push(finalName);
+      currentAuthor = { firstName: '', middleName: '', lastName: '', nickname: '' };
+      authorField = null;
+    };
+
     let bodyDepth = 0;
     let bodyMode: 'none' | 'main' | 'notes' = 'none';
     let seenMainBody = false;
@@ -359,14 +374,36 @@ export class Fb2Parser implements BookFormatParser {
           return;
         }
         if (name === 'author') {
-          currentAuthor = { firstName: '', middleName: '', lastName: '', nickname: '' };
+          if (currentAuthor) {
+            flushCurrentAuthor();
+          } else {
+            currentAuthor = { firstName: '', middleName: '', lastName: '', nickname: '' };
+          }
+          authorField = null;
           return;
         }
         if (currentAuthor) {
-          if (name === 'first-name') authorField = 'firstName';
-          else if (name === 'middle-name') authorField = 'middleName';
-          else if (name === 'last-name') authorField = 'lastName';
-          else if (name === 'nickname') authorField = 'nickname';
+          if (name === 'first-name') {
+            if (currentAuthor.firstName || currentAuthor.lastName || currentAuthor.nickname) {
+              flushCurrentAuthor();
+            }
+            authorField = 'firstName';
+          } else if (name === 'middle-name') {
+            if (currentAuthor.middleName) {
+              flushCurrentAuthor();
+            }
+            authorField = 'middleName';
+          } else if (name === 'last-name') {
+            if (currentAuthor.lastName) {
+              flushCurrentAuthor();
+            }
+            authorField = 'lastName';
+          } else if (name === 'nickname') {
+            if (currentAuthor.nickname) {
+              flushCurrentAuthor();
+            }
+            authorField = 'nickname';
+          }
           return;
         }
         if (name === 'lang') {
@@ -750,15 +787,7 @@ export class Fb2Parser implements BookFormatParser {
           return;
         }
         if (name === 'author' && currentAuthor) {
-          const full = [
-            currentAuthor.firstName.trim(),
-            currentAuthor.middleName.trim(),
-            currentAuthor.lastName.trim(),
-          ]
-            .filter(Boolean)
-            .join(' ');
-          const finalName = full || currentAuthor.nickname.trim();
-          if (finalName) authors.push(finalName);
+          flushCurrentAuthor();
           currentAuthor = null;
           authorField = null;
           return;

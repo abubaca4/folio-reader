@@ -38,6 +38,7 @@ import {
   getBookChapters,
   getBookMetadata,
   getBookState,
+  getConnectionStore,
   getFootnote,
   listBooks,
   putBookState,
@@ -174,7 +175,14 @@ export function ReaderView({
     activeIndex: number;
   }>({ query: '', matches: [], activeIndex: -1 });
 
-  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(
+    () => getCloudSyncEngine()?.getStatus().lastSyncAt ?? null
+  );
+  const [hasCloudSync, setHasCloudSync] = useState<boolean>(
+    () => Boolean(getConnectionStore().getActiveSyncProvider())
+  );
+  const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
+  const [syncError, setSyncError] = useState<string | undefined>(undefined);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [syncConflict, setSyncConflict] = useState<{
     local: BookStateRecord;
@@ -662,17 +670,26 @@ export function ReaderView({
   }, [syncConflict, persistBookStateNow]);
 
   useEffect(() => {
+    const connStore = getConnectionStore();
+    setHasCloudSync(Boolean(connStore.getActiveSyncProvider()));
+    const unsubConn = connStore.subscribe(() => {
+      setHasCloudSync(Boolean(connStore.getActiveSyncProvider()));
+    });
+
     const engine = getCloudSyncEngine();
-    if (!engine) return;
-    const initialStatus = engine.getStatus();
-    if (initialStatus.lastSyncAt) {
-      setLastSyncAt(initialStatus.lastSyncAt);
+    if (!engine) {
+      return () => unsubConn();
     }
-    return engine.subscribeEvents({
+    const initialStatus = engine.getStatus();
+    setLastSyncAt(initialStatus.lastSyncAt);
+    setIsSyncingCloud(initialStatus.isSyncing);
+    setSyncError(initialStatus.lastError);
+
+    const unsubEngine = engine.subscribeEvents({
       onStatusChange: (st) => {
-        if (st.lastSyncAt) {
-          setLastSyncAt(st.lastSyncAt);
-        }
+        setLastSyncAt(st.lastSyncAt);
+        setIsSyncingCloud(st.isSyncing);
+        setSyncError(st.lastError);
       },
       onRemoteStateAdopted: (remote) => {
         if (book && remote.pathHash === book.pathHash) {
@@ -696,6 +713,10 @@ export function ReaderView({
         }
       },
     });
+    return () => {
+      unsubConn();
+      unsubEngine();
+    };
   }, [book, applyAdoptedRemoteState, navigateToTarget]);
 
   const handleRequestChapter = useCallback(
@@ -772,18 +793,39 @@ export function ReaderView({
   const handleManualSync = useCallback(() => {
     const syncEngine = getCloudSyncEngine();
     const activeBook = bookRef.current;
-    if (syncEngine && activeBook) {
-      void syncEngine.markBookStateDirty(activeBook.pathHash);
+    const cloudConfigured = Boolean(getConnectionStore().getActiveSyncProvider());
+
+    if (!syncEngine || !cloudConfigured) {
+      void persistBookStateNow();
+      showToast(t('reader.syncSavedLocal'));
+      return;
     }
-    void persistBookStateNow().then(async () => {
-      if (!syncEngine) return;
-      const res = await syncEngine.syncNow({ forcePull: true });
-      if (res.outcome === 'synced' && res.lastSyncAt) {
-        setLastSyncAt(res.lastSyncAt);
-      }
-    });
-    setLastSyncAt(Date.now());
+
     showToast(t('reader.syncSavedLocal'));
+    void (async () => {
+      try {
+        await persistBookStateNow();
+        if (activeBook) {
+          await syncEngine.markBookStateDirty(activeBook.pathHash);
+        }
+        const res = await syncEngine.syncNow({ forcePull: true });
+        if (res.outcome === 'synced') {
+          if (res.lastSyncAt) setLastSyncAt(res.lastSyncAt);
+          showToast(t('reader.syncCompletedCloud'));
+        } else if (res.outcome === 'unauthenticated') {
+          showToast(t('library.cloudNotConnectedError'));
+        } else if (res.outcome === 'error') {
+          showToast(t('reader.syncCloudError', { message: res.error ?? 'Unknown error' }));
+        }
+      } catch (err) {
+        console.error('[ReaderView] Manual sync failed:', err);
+        showToast(
+          t('reader.syncCloudError', {
+            message: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    })();
   }, [persistBookStateNow, showToast, t]);
 
   const handleModeSwitch = useCallback(
@@ -1110,7 +1152,10 @@ export function ReaderView({
               book={book}
               metrics={metrics}
               globalPercent={currentPercent}
+              hasCloudSync={hasCloudSync}
               lastSyncAt={lastSyncAt}
+              isSyncing={isSyncingCloud}
+              syncError={syncError}
               onManualSync={handleManualSync}
               onOpenJumpTo={() => setShowJump(true)}
             />
