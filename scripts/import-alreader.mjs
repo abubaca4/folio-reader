@@ -895,27 +895,13 @@ async function processSingleMatchedBook({
     author,
     p: resolved.anchor.globalPercent,
     t: snapshot.mtimeMs,
-  };
-
-  const stateFile = {
-    bookId,
-    updatedAt: snapshot.mtimeMs,
-    percent: resolved.anchor.globalPercent,
-    format: meta.format,
     anchor: resolved.anchor,
     bookmarks: bookmarks.length > 0 ? bookmarks : undefined,
-    contentHash,
-    pathSuffix,
-    fileName,
-    sourceUri,
-    title,
-    author,
   };
 
   return {
     bookId,
     progressEntry,
-    stateFile,
     diagnostics: {
       relPosix: relPathForLocal,
       alPos: snapshot.alPos,
@@ -984,18 +970,7 @@ async function buildUnsupportedStubEntry({ rec, diskMatch, bridge }) {
       title,
       p: percent,
       t: snapshot.mtimeMs,
-    },
-    stateFile: {
-      bookId,
-      updatedAt: snapshot.mtimeMs,
-      percent,
-      format,
       anchor,
-      contentHash,
-      pathSuffix,
-      fileName,
-      sourceUri,
-      title,
     },
     diagnostics: {
       relPosix,
@@ -1126,7 +1101,7 @@ async function main() {
           continue;
         }
         const existing = resultsByBookId.get(res.bookId);
-        if (!existing || res.stateFile.updatedAt > existing.stateFile.updatedAt) {
+        if (!existing || res.progressEntry.t > existing.progressEntry.t) {
           resultsByBookId.set(res.bookId, res);
         }
       } catch (err) {
@@ -1150,7 +1125,7 @@ async function main() {
           bridge,
         });
         const existing = resultsByBookId.get(stubRes.bookId);
-        if (!existing || stubRes.stateFile.updatedAt > existing.stateFile.updatedAt) {
+        if (!existing || stubRes.progressEntry.t > existing.progressEntry.t) {
           resultsByBookId.set(stubRes.bookId, stubRes);
         }
         exportedStubsDiagnostics.push(stubRes.diagnostics);
@@ -1168,12 +1143,12 @@ async function main() {
         sampleReports.push(`${spec.label}: NOT MATCHED / MISSING`);
         continue;
       }
-      const a = hit.stateFile.anchor;
+      const a = hit.progressEntry.anchor;
       sampleReports.push(
         [
           `${spec.label}`,
           `  File: ${hit.diagnostics.relPosix}`,
-          `  bookId: ${hit.bookId} | sourceUri: ${hit.stateFile.sourceUri}`,
+          `  bookId: ${hit.bookId} | sourceUri: ${hit.progressEntry.sourceUri}`,
           `  Last read: ${hit.diagnostics.lastReadIso} | Sync file: ${hit.diagnostics.syncFileName}`,
           `  AlReader offset: ${hit.diagnostics.alPos}/${hit.diagnostics.alTotal} (${spec.expectedPercent}) | Folio body: ${hit.diagnostics.folioBodyChars} chars (+${hit.diagnostics.footnotesChars} footnote chars)`,
           `  Resolved chapter [${a.chapterIndex}] (${a.chapterId}): "${hit.diagnostics.chapterTitle}"`,
@@ -1245,9 +1220,9 @@ async function main() {
     }
 
     const absOut = path.resolve(args.outDir);
-    const statesDir = path.join(absOut, 'states');
-    fs.mkdirSync(statesDir, { recursive: true });
+    fs.mkdirSync(absOut, { recursive: true });
     fs.rmSync(path.join(absOut, 'recent.json'), { force: true });
+    fs.rmSync(path.join(absOut, 'states'), { recursive: true, force: true });
 
     const progressIndex = exported.map((e) => e.progressEntry);
 
@@ -1255,17 +1230,10 @@ async function main() {
       path.join(absOut, 'progress-index.json.gz'),
       zlib.gzipSync(Buffer.from(JSON.stringify(progressIndex), 'utf8'))
     );
-    for (const item of exported) {
-      fs.writeFileSync(
-        path.join(statesDir, `${item.bookId}.json`),
-        JSON.stringify(item.stateFile, null, 2),
-        'utf8'
-      );
-    }
     fs.writeFileSync(path.join(absOut, 'import-report.txt'), reportText, 'utf8');
 
     console.log(
-      `[import-alreader] Exported ${exported.length} books into ${absOut} (progress-index.json.gz, states/*.json, import-report.txt).`
+      `[import-alreader] Exported ${exported.length} books into ${absOut} (progress-index.json.gz, import-report.txt).`
     );
   } finally {
     await Promise.resolve(win.close?.()).catch(() => {});

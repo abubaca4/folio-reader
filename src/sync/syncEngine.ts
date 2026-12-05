@@ -41,10 +41,8 @@ import {
   subscribeSyncedSettingsDirty,
 } from '@/storage/settingsStore';
 import type {
-  BookmarkItem,
   BookMetadata,
   BookStateRecord,
-  ReadingAnchor,
   SyncQueueItem,
 } from '@/types/book';
 import type { SyncedReaderSettings } from '@/types/reader';
@@ -70,23 +68,6 @@ export type DeletionTombstones = Record<string, number>;
 export interface RemoteProgressIndexFile {
   entries: ProgressIndexEntry[];
   tombstones?: DeletionTombstones;
-}
-
-export interface RemoteBookStateFile {
-  bookId: string;
-  updatedAt: number;
-  percent: number;
-  anchor?: ReadingAnchor;
-  bookmarks?: BookmarkItem[];
-  perBookOverrides?: Record<string, unknown>;
-  contentHash?: string;
-  pathSuffix?: string;
-  fileName?: string;
-  sourceUri?: string;
-  providerHashes?: Record<string, string>;
-  format?: string;
-  title?: string;
-  author?: string;
 }
 
 export interface RemoteSettingsFile {
@@ -192,8 +173,16 @@ export function getCatalogSyncPath(sourceId: string): string {
   return `catalog-${sanitizeCatalogSourceId(sourceId)}.json.gz`;
 }
 
-export function getBookStateSyncPath(bookId: string): string {
-  return `states/${bookId}.json`;
+function entryToBookStateRecord(pathHash: string, entry: ProgressIndexEntry): BookStateRecord {
+  return {
+    pathHash,
+    updatedAt: entry.t,
+    percent: entry.p,
+    anchor: entry.anchor,
+    bookmarks: entry.bookmarks,
+    syncBookId: entry.bookId,
+    perBookOverrides: entry.perBookOverrides,
+  };
 }
 
 function getProviderTypeFromSourceId(sourceId?: string): string | undefined {
@@ -703,23 +692,6 @@ export class CloudSyncEngine {
     return [];
   }
 
-  async readRemoteBookState(
-    provider: SyncProvider,
-    bookId: string
-  ): Promise<RemoteBookStateFile | null> {
-    const raw = await provider.readSyncFile(getBookStateSyncPath(bookId));
-    if (!raw) return null;
-    return decodeJsonUtf8<RemoteBookStateFile>(raw);
-  }
-
-  async writeRemoteBookState(provider: SyncProvider, stateFile: RemoteBookStateFile): Promise<void> {
-    await provider.writeSyncFile(
-      getBookStateSyncPath(stateFile.bookId),
-      encodeJsonUtf8(stateFile),
-      'application/json'
-    );
-  }
-
   private buildProgressIndexEntry(
     meta: BookMetadata,
     state: BookStateRecord,
@@ -744,6 +716,9 @@ export class CloudSyncEngine {
       author: meta.authors[0] || undefined,
       p: Math.round(state.percent * 100) / 100,
       t: Math.max(meta.lastOpenedAt || 0, state.updatedAt || 0),
+      anchor: state.anchor,
+      bookmarks: state.bookmarks && state.bookmarks.length > 0 ? state.bookmarks : undefined,
+      perBookOverrides: state.perBookOverrides,
     };
   }
 
@@ -806,9 +781,9 @@ export class CloudSyncEngine {
 
     const remoteIndex = await this.readRemoteProgressIndex(provider);
     const { bookId, updatedMeta } = await this.resolveBookSyncIdentity(meta, remoteIndex);
-    const remoteFile = await this.readRemoteBookState(provider, bookId);
-    if (!remoteFile) {
-      // Push local opened state up cleanly when this book doesn't exist in cloud `states/` yet.
+    const remoteEntry = remoteIndex.find((entry) => entry.bookId === bookId);
+    if (!remoteEntry) {
+      // Push local opened state into progress-index.json.gz when this book isn't on cloud yet.
       await this.markBookStateDirty(updatedMeta.pathHash);
       void this.flushIfDirty();
       return { outcome: 'up-to-date' };
@@ -820,15 +795,7 @@ export class CloudSyncEngine {
       percent: 0,
       syncBookId: bookId,
     };
-    const remoteState: BookStateRecord = {
-      pathHash: updatedMeta.pathHash,
-      updatedAt: remoteFile.updatedAt,
-      percent: remoteFile.percent,
-      anchor: remoteFile.anchor,
-      bookmarks: remoteFile.bookmarks,
-      syncBookId: bookId,
-      perBookOverrides: remoteFile.perBookOverrides,
-    };
+    const remoteState = entryToBookStateRecord(updatedMeta.pathHash, remoteEntry);
 
     const resolution = resolveStateConflict(sessionBaseUpdatedAt, localState, remoteState);
     if (resolution.outcome === 'remote-silent') {
@@ -1096,19 +1063,11 @@ export class CloudSyncEngine {
           }
         }
 
-        const existingRemote = await this.readRemoteBookState(provider, bookId);
+        const existingRemote = indexMap.get(bookId);
         const sessionBase = this.sessionBaseMap.get(pathHash) ?? 0;
 
         if (existingRemote) {
-          const remoteAsRecord: BookStateRecord = {
-            pathHash,
-            updatedAt: existingRemote.updatedAt,
-            percent: existingRemote.percent,
-            anchor: existingRemote.anchor,
-            bookmarks: existingRemote.bookmarks,
-            syncBookId: bookId,
-            perBookOverrides: existingRemote.perBookOverrides,
-          };
+          const remoteAsRecord = entryToBookStateRecord(pathHash, existingRemote);
 
           if (shouldFullPush && (preExistingBookHashes.has(pathHash) || sessionBase === 0)) {
             if (remoteAsRecord.updatedAt > localState.updatedAt) {
@@ -1116,19 +1075,12 @@ export class CloudSyncEngine {
               this.recordSessionBaseUpdatedAt(pathHash, remoteAsRecord.updatedAt);
               this.emitRemoteStateAdopted(remoteAsRecord);
               pulledBookIds.add(bookId);
-              if (!indexMap.has(bookId)) {
-                indexMap.set(
-                  bookId,
-                  this.buildProgressIndexEntry(updatedMeta, remoteAsRecord, bookId, contentHash)
-                );
-                indexChanged = true;
-              }
               completedItemIds.push(...queueItemsForBook.map((q) => q.id));
               continue;
             }
             if (remoteAsRecord.updatedAt === localState.updatedAt) {
               this.recordSessionBaseUpdatedAt(pathHash, remoteAsRecord.updatedAt);
-              if (!indexMap.has(bookId)) {
+              if (localState.anchor && !existingRemote.anchor) {
                 indexMap.set(
                   bookId,
                   this.buildProgressIndexEntry(updatedMeta, localState, bookId, contentHash)
@@ -1159,14 +1111,6 @@ export class CloudSyncEngine {
               this.recordSessionBaseUpdatedAt(pathHash, resolution.winner.updatedAt);
               this.emitRemoteStateAdopted(resolution.winner);
               pulledBookIds.add(bookId);
-              const existingIdx = indexMap.get(bookId);
-              if (!existingIdx || existingIdx.t < resolution.winner.updatedAt) {
-                indexMap.set(
-                  bookId,
-                  this.buildProgressIndexEntry(updatedMeta, resolution.winner, bookId, contentHash)
-                );
-                indexChanged = true;
-              }
               completedItemIds.push(...queueItemsForBook.map((q) => q.id));
               continue;
             }
@@ -1174,22 +1118,6 @@ export class CloudSyncEngine {
         }
 
         const idxEntry = this.buildProgressIndexEntry(updatedMeta, localState, bookId, contentHash);
-        const remoteStatePayload: RemoteBookStateFile = {
-          bookId,
-          updatedAt: localState.updatedAt,
-          percent: localState.percent,
-          anchor: localState.anchor,
-          bookmarks: localState.bookmarks,
-          perBookOverrides: localState.perBookOverrides,
-          contentHash: idxEntry.contentHash || undefined,
-          pathSuffix: idxEntry.pathSuffix,
-          fileName: idxEntry.fileName,
-          sourceUri: idxEntry.sourceUri,
-          providerHashes: idxEntry.providerHashes,
-          title: idxEntry.title,
-          author: idxEntry.author,
-        };
-        await this.writeRemoteBookState(provider, remoteStatePayload);
 
         if (localState.syncBookId !== bookId) {
           await putBookState({ ...localState, syncBookId: bookId });
@@ -1251,9 +1179,6 @@ export class CloudSyncEngine {
           if (idxEntry) {
             indexMap.delete(bookId);
             indexChanged = true;
-          }
-          if (remoteTombstones[bookId] === undefined) {
-            await provider.deleteSyncFile(getBookStateSyncPath(bookId)).catch(() => {});
           }
         }
 
@@ -1584,9 +1509,9 @@ export class CloudSyncEngine {
   }
 
   /**
-   * Removes a book from reading history (`progress-index.json.gz` and cloud `states`)
-   * without touching the remote book file on cloud storage, recording a deletion tombstone so
-   * stale offline devices propagate the deletion instead of resurrecting the book.
+   * Removes a book from reading history (`progress-index.json.gz`) without touching the
+   * remote book file on cloud storage, recording a deletion tombstone so stale offline
+   * devices propagate the deletion instead of resurrecting the book.
    */
   async removeBookFromHistory(params: {
     bookId?: string;
@@ -1661,10 +1586,6 @@ export class CloudSyncEngine {
           await this.writeRemoteProgressIndex(provider, filteredIdx, mergedTombstones);
         } else {
           await putPersistedTombstones(mergedTombstones);
-        }
-
-        for (const id of deletedBookIds) {
-          await provider.deleteSyncFile(getBookStateSyncPath(id));
         }
         remoteSynced = true;
       } catch {
@@ -1753,10 +1674,6 @@ export class CloudSyncEngine {
         const mergedTombstones = mergeTombstones(remoteBundle.tombstones, tombstones);
         const filteredRemoteIdx = remoteBundle.entries.filter((e) => !removedIds.has(e.bookId));
         await this.writeRemoteProgressIndex(provider, filteredRemoteIdx, mergedTombstones);
-
-        for (const id of removedIds) {
-          await provider.deleteSyncFile(getBookStateSyncPath(id));
-        }
         syncedRemote = true;
       } catch {
         // Offline / transient network errors shouldn't discard local pruning.

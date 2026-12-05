@@ -505,6 +505,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
 
     const syncEngine = getCloudSyncEngine();
     let matchedBookId = meta.syncBookId;
+    let matchedIndexEntry: import('@/sync').ProgressIndexEntry | undefined;
     if (syncEngine) {
       const idxList = await syncEngine.getCachedOrLoadProgressIndex();
       const match =
@@ -518,6 +519,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
             })
           : null;
       matchedBookId = match?.entry.bookId ?? promptMatch?.item.bookId ?? matchedBookId;
+      matchedIndexEntry =
+        match?.entry ?? (matchedBookId ? idxList.find((e) => e.bookId === matchedBookId) : undefined);
     } else if (promptMatch?.item.bookId) {
       matchedBookId = promptMatch.item.bookId;
     }
@@ -554,9 +557,32 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
               anchor: { ...pullRes.state.anchor, chapterIndex: resolvedCh },
             });
           }
+        } else if (
+          pullRes.outcome === 'skipped' &&
+          matchedIndexEntry &&
+          (matchedIndexEntry.anchor || matchedIndexEntry.p > 0 || matchedIndexEntry.bookmarks?.length)
+        ) {
+          const existingLocal = await getBookState(meta.pathHash);
+          if (!existingLocal || matchedIndexEntry.t > existingLocal.updatedAt) {
+            const resolvedAnchor = matchedIndexEntry.anchor
+              ? {
+                  ...matchedIndexEntry.anchor,
+                  chapterIndex: resolveChapterIndexForAnchor(meta, matchedIndexEntry.anchor),
+                }
+              : undefined;
+            await putBookState({
+              pathHash: meta.pathHash,
+              updatedAt: matchedIndexEntry.t,
+              percent: matchedIndexEntry.p,
+              anchor: resolvedAnchor,
+              bookmarks: matchedIndexEntry.bookmarks,
+              syncBookId: matchedBookId,
+              perBookOverrides: matchedIndexEntry.perBookOverrides,
+            });
+          }
         }
       } catch {
-        // Offline or unreadable remote state; proceed with local metadata.
+        // Offline or unreadable remote state; proceed with local cached metadata.
       }
     }
 

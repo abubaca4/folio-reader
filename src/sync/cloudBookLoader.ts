@@ -63,8 +63,8 @@ function resolveSourceUri(provider: BookSourceProvider, remotePath: string): str
 
 /**
  * Streams a remote book from a `BookSourceProvider` into OPFS, parses it in the Worker,
- * computes sampled `contentHash`, matches/restores any remote `ReadingAnchor` + state from
- * `progress-index.json.gz` / `states/<bookId>.json`, and optionally pins it offline.
+ * computes sampled `contentHash`, matches/restores any remote `ReadingAnchor`, bookmarks, and
+ * state directly from `progress-index.json.gz`, and optionally pins it offline.
  * If already cached locally, returns immediately without re-downloading.
  */
 export async function openOrCacheCloudBook(
@@ -124,6 +124,7 @@ export async function openOrCacheCloudBook(
   }
 
   let matchedBookId: string | undefined;
+  let matchedIndexEntry: import('./bookIdentity').ProgressIndexEntry | undefined;
   let restoredState: BookStateRecord | undefined;
 
   if (syncEngine) {
@@ -139,6 +140,7 @@ export async function openOrCacheCloudBook(
     });
     if (match) {
       matchedBookId = match.entry.bookId;
+      matchedIndexEntry = match.entry;
     }
   }
 
@@ -178,6 +180,23 @@ export async function openOrCacheCloudBook(
         } else {
           restoredState = adopted;
         }
+      } else if (pullRes.outcome === 'skipped' && matchedIndexEntry && (matchedIndexEntry.anchor || matchedIndexEntry.p > 0 || matchedIndexEntry.bookmarks?.length)) {
+        const resolvedAnchor = matchedIndexEntry.anchor
+          ? {
+              ...matchedIndexEntry.anchor,
+              chapterIndex: resolveChapterIndexForAnchor(meta, matchedIndexEntry.anchor),
+            }
+          : undefined;
+        restoredState = {
+          pathHash: meta.pathHash,
+          updatedAt: matchedIndexEntry.t,
+          percent: matchedIndexEntry.p,
+          anchor: resolvedAnchor,
+          bookmarks: matchedIndexEntry.bookmarks,
+          syncBookId: matchedBookId,
+          perBookOverrides: matchedIndexEntry.perBookOverrides,
+        };
+        await putBookState(restoredState);
       } else {
         restoredState = await getBookState(meta.pathHash);
       }

@@ -1,4 +1,5 @@
 import { stripSourceUriPrefix } from '@/storage/providers';
+import type { BookmarkItem, ReadingAnchor } from '@/types/book';
 
 export const FULL_CONTENT_HASH_THRESHOLD_BYTES = 256 * 1024;
 export const SAMPLED_HASH_CHUNK_BYTES = 64 * 1024;
@@ -21,6 +22,12 @@ export interface ProgressIndexEntry {
   p: number;
   /** Last read UTC timestamp (ms) */
   t: number;
+  /** Composite reading position anchor */
+  anchor?: ReadingAnchor;
+  /** Bookmarks saved by the user */
+  bookmarks?: BookmarkItem[];
+  /** Per-book typographic / layout overrides */
+  perBookOverrides?: Record<string, unknown>;
 }
 
 export interface BookIdentityQuery {

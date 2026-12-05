@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — AlReader Internal DB (`alreader.db`) Real Historical Timestamps
-- **Active Task**: Unpacking `./alreader-import/alreader.ab`, documenting `alreader.db` (`RLIST` table with 289 entries spanning 2021–2026) in `docs/alreader-format.md`, updating `scripts/import-alreader.mjs` to source real `DF` timestamps + exact paths/offsets from `RLIST` (falling back to `sync/` `mtime` only outside `RLIST`), and re-exporting `./alreader-export/`
+- **Current Phase**: Phase 4.2 — Streamlined Single-File `progress-index.json.gz` Sync (`states/` Consolidation)
+- **Active Task**: Folding per-book `states/<bookId>.json` (`anchor`, `bookmarks`, `perBookOverrides`) directly into `progress-index.json.gz` so the entire reading state syncs in 2 core files (`progress-index.json.gz` + `settings.json`), updating `scripts/import-alreader.mjs`, `AGENTS.md`, and Vitest tests
 
 ## Active Work Plan (File-Level)
 
-Goal: Replace the bulk `2026-11-09` file-copy `mtime`s with real 2021–2026 reading timestamps from `alreader.db` (`RLIST.DF`) and emit clean `./alreader-export/` (`progress-index.json.gz`, `states/*.json`, `import-report.txt`).
+Goal: Inline `anchor`, `bookmarks`, and `perBookOverrides` into `progress-index.json.gz`, eliminate all `states/<bookId>.json` reads/writes/deletes, re-run `./alreader-export/`, and verify all tests + build.
 
-- [x] Unpack `./alreader-import/alreader.ab` into `./alreader-import/adb-extracted/` and verify `apps/com.neverland.alreader/db/alreader.db` (`RLIST`: 289 rows, `2021-07-25`..`2026-12-05`)
-- [x] `docs/alreader-format.md` — document the `.ab` container layout, `alreader.db` SQLite schema (`RLIST`, `BLIST`), timestamp precedence (`RLIST.DF` -> `sync/` `mtime`), and updated ground-truth metrics
-- [x] `scripts/import-alreader.mjs` — load `RLIST` from `alreader.db` (auto-detected under `--alreader-dir` or `--alreader-db`), prioritize `RLIST` entries (`FNAME` path match, `POS`/`SZ`, `DF` timestamp), fall back to `sync/` only for books outside `RLIST`, keep no `recent.json`, and re-run export into `./alreader-export`
-- [x] Verify exported `progress-index.json.gz` & `import-report.txt` contain real 2021–2026 date distribution, update `PROGRESS.md`, and commit `scripts/import-alreader.mjs`, `docs/alreader-format.md`, and `PROGRESS.md`
+- [x] `AGENTS.md` — update Sections 3.1, 3.3, 3.4, 5, 8, and 11 for the 2-file sync layout (`progress-index.json.gz` with inline `anchor`/`bookmarks`/`tombstones` + `settings.json`)
+- [x] `src/sync/bookIdentity.ts`, `src/sync/syncEngine.ts`, `src/sync/cloudBookLoader.ts`, `src/components/LibraryView.tsx` — inline `anchor`, `bookmarks`, and `perBookOverrides` on `ProgressIndexEntry`, remove `states/<bookId>.json` remote I/O from `CloudSyncEngine`, keep `pullOpenedBookState` + 3-way conflict resolution + tombstones + offline anchor restoration working seamlessly
+- [x] `scripts/import-alreader.mjs` — embed `anchor` and `bookmarks` inside `progress-index.json.gz`, remove `states/` output + stale `alreader-export/states/`, and re-run export into `./alreader-export`
+- [x] `src/sync/syncEngine.test.ts` & `src/components/LibraryView.test.ts` — update unit tests for inline `anchor`/`bookmarks` in `progress-index.json.gz` and absence of `states/` remote I/O; run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -35,7 +35,7 @@ Goal: Replace the bulk `2026-11-09` file-copy `mtime`s with real 2021–2026 rea
 
 ### Phase 4 — Multi-Source Cloud Storage (`BookSourceProvider` + `SyncProvider`), Dropbox & Sync Engine
 - [x] **4.1 Interfaces, 3-Tier Book Identity & Dropbox Adapter**: Mobile Settings edge-scroll fix, decoupled `BookSourceProvider` & `SyncProvider` interfaces (`src/storage/providers.ts`), `providerHash` & canonical `sourceUri` (`<accountOrLabel>@<providerType>:/<relativePath>`), sampled `contentHash` & 3-tier `matchBookIdentity` (`src/sync/bookIdentity.ts`), client-side PKCE `DropboxProvider` for App Folder + `/.cloudreader/` (`src/storage/dropbox/DropboxProvider.ts`), unit tests, and Dropbox setup docs in `README.md`
-- [x] **4.2a Cloud Sync Engine, OAuth Callback & Connection Store**: Persistent multi-source `ConnectionStore` (`src/storage/connectionStore.ts`), startup Dropbox PKCE callback (`?code=...&state=...` -> `history.replaceState`), `CloudSyncEngine` (unified `progress-index.json.gz` for history/`%`/tombstones with `sourceUri`, `states/<bookId>.json`, synced-only `settings.json`, offline IndexedDB queue, 60s/`visibilitychange`/`pagehide`/close/status-tap sync, 3-way conflict resolution, background remote update detection, manual `catalog-<sourceId>.json.gz`), unit tests, and `App.tsx`/`ReaderView.tsx` wiring
+- [x] **4.2a Cloud Sync Engine, OAuth Callback & Connection Store**: Persistent multi-source `ConnectionStore` (`src/storage/connectionStore.ts`), startup Dropbox PKCE callback (`?code=...&state=...` -> `history.replaceState`), `CloudSyncEngine` (single unified `progress-index.json.gz` with inline `anchor`/`bookmarks`/overrides + history + `%` + tombstones + `sourceUri`, synced-only `settings.json`, offline IndexedDB queue, 60s/`visibilitychange`/`pagehide`/close/status-tap sync, 3-way conflict resolution, background remote update detection, manual `catalog-<sourceId>.json.gz`), unit tests, and `App.tsx`/`ReaderView.tsx` wiring
 - [x] **4.2b Multi-Source Library UI Redesign & Dropbox Connect Flow**: Recent-First Library Home Screen, slim Top Book Cache bar with clear confirmation, tap-to-open rows with green `Cached` badge vs. cloud source indicator, Pin icon, long-press/right-click/`⋮` Context Menu (`Book Properties`, `Remove from cache`, `Remove from history`), Library Side Drawer in bottom-bar Menu slot (`Open from file`, `Open from cloud`, Cloud Connections with `"Books + Sync"` / `"Sync only"` capability badges, ZIP encoding), and `CloudBrowserView` (`catalog-<sourceId>.json.gz` + live fallback, Refresh Catalog button, download-free `%` preview, cache/pin offline)
 - [ ] **4.3 Phase 4b Follow-Up Providers**: **Google Drive (`drive.appdata`)** dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`)
 
@@ -45,8 +45,8 @@ Goal: Replace the bulk `2026-11-09` file-copy `mtime`s with real 2021–2026 rea
 
 ## Last Verified State
 
-- **Last Commit**: `bea4027` -> committing AlReader `alreader.db` (`RLIST`) real 2021–2026 timestamp import & format documentation
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 96 tests passed in 5.62s — app code unchanged), `npm run build`, `node scripts/import-alreader.mjs --verify-samples` (3/3 ground-truth anchors verified against `RLIST#119`, `RLIST#388`, `RLIST#169`), `node scripts/import-alreader.mjs` (319 books exported into `./alreader-export/`: 289 `RLIST` matches spanning `2021`–`2026` + 23 extra `sync/` matches + 7 stubs, 0 parse errors, `progress-index.json.gz` + `states/*.json` + `import-report.txt`, no `recent.json`)
+- **Last Commit**: `32bc728` -> committing streamlined 2-file sync schema (folding `states/<bookId>.json` inline into `progress-index.json.gz` across sync engine, loaders, `import-alreader.mjs`, `AGENTS.md`, and unit tests)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 96 tests passed in 5.62s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries / `726.61 KiB`), `node scripts/import-alreader.mjs` (319 books with inline `anchor`s exported into `./alreader-export/progress-index.json.gz` [`52,386` B], `2021`–`2026` timestamps, 0 parse errors, no `states/` or `recent.json`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

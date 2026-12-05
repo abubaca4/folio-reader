@@ -30,10 +30,8 @@ import type { ProgressIndexEntry } from './bookIdentity';
 import {
   CloudSyncEngine,
   type DeletionTombstones,
-  getBookStateSyncPath,
   getCatalogSyncPath,
   PROGRESS_INDEX_PATH,
-  type RemoteBookStateFile,
   type RemoteProgressIndexFile,
   type RemoteSettingsFile,
   type SourceCatalogFile,
@@ -250,7 +248,7 @@ describe('CloudSyncEngine', () => {
     await clearSyncQueue();
   });
 
-  it('queues offline dirty state safely in IndexedDB and flushes gzipped index and states/<bookId>.json without writing recent.json', async () => {
+  it('queues offline dirty state safely in IndexedDB and flushes unified gzipped index with inline anchor and bookmarks when online', async () => {
     const syncProvider = createMemorySyncProvider(true);
     const fileStore = createMemoryFileStore();
     await fileStore.writeBytes('raw_book_1', new Uint8Array([1, 2, 3, 4, 5]));
@@ -308,7 +306,7 @@ describe('CloudSyncEngine', () => {
     expect(okRes.lastSyncAt).toBe(12_500);
     expect((await listSyncQueue()).length).toBe(0);
 
-    // Verify gzipped progress-index.json.gz roundtrip
+    // Verify gzipped progress-index.json.gz roundtrip (with inline anchor & bookmarks, no separate state files)
     const rawIdx = syncProvider.files.get(PROGRESS_INDEX_PATH)!;
     const decodedIdx = JSON.parse(
       new TextDecoder().decode(await nodeCompute.gzipDecompress(rawIdx))
@@ -317,15 +315,13 @@ describe('CloudSyncEngine', () => {
     expect(decodedIdx[0]!.sourceUri).toBe('alex@dropbox:/BOOKS/Dune.epub');
     expect(decodedIdx[0]!.providerHashes).toEqual({ dropbox: 'dbx-provider-hash-1' });
     expect(decodedIdx[0]!.p).toBe(42.5);
-
-    const bookId = decodedIdx[0]!.bookId;
-    const stateJson = JSON.parse(
-      new TextDecoder().decode(syncProvider.files.get(getBookStateSyncPath(bookId))!)
-    ) as RemoteBookStateFile;
-    expect(stateJson.percent).toBe(42.5);
-    expect(stateJson.anchor?.chapterId).toBe('ch2');
-    expect(stateJson.bookmarks).toHaveLength(1);
+    expect(decodedIdx[0]!.anchor?.chapterId).toBe('ch2');
+    expect(decodedIdx[0]!.bookmarks).toHaveLength(1);
     expect(syncProvider.files.has('recent.json')).toBe(false);
+    expect(Array.from(syncProvider.files.keys()).sort()).toEqual([
+      PROGRESS_INDEX_PATH,
+      SYNC_SETTINGS_PATH,
+    ]);
   });
 
   it('preserves >1,000 entries in progress-index.json.gz without truncation ordered newest first', async () => {
@@ -368,10 +364,13 @@ describe('CloudSyncEngine', () => {
     const book = makeBook({ syncBookId: 'bk_conflict_1' });
     await putBookMetadata(book);
 
-    const remoteState: RemoteBookStateFile = {
+    const remoteEntry: ProgressIndexEntry = {
       bookId: 'bk_conflict_1',
-      updatedAt: 5000,
-      percent: 78,
+      contentHash: book.contentHash!,
+      pathSuffix: 'books/dune.epub',
+      fileName: 'dune.epub',
+      t: 5000,
+      p: 78,
       anchor: {
         chapterId: 'ch4',
         chapterIndex: 3,
@@ -384,8 +383,8 @@ describe('CloudSyncEngine', () => {
       },
     };
     await syncProvider.writeSyncFile(
-      getBookStateSyncPath('bk_conflict_1'),
-      new TextEncoder().encode(JSON.stringify(remoteState))
+      PROGRESS_INDEX_PATH,
+      await nodeCompute.gzipCompress(new TextEncoder().encode(JSON.stringify([remoteEntry])))
     );
 
     await putBookState({
@@ -418,8 +417,11 @@ describe('CloudSyncEngine', () => {
     expect(conflicts).toEqual([{ bookId: 'bk_conflict_1', localPct: 62, remotePct: 78 }]);
 
     // Remote state must remain untouched at 78% and queue item remains pending.
-    const stillRemote = await engine.readRemoteBookState(syncProvider, 'bk_conflict_1');
-    expect(stillRemote?.percent).toBe(78);
+    const stillRemote = (await engine.readRemoteProgressIndex(syncProvider)).find(
+      (e) => e.bookId === 'bk_conflict_1'
+    );
+    expect(stillRemote?.p).toBe(78);
+    expect(stillRemote?.anchor?.chapterId).toBe('ch4');
     expect((await listSyncQueue()).length).toBe(1);
   });
 
@@ -640,7 +642,7 @@ describe('CloudSyncEngine', () => {
     expect(decoded.entries[0]!.providerHash).toBe('ph-3');
   });
 
-  it('writes states/<bookId>.json, progress-index.json.gz, and settings.json via real DropboxProvider SyncProvider', async () => {
+  it('writes progress-index.json.gz and settings.json via real DropboxProvider SyncProvider', async () => {
     const uploadedPaths: Array<{ path: string; contentType: string | null }> = [];
     const remoteFiles = new Map<string, Uint8Array>();
 
@@ -708,7 +710,6 @@ describe('CloudSyncEngine', () => {
     expect(res.outcome).toBe('synced');
     expect(res.lastSyncAt).toBe(88_000);
     expect(uploadedPaths.map((u) => u.path)).toEqual([
-      '/.cloudreader/states/bk_dbx_sync_1.json',
       '/.cloudreader/progress-index.json.gz',
       '/.cloudreader/settings.json',
     ]);
@@ -916,7 +917,7 @@ describe('CloudSyncEngine', () => {
     });
     await engineA.markBookStateDirty(bookA.pathHash);
     expect((await engineA.syncNow()).outcome).toBe('synced');
-    expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(true);
+    expect((await engineA.readRemoteProgressIndex(syncProvider)).map((e) => e.bookId)).toEqual(['bk_tomb_1']);
 
     // 2. Back on Device A: user removes bk_tomb_1 from history at t = 5000
     clockA = 5_000;
@@ -930,7 +931,6 @@ describe('CloudSyncEngine', () => {
     ) as RemoteProgressIndexFile;
     expect(idxAfterDelete.entries).toHaveLength(0);
     expect(idxAfterDelete.tombstones).toEqual({ bk_tomb_1: 5_000 } satisfies DeletionTombstones);
-    expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(false);
 
     // 3. Switch to clean Device B holding an older offline copy (lastOpenedAt = 4000 < 5000) and NO local tombstones
     await clearFolioDBDataForTests();
@@ -964,7 +964,6 @@ describe('CloudSyncEngine', () => {
     expect((await listBooks()).some((b) => b.syncBookId === 'bk_tomb_1')).toBe(false);
     expect(await engineB.getCachedOrLoadProgressIndex()).toHaveLength(0);
     expect(await getPersistedTombstones()).toEqual({ bk_tomb_1: 5_000 });
-    expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(false);
 
     // 5. Device B re-opens the same book later at t = 7000 (> 5000) -> tombstone clears cleanly across devices!
     await fileStoreB.writeBytes('raw_tomb_b', new Uint8Array([1, 2, 3]));
@@ -975,7 +974,6 @@ describe('CloudSyncEngine', () => {
     expect(resReopen.outcome).toBe('synced');
     expect(resReopen.syncedBooks).toBe(1);
     expect(await getPersistedTombstones()).toEqual({});
-    expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(true);
     const indexAfterReopen = await engineB.readRemoteProgressIndex(syncProvider);
     expect(indexAfterReopen.map((r) => r.bookId)).toEqual(['bk_tomb_1']);
   });

@@ -76,7 +76,7 @@ Separate **where books are stored** from **where reading progress & settings are
 
 * **`SyncProvider` (at most 1 active at a time)**:
 
-  * Stores **only** compact sync metadata (`progress-index.json.gz`, `states/<bookId>.json`, `settings.json`, plus optional small custom fonts/backgrounds).
+  * Stores **only** compact sync metadata (`progress-index.json.gz`, `settings.json`, plus optional small custom fonts/backgrounds and manual per-source `catalog-<sourceId>.json.gz`).
 
   * Decoupling allows using providers with strict file-access restrictions (such as **Google Drive `drive.appdata`** hidden App Data folder, which requires **no** CASA security audit) purely for state synchronization while opening books from local files, Dropbox, or WebDAV.
 
@@ -155,8 +155,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 | File Path | Format | Purpose & Update Policy | 
 | ----- | ----- | ----- | 
-| `progress-index.json.gz` | Gzipped JSON | Single unified index of **all previously opened books** sorted newest-first by `t` (\~35–50 KB gzipped for 1,000 books; unlimited length, including optional unsupported-format progress stubs; UI renders incrementally in batches of 40 via `IntersectionObserver`), plus optional `tombstones?: Record<string, number>` mapping `bookId -> deletedAt` (UTC ms) for multi-device "Remove from history" propagation. Each entry stores `{ bookId, contentHash, pathSuffix, fileName, sourceUri?, sourceId?, providerHashes?, format?, title?, author?, p, t }` (with canonical `sourceUri` `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>`, plus optional `providerHashes` like Dropbox `content_hash`). Serves both the Recent Books list and cloud folder `%` preview in 1 request. | 
-| `states/<bookId>.json` | JSON | Detailed per-book state created **only for opened books**: structural `ReadingAnchor`, bookmarks, per-book overrides, identity metadata (`contentHash`, `pathSuffix`, `fileName`, `title`, `author`), `updatedAt`. | 
+| `progress-index.json.gz` | Gzipped JSON | Single unified reading history + full state archive of **all previously opened books** sorted newest-first by `t` (unlimited length, including optional unsupported-format progress stubs; UI renders incrementally in batches of 40 via `IntersectionObserver`), plus optional `tombstones?: Record<string, number>` mapping `bookId -> deletedAt` (UTC ms) for multi-device "Remove from history" propagation. Each entry stores `{ bookId, contentHash, pathSuffix, fileName, sourceUri?, sourceId?, providerHashes?, format?, title?, author?, p, t, anchor?, bookmarks?, perBookOverrides? }` (with canonical `sourceUri` `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>`, optional `providerHashes` like Dropbox `content_hash`, structural `ReadingAnchor`, bookmarks, and per-book overrides). Serves Recent Books, cloud folder `%` preview, and full position restoration in **1 request**. | 
 | `settings.json` | JSON | Synced reader preferences only (themes, typography, tap zones, `charsPerPage`, language override — NEVER Device-Local Settings). | 
 | `fonts/` & `backgrounds/` | Binary files | Optional user-uploaded `.ttf`/`.otf`/`.woff2` fonts and `.jpg`/`.png`/`.webp` background textures loadable directly inside the app. | 
 
@@ -203,7 +202,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 * **Tombstone-Based Multi-Device History Deletion**:
 
-  * Triggering **"Remove from history"** records `tombstones[bookId] = Date.now()` inside `progress-index.json.gz` (and IndexedDB `syncCache`), removes the book from local cache and `progress-index.json.gz` entries, and deletes `states/<bookId>.json` on cloud storage without touching the user's actual cloud book binary.
+  * Triggering **"Remove from history"** records `tombstones[bookId] = Date.now()` inside `progress-index.json.gz` (and IndexedDB `syncCache`) and removes the book from local cache and `progress-index.json.gz` entries without touching the user's actual cloud book binary.
 
   * During sync merges, if `tombstones[bookId]` exists and a remote or local entry's `lastOpenedAt` / `updatedAt` is `<= tombstones[bookId]` (older than deletion), deletion propagates cleanly and the book is NEVER resurrected from stale devices.
 
@@ -293,7 +292,7 @@ To guarantee fast reading on Cortex-A53 and prevent truncation/OOM on huge books
 
 ## 5. Resilient Reading Position Anchoring
 
-Reading position MUST survive book updates (e.g., new chapters appended to the end or inserted). Store a composite `ReadingAnchor` in `states/<bookId>.json`:
+Reading position MUST survive book updates (e.g., new chapters appended to the end or inserted). Store a composite `ReadingAnchor` inside each book's entry in `progress-index.json.gz`:
 
 ```
 export interface ReadingAnchor {
@@ -520,7 +519,7 @@ Execute in clear, verifiable phases rather than building everything at once:
 
    * **4.1 Interfaces, 3-Tier Identity & Dropbox Adapter**: Implement decoupled `BookSourceProvider` (multi-source) and `SyncProvider` (single sync backend), 3-tier book identity matcher (`src/sync/bookIdentity.ts` with Vitest tests), and the **Dropbox** adapter (PKCE + refresh tokens, Books + Sync).
 
-   * **4.2 Sync Engine & Library Redesign**: Implement manual per-source `catalog-<sourceId>.json.gz`, unified `progress-index.json.gz`, `states/<bookId>.json`, `settings.json`, offline-safe 3-way sync, background remote update detection, and the redesigned **Recent-first Library + Library Side Drawer** (slim cache bar, tap-to-open rows, pin icon, long-press context menu, cloud connection manager with capability badges, and ZIP encoding inside drawer).
+   * **4.2 Sync Engine & Library Redesign**: Implement manual per-source `catalog-<sourceId>.json.gz`, unified single-file `progress-index.json.gz` (inline `anchor`, `bookmarks`, `perBookOverrides`, history, `%`, tombstones), `settings.json`, offline-safe 3-way sync, background remote update detection, and the redesigned **Recent-first Library + Library Side Drawer** (slim cache bar, tap-to-open rows, pin icon, long-press context menu, cloud connection manager with capability badges, and ZIP encoding inside drawer).
 
    * **4.3 (Follow-Up Providers)**: Add **Google Drive (`drive.appdata`)** as a dedicated `SyncProvider` ("Sync only") and **WebDAV (NAS/Nextcloud)** as `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`).
 
@@ -620,7 +619,7 @@ Start and complete the initial implementation as a **web PWA** (Phases 1–5). D
 
 * **Tauri Local-First Mode (Offline Reader + Optional Cloud Backup)**:
 
-  * In Tauri builds (Android & Desktop), support operating as a traditional local e-book reader that opens books directly from local device folders without requiring a cloud library, with optional cloud backup/sync of reading progress (`states/`, `progress-index.json.gz`, `settings.json`).
+  * In Tauri builds (Android & Desktop), support operating as a traditional local e-book reader that opens books directly from local device folders without requiring a cloud library, with optional cloud backup/sync of reading progress (`progress-index.json.gz`, `settings.json`).
 
   * Keep the web PWA hosted on GitHub Pages fully functional as a universal zero-install client (with the subset of browser-compatible cloud providers).
 
@@ -638,4 +637,4 @@ Start and complete the initial implementation as a **web PWA** (Phases 1–5). D
 
   * **Do NOT implement until Phase 4 sync JSON schema is finalized.**
 
-  * Build a standalone Node.js CLI utility (`scripts/import-alreader.mjs`) that takes an AlReader data directory (`catalogAR.db`, `favorAR.db`, `aliases.utf8.txt`, and `sync/` position files) plus a local folder of the user's books, maps each AlReader reading position to a normalized `ReadingAnchor` + 3-tier identity (`contentHash`, `pathSuffix`, `fileName`, `title`, `author`), and outputs ready-to-upload `progress-index.json.gz` and `states/<bookId>.json`.
+  * Build a standalone Node.js CLI utility (`scripts/import-alreader.mjs`) that takes an AlReader data directory (`alreader.db` / `catalogAR.db`, `favorAR.db`, `aliases.utf8.txt`, and `sync/` position files) plus a local folder of the user's books, maps each AlReader reading position to a normalized `ReadingAnchor` + 3-tier identity (`contentHash`, `pathSuffix`, `fileName`, `title`, `author`), and outputs ready-to-upload `progress-index.json.gz` with inline `anchor` and `bookmarks`.

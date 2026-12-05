@@ -624,32 +624,21 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         author: 'Stanislaw Lem',
         p: 67.5,
         t: 9500,
+        anchor: {
+          chapterId: 'sec-0',
+          chapterIndex: 0,
+          blockIndex: 1,
+          charOffset: 4,
+          contextBefore: 'Ocean',
+          contextAfter: 'surface',
+          globalPercent: 67.5,
+          updatedAt: 9500,
+        },
       },
     ];
     syncFiles.set(
       'progress-index.json.gz',
       new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(idxEntries))))
-    );
-    syncFiles.set(
-      'states/bk_local_cross.json',
-      new TextEncoder().encode(
-        JSON.stringify({
-          bookId: 'bk_local_cross',
-          updatedAt: 9500,
-          percent: 67.5,
-          anchor: {
-            chapterId: 'sec-0',
-            chapterIndex: 0,
-            blockIndex: 1,
-            charOffset: 4,
-            contextBefore: 'Ocean',
-            contextAfter: 'surface',
-            globalPercent: 67.5,
-            updatedAt: 9500,
-          },
-          sourceUri: 'local:/local/Solaris.fb2',
-        })
-      )
     );
 
     let readCalls = 0;
