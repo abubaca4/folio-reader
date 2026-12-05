@@ -45,6 +45,8 @@ export interface OAuthCallbackOutcome {
 export interface ConnectionStoreOptions {
   storage?: DropboxKeyValueStorage;
   sessionStorage?: DropboxKeyValueStorage;
+  /** Optional async hydration hook (e.g. async encrypted storage / remote config restore). */
+  hydrate?: () => Promise<void>;
   providerFactoryOptions?: Pick<
     DropboxProviderOptions,
     'fetchFn' | 'tokenStorage' | 'pkceStorage' | 'onAuthorizeRedirect' | 'now'
@@ -146,11 +148,33 @@ export class ConnectionStore {
   private readonly providerFactoryOptions: ConnectionStoreOptions['providerFactoryOptions'];
   private readonly providerCache = new Map<string, DropboxProvider>();
   private readonly listeners = new Set<(state: ConnectionRegistryState) => void>();
+  private readonly hydrationPromise: Promise<ConnectionRegistryState>;
 
   constructor(options: ConnectionStoreOptions = {}) {
     this.storage = options.storage ?? resolveBrowserStorage('local');
     this.sessionStorage = options.sessionStorage ?? resolveBrowserStorage('session');
     this.providerFactoryOptions = options.providerFactoryOptions;
+    if (options.hydrate) {
+      this.hydrationPromise = Promise.resolve(options.hydrate())
+        .then(() => {
+          this.providerCache.clear();
+          const state = this.getState();
+          for (const listener of this.listeners) {
+            listener(state);
+          }
+          return state;
+        })
+        .catch(() => this.getState());
+    } else {
+      this.hydrationPromise = Promise.resolve(this.getState());
+    }
+  }
+
+  /**
+   * Resolves once any async connection/token storage hydration has completed.
+   */
+  waitForHydration(): Promise<ConnectionRegistryState> {
+    return this.hydrationPromise;
   }
 
   getState(): ConnectionRegistryState {
@@ -459,6 +483,10 @@ export function getConnectionStore(): ConnectionStore {
 
 export function resetConnectionStoreForTests(): void {
   defaultConnectionStore = null;
+}
+
+export function setConnectionStoreForTests(store: ConnectionStore | null): void {
+  defaultConnectionStore = store;
 }
 
 export function useCloudConnections(): [ConnectionRegistryState, ConnectionStore] {

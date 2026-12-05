@@ -162,6 +162,9 @@ export function App({
     const stopLifecycle = engine.startLifecycleListeners();
 
     void (async () => {
+      await store.waitForHydration();
+      if (!active) return;
+
       // Handle OAuth 2.0 PKCE redirect callback (`?code=...&state=...`) cleanly before hash routing.
       const oauthOutcome = await store.completeOAuthRedirectCallback();
       if (!active) return;

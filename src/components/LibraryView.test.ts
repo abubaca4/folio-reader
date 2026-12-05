@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
+  clearPersistedSyncCache,
   clearSyncQueue,
+  ConnectionStore,
+  type DropboxKeyValueStorage,
   getBookMetadata,
   getBookState,
   getConnectionStore,
@@ -15,6 +18,7 @@ import {
   putBookState,
   resetConnectionStoreForTests,
   resetFolioDBForTests,
+  setConnectionStoreForTests,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry, SyncProvider } from '@/storage/providers';
 import { DropboxProvider } from '@/storage/dropbox/DropboxProvider';
@@ -124,6 +128,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     resetFolioDBForTests();
     resetConnectionStoreForTests();
     resetCloudSyncEngineForTests();
+    await clearPersistedSyncCache();
     await clearSyncQueue();
     window.location.hash = '#/library';
     host = document.createElement('div');
@@ -745,5 +750,186 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const restoredState = await getBookState(importedHash);
     expect(restoredState?.syncBookId).toBe('bk_local_cross');
     expect(restoredState?.percent).toBe(67.5);
+  });
+
+  it('persists synced recent/progressIndex in IndexedDB across simulated page reload and auto-syncs reactively after async ConnectionStore hydration', async () => {
+    const syncFiles = new Map<string, Uint8Array>();
+    const remoteIndexInitial: ProgressIndexEntry[] = [
+      {
+        bookId: 'bk_remote_reload',
+        contentHash: 'hash-remote-reload',
+        pathSuffix: 'books/hyperion.epub',
+        fileName: 'hyperion.epub',
+        sourceUri: 'alex@dropbox:/books/hyperion.epub',
+        title: 'Hyperion',
+        author: 'Dan Simmons',
+        p: 33.3,
+        t: 8000,
+      },
+    ];
+    syncFiles.set(
+      'progress-index.json.gz',
+      new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(remoteIndexInitial))))
+    );
+    syncFiles.set(
+      RECENT_BOOKS_PATH,
+      new TextEncoder().encode(
+        JSON.stringify({
+          updatedAt: 8000,
+          items: [
+            {
+              bookId: 'bk_remote_reload',
+              sourceId: 'dropbox:main',
+              sourceUri: 'alex@dropbox:/books/hyperion.epub',
+              relativePath: 'books/hyperion.epub',
+              fileName: 'hyperion.epub',
+              title: 'Hyperion',
+              author: 'Dan Simmons',
+              percent: 33.3,
+              lastOpenedAt: 8000,
+            },
+          ],
+        })
+      )
+    );
+
+    const syncProvider: SyncProvider = {
+      providerType: 'dropbox',
+      displayName: 'Mock Sync',
+      async isAuthenticated() {
+        return true;
+      },
+      async authenticate() {},
+      async logout() {},
+      async readSyncFile(p) {
+        return syncFiles.get(p) ?? null;
+      },
+      async writeSyncFile(p, d) {
+        syncFiles.set(p, new Uint8Array(d));
+      },
+      async deleteSyncFile(p) {
+        syncFiles.delete(p);
+      },
+    };
+
+    // 1. Seed a local book + run an initial pull so remote Recent + Index land in IndexedDB.
+    await putBookMetadata(
+      makeBook({ pathHash: 'local-reload-1', title: 'Local Reload Book', lastOpenedAt: 7000 })
+    );
+    await putBookState({ pathHash: 'local-reload-1', updatedAt: 7000, percent: 15 });
+
+    const firstEngine = configureCloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      fileStore: createMemoryFileStore(),
+      compute: nodeCompute,
+      now: () => 20_000,
+    });
+    const firstPull = await firstEngine.syncNow({ forcePull: true });
+    expect(firstPull.outcome).toBe('synced');
+
+    // 2. Simulate FULL PAGE RELOAD: wipe all in-memory singletons AND OPFS/fileStore, keep IndexedDB!
+    resetCloudSyncEngineForTests();
+    resetConnectionStoreForTests();
+    resetFolioDBForTests();
+    setPlatformFileStore(createMemoryFileStore());
+
+    // Render LibraryView BEFORE any sync engine or network provider is even configured.
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(host.querySelector('[data-testid="book-row-local-reload-1"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_reload"]')).not.toBeNull();
+
+    // 3. Simulate reload with an async-hydrating ConnectionStore + child mounting BEFORE App configures engine.
+    render(null, host);
+    resetCloudSyncEngineForTests();
+    resetConnectionStoreForTests();
+
+    // Add a second remote book on cloud that hasn't been cached locally yet.
+    syncFiles.set(
+      RECENT_BOOKS_PATH,
+      new TextEncoder().encode(
+        JSON.stringify({
+          updatedAt: 9900,
+          items: [
+            {
+              bookId: 'bk_remote_hydrated',
+              sourceId: 'dropbox:main',
+              sourceUri: 'alex@dropbox:/books/anathem.fb2',
+              relativePath: 'books/anathem.fb2',
+              fileName: 'anathem.fb2',
+              title: 'Anathem',
+              author: 'Neal Stephenson',
+              percent: 51.0,
+              lastOpenedAt: 9900,
+            },
+            {
+              bookId: 'bk_remote_reload',
+              sourceId: 'dropbox:main',
+              sourceUri: 'alex@dropbox:/books/hyperion.epub',
+              relativePath: 'books/hyperion.epub',
+              fileName: 'hyperion.epub',
+              title: 'Hyperion',
+              author: 'Dan Simmons',
+              percent: 33.3,
+              lastOpenedAt: 8000,
+            },
+          ],
+        })
+      )
+    );
+
+    const kvMap = new Map<string, string>();
+    const kvStorage: DropboxKeyValueStorage = {
+      getItem: (k) => kvMap.get(k) ?? null,
+      setItem: (k, v) => {
+        kvMap.set(k, v);
+      },
+      removeItem: (k) => {
+        kvMap.delete(k);
+      },
+    };
+    const hydratingStore = new ConnectionStore({
+      storage: kvStorage,
+      sessionStorage: kvStorage,
+      hydrate: async () => {
+        await new Promise((r) => setTimeout(r, 25));
+        hydratingStore.upsertDropboxConnection({
+          sourceId: 'dropbox:main',
+          displayName: 'Personal Dropbox',
+          appKey: 'key-1',
+          booksSubfolder: '',
+          accountLabel: 'alex',
+          enabled: true,
+        });
+        hydratingStore.setActiveSyncSourceId('dropbox:main');
+      },
+    });
+    setConnectionStoreForTests(hydratingStore);
+
+    // Mount LibraryView FIRST (simulating Preact child mount before parent App effect)
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Parent App configures engine after LibraryView mounted, hooking sync provider from hydratingStore
+    const reloadedEngine = configureCloudSyncEngine({
+      getSyncProvider: () =>
+        hydratingStore.getActiveSyncSourceId() ? syncProvider : null,
+      fileStore: createMemoryFileStore(),
+      compute: nodeCompute,
+      now: () => 60_000,
+    });
+    const syncUpdatedEvents: number[] = [];
+    const unsubUpdated = reloadedEngine.onSyncUpdated((ev) => {
+      syncUpdatedEvents.push(ev.pulledBooks);
+    });
+
+    // Wait for async hydration + auto-sync + reactive LibraryView refresh without manual Sync click!
+    await new Promise((r) => setTimeout(r, 90));
+    unsubUpdated();
+
+    expect(syncUpdatedEvents.length).toBeGreaterThan(0);
+    expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_hydrated"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_reload"]')).not.toBeNull();
   });
 });

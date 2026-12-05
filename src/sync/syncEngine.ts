@@ -8,16 +8,21 @@ import { getPlatform } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import {
+  clearPersistedSyncCache,
   clearSyncQueue,
   deleteSyncQueueItems,
   enqueueSyncItem,
   getBookMetadata,
   getBookState,
+  getPersistedProgressIndex,
+  getPersistedSyncRecent,
   listBooks,
   listBookStates,
   listSyncQueue,
   putBookMetadata,
   putBookState,
+  putPersistedProgressIndex,
+  putPersistedSyncRecent,
 } from '@/storage/db';
 import {
   type BookSourceProvider,
@@ -145,6 +150,12 @@ export type RemoteBookUpdateResult =
   | { status: 'up-to-date' }
   | { status: 'skipped'; reason: string };
 
+export interface SyncUpdatedEvent {
+  reason: 'sync-cycle' | 'remote-state' | 'history-removed';
+  pulledBooks: number;
+  syncedBooks: number;
+}
+
 export interface SyncEngineStatus {
   isSyncing: boolean;
   lastSyncAt: number | null;
@@ -166,6 +177,7 @@ export interface CloudSyncEngineOptions {
   onRemoteStateAdopted?: (state: BookStateRecord) => void;
   onBookConflict?: (conflict: SyncConflictEvent) => void;
   onRemoteBookUpdated?: (meta: BookMetadata, state?: BookStateRecord) => void;
+  onSyncUpdated?: (event: SyncUpdatedEvent) => void;
 }
 
 const SUPPORTED_CATALOG_EXTENSIONS = ['.fb2.zip', '.fb2', '.epub', '.zip', '.7z', '.rar'];
@@ -327,12 +339,14 @@ export class CloudSyncEngine {
   private readonly onRemoteStateAdopted?: (state: BookStateRecord) => void;
   private readonly onBookConflict?: (conflict: SyncConflictEvent) => void;
   private readonly onRemoteBookUpdated?: (meta: BookMetadata, state?: BookStateRecord) => void;
+  private readonly onSyncUpdatedCallback?: (event: SyncUpdatedEvent) => void;
 
   private readonly eventSubscribers = new Set<{
     onStatusChange?: (status: SyncEngineStatus) => void;
     onRemoteStateAdopted?: (state: BookStateRecord) => void;
     onBookConflict?: (conflict: SyncConflictEvent) => void;
     onRemoteBookUpdated?: (meta: BookMetadata, state?: BookStateRecord) => void;
+    onSyncUpdated?: (event: SyncUpdatedEvent) => void;
   }>();
 
   private readonly sessionBaseMap = new Map<string, number>();
@@ -363,6 +377,7 @@ export class CloudSyncEngine {
     this.onRemoteStateAdopted = options.onRemoteStateAdopted;
     this.onBookConflict = options.onBookConflict;
     this.onRemoteBookUpdated = options.onRemoteBookUpdated;
+    this.onSyncUpdatedCallback = options.onSyncUpdated;
     this.status.lastSyncAt = readPersistedLastSyncAt();
   }
 
@@ -399,11 +414,26 @@ export class CloudSyncEngine {
     onRemoteStateAdopted?: (state: BookStateRecord) => void;
     onBookConflict?: (conflict: SyncConflictEvent) => void;
     onRemoteBookUpdated?: (meta: BookMetadata, state?: BookStateRecord) => void;
+    onSyncUpdated?: (event: SyncUpdatedEvent) => void;
   }): () => void {
     this.eventSubscribers.add(handlers);
     return () => {
       this.eventSubscribers.delete(handlers);
     };
+  }
+
+  onSyncUpdated(listener: (event: SyncUpdatedEvent) => void): () => void {
+    return this.subscribeEvents({ onSyncUpdated: listener });
+  }
+
+  private emitSyncUpdated(event: SyncUpdatedEvent): void {
+    this.onSyncUpdatedCallback?.(event);
+    for (const sub of this.eventSubscribers) {
+      sub.onSyncUpdated?.(event);
+    }
+    for (const listener of globalSyncUpdatedListeners) {
+      listener(event);
+    }
   }
 
   private updateStatus(patch: Partial<SyncEngineStatus>): void {
@@ -546,7 +576,11 @@ export class CloudSyncEngine {
 
   async readRemoteProgressIndex(provider: SyncProvider): Promise<ProgressIndexEntry[]> {
     const raw = await provider.readSyncFile(PROGRESS_INDEX_PATH);
-    if (!raw) return [];
+    if (!raw) {
+      this.cachedProgressIndex = [];
+      await putPersistedProgressIndex([]);
+      return [];
+    }
     await this.writeLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY, raw);
     const parsed = await decodeJsonGzip<ProgressIndexEntry[] | { entries?: ProgressIndexEntry[] }>(
       raw,
@@ -554,6 +588,7 @@ export class CloudSyncEngine {
     );
     const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.entries) ? parsed.entries : [];
     this.cachedProgressIndex = list;
+    await putPersistedProgressIndex(list);
     return list;
   }
 
@@ -562,6 +597,7 @@ export class CloudSyncEngine {
     entries: ProgressIndexEntry[]
   ): Promise<void> {
     this.cachedProgressIndex = entries;
+    await putPersistedProgressIndex(entries);
     const compressed = await encodeJsonGzip(entries, this.compute);
     await this.writeLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY, compressed);
     await provider.writeSyncFile(PROGRESS_INDEX_PATH, compressed, 'application/gzip');
@@ -570,6 +606,15 @@ export class CloudSyncEngine {
   async getCachedOrLoadProgressIndex(): Promise<ProgressIndexEntry[]> {
     if (this.cachedProgressIndex && this.cachedProgressIndex.length > 0) {
       return this.cachedProgressIndex;
+    }
+    try {
+      const persisted = await getPersistedProgressIndex();
+      if (persisted.length > 0) {
+        this.cachedProgressIndex = persisted;
+        return persisted;
+      }
+    } catch {
+      // Fall back to OPFS/IDB byte cache if IndexedDB syncCache is unavailable.
     }
     const cachedRaw = await this.readLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY);
     if (cachedRaw) {
@@ -584,6 +629,9 @@ export class CloudSyncEngine {
             ? parsed.entries
             : [];
         this.cachedProgressIndex = list;
+        if (list.length > 0) {
+          await putPersistedProgressIndex(list).catch(() => {});
+        }
         return list;
       } catch {
         // Ignore corrupt local sync cache and fall back to remote.
@@ -602,7 +650,10 @@ export class CloudSyncEngine {
 
   async readRemoteRecent(provider: SyncProvider): Promise<RecentBookEntry[]> {
     const raw = await provider.readSyncFile(RECENT_BOOKS_PATH);
-    if (!raw) return [];
+    if (!raw) {
+      await putPersistedSyncRecent([]);
+      return [];
+    }
     await this.writeLocalCacheBytes(SYNC_CACHE_RECENT_KEY, raw);
     const parsed = decodeJsonUtf8<RecentBookEntry[] | RemoteRecentFile>(raw);
     const items = Array.isArray(parsed)
@@ -610,7 +661,9 @@ export class CloudSyncEngine {
       : Array.isArray(parsed?.items)
         ? parsed.items
         : [];
-    return items.map(normalizeRecentEntry);
+    const normalized = items.map(normalizeRecentEntry);
+    await putPersistedSyncRecent(normalized);
+    return normalized;
   }
 
   async writeRemoteRecent(provider: SyncProvider, items: RecentBookEntry[]): Promise<void> {
@@ -618,6 +671,7 @@ export class CloudSyncEngine {
       .map(normalizeRecentEntry)
       .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
       .slice(0, MAX_RECENT_BOOKS);
+    await putPersistedSyncRecent(sorted);
     const payload: RemoteRecentFile = {
       updatedAt: this.now(),
       items: sorted,
@@ -628,6 +682,14 @@ export class CloudSyncEngine {
   }
 
   async getCachedOrLoadRecent(): Promise<RecentBookEntry[]> {
+    try {
+      const persisted = await getPersistedSyncRecent();
+      if (persisted.length > 0) {
+        return persisted.map(normalizeRecentEntry);
+      }
+    } catch {
+      // Fall back to byte cache below.
+    }
     const cachedRaw = await this.readLocalCacheBytes(SYNC_CACHE_RECENT_KEY);
     if (cachedRaw) {
       try {
@@ -637,7 +699,11 @@ export class CloudSyncEngine {
           : Array.isArray(parsed?.items)
             ? parsed.items
             : [];
-        if (items.length > 0) return items.map(normalizeRecentEntry);
+        if (items.length > 0) {
+          const normalized = items.map(normalizeRecentEntry);
+          await putPersistedSyncRecent(normalized).catch(() => {});
+          return normalized;
+        }
       } catch {
         // Ignore malformed local cache.
       }
@@ -803,6 +869,7 @@ export class CloudSyncEngine {
       await putBookState(resolution.winner);
       this.recordSessionBaseUpdatedAt(updatedMeta.pathHash, resolution.winner.updatedAt);
       this.emitRemoteStateAdopted(resolution.winner);
+      this.emitSyncUpdated({ reason: 'remote-state', pulledBooks: 1, syncedBooks: 0 });
       return { outcome: 'remote-adopted', state: resolution.winner };
     }
     if (resolution.outcome === 'conflict') {
@@ -1244,6 +1311,20 @@ export class CloudSyncEngine {
         lastOutcome: 'synced',
       });
 
+      if (
+        forcePull ||
+        syncedBooks > 0 ||
+        pulledBookIds.size > 0 ||
+        indexChanged ||
+        recentChanged
+      ) {
+        this.emitSyncUpdated({
+          reason: 'sync-cycle',
+          pulledBooks: pulledBookIds.size,
+          syncedBooks,
+        });
+      }
+
       return {
         outcome: 'synced',
         lastSyncAt: finishedAt,
@@ -1509,6 +1590,7 @@ export class CloudSyncEngine {
     const nextIdx = localIdx.filter((e) => !matchesIndex(e));
     if (nextIdx.length !== localIdx.length) {
       this.cachedProgressIndex = nextIdx;
+      await putPersistedProgressIndex(nextIdx);
       await this.writeLocalCacheBytes(
         SYNC_CACHE_PROGRESS_KEY,
         await encodeJsonGzip(nextIdx, this.compute)
@@ -1518,11 +1600,13 @@ export class CloudSyncEngine {
     const localRecent = await this.getCachedOrLoadRecent();
     const nextRecent = localRecent.filter((e) => !matchesRecent(e));
     if (nextRecent.length !== localRecent.length) {
+      await putPersistedSyncRecent(nextRecent);
       await this.writeLocalCacheBytes(
         SYNC_CACHE_RECENT_KEY,
         encodeJsonUtf8({ updatedAt: this.now(), items: nextRecent })
       );
     }
+    this.emitSyncUpdated({ reason: 'history-removed', pulledBooks: 0, syncedBooks: 0 });
 
     // Best-effort sync deletion to cloud (never touches actual remote book binary!).
     const provider = this.getSyncProvider();
@@ -1613,19 +1697,26 @@ export class CloudSyncEngine {
   async resetLocalSyncState(): Promise<void> {
     this.sessionBaseMap.clear();
     this.cachedProgressIndex = null;
+    this.lastBackgroundPullAt = 0;
     writePersistedLastSyncAt(null);
     await clearSyncQueue();
+    await clearPersistedSyncCache();
     this.updateStatus({ pendingCount: 0, lastSyncAt: null, lastError: undefined });
   }
 }
 
 let defaultSyncEngine: CloudSyncEngine | null = null;
+const globalSyncUpdatedListeners = new Set<(event: SyncUpdatedEvent) => void>();
+const globalEngineReadyListeners = new Set<(engine: CloudSyncEngine) => void>();
 
 export function configureCloudSyncEngine(options: CloudSyncEngineOptions): CloudSyncEngine {
   if (defaultSyncEngine) {
     defaultSyncEngine.stopLifecycleListeners();
   }
   defaultSyncEngine = new CloudSyncEngine(options);
+  for (const listener of globalEngineReadyListeners) {
+    listener(defaultSyncEngine);
+  }
   return defaultSyncEngine;
 }
 
@@ -1633,7 +1724,25 @@ export function getCloudSyncEngine(): CloudSyncEngine | null {
   return defaultSyncEngine;
 }
 
+export function subscribeSyncUpdated(listener: (event: SyncUpdatedEvent) => void): () => void {
+  globalSyncUpdatedListeners.add(listener);
+  return () => {
+    globalSyncUpdatedListeners.delete(listener);
+  };
+}
+
+export function subscribeSyncEngineConfigured(
+  listener: (engine: CloudSyncEngine) => void
+): () => void {
+  globalEngineReadyListeners.add(listener);
+  return () => {
+    globalEngineReadyListeners.delete(listener);
+  };
+}
+
 export function resetCloudSyncEngineForTests(): void {
   defaultSyncEngine?.stopLifecycleListeners();
   defaultSyncEngine = null;
+  globalSyncUpdatedListeners.clear();
+  globalEngineReadyListeners.clear();
 }

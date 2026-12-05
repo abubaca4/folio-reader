@@ -2,17 +2,16 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Library UX, i18n & Cross-Device Local-Book Polish
-- **Active Task**: Syncing `<html lang>` on boot and locale changes, throttled background auto-sync on Library navigation & startup, distinct local-file/source badges + accurate format placeholders, and graceful cross-device prompt for uncached local-origin books
+- **Current Phase**: Phase 4.2 — Sync Persistence & Startup Auto-Sync Fix
+- **Active Task**: Persisting merged `recent` & `progressIndex` in dedicated IndexedDB `syncCache` store (`DB_VERSION = 3`), awaiting `ConnectionStore` hydration on startup/Library mount, and emitting `onSyncUpdated` / `subscribeSyncUpdated` for reactive Recent refresh
 
 ## Active Work Plan (File-Level)
 
-Goal: Deliver all 4 Library/i18n/cross-device UX polish improvements with Vitest regression tests before Phase 4.3.
+Goal: Ensure cloud-synced books in Recent persist in IndexedDB across full page reloads/offline launches and auto-sync reactively after connection hydration.
 
-- [x] `src/i18n/index.ts` & `src/main.tsx` — add `syncDocumentLanguage()` and update `document.documentElement.lang` on module init, app boot, and language changes
-- [x] `src/sync/syncEngine.ts`, `src/App.tsx` & `src/components/LibraryView.tsx` — add throttled `syncIfStale()` background pull on startup and Library navigation with reactive Recent list refresh
-- [x] `src/components/icons.tsx`, `src/components/LibraryView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` & `src/styles/app.css` — add `LocalFileIcon`, always display source icon after green `Cached` badge, fix uncached `BookCoverThumb` format placeholder, and add cross-device local-book prompt with 3-tier identity + synced state restore on file pick
-- [x] `src/i18n/i18n.test.ts` & `src/components/LibraryView.test.ts` — add Vitest tests for `document.documentElement.lang` syncing, throttled Library auto-sync, format placeholder label (`EPUB`), local-source icon vs. cloud icon, and local-origin cross-device prompt + relink
+- [x] `src/storage/db.ts`, `src/storage/connectionStore.ts` & `src/sync/syncEngine.ts` — add `syncCache` IndexedDB store (`DB_VERSION = 3`) with `getPersistedSyncRecent`/`putPersistedSyncRecent`/`getPersistedProgressIndex`/`putPersistedProgressIndex`, `ConnectionStore.waitForHydration()`, and `onSyncUpdated` + `subscribeSyncUpdated` emitter in `CloudSyncEngine`
+- [x] `src/App.tsx` & `src/components/LibraryView.tsx` — read persisted IndexedDB `recent`/`progressIndex` immediately on Library mount even before engine initialization, await `store.waitForHydration()` before startup/Library `syncIfStale()`, and subscribe reactively to `subscribeSyncUpdated`
+- [x] `src/components/LibraryView.test.ts` — add Vitest regression test simulating remote `recent.json` pull → IndexedDB persistence → full reload (`resetFolioDBForTests` preserving IDB, resetting in-memory singletons) → async `ConnectionStore` hydration + startup auto-sync
 - [x] Run `npm run typecheck`, `npm test`, and `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
@@ -46,8 +45,8 @@ Goal: Deliver all 4 Library/i18n/cross-device UX polish improvements with Vitest
 
 ## Last Verified State
 
-- **Last Commit**: `b238334` -> committing Phase 4.2 Library UX, `<html lang>` sync, throttled auto-sync, local-source badges & cross-device local-book prompt polish
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 91 tests passed in 5.70s), `npm run build` (`dist/assets/parser.worker-uJBzVPvC.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
+- **Last Commit**: `1de620d` -> committing Phase 4.2 IndexedDB `syncCache` persistence, async `ConnectionStore` hydration & reactive `onSyncUpdated` auto-sync fix
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 92 tests passed in 5.50s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

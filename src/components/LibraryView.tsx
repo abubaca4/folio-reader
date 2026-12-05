@@ -30,6 +30,8 @@ import {
   getAsset,
   getBookState,
   getConnectionStore,
+  getPersistedProgressIndex,
+  getPersistedSyncRecent,
   listBooks,
   listBookStates,
   parseSourceUri,
@@ -45,7 +47,8 @@ import {
   matchBookIdentity,
   openOrCacheCloudBook,
   type ProgressIndexEntry,
-  type RecentBookEntry,
+  subscribeSyncEngineConfigured,
+  subscribeSyncUpdated,
 } from '@/sync';
 import type { BookFormat, BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
@@ -307,8 +310,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       listBooks(),
       listBookStates(),
       cacheMgr.getStorageBreakdown(),
-      syncEngine ? syncEngine.getCachedOrLoadProgressIndex() : Promise.resolve<ProgressIndexEntry[]>([]),
-      syncEngine ? syncEngine.getCachedOrLoadRecent() : Promise.resolve<RecentBookEntry[]>([]),
+      syncEngine ? syncEngine.getCachedOrLoadProgressIndex() : getPersistedProgressIndex(),
+      syncEngine ? syncEngine.getCachedOrLoadRecent() : getPersistedSyncRecent(),
     ]);
 
     setBooks(cachedList);
@@ -454,24 +457,42 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       }
     })();
 
-    const syncEngine = getCloudSyncEngine();
-    if (!syncEngine) return;
-    const unsubscribe = syncEngine.subscribeEvents({
-      onStatusChange: (st) => {
-        if (!st.isSyncing && st.lastOutcome === 'synced') {
-          void refreshLibrary();
-        }
-      },
-      onRemoteStateAdopted: () => {
-        void refreshLibrary();
-      },
-    });
-    void syncEngine.syncIfStale(20_000).then((res) => {
-      if (res?.outcome === 'synced') {
+    let cancelled = false;
+    const triggerAutoSync = (engine: NonNullable<ReturnType<typeof getCloudSyncEngine>>) => {
+      void getConnectionStore()
+        .waitForHydration()
+        .then(() => {
+          if (cancelled) return;
+          return engine.syncIfStale(20_000);
+        })
+        .then((res) => {
+          if (!cancelled && res?.outcome === 'synced') {
+            void refreshLibrary();
+          }
+        });
+    };
+
+    const unsubGlobalSync = subscribeSyncUpdated(() => {
+      if (!cancelled) {
         void refreshLibrary();
       }
     });
-    return unsubscribe;
+
+    const existingEngine = getCloudSyncEngine();
+    let unsubEngineReady: (() => void) | undefined;
+    if (existingEngine) {
+      triggerAutoSync(existingEngine);
+    } else {
+      unsubEngineReady = subscribeSyncEngineConfigured((engine) => {
+        triggerAutoSync(engine);
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      unsubGlobalSync();
+      unsubEngineReady?.();
+    };
   }, [refreshLibrary]);
 
   const linkLocalBookWithSyncIdentity = async (

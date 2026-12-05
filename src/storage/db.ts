@@ -10,6 +10,14 @@ import type {
 } from '@/types/book';
 
 import type { CustomAssetRecord } from '@/types/reader';
+import type { ProgressIndexEntry } from '@/sync/bookIdentity';
+import type { RecentBookEntry } from '@/sync/syncEngine';
+
+export interface SyncCacheRecord {
+  key: string;
+  value: unknown;
+  updatedAt: number;
+}
 
 export interface RawFileFallbackRecord {
   key: string;
@@ -66,10 +74,14 @@ export interface FolioDBSchema extends DBSchema {
       'by-kind': 'font' | 'background';
     };
   };
+  syncCache: {
+    key: string;
+    value: SyncCacheRecord;
+  };
 }
 
 const DB_NAME = 'folio-reader-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<FolioDBSchema>> | null = null;
 let dbInstance: IDBPDatabase<FolioDBSchema> | null = null;
@@ -113,6 +125,9 @@ export function getFolioDB(): Promise<IDBPDatabase<FolioDBSchema>> {
         if (!db.objectStoreNames.contains('customAssets')) {
           const custom = db.createObjectStore('customAssets', { keyPath: 'id' });
           custom.createIndex('by-kind', 'kind');
+        }
+        if (!db.objectStoreNames.contains('syncCache')) {
+          db.createObjectStore('syncCache', { keyPath: 'key' });
         }
       },
     }).then((db) => {
@@ -554,4 +569,42 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
     const db = await getFolioDB();
     return db.getAllKeys('rawFilesFallback');
   }
+}
+
+const SYNC_CACHE_RECENT_IDB_KEY = 'recent';
+const SYNC_CACHE_INDEX_IDB_KEY = 'progressIndex';
+
+export async function getPersistedSyncRecent(): Promise<RecentBookEntry[]> {
+  const db = await getFolioDB();
+  const row = await db.get('syncCache', SYNC_CACHE_RECENT_IDB_KEY);
+  return Array.isArray(row?.value) ? (row.value as RecentBookEntry[]) : [];
+}
+
+export async function putPersistedSyncRecent(items: RecentBookEntry[]): Promise<void> {
+  const db = await getFolioDB();
+  await db.put('syncCache', {
+    key: SYNC_CACHE_RECENT_IDB_KEY,
+    value: items,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function getPersistedProgressIndex(): Promise<ProgressIndexEntry[]> {
+  const db = await getFolioDB();
+  const row = await db.get('syncCache', SYNC_CACHE_INDEX_IDB_KEY);
+  return Array.isArray(row?.value) ? (row.value as ProgressIndexEntry[]) : [];
+}
+
+export async function putPersistedProgressIndex(entries: ProgressIndexEntry[]): Promise<void> {
+  const db = await getFolioDB();
+  await db.put('syncCache', {
+    key: SYNC_CACHE_INDEX_IDB_KEY,
+    value: entries,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function clearPersistedSyncCache(): Promise<void> {
+  const db = await getFolioDB();
+  await db.clear('syncCache');
 }
