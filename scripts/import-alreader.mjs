@@ -17,6 +17,7 @@ import 'fake-indexeddb/auto';
 import * as esbuild from 'esbuild';
 import { BlobReader, configure as configureZip, ZipReader } from '@zip.js/zip.js';
 import { Window } from 'happy-dom';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +26,7 @@ import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 
 const SUPPORTED_BOOK_EXTENSIONS = ['.fb2.zip', '.fb2', '.epub', '.zip'];
-const MAX_RECENT_BOOKS = 1000;
+const STUB_BOOK_EXTENSIONS = ['.txt', '.docx', '.log', '.rtf', '.mobi', '.doc'];
 
 const VERIFY_SAMPLE_SPECS = [
   {
@@ -105,6 +106,26 @@ function collapseUnderscores(name) {
 function isSupportedBookFile(name) {
   const low = name.toLowerCase();
   return SUPPORTED_BOOK_EXTENSIONS.some((ext) => low.endsWith(ext));
+}
+
+function isIndexableFile(name) {
+  const low = name.toLowerCase();
+  return (
+    isSupportedBookFile(low) || STUB_BOOK_EXTENSIONS.some((ext) => low.endsWith(ext))
+  );
+}
+
+function inferFormatExt(fileName) {
+  const low = fileName.toLowerCase();
+  if (low.endsWith('.fb2.zip') || low.endsWith('.fb2')) return 'fb2';
+  if (low.endsWith('.epub')) return 'epub';
+  const m = /\.([a-z0-9]{1,8})$/i.exec(low);
+  return m?.[1]?.toLowerCase() || 'file';
+}
+
+function formatStubTitle(fileName) {
+  const withoutExt = fileName.replace(/\.[a-z0-9]{1,8}$/i, '');
+  return withoutExt.replace(/_+/g, ' ').trim() || fileName;
 }
 
 function stripArchiveExtensionForFb2(name) {
@@ -238,7 +259,7 @@ async function indexBooksDirectory(booksDir) {
       const fullPath = path.join(dir, ent.name);
       if (ent.isDirectory()) {
         walkQueue.push(fullPath);
-      } else if (ent.isFile() && isSupportedBookFile(ent.name)) {
+      } else if (ent.isFile() && isIndexableFile(ent.name)) {
         const st = fs.statSync(fullPath);
         const relPosix = path.relative(absRoot, fullPath).replace(/\\/g, '/');
         candidates.push({
@@ -365,17 +386,16 @@ function readAlReaderSyncFiles(alreaderDir) {
   }
 
   const deduped = [];
-  const nonBookSkipped = [];
+  const unsupportedEntries = [];
 
   for (const [baseName, versions] of grouped.entries()) {
     versions.sort((a, b) => b.mtimeMs - a.mtimeMs || b.alPos - a.alPos);
     const latest = versions[0];
     if (!/\.(fb2|epub|zip|fb2\.zip)$/i.test(baseName)) {
-      nonBookSkipped.push({
-        baseName,
-        reason: 'unsupported-extension',
-        snapshots: versions.length,
-        syncFileName: latest.syncFileName,
+      unsupportedEntries.push({
+        ...latest,
+        snapshotCount: versions.length,
+        allVersions: versions,
       });
       continue;
     }
@@ -390,7 +410,7 @@ function readAlReaderSyncFiles(alreaderDir) {
     totalRawSyncFiles: rawFiles.length,
     uniqueBases: grouped.size,
     bookEntries: deduped,
-    nonBookSkipped,
+    unsupportedEntries,
   };
 }
 
@@ -751,6 +771,7 @@ async function processSingleMatchedBook({
     pathSuffix,
     fileName,
     sourceUri,
+    format: meta.format,
     title,
     author,
     p: resolved.anchor.globalPercent,
@@ -762,6 +783,7 @@ async function processSingleMatchedBook({
     sourceUri,
     relativePath: relPathForLocal,
     fileName: disk.fileName,
+    format: meta.format,
     title,
     author,
     percent: resolved.anchor.globalPercent,
@@ -772,6 +794,7 @@ async function processSingleMatchedBook({
     bookId,
     updatedAt: snapshot.mtimeMs,
     percent: resolved.anchor.globalPercent,
+    format: meta.format,
     anchor: resolved.anchor,
     bookmarks: bookmarks.length > 0 ? bookmarks : undefined,
     contentHash,
@@ -797,6 +820,93 @@ async function processSingleMatchedBook({
       blockText: resolved.blockText,
       syncFileName: snapshot.syncFileName,
       lastReadIso: formatIsoLocal(snapshot.mtimeMs),
+    },
+  };
+}
+
+async function buildUnsupportedStubEntry({ rec, diskMatch, bridge }) {
+  const disk = diskMatch?.disk ?? null;
+  const snapshot = diskMatch?.snapshot ?? rec;
+  const displayFileName = disk ? disk.fileName : snapshot.baseName;
+  const relPosix = disk ? disk.relPosix : snapshot.baseName;
+  const format = inferFormatExt(displayFileName);
+  const title = formatStubTitle(displayFileName);
+
+  let contentHash = '';
+  if (disk) {
+    const blob = await fs.openAsBlob(disk.fullPath);
+    contentHash = await bridge.computeSampledContentHash(blob);
+  } else {
+    contentHash = crypto
+      .createHash('sha256')
+      .update(`alreader-stub:${snapshot.baseName}`)
+      .digest('hex');
+  }
+
+  const bookId = `bk_${contentHash.slice(0, 24)}`;
+  const sourceUri = bridge.formatSourceUri({
+    providerType: 'local',
+    relativePath: relPosix,
+  });
+  const pathSuffix = bridge.normalizePathSuffix(sourceUri);
+  const fileName = bridge.normalizeFileName(displayFileName);
+
+  const alTotal = parseAlTotalChars(snapshot.hexToken, snapshot.alPos, disk ? [disk.fileSize] : []);
+  const percent =
+    alTotal > 0 ? Math.min(100, Math.max(0, Math.round((snapshot.alPos / alTotal) * 10000) / 100)) : 0;
+
+  const anchor = {
+    chapterId: 'stub-0',
+    chapterIndex: 0,
+    blockIndex: 0,
+    charOffset: 0,
+    contextBefore: '',
+    contextAfter: '',
+    globalPercent: percent,
+    updatedAt: snapshot.mtimeMs,
+  };
+
+  return {
+    bookId,
+    progressEntry: {
+      bookId,
+      contentHash,
+      pathSuffix,
+      fileName,
+      sourceUri,
+      format,
+      title,
+      p: percent,
+      t: snapshot.mtimeMs,
+    },
+    recentEntry: {
+      bookId,
+      sourceUri,
+      relativePath: relPosix,
+      fileName: displayFileName,
+      format,
+      title,
+      percent,
+      lastOpenedAt: snapshot.mtimeMs,
+    },
+    stateFile: {
+      bookId,
+      updatedAt: snapshot.mtimeMs,
+      percent,
+      format,
+      anchor,
+      contentHash,
+      pathSuffix,
+      fileName,
+      sourceUri,
+      title,
+    },
+    diagnostics: {
+      relPosix,
+      matchedOnDisk: Boolean(disk),
+      format,
+      percent,
+      syncFileName: snapshot.syncFileName,
     },
   };
 }
@@ -843,13 +953,13 @@ async function main() {
       : matchedPairs;
 
     console.log(
-      `[import-alreader] Sync files: ${syncScan.totalRawSyncFiles} raw -> ${syncScan.uniqueBases} unique bases (${syncScan.bookEntries.length} books, ${syncScan.nonBookSkipped.length} non-book skipped).`
+      `[import-alreader] Sync files: ${syncScan.totalRawSyncFiles} raw -> ${syncScan.uniqueBases} unique bases (${syncScan.bookEntries.length} FB2/EPUB/ZIP, ${syncScan.unsupportedEntries.length} unsupported-format stubs).`
     );
     console.log(
-      `[import-alreader] Indexed ${diskIndex.candidates.length} book files under ${diskIndex.absRoot}.`
+      `[import-alreader] Indexed ${diskIndex.candidates.length} files under ${diskIndex.absRoot}.`
     );
     console.log(
-      `[import-alreader] Matched ${matchedPairs.length}/${syncScan.bookEntries.length} AlReader sync books (${unmatchedBooks.length} unmatched). Processing ${targetPairs.length} book(s)...`
+      `[import-alreader] Matched ${matchedPairs.length}/${syncScan.bookEntries.length} FB2/EPUB books (${unmatchedBooks.length} unmatched). Processing ${targetPairs.length} book(s) + ${args.verifySamples ? 0 : syncScan.unsupportedEntries.length} stub(s)...`
     );
 
     const resultsByBookId = new Map();
@@ -881,6 +991,23 @@ async function main() {
 
       if (!args.verifySamples && (idx + 1) % 50 === 0) {
         console.log(`[import-alreader] Parsed ${idx + 1}/${targetPairs.length}...`);
+      }
+    }
+
+    const exportedStubsDiagnostics = [];
+    if (!args.verifySamples) {
+      for (const rec of syncScan.unsupportedEntries) {
+        const stubMatch = matchSyncRecordToDisk(rec, diskIndex);
+        const stubRes = await buildUnsupportedStubEntry({
+          rec,
+          diskMatch: stubMatch,
+          bridge,
+        });
+        const existing = resultsByBookId.get(stubRes.bookId);
+        if (!existing || stubRes.stateFile.updatedAt > existing.stateFile.updatedAt) {
+          resultsByBookId.set(stubRes.bookId, stubRes);
+        }
+        exportedStubsDiagnostics.push(stubRes.diagnostics);
       }
     }
 
@@ -926,25 +1053,27 @@ async function main() {
       `Output dir:   ${path.resolve(args.outDir)}${args.dryRun ? ' (DRY RUN — no files written)' : ''}`,
       '',
       `Raw sync/ files found:            ${syncScan.totalRawSyncFiles}`,
-      `Unique book sync bases:           ${syncScan.bookEntries.length} (+ ${syncScan.nonBookSkipped.length} non-book files skipped)`,
-      `Disk books scanned:               ${diskIndex.candidates.length}`,
-      `Matched unique books exported:    ${exported.length}`,
-      `Unmatched sync books:             ${unmatchedBooks.length}`,
+      `Unique book sync bases:           ${syncScan.bookEntries.length} FB2/EPUB/ZIP + ${syncScan.unsupportedEntries.length} unsupported-format stubs`,
+      `Disk files scanned:               ${diskIndex.candidates.length}`,
+      `Matched FB2/EPUB + stubs exported:${exported.length} (${exportedStubsDiagnostics.length} stub entries)`,
+      `Unmatched FB2/EPUB sync entries:  ${unmatchedBooks.length}`,
       `Parse errors / multi-archives:    ${parseErrors.length}`,
       '',
       '--- Reference Book Anchor Verification ---',
       ...sampleReports,
       '',
-      '--- Unmatched AlReader Sync Entries ---',
+      '--- Exported Unsupported-Format Stub Entries ---',
+      ...(exportedStubsDiagnostics.length > 0
+        ? exportedStubsDiagnostics.map(
+            (s) => `${s.relPosix} (.${s.format}, ${s.percent}%, matchedOnDisk=${s.matchedOnDisk}, sync=${s.syncFileName})`
+          )
+        : ['(none)']),
+      '',
+      '--- Unmatched FB2/EPUB Sync Entries ---',
       ...(unmatchedBooks.length > 0
         ? unmatchedBooks.map(
             (u) => `${u.baseName} (sync=${u.syncFileName}, pos=${u.alPos}, lastRead=${formatIsoLocal(u.mtimeMs)})`
           )
-        : ['(none)']),
-      '',
-      '--- Skipped Non-Book Entries ---',
-      ...(syncScan.nonBookSkipped.length > 0
-        ? syncScan.nonBookSkipped.map((s) => `${s.baseName} (${s.reason})`)
         : ['(none)']),
       ...(parseErrors.length > 0 ? ['', '--- Parse Errors ---', ...parseErrors] : []),
     ];
@@ -963,7 +1092,7 @@ async function main() {
     const progressIndex = exported.map((e) => e.progressEntry);
     const recentFile = {
       updatedAt: Date.now(),
-      items: exported.map((e) => e.recentEntry).slice(0, MAX_RECENT_BOOKS),
+      items: exported.map((e) => e.recentEntry),
     };
 
     fs.writeFileSync(

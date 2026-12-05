@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Standalone Tooling — AlReader `.cloudreader/` Migration Exporter
-- **Active Task**: Reverse-engineering AlReader SQLite + `sync/` binary format against 3 reference books (`docs/alreader-format.md`) and building `scripts/import-alreader.mjs` to export full reading history into `./alreader-export/` (`progress-index.json.gz`, `recent.json`, `states/<bookId>.json`, `import-report.txt`)
+- **Current Phase**: Phase 4.2 — Unlimited History, Unsupported-Format Stubs & Exporter Update
+- **Active Task**: Removing the 1,000-entry `recent.json` cap (with optional manual prune button in Settings), preserving unsupported formats (`.txt`/`.docx`/`.log`) as minimal stub entries with non-blocking toast on open, and re-exporting `./alreader-export/` including those stubs
 
 ## Active Work Plan (File-Level)
 
-Goal: Document AlReader's data schemas/offsets and produce a standalone CLI migration tool under `scripts/` without modifying or bloating `dist/`.
+Goal: Never silently truncate reading history, preserve unsupported-format progress stubs cleanly, and re-run `./alreader-export`.
 
-- [x] Inspect `./alreader-import/` (`catalogAR.db`, `favorAR.db`, `aliases.utf8.txt`, `1_1`–`1_4`, `sync/*`) and verify offsets against the 3 reference books in `F:\Разное\BOOKS`; document in `docs/alreader-format.md`
-- [x] Build `scripts/import-alreader.mjs` supporting `--alreader-dir`, `--books-dir`, `--out-dir`, `--dry-run`, `--verify-samples` and reusing project `bookIdentity` + FB2/EPUB parsers
-- [x] Run `--verify-samples` on the 3 reference books, generate full `./alreader-export/`, inspect `import-report.txt`
-- [x] Verify `.gitignore`, `npm run typecheck`, `npm test`, update `PROGRESS.md`, and commit `scripts/import-alreader.mjs` + `docs/alreader-format.md`
+- [x] `AGENTS.md`, `src/sync/bookIdentity.ts`, `src/sync/syncEngine.ts` — remove `MAX_RECENT_BOOKS` truncation (`recent.json` holds unlimited sorted entries), add optional `format?: string` on history/state types, and add `pruneOldHistoryEntries()` helper
+- [/] `src/components/LibraryView.tsx`, `src/components/SettingsView.tsx`, `src/i18n/en.ts` & `src/i18n/ru.ts` — display stub formats accurately (`TXT`, `DOCX`, `LOG`, etc.), show informative toast instead of error when opening unsupported formats, and add guarded "Prune old history entries (>1 yr)" button in Settings → Storage
+- [x] `scripts/import-alreader.mjs` — remove 1,000 cap and export unsupported-format entries from `sync/` (`.txt`/`.docx`/`.log`) as minimal stub records (matching on disk for `contentHash`/`sourceUri` when present, or filename/percent fallback); re-run export into `./alreader-export`
+- [x] `src/sync/syncEngine.test.ts` & `src/components/LibraryView.test.ts` — test >1,000-entry `recent.json` preservation, manual history pruning, and unsupported-format stub rendering + toast; run `npm run typecheck`, `npm test`, `npm run build`, update `PROGRESS.md`, and commit
 
 ## Phase Checklist
 
@@ -45,8 +45,8 @@ Goal: Document AlReader's data schemas/offsets and produce a standalone CLI migr
 
 ## Last Verified State
 
-- **Last Commit**: `79dbc00` -> committing standalone AlReader migration exporter (`scripts/import-alreader.mjs`) & format specification (`docs/alreader-format.md`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 94 tests passed in 5.51s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries), `node scripts/import-alreader.mjs --verify-samples` (3/3 ground-truth anchors verified), `node scripts/import-alreader.mjs` (267/267 matched books exported to `./alreader-export/`, 0 parse errors)
+- **Last Commit**: `6ae8557` -> committing unlimited `recent.json` history, unsupported-format progress stubs, guarded old-history prune action, and updated `./alreader-export/` run
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 96 tests passed in 5.56s), `npm run build` (`dist/assets/parser.worker-DIZfo1Dj.js`, 135 modules, Workbox `dist/sw.js` with 14 precached entries), `node scripts/import-alreader.mjs` (274 total entries exported into `./alreader-export/`: 267 matched FB2/EPUB + 7 unsupported-format stubs, 0 parse errors)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

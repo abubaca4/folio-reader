@@ -21,6 +21,7 @@ import {
   useReaderSettings,
 } from '@/storage';
 import { formatBytes } from '@/utils/formatBytes';
+import { getCloudSyncEngine } from '@/sync';
 import {
   BUILTIN_FONT_OPTIONS,
   DEFAULT_BODY_FONT,
@@ -212,6 +213,8 @@ export function SettingsView() {
     persisted: false,
   });
   const [showResetServiceConfirm, setShowResetServiceConfirm] = useState(false);
+  const [showPruneHistoryConfirm, setShowPruneHistoryConfirm] = useState(false);
+  const [pruneHistoryMsg, setPruneHistoryMsg] = useState<string | null>(null);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? Math.max(480, Math.floor(window.innerWidth)) : 1280
   );
@@ -997,13 +1000,48 @@ export function SettingsView() {
             <button
               type="button"
               class="nav-btn"
+              data-testid="prune-old-history-btn"
+              onClick={() => setShowPruneHistoryConfirm(true)}
+            >
+              {t('settings.pruneHistoryBtn')}
+            </button>
+            <button
+              type="button"
+              class="nav-btn"
               data-testid="clear-service-data-btn"
               onClick={() => setShowResetServiceConfirm(true)}
             >
               {t('settings.clearServiceDataBtn')}
             </button>
           </div>
+          {pruneHistoryMsg && (
+            <div class="muted" data-testid="prune-history-status" style={{ marginTop: '8px' }}>
+              {pruneHistoryMsg}
+            </div>
+          )}
         </div>
+
+        {showPruneHistoryConfirm && (
+          <ConfirmDialog
+            title={t('settings.pruneHistoryConfirmTitle')}
+            message={t('settings.pruneHistoryConfirmBody')}
+            confirmLabel={t('common.confirm')}
+            cancelLabel={t('common.cancel')}
+            confirmDanger
+            onCancel={() => setShowPruneHistoryConfirm(false)}
+            onConfirm={async () => {
+              setShowPruneHistoryConfirm(false);
+              const engine = getCloudSyncEngine();
+              const res = engine ? await engine.pruneOldHistoryEntries() : { removedCount: 0 };
+              setPruneHistoryMsg(
+                res.removedCount > 0
+                  ? t('settings.pruneHistoryResult', { count: res.removedCount })
+                  : t('settings.pruneHistoryNone')
+              );
+              await refreshCustomAssets();
+            }}
+          />
+        )}
 
         {showResetServiceConfirm && (
           <ConfirmDialog

@@ -75,8 +75,20 @@ function saveZipCodepage(cp: ZipCodepage): void {
   }
 }
 
-function inferFormatFromName(fileName: string): BookFormat {
-  return fileName.toLowerCase().includes('.epub') ? 'epub' : 'fb2';
+function inferFormatFromName(fileName: string, explicitFormat?: string): string {
+  const explicit = explicitFormat?.trim().toLowerCase();
+  if (explicit) return explicit;
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.fb2.zip') || lower.endsWith('.fb2')) return 'fb2';
+  if (lower.endsWith('.epub')) return 'epub';
+  const extMatch = /\.([a-z0-9]{1,8})$/i.exec(lower);
+  if (extMatch?.[1]) return extMatch[1].toLowerCase();
+  return 'file';
+}
+
+function isSupportedReaderFormat(format: string): boolean {
+  const lower = format.trim().toLowerCase();
+  return lower === 'fb2' || lower === 'epub';
 }
 
 function formatShortDate(ts: number): string {
@@ -92,7 +104,7 @@ interface UnifiedHistoryItem {
   key: string;
   title: string;
   author?: string;
-  format: BookFormat;
+  format: string;
   fileSize?: number;
   percent: number;
   lastReadAt: number;
@@ -196,7 +208,7 @@ function LocalBookPromptModal({
   );
 }
 
-function BookCoverThumb({ book, format }: { book?: BookMetadata; format: BookFormat }) {
+function BookCoverThumb({ book, format }: { book?: BookMetadata; format: string }) {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -397,7 +409,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         key: `cloud:${rec.bookId}`,
         title: rec.title || rec.fileName,
         author: rec.author,
-        format: inferFormatFromName(rec.fileName),
+        format: inferFormatFromName(rec.fileName, rec.format),
         percent: Math.round(rec.percent * 10) / 10,
         lastReadAt: rec.lastOpenedAt,
         isCached: false,
@@ -423,7 +435,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         key: `cloud:${idx.bookId}`,
         title: idx.title || idx.fileName,
         author: idx.author,
-        format: inferFormatFromName(idx.fileName),
+        format: inferFormatFromName(idx.fileName, idx.format),
         percent: Math.round(idx.p * 10) / 10,
         lastReadAt: idx.t,
         isCached: false,
@@ -853,6 +865,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       navigateTo({ name: 'reader', pathHash: item.localBook.pathHash });
       return;
     }
+    if (!isSupportedReaderFormat(item.format)) {
+      showToast(
+        t('library.unsupportedFormatToast', {
+          format: `.${item.format.toLowerCase()}`,
+        })
+      );
+      return;
+    }
     if (isLocalOriginItem(item)) {
       setLocalPromptState({ item, pinAfterImport: false });
       return;
@@ -878,6 +898,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     if (item.localBook) {
       await cacheMgr.setPinned(item.localBook.pathHash, !item.localBook.isPinned);
       await refreshLibrary();
+      return;
+    }
+    if (!isSupportedReaderFormat(item.format)) {
+      showToast(
+        t('library.unsupportedFormatToast', {
+          format: `.${item.format.toLowerCase()}`,
+        })
+      );
       return;
     }
     if (isLocalOriginItem(item)) {
@@ -1329,7 +1357,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
               pathHash: contextItem.key,
               relativePath: contextItem.sourceUri ?? contextItem.relativePath ?? contextItem.fileName,
               fileName: contextItem.fileName,
-              format: contextItem.format,
+              format: (isSupportedReaderFormat(contextItem.format)
+                ? contextItem.format
+                : 'fb2') as BookFormat,
               title: contextItem.title,
               authors: contextItem.author ? [contextItem.author] : [],
               genres: [],

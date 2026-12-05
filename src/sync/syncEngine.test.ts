@@ -32,7 +32,6 @@ import {
   type DeletionTombstones,
   getBookStateSyncPath,
   getCatalogSyncPath,
-  MAX_RECENT_BOOKS,
   PROGRESS_INDEX_PATH,
   RECENT_BOOKS_PATH,
   type RemoteBookStateFile,
@@ -337,9 +336,9 @@ describe('CloudSyncEngine', () => {
     expect(recentJson.items[0]!.sourceUri).toBe('alex@dropbox:/BOOKS/Dune.epub');
   });
 
-  it('caps recent.json at MAX_RECENT_BOOKS (1000) entries ordered newest first', async () => {
+  it('preserves >1,000 entries in recent.json without truncation ordered newest first', async () => {
     const syncProvider = createMemorySyncProvider(true);
-    const totalCount = MAX_RECENT_BOOKS + 5;
+    const totalCount = 1050;
     const existingRecent: RemoteRecentFile = {
       updatedAt: 1000,
       items: Array.from({ length: totalCount }, (_, i) => ({
@@ -365,10 +364,9 @@ describe('CloudSyncEngine', () => {
     const readBack = await engine.readRemoteRecent(syncProvider);
     await engine.writeRemoteRecent(syncProvider, readBack);
     const saved = await engine.readRemoteRecent(syncProvider);
-    expect(MAX_RECENT_BOOKS).toBe(1000);
-    expect(saved).toHaveLength(MAX_RECENT_BOOKS);
+    expect(saved).toHaveLength(totalCount);
     expect(saved[0]!.bookId).toBe(`bk_${totalCount - 1}`);
-    expect(saved[MAX_RECENT_BOOKS - 1]!.bookId).toBe('bk_5');
+    expect(saved[totalCount - 1]!.bookId).toBe('bk_0');
   });
 
   it('handles 3-way conflict detection on dirty push without overwriting remote state', async () => {
@@ -988,5 +986,75 @@ describe('CloudSyncEngine', () => {
     expect(syncProvider.files.has(getBookStateSyncPath('bk_tomb_1'))).toBe(true);
     const recentAfterReopen = await engineB.readRemoteRecent(syncProvider);
     expect(recentAfterReopen.map((r) => r.bookId)).toEqual(['bk_tomb_1']);
+  });
+
+  it('prunes old unpinned history entries cleanly while recording tombstones and preserving recent items', async () => {
+    const syncProvider = createMemorySyncProvider(true);
+    const nowTs = 2_000_000_000_000;
+    const oneYearMs = 365 * 24 * 60 * 60 * 1000;
+
+    await syncProvider.writeSyncFile(
+      PROGRESS_INDEX_PATH,
+      await nodeCompute.gzipCompress(
+        new TextEncoder().encode(
+          JSON.stringify([
+            {
+              bookId: 'bk_very_old',
+              contentHash: 'h-old',
+              pathSuffix: 'old.fb2',
+              fileName: 'old.fb2',
+              p: 15,
+              t: nowTs - oneYearMs - 10_000,
+            },
+            {
+              bookId: 'bk_recent_keep',
+              contentHash: 'h-new',
+              pathSuffix: 'new.fb2',
+              fileName: 'new.fb2',
+              p: 45,
+              t: nowTs - 10_000,
+            },
+          ] satisfies ProgressIndexEntry[])
+        )
+      )
+    );
+    await syncProvider.writeSyncFile(
+      RECENT_BOOKS_PATH,
+      new TextEncoder().encode(
+        JSON.stringify({
+          updatedAt: nowTs - 10_000,
+          items: [
+            {
+              bookId: 'bk_recent_keep',
+              fileName: 'new.fb2',
+              title: 'Recent Book',
+              percent: 45,
+              lastOpenedAt: nowTs - 10_000,
+            },
+            {
+              bookId: 'bk_very_old',
+              fileName: 'old.fb2',
+              title: 'Very Old Book',
+              percent: 15,
+              lastOpenedAt: nowTs - oneYearMs - 10_000,
+            },
+          ],
+        } satisfies RemoteRecentFile)
+      )
+    );
+
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      fileStore: createMemoryFileStore(),
+      compute: nodeCompute,
+      now: () => nowTs,
+    });
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+
+    const pruneRes = await engine.pruneOldHistoryEntries(oneYearMs);
+    expect(pruneRes.removedCount).toBe(1);
+    const remaining = await engine.getCachedOrLoadRecent();
+    expect(remaining.map((r) => r.bookId)).toEqual(['bk_recent_keep']);
+    expect(await getPersistedTombstones()).toEqual({ bk_very_old: nowTs });
   });
 });

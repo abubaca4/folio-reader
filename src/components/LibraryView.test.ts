@@ -984,4 +984,34 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }
     }
   });
+
+  it('displays unsupported-format stub entries cleanly and shows toast without error when clicked', async () => {
+    await putPersistedSyncRecent([
+      {
+        bookId: 'bk_stub_docx',
+        sourceUri: 'local:/Docs/отчёт.docx',
+        relativePath: 'Docs/отчёт.docx',
+        fileName: 'отчёт.docx',
+        format: 'docx',
+        title: 'отчёт',
+        percent: 38.4,
+        lastOpenedAt: 50_000,
+      },
+    ]);
+
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const stubRow = host.querySelector('[data-testid="book-row-cloud:bk_stub_docx"]') as HTMLElement;
+    expect(stubRow).not.toBeNull();
+    expect(stubRow.querySelector('.book-cover-placeholder')?.textContent?.trim()).toBe('DOCX');
+    expect(stubRow.textContent).toContain('38.4%');
+
+    stubRow.click();
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(host.querySelector('[data-testid="parse-error"]')).toBeNull();
+    expect(host.querySelector('[data-testid="local-book-prompt-modal"]')).toBeNull();
+    expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain('.docx');
+  });
 });

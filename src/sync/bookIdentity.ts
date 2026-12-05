@@ -12,6 +12,7 @@ export interface ProgressIndexEntry {
   sourceUri?: string;
   /** Provider-computed content hashes (e.g. `{ dropbox: '...' }` or `{ 'dropbox:main': '...' }`) */
   providerHashes?: Record<string, string>;
+  format?: string;
   title?: string;
   author?: string;
   /** Reading progress percent (0.00 - 100.00) */

@@ -62,7 +62,6 @@ import { resolveStateConflict } from './conflictResolution';
 export const PROGRESS_INDEX_PATH = 'progress-index.json.gz';
 export const RECENT_BOOKS_PATH = 'recent.json';
 export const SYNC_SETTINGS_PATH = 'settings.json';
-export const MAX_RECENT_BOOKS = 1000;
 export const DEFAULT_SYNC_INTERVAL_MS = 60_000;
 
 export const QUEUE_TYPE_BOOK_STATE = 'book-state';
@@ -75,6 +74,7 @@ export interface RecentBookEntry {
   sourceUri?: string;
   relativePath?: string;
   fileName: string;
+  format?: string;
   title: string;
   author?: string;
   percent: number;
@@ -105,6 +105,7 @@ export interface RemoteBookStateFile {
   fileName?: string;
   sourceUri?: string;
   providerHashes?: Record<string, string>;
+  format?: string;
   title?: string;
   author?: string;
 }
@@ -739,8 +740,7 @@ export class CloudSyncEngine {
   async writeRemoteRecent(provider: SyncProvider, items: RecentBookEntry[]): Promise<void> {
     const sorted = items
       .map(normalizeRecentEntry)
-      .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
-      .slice(0, MAX_RECENT_BOOKS);
+      .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
     await putPersistedSyncRecent(sorted);
     const payload: RemoteRecentFile = {
       updatedAt: this.now(),
@@ -824,6 +824,7 @@ export class CloudSyncEngine {
       fileName: normalizeFileName(meta.fileName),
       sourceUri,
       providerHashes,
+      format: meta.format,
       title: meta.title || undefined,
       author: meta.authors[0] || undefined,
       p: Math.round(state.percent * 100) / 100,
@@ -844,6 +845,7 @@ export class CloudSyncEngine {
       sourceUri,
       relativePath: cleanRemotePath,
       fileName: meta.fileName,
+      format: meta.format,
       title: meta.title,
       author: meta.authors[0],
       percent: Math.round(state.percent * 100) / 100,
@@ -1434,8 +1436,7 @@ export class CloudSyncEngine {
       if (forcePull || recentChanged || deletedLocally) {
         const sortedRecent = Array.from(recentMap.values())
           .map(normalizeRecentEntry)
-          .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
-          .slice(0, MAX_RECENT_BOOKS);
+          .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
         await putPersistedSyncRecent(sortedRecent);
       }
 
@@ -1865,6 +1866,109 @@ export class CloudSyncEngine {
     if (!remoteSynced && deletedBookIds.size > 0) {
       await this.markRecentDirty();
     }
+  }
+
+  /**
+   * Manually prunes unpinned history entries older than `maxAgeMs` (default 365 days),
+   * recording deletion tombstones so pruned items propagate across devices cleanly.
+   */
+  async pruneOldHistoryEntries(
+    maxAgeMs = 365 * 24 * 60 * 60 * 1000
+  ): Promise<{ removedCount: number }> {
+    const now = this.now();
+    const cutoff = now - Math.max(0, maxAgeMs);
+    const [localBooks, localIdx, localRecent] = await Promise.all([
+      listBooks(),
+      this.getCachedOrLoadProgressIndex(),
+      this.getCachedOrLoadRecent(),
+    ]);
+
+    const protectedBookIds = new Set<string>();
+    for (const meta of localBooks) {
+      if (meta.isPinned && meta.syncBookId) {
+        protectedBookIds.add(meta.syncBookId);
+      }
+    }
+
+    const removedIds = new Set<string>();
+    const nextIdx: ProgressIndexEntry[] = [];
+    for (const entry of localIdx) {
+      if (!protectedBookIds.has(entry.bookId) && entry.t > 0 && entry.t < cutoff) {
+        removedIds.add(entry.bookId);
+      } else {
+        nextIdx.push(entry);
+      }
+    }
+
+    const nextRecent: RecentBookEntry[] = [];
+    for (const entry of localRecent) {
+      if (
+        removedIds.has(entry.bookId) ||
+        (!protectedBookIds.has(entry.bookId) &&
+          entry.lastOpenedAt > 0 &&
+          entry.lastOpenedAt < cutoff)
+      ) {
+        removedIds.add(entry.bookId);
+      } else {
+        nextRecent.push(entry);
+      }
+    }
+
+    if (removedIds.size === 0) {
+      return { removedCount: 0 };
+    }
+
+    // Also remove any unpinned cached local copy corresponding to pruned history entries
+    for (const meta of localBooks) {
+      if (meta.isPinned) continue;
+      const fallbackId = meta.syncBookId ?? `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
+      if (removedIds.has(fallbackId)) {
+        if (meta.opfsKey) {
+          await this.fileStore.deleteFile(meta.opfsKey).catch(() => {});
+        }
+        await deleteBookContentData(meta.pathHash);
+        await deleteBookState(meta.pathHash);
+      }
+    }
+
+    this.cachedProgressIndex = nextIdx;
+    await putPersistedProgressIndex(nextIdx);
+    await putPersistedSyncRecent(nextRecent);
+
+    const tombstones = await getPersistedTombstones();
+    for (const id of removedIds) {
+      tombstones[id] = Math.max(tombstones[id] ?? 0, now);
+    }
+    await putPersistedTombstones(tombstones);
+    this.emitSyncUpdated({ reason: 'history-removed', pulledBooks: 0, syncedBooks: 0 });
+
+    const provider = this.getSyncProvider();
+    let syncedRemote = false;
+    if (provider && this.isOnline() && (await provider.isAuthenticated().catch(() => false))) {
+      try {
+        const remoteBundle = await this.readRemoteProgressIndexBundle(provider);
+        const mergedTombstones = mergeTombstones(remoteBundle.tombstones, tombstones);
+        const filteredRemoteIdx = remoteBundle.entries.filter((e) => !removedIds.has(e.bookId));
+        await this.writeRemoteProgressIndex(provider, filteredRemoteIdx, mergedTombstones);
+
+        const remoteRecent = await this.readRemoteRecent(provider);
+        const filteredRemoteRecent = remoteRecent.filter((e) => !removedIds.has(e.bookId));
+        if (filteredRemoteRecent.length !== remoteRecent.length) {
+          await this.writeRemoteRecent(provider, filteredRemoteRecent);
+        }
+        for (const id of removedIds) {
+          await provider.deleteSyncFile(getBookStateSyncPath(id));
+        }
+        syncedRemote = true;
+      } catch {
+        // Offline / transient network errors shouldn't discard local pruning.
+      }
+    }
+    if (!syncedRemote) {
+      await this.markRecentDirty();
+    }
+
+    return { removedCount: removedIds.size };
   }
 
   /**
