@@ -33,6 +33,7 @@ export interface BookSourceProvider {
 }
 
 export interface SyncProvider {
+  readonly sourceId?: string;
   readonly providerType: ProviderType;
   readonly displayName: string;
 

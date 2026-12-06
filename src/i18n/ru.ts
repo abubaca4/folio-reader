@@ -101,6 +101,22 @@ export const ru: Record<TranslationKey, string> = {
   'library.disconnect': 'Удалить',
   'library.useForSync': 'Синхр. здесь',
   'library.syncingHere': 'Активная синхр.',
+  'library.pushSyncBtn': 'Выгрузить историю и настройки',
+  'library.pushSyncConfirmTitle': 'Выгрузить историю и настройки?',
+  'library.pushSyncConfirmBody':
+    'Выгрузить текущую локальную историю чтения (progress-index.json.gz) и настройки приложения в {backend}? Существующие файлы синхронизации на этом бэкенде будут обновлены/перезаписаны.',
+  'library.pushSyncSuccess': 'История чтения и настройки выгружены в облако',
+  'library.switchSyncTitle': 'Сменить активный бэкенд синхронизации?',
+  'library.switchSyncBody':
+    'Вы переключаете облачную синхронизацию на {target}. Выберите, как поступить с текущей историей чтения и настройками:',
+  'library.switchSyncMergeBtn': 'Объединить и выгрузить текущую историю и настройки (Рекомендуется)',
+  'library.switchSyncMergeHint':
+    'Сохранит локальную историю и настройки, объединит с данными {target} без удаления записей и выгрузит результат.',
+  'library.switchSyncLoadRemoteBtn': 'Загрузить только с нового бэкенда',
+  'library.switchSyncLoadRemoteHint':
+    'Заменит облачные записи истории данными с {target} (кэшированные на устройстве книги останутся) и применит настройки сервера, если они есть.',
+  'library.switchSyncMergeSuccess': 'История и настройки объединены и выгружены в {target}',
+  'library.switchSyncLoadSuccess': 'История чтения загружена с {target}',
   'library.chooseCloudSource': 'Выберите облачный источник',
   'library.noCloudSources': 'Сначала подключите облачный источник ниже.',
   'library.refreshCatalog': 'Обновить каталог',

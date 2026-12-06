@@ -99,6 +99,22 @@ export const en = {
   'library.disconnect': 'Remove',
   'library.useForSync': 'Use for Sync',
   'library.syncingHere': 'Active Sync',
+  'library.pushSyncBtn': 'Push history & settings',
+  'library.pushSyncConfirmTitle': 'Push history & settings?',
+  'library.pushSyncConfirmBody':
+    'Upload your current local reading history (progress-index.json.gz) and app settings to {backend}? Existing remote sync files on this backend will be updated/overwritten.',
+  'library.pushSyncSuccess': 'Reading history and settings uploaded to cloud',
+  'library.switchSyncTitle': 'Switch active sync backend?',
+  'library.switchSyncBody':
+    'You are switching cloud sync to {target}. Choose how to handle your current reading history and app settings:',
+  'library.switchSyncMergeBtn': 'Merge & upload current history and settings (Recommended)',
+  'library.switchSyncMergeHint':
+    'Keeps local reading history and settings, merges any entries from {target} without deleting books, and uploads the result.',
+  'library.switchSyncLoadRemoteBtn': 'Load from new backend only',
+  'library.switchSyncLoadRemoteHint':
+    'Replaces remote-only history entries with {target} (locally cached books stay on this device) and applies remote settings if present.',
+  'library.switchSyncMergeSuccess': 'History and settings merged & uploaded to {target}',
+  'library.switchSyncLoadSuccess': 'Loaded reading history from {target}',
   'library.chooseCloudSource': 'Choose Cloud Source',
   'library.noCloudSources': 'Connect a cloud source below first.',
   'library.refreshCatalog': 'Refresh Catalog',

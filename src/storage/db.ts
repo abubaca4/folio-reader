@@ -589,10 +589,71 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
 
 const SYNC_CACHE_INDEX_IDB_KEY = 'progressIndex';
 const SYNC_CACHE_TOMBSTONES_IDB_KEY = 'tombstones';
+const SYNC_CACHE_BASELINE_PREFIX = 'baseline:';
 let persistedProgressIndexRev = 0;
+
+export interface SyncBackendBaseline {
+  backendId: string;
+  entries: ProgressIndexEntry[];
+  tombstones: Record<string, number>;
+  lastSyncAt: number;
+  settingsUpdatedAt?: number;
+  remoteEtag?: string;
+}
 
 export function getPersistedProgressIndexRevision(): number {
   return persistedProgressIndexRev;
+}
+
+export async function getSyncBackendBaseline(
+  backendId: string
+): Promise<SyncBackendBaseline | null> {
+  if (!backendId.trim()) return null;
+  const db = await getFolioDB();
+  const row = await db.get('syncCache', `${SYNC_CACHE_BASELINE_PREFIX}${backendId}`);
+  const raw = row?.value;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Partial<SyncBackendBaseline>;
+  const tombstones: Record<string, number> = {};
+  if (obj.tombstones && typeof obj.tombstones === 'object' && !Array.isArray(obj.tombstones)) {
+    for (const [bookId, ts] of Object.entries(obj.tombstones as Record<string, unknown>)) {
+      if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+        tombstones[bookId] = ts;
+      }
+    }
+  }
+  return {
+    backendId: typeof obj.backendId === 'string' && obj.backendId ? obj.backendId : backendId,
+    entries: Array.isArray(obj.entries) ? (obj.entries as ProgressIndexEntry[]) : [],
+    tombstones,
+    lastSyncAt:
+      typeof obj.lastSyncAt === 'number' && Number.isFinite(obj.lastSyncAt) && obj.lastSyncAt > 0
+        ? obj.lastSyncAt
+        : 0,
+    settingsUpdatedAt:
+      typeof obj.settingsUpdatedAt === 'number' && Number.isFinite(obj.settingsUpdatedAt)
+        ? obj.settingsUpdatedAt
+        : undefined,
+    remoteEtag: typeof obj.remoteEtag === 'string' ? obj.remoteEtag : undefined,
+  };
+}
+
+export async function putSyncBackendBaseline(baseline: SyncBackendBaseline): Promise<void> {
+  if (!baseline.backendId.trim()) return;
+  const db = await getFolioDB();
+  await db.put('syncCache', {
+    key: `${SYNC_CACHE_BASELINE_PREFIX}${baseline.backendId}`,
+    value: baseline,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function deleteSyncBackendBaseline(backendId: string): Promise<void> {
+  if (!backendId.trim()) return;
+  const db = await getFolioDB();
+  await db.delete('syncCache', `${SYNC_CACHE_BASELINE_PREFIX}${backendId}`);
 }
 
 export async function getPersistedTombstones(): Promise<Record<string, number>> {

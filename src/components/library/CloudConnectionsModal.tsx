@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { BackHistoryIcon, DropboxIcon, WebDavServerIcon } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
@@ -6,16 +7,21 @@ import {
   CloudStorageError,
   DEFAULT_DROPBOX_APP_KEY,
   formatCloudError,
+  getPersistedProgressIndex,
+  getSyncedSettingsUpdatedAt,
   isBlockedMixedContentWebDavUrl,
+  listBooks,
+  listBookStates,
   useCloudConnections,
   type WebDavAuthConfig,
   type WebDavConnectionConfig,
 } from '@/storage';
-import { getCloudSyncEngine } from '@/sync';
+import { getCloudSyncEngine, type SyncBackendSwitchStrategy } from '@/sync';
 
 export interface CloudConnectionsModalProps {
   open: boolean;
   onClose: () => void;
+  onNotify?: (message: string) => void;
 }
 
 type ModalViewMode = 'list' | 'add' | 'edit-webdav';
@@ -29,13 +35,32 @@ function getWebDavHostLabel(baseUrl: string): string {
   }
 }
 
-export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalProps) {
+async function hasLocalHistoryOrSettings(): Promise<boolean> {
+  try {
+    const idx = await getPersistedProgressIndex();
+    if (idx.length > 0) return true;
+    const [books, states] = await Promise.all([listBooks(), listBookStates()]);
+    if (books.length > 0 || states.length > 0) return true;
+  } catch {
+    // Best-effort IDB probe; still check settings timestamp below.
+  }
+  return getSyncedSettingsUpdatedAt() > 0;
+}
+
+export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnectionsModalProps) {
   const { t } = useI18n();
   const [connState, connStore] = useCloudConnections();
   const [authStatusMap, setAuthStatusMap] = useState<Record<string, boolean>>({});
   const [viewMode, setViewMode] = useState<ModalViewMode>('list');
   const [selectedProviderType, setSelectedProviderType] =
     useState<AddableProviderType>('dropbox');
+
+  const syncSelectRef = useRef<HTMLSelectElement>(null);
+  const [pendingSwitchTargetId, setPendingSwitchTargetId] = useState<string | null>(null);
+  const [pendingPushConfirm, setPendingPushConfirm] = useState(false);
+  const [syncActionBusy, setSyncActionBusy] = useState(false);
+  const [localToast, setLocalToast] = useState<string | null>(null);
+  const localToastTimerRef = useRef<number | null>(null);
 
   const [draftAppKey, setDraftAppKey] = useState(DEFAULT_DROPBOX_APP_KEY);
   const [draftSubfolder, setDraftSubfolder] = useState('');
@@ -51,8 +76,49 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
   const [wdTestSuccess, setWdTestSuccess] = useState<string | null>(null);
   const [wdError, setWdError] = useState<string | null>(null);
 
+  const emitToast = (message: string) => {
+    if (onNotify) {
+      onNotify(message);
+      return;
+    }
+    setLocalToast(message);
+    if (localToastTimerRef.current !== null) {
+      window.clearTimeout(localToastTimerRef.current);
+    }
+    localToastTimerRef.current = window.setTimeout(() => {
+      setLocalToast(null);
+      localToastTimerRef.current = null;
+    }, 3200);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (localToastTimerRef.current !== null) {
+        window.clearTimeout(localToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const cancelPendingSwitch = () => {
+    setPendingSwitchTargetId(null);
+    if (syncSelectRef.current) {
+      syncSelectRef.current.value = connState.activeSyncSourceId ?? '';
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingSwitchTargetId && syncSelectRef.current) {
+      syncSelectRef.current.value = connState.activeSyncSourceId ?? '';
+    }
+  }, [connState.activeSyncSourceId, pendingSwitchTargetId]);
+
   useOverlayBackHandler(open, () => {
-    if (viewMode !== 'list') {
+    if (syncActionBusy) return;
+    if (pendingPushConfirm) {
+      setPendingPushConfirm(false);
+    } else if (pendingSwitchTargetId) {
+      cancelPendingSwitch();
+    } else if (viewMode !== 'list') {
       setViewMode('list');
       setEditingWebDavId(null);
     } else {
@@ -64,6 +130,9 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
     if (!open) {
       setViewMode('list');
       setEditingWebDavId(null);
+      setPendingSwitchTargetId(null);
+      setPendingPushConfirm(false);
+      setSyncActionBusy(false);
       setConnectError(null);
       setWdError(null);
       setWdTestSuccess(null);
@@ -73,7 +142,12 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (viewMode !== 'list') {
+        if (syncActionBusy) return;
+        if (pendingPushConfirm) {
+          setPendingPushConfirm(false);
+        } else if (pendingSwitchTargetId) {
+          cancelPendingSwitch();
+        } else if (viewMode !== 'list') {
           setViewMode('list');
           setEditingWebDavId(null);
         } else {
@@ -83,7 +157,7 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose, viewMode]);
+  }, [open, onClose, viewMode, pendingPushConfirm, pendingSwitchTargetId, syncActionBusy]);
 
   useEffect(() => {
     if (!open) return;
@@ -239,6 +313,105 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
     setEditingWebDavId(null);
   };
 
+  const handleRequestSyncBackendChange = async (nextSourceId: string | null) => {
+    const currentId = connState.activeSyncSourceId ?? null;
+    if (nextSourceId === currentId) return;
+
+    if (!nextSourceId) {
+      connStore.setActiveSyncSourceId(null);
+      await getCloudSyncEngine()?.notifySyncBackendChanged(null);
+      return;
+    }
+
+    const hasLocal = await hasLocalHistoryOrSettings();
+    if (hasLocal) {
+      setPendingSwitchTargetId(nextSourceId);
+      return;
+    }
+
+    connStore.setActiveSyncSourceId(nextSourceId);
+    const engine = getCloudSyncEngine();
+    if (engine) {
+      await engine.notifySyncBackendChanged(nextSourceId);
+      void engine.syncNow({ forcePull: true });
+    }
+  };
+
+  const executeSwitchStrategy = async (strategy: SyncBackendSwitchStrategy) => {
+    if (!pendingSwitchTargetId || syncActionBusy) return;
+    const targetId = pendingSwitchTargetId;
+    const targetConn = connStore.getConnection(targetId);
+    const targetLabel = targetConn?.displayName ?? targetId;
+    const engine = getCloudSyncEngine();
+    const targetProvider = connStore.getSyncProvider(targetId);
+
+    if (!engine || !targetProvider) {
+      connStore.setActiveSyncSourceId(targetId);
+      setPendingSwitchTargetId(null);
+      return;
+    }
+
+    setSyncActionBusy(true);
+    try {
+      const res = await engine.switchSyncBackend(targetProvider, strategy, {
+        backendId: targetId,
+      });
+      if (res.outcome === 'synced') {
+        connStore.setActiveSyncSourceId(targetId);
+        setPendingSwitchTargetId(null);
+        emitToast(
+          strategy === 'merge-upload'
+            ? t('library.switchSyncMergeSuccess', { target: targetLabel })
+            : t('library.switchSyncLoadSuccess', { target: targetLabel })
+        );
+      } else if (res.outcome === 'offline') {
+        emitToast(t('library.syncOfflineToast'));
+      } else {
+        emitToast(formatCloudError(res, t));
+      }
+    } catch (err) {
+      emitToast(formatCloudError(err, t));
+    } finally {
+      setSyncActionBusy(false);
+    }
+  };
+
+  const handleConfirmPush = async () => {
+    if (syncActionBusy) return;
+    const engine = getCloudSyncEngine();
+    const provider = connStore.getActiveSyncProvider();
+    if (!engine || !provider) {
+      setPendingPushConfirm(false);
+      return;
+    }
+    setSyncActionBusy(true);
+    try {
+      const res = await engine.pushLocalToCloud(
+        provider,
+        connState.activeSyncSourceId ?? undefined
+      );
+      setPendingPushConfirm(false);
+      if (res.outcome === 'synced') {
+        emitToast(t('library.pushSyncSuccess'));
+      } else if (res.outcome === 'offline') {
+        emitToast(t('library.syncOfflineToast'));
+      } else {
+        emitToast(formatCloudError(res, t));
+      }
+    } catch (err) {
+      setPendingPushConfirm(false);
+      emitToast(formatCloudError(err, t));
+    } finally {
+      setSyncActionBusy(false);
+    }
+  };
+
+  const activeSyncConn = connState.activeSyncSourceId
+    ? connStore.getConnection(connState.activeSyncSourceId)
+    : undefined;
+  const pendingTargetConn = pendingSwitchTargetId
+    ? connStore.getConnection(pendingSwitchTargetId)
+    : undefined;
   const showWebDavSection =
     viewMode === 'edit-webdav' || (viewMode === 'add' && selectedProviderType === 'webdav');
 
@@ -270,15 +443,13 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
                     {t('library.syncBackendLabel')}
                   </span>
                   <select
+                    ref={syncSelectRef}
                     class="select-control"
                     data-testid="drawer-sync-backend-select"
                     value={connState.activeSyncSourceId ?? ''}
                     onChange={(e) => {
                       const val = (e.target as HTMLSelectElement).value;
-                      connStore.setActiveSyncSourceId(val || null);
-                      if (val) {
-                        void getCloudSyncEngine()?.syncNow({ forcePull: true, fullPush: true });
-                      }
+                      void handleRequestSyncBackendChange(val || null);
                     }}
                   >
                     <option value="">{t('library.syncBackendNone')}</option>
@@ -303,6 +474,20 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
                   + {t('library.addConnection')}
                 </button>
               </div>
+
+              {connState.activeSyncSourceId && (
+                <div class="cloud-conn-sync-actions">
+                  <button
+                    type="button"
+                    class="nav-btn"
+                    data-testid="push-history-settings-btn"
+                    disabled={syncActionBusy}
+                    onClick={() => setPendingPushConfirm(true)}
+                  >
+                    {t('library.pushSyncBtn')}
+                  </button>
+                </div>
+              )}
 
               {connState.connections.length === 0 ? (
                 <p class="muted" style={{ fontSize: '0.86rem', margin: '0 0 10px' }}>
@@ -382,7 +567,7 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
                             class={`nav-btn ${isActiveSync ? 'nav-btn-active' : ''}`}
                             style={{ fontSize: '0.8rem', padding: '4px 10px' }}
                             onClick={() =>
-                              connStore.setActiveSyncSourceId(isActiveSync ? null : conn.sourceId)
+                              void handleRequestSyncBackendChange(isActiveSync ? null : conn.sourceId)
                             }
                           >
                             {isActiveSync ? t('library.syncingHere') : t('library.useForSync')}
@@ -665,6 +850,107 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
           )}
         </div>
       </div>
+
+      {pendingSwitchTargetId && (
+        <div
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('library.switchSyncTitle')}
+          data-testid="sync-switch-dialog"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !syncActionBusy) cancelPendingSwitch();
+          }}
+        >
+          <div class="modal-dialog card confirm-modal-dialog">
+            <div class="modal-header-row">
+              <strong>{t('library.switchSyncTitle')}</strong>
+              <button
+                type="button"
+                class="nav-btn"
+                aria-label={t('common.cancel')}
+                disabled={syncActionBusy}
+                onClick={cancelPendingSwitch}
+              >
+                ×
+              </button>
+            </div>
+            <p class="confirm-dialog-message">
+              {t('library.switchSyncBody', {
+                target: pendingTargetConn?.displayName ?? pendingSwitchTargetId,
+              })}
+            </p>
+            <div class="sync-switch-actions">
+              <div>
+                <button
+                  type="button"
+                  class="primary-btn"
+                  style={{ width: '100%', textAlign: 'left' }}
+                  data-testid="sync-switch-merge-btn"
+                  disabled={syncActionBusy}
+                  onClick={() => void executeSwitchStrategy('merge-upload')}
+                >
+                  {t('library.switchSyncMergeBtn')}
+                </button>
+                <p class="sync-switch-option-hint">
+                  {t('library.switchSyncMergeHint', {
+                    target: pendingTargetConn?.displayName ?? pendingSwitchTargetId,
+                  })}
+                </p>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  class="nav-btn"
+                  style={{ width: '100%', textAlign: 'left' }}
+                  data-testid="sync-switch-load-remote-btn"
+                  disabled={syncActionBusy}
+                  onClick={() => void executeSwitchStrategy('load-remote-only')}
+                >
+                  {t('library.switchSyncLoadRemoteBtn')}
+                </button>
+                <p class="sync-switch-option-hint">
+                  {t('library.switchSyncLoadRemoteHint', {
+                    target: pendingTargetConn?.displayName ?? pendingSwitchTargetId,
+                  })}
+                </p>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="sync-switch-cancel-btn"
+                  disabled={syncActionBusy}
+                  onClick={cancelPendingSwitch}
+                >
+                  {t('common.cancel')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingPushConfirm && (
+        <ConfirmDialog
+          title={t('library.pushSyncConfirmTitle')}
+          message={t('library.pushSyncConfirmBody', {
+            backend: activeSyncConn?.displayName ?? connState.activeSyncSourceId ?? '',
+          })}
+          confirmLabel={t('library.pushSyncBtn')}
+          cancelLabel={t('common.cancel')}
+          onCancel={() => {
+            if (!syncActionBusy) setPendingPushConfirm(false);
+          }}
+          onConfirm={() => void handleConfirmPush()}
+        />
+      )}
+
+      {!onNotify && localToast && (
+        <div class="reader-toast" role="status" data-testid="cloud-conn-toast">
+          {localToast}
+        </div>
+      )}
     </div>
   );
 }

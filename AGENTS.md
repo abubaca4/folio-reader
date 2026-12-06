@@ -184,13 +184,17 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 ### 3.4 Sync Engine, 3-Way Conflict Resolution & Remote Update Detection
 
-* **Periodic & Event-Driven Sync**:
+* **Periodic & Event-Driven Sync & Per-Backend Baselines**:
 
   * Sync dirty book state + `progress-index.json.gz` periodically while reading (e.g., every 60s when dirty, on `visibilitychange` / page hide, and on book close).
 
   * If offline or network fails, **silently no-op** and keep the pending change flagged dirty in IndexedDB; flush automatically once connectivity returns.
 
   * Tapping/clicking the **status bar** triggers an immediate manual sync and updates the displayed last-sync timestamp.
+
+  * Scope sync baselines (`SyncBackendBaseline` in IndexedDB `syncCache`: `entries`, `tombstones`, `lastSyncAt`, `settingsUpdatedAt`) **per sync backend ID** rather than globally. Disabling sync or switching backends NEVER silently wipes local `progressIndex`; syncing with an unbaselined backend performs a safe union merge (newer `updatedAt` wins, respecting explicit tombstones only) instead of treating missing remote entries as deletions.
+
+  * Switching the **Active Sync Backend** in `CloudConnectionsModal` when local history or settings exist opens a confirmation migration dialog (**Merge & upload current history and settings** [recommended default], **Load from new backend only** preserving physically cached books, or **Cancel**). `CloudConnectionsModal` also provides a secondary **Push history & settings** action (with confirmation dialog) to explicitly upload local `progress-index.json.gz` and settings and refresh that backend's baseline.
 
 * **Conflict Resolution (3-Way Merge)**: Record `sessionBaseUpdatedAt` (the book's `updatedAt` timestamp when the reading session begins) and encapsulate merge decisions in `resolveStateConflict(sessionBaseUpdatedAt, localState, remoteState)` (`src/sync/conflictResolution.ts`):
 
@@ -434,7 +438,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
   * **Library Side Drawer** (same slide-out drawer pattern as Reader):
     * **Open from file** (local file picker in Web PWA; in future Tauri local mode, opens the built-in directory browser for the configured local library folder).
     * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens its folder browser directly with manual **Refresh Catalog** button; if 2+ are connected → shows source picker first, then folder navigation).
-    * **Cloud Connections Management**: add/remove cloud providers and choose the active **Sync Backend** (`SyncProvider`). In the available providers list, clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
+    * **Cloud Connections Management**: add/remove cloud providers via `+ Add connection`, switch the active **Sync Backend** (`SyncProvider`) with safe migration options (**Merge & upload** vs. **Load from new backend only**) when local history/settings exist, and manually push local `progress-index.json.gz` + settings via **Push history & settings**. Clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
     * **ZIP Filename Encoding** setting (`Auto` / `UTF-8` / `CP866` / `Windows-1251`) lives inside this drawer.
 
 ### 6.5 Themes, Custom Cloud Resources & Typography

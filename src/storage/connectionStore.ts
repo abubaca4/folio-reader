@@ -546,6 +546,10 @@ export class ConnectionStore {
     return this.getProviderInstance(sourceId);
   }
 
+  getSyncProvider(sourceId: string): SyncProvider | null {
+    return this.getProviderInstance(sourceId) ?? null;
+  }
+
   getActiveSyncProvider(): SyncProvider | null {
     const state = this.getState();
     if (!state.activeSyncSourceId) return null;

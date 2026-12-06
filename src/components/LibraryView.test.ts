@@ -38,7 +38,21 @@ import {
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { CloudBrowserView } from './library/CloudBrowserView';
+import { CloudConnectionsModal } from './library/CloudConnectionsModal';
 import { formatShortDate, LibraryView } from './LibraryView';
+
+function createMemoryKV(initial: Record<string, string> = {}): DropboxKeyValueStorage {
+  const map = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => {
+      map.set(k, v);
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+  };
+}
 
 function createMemoryFileStore(): LocalFileStore {
   const files = new Map<string, Uint8Array>();
@@ -1108,5 +1122,211 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(keptRow).not.toBeNull();
     expect(keptRow.textContent).toContain('Foundation');
     expect(keptRow.textContent).toContain('61.8%');
+  });
+
+  it('CloudConnectionsModal shows Switch Sync Backend migration dialog (Merge / Load / Cancel), preserves history on None, and handles manual Push', async () => {
+    const fileStore = createMemoryFileStore();
+    setPlatformFileStore(fileStore);
+
+    const dropboxRemoteFiles = new Map<string, Uint8Array>();
+    const webdavRemoteFiles = new Map<string, Uint8Array>();
+    let webdavPutStatus = 204;
+
+    dropboxRemoteFiles.set(
+      '/.cloudreader/progress-index.json.gz',
+      new Uint8Array(
+        gzipSync(
+          new TextEncoder().encode(
+            JSON.stringify([
+              {
+                bookId: 'bk_dbx_only',
+                contentHash: 'hash-dbx-only',
+                pathSuffix: 'books/solaris.fb2',
+                fileName: 'solaris.fb2',
+                sourceUri: 'alex@dropbox:/books/solaris.fb2',
+                title: 'Solaris (Remote Only)',
+                p: 48,
+                t: 9_000,
+              },
+            ] satisfies ProgressIndexEntry[])
+          )
+        )
+      )
+    );
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === 'https://content.dropboxapi.com/2/files/download') {
+        const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as {
+          path: string;
+        };
+        const bytes = dropboxRemoteFiles.get(arg.path);
+        return bytes
+          ? new Response(new Uint8Array(bytes), { status: 200 })
+          : new Response(JSON.stringify({ error_summary: 'path/not_found/.' }), { status: 409 });
+      }
+      if (url === 'https://content.dropboxapi.com/2/files/upload') {
+        const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as {
+          path: string;
+        };
+        dropboxRemoteFiles.set(arg.path, new Uint8Array(init?.body as Uint8Array));
+        return new Response(JSON.stringify({ name: arg.path }), { status: 200 });
+      }
+      if (url.startsWith('https://nas.example.com/dav')) {
+        if (method === 'GET') {
+          const bytes = webdavRemoteFiles.get(url);
+          return bytes
+            ? new Response(new Uint8Array(bytes), { status: 200 })
+            : new Response('Not found', { status: 404 });
+        }
+        if (method === 'MKCOL') {
+          return new Response('', { status: 201 });
+        }
+        if (method === 'PUT') {
+          if (webdavPutStatus >= 400) {
+            return new Response('Insufficient Storage', { status: webdavPutStatus });
+          }
+          webdavRemoteFiles.set(url, new Uint8Array(init?.body as Uint8Array));
+          return new Response('', { status: 204 });
+        }
+      }
+      return new Response('', { status: 200 });
+    });
+
+    const kvStorage = createMemoryKV({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'tok-dbx',
+        expiresAt: 9_999_999_999,
+      }),
+    });
+    const store = new ConnectionStore({
+      storage: createMemoryKV(),
+      sessionStorage: createMemoryKV(),
+      providerFactoryOptions: {
+        fetchFn: fetchMock,
+        tokenStorage: kvStorage,
+        pkceStorage: createMemoryKV(),
+      },
+    });
+    store.upsertDropboxConnection({
+      sourceId: 'dropbox:default',
+      displayName: 'Personal Dropbox',
+      appKey: 'app-key-1',
+      booksSubfolder: '',
+    });
+    store.upsertWebDavConnection({
+      sourceId: 'webdav:nas',
+      displayName: 'Home NAS',
+      baseUrl: 'https://nas.example.com/dav',
+      booksRootPath: '',
+      auth: { type: 'none' },
+    });
+    store.setActiveSyncSourceId('dropbox:default');
+    setConnectionStoreForTests(store);
+
+    // Seed local progressIndex + cached book
+    await putBookMetadata(
+      makeBook({
+        pathHash: 'local-cached-modal',
+        syncBookId: 'bk_cached_modal',
+        title: 'Local Cached Modal Book',
+        lastOpenedAt: 8_000,
+      })
+    );
+    await putPersistedProgressIndex([
+      {
+        bookId: 'bk_dbx_only',
+        contentHash: 'hash-dbx-only',
+        pathSuffix: 'books/solaris.fb2',
+        fileName: 'solaris.fb2',
+        title: 'Solaris (Remote Only)',
+        p: 48,
+        t: 9_000,
+      },
+      {
+        bookId: 'bk_cached_modal',
+        contentHash: 'hash-cached-modal',
+        pathSuffix: 'books/cached.fb2',
+        fileName: 'cached.fb2',
+        title: 'Local Cached Modal Book',
+        p: 15,
+        t: 8_000,
+      },
+    ]);
+
+    configureCloudSyncEngine({
+      getSyncProvider: () => store.getActiveSyncProvider(),
+      getActiveSyncSourceId: () => store.getActiveSyncSourceId(),
+      fileStore,
+      compute: nodeCompute,
+      now: () => 50_000,
+    });
+
+    const waitFor = async (pred: () => boolean, ms = 1500) => {
+      const deadline = Date.now() + ms;
+      while (!pred() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
+
+    const toasted: string[] = [];
+    render(
+      h(CloudConnectionsModal, {
+        open: true,
+        onClose: () => {},
+        onNotify: (m) => toasted.push(m),
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    const select = host.querySelector('[data-testid="drawer-sync-backend-select"]') as HTMLSelectElement;
+    expect(select.value).toBe('dropbox:default');
+    expect(host.querySelector('[data-testid="push-history-settings-btn"]')).not.toBeNull();
+
+    // 1. Switch select to WebDAV -> migration dialog opens; Cancel reverts <select> without modifying state
+    select.value = 'webdav:nas';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => host.querySelector('[data-testid="sync-switch-dialog"]') !== null);
+
+    (host.querySelector('[data-testid="sync-switch-cancel-btn"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(host.querySelector('[data-testid="sync-switch-dialog"]')).toBeNull();
+    expect(store.getActiveSyncSourceId()).toBe('dropbox:default');
+    expect(select.value).toBe('dropbox:default');
+
+    // 2. Switch again and choose "Merge & upload" -> switches to WebDAV and uploads all entries (including remote-only!)
+    select.value = 'webdav:nas';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => host.querySelector('[data-testid="sync-switch-merge-btn"]') !== null);
+
+    (host.querySelector('[data-testid="sync-switch-merge-btn"]') as HTMLButtonElement).click();
+    await waitFor(() => store.getActiveSyncSourceId() === 'webdav:nas');
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toContain('bk_dbx_only');
+    expect(webdavRemoteFiles.has('https://nas.example.com/dav/.cloudreader/progress-index.json.gz')).toBe(
+      true
+    );
+    expect(webdavRemoteFiles.has('https://nas.example.com/dav/.cloudreader/settings.json')).toBe(true);
+
+    // 3. Push history & settings confirmation dialog -> confirm uploads & shows success toast, 507 error shows CloudStorageError toast
+    (host.querySelector('[data-testid="push-history-settings-btn"]') as HTMLButtonElement).click();
+    await waitFor(() => host.querySelector('[data-testid="confirm-dialog"]') !== null);
+    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+    await waitFor(() => toasted.some((m) => m.includes('uploaded to cloud')));
+
+    webdavPutStatus = 507;
+    (host.querySelector('[data-testid="push-history-settings-btn"]') as HTMLButtonElement).click();
+    await waitFor(() => host.querySelector('[data-testid="confirm-dialog"]') !== null);
+    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+    await waitFor(() => toasted.some((m) => m.includes('WebDAV storage is full')));
+
+    // 4. Switch to None/Disabled -> does NOT wipe local progressIndex
+    select.value = '';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(store.getActiveSyncSourceId()).toBeNull();
+    expect(host.querySelector('[data-testid="push-history-settings-btn"]')).toBeNull();
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toContain('bk_dbx_only');
   });
 });

@@ -18,6 +18,7 @@ import {
   getPersistedProgressIndex,
   getPersistedProgressIndexRevision,
   getPersistedTombstones,
+  getSyncBackendBaseline,
   listBooks,
   listBookStates,
   listSyncQueue,
@@ -25,6 +26,7 @@ import {
   putBookState,
   putPersistedProgressIndex,
   putPersistedTombstones,
+  putSyncBackendBaseline,
 } from '@/storage/db';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
@@ -140,8 +142,11 @@ export interface SyncEngineStatus {
   lastErrorProvider?: string;
 }
 
+export type SyncBackendSwitchStrategy = 'merge-upload' | 'load-remote-only';
+
 export interface CloudSyncEngineOptions {
   getSyncProvider: () => SyncProvider | null;
+  getActiveSyncSourceId?: () => string | null;
   getBookSourceProvider?: (sourceId: string) => BookSourceProvider | undefined;
   fileStore?: LocalFileStore;
   compute?: HeavyComputeAdapter;
@@ -268,28 +273,98 @@ function decodeJsonUtf8<T>(raw: Uint8Array): T {
   return JSON.parse(new TextDecoder().decode(raw)) as T;
 }
 
-const LAST_SYNC_AT_STORAGE_KEY = 'folio-reader-last-sync-at-v1';
+function mergeProgressEntry(
+  base: ProgressIndexEntry,
+  incoming: ProgressIndexEntry
+): ProgressIndexEntry {
+  const baseT = base.t || 0;
+  const incomingT = incoming.t || 0;
+  const winner = incomingT > baseT ? incoming : base;
+  const loser = incomingT > baseT ? base : incoming;
+  const mergedHashes =
+    base.providerHashes || incoming.providerHashes
+      ? { ...(loser.providerHashes ?? {}), ...(winner.providerHashes ?? {}) }
+      : undefined;
+  return {
+    ...loser,
+    ...winner,
+    contentHash: winner.contentHash || loser.contentHash,
+    sourceUri: winner.sourceUri ?? loser.sourceUri,
+    sourceId: winner.sourceId ?? loser.sourceId,
+    providerHashes: mergedHashes,
+    format: winner.format ?? loser.format,
+    title: winner.title ?? loser.title,
+    author: winner.author ?? loser.author,
+    anchor: winner.anchor ?? loser.anchor,
+    bookmarks: winner.bookmarks !== undefined ? winner.bookmarks : loser.bookmarks,
+    perBookOverrides: winner.perBookOverrides ?? loser.perBookOverrides,
+  };
+}
 
-function readPersistedLastSyncAt(): number | null {
+function areEntriesEquivalent(a: ProgressIndexEntry, b: ProgressIndexEntry): boolean {
+  return (
+    a.bookId === b.bookId &&
+    a.t === b.t &&
+    a.p === b.p &&
+    a.contentHash === b.contentHash &&
+    a.sourceUri === b.sourceUri &&
+    a.anchor?.chapterIndex === b.anchor?.chapterIndex &&
+    a.anchor?.charOffset === b.anchor?.charOffset &&
+    (a.bookmarks?.length ?? 0) === (b.bookmarks?.length ?? 0)
+  );
+}
+
+const LAST_SYNC_AT_STORAGE_KEY = 'folio-reader-last-sync-at-v1';
+const LAST_SYNC_MAP_STORAGE_KEY = 'folio-reader-last-sync-map-v1';
+
+function readPersistedLastSyncMap(): Record<string, number> {
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
-      const raw = window.localStorage.getItem(LAST_SYNC_AT_STORAGE_KEY);
-      const n = raw ? Number(raw) : 0;
-      return Number.isFinite(n) && n > 0 ? n : null;
+      const raw = window.localStorage.getItem(LAST_SYNC_MAP_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          out[k] = v;
+        }
+      }
+      return out;
     }
   } catch {
     // Ignore storage read errors.
   }
+  return {};
+}
+
+function readPersistedLastSyncAt(backendId: string | null): number | null {
+  if (!backendId) return null;
+  const map = readPersistedLastSyncMap();
+  if (map[backendId]) return map[backendId]!;
   return null;
 }
 
-function writePersistedLastSyncAt(ts: number | null): void {
+function writePersistedLastSyncAt(backendId: string | null, ts: number | null): void {
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      if (!backendId) {
+        if (ts === null) {
+          window.localStorage.removeItem(LAST_SYNC_MAP_STORAGE_KEY);
+          window.localStorage.removeItem(LAST_SYNC_AT_STORAGE_KEY);
+        }
+        return;
+      }
+      const map = readPersistedLastSyncMap();
       if (ts && ts > 0) {
-        window.localStorage.setItem(LAST_SYNC_AT_STORAGE_KEY, String(ts));
+        map[backendId] = ts;
       } else {
-        window.localStorage.removeItem(LAST_SYNC_AT_STORAGE_KEY);
+        delete map[backendId];
+      }
+      if (Object.keys(map).length === 0) {
+        window.localStorage.removeItem(LAST_SYNC_MAP_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(LAST_SYNC_MAP_STORAGE_KEY, JSON.stringify(map));
       }
     }
   } catch {
@@ -299,6 +374,7 @@ function writePersistedLastSyncAt(ts: number | null): void {
 
 export class CloudSyncEngine {
   private readonly getSyncProvider: () => SyncProvider | null;
+  private readonly getActiveSyncSourceId?: () => string | null;
   private readonly getBookSourceProvider?: (sourceId: string) => BookSourceProvider | undefined;
   private readonly fileStoreOverride?: LocalFileStore;
   private readonly computeOverride?: HeavyComputeAdapter;
@@ -337,6 +413,7 @@ export class CloudSyncEngine {
 
   constructor(options: CloudSyncEngineOptions) {
     this.getSyncProvider = options.getSyncProvider;
+    this.getActiveSyncSourceId = options.getActiveSyncSourceId;
     this.getBookSourceProvider = options.getBookSourceProvider;
     this.fileStoreOverride = options.fileStore;
     this.computeOverride = options.compute;
@@ -351,7 +428,20 @@ export class CloudSyncEngine {
     this.onBookConflict = options.onBookConflict;
     this.onRemoteBookUpdated = options.onRemoteBookUpdated;
     this.onSyncUpdatedCallback = options.onSyncUpdated;
-    this.status.lastSyncAt = readPersistedLastSyncAt();
+    const initialProvider = this.getSyncProvider();
+    this.status.lastSyncAt = readPersistedLastSyncAt(this.resolveBackendKey(initialProvider));
+  }
+
+  private resolveBackendKey(
+    provider: SyncProvider | null,
+    explicitBackendId?: string
+  ): string | null {
+    if (explicitBackendId?.trim()) return explicitBackendId.trim();
+    if (provider?.sourceId?.trim()) return provider.sourceId.trim();
+    const fromOpt = this.getActiveSyncSourceId?.()?.trim();
+    if (fromOpt) return fromOpt;
+    if (!provider) return null;
+    return `${provider.providerType}:${provider.displayName}`;
   }
 
   private get fileStore(): LocalFileStore {
@@ -560,16 +650,12 @@ export class CloudSyncEngine {
   ): Promise<{ entries: ProgressIndexEntry[]; tombstones: DeletionTombstones }> {
     const raw = await provider.readSyncFile(PROGRESS_INDEX_PATH);
     if (!raw) {
-      await this.persistAndCacheProgressIndex([]);
       return { entries: [], tombstones: {} };
     }
-    await this.writeLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY, raw);
     const parsed = await decodeJsonGzip<
       ProgressIndexEntry[] | { entries?: ProgressIndexEntry[]; tombstones?: unknown }
     >(raw, this.compute);
-    const { entries, tombstones } = parseProgressIndexPayload(parsed);
-    await this.persistAndCacheProgressIndex(entries);
-    return { entries, tombstones };
+    return parseProgressIndexPayload(parsed);
   }
 
   async readRemoteProgressIndex(provider: SyncProvider): Promise<ProgressIndexEntry[]> {
@@ -594,6 +680,16 @@ export class CloudSyncEngine {
     const compressed = await encodeJsonGzip(payload, this.compute);
     await this.writeLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY, compressed);
     await provider.writeSyncFile(PROGRESS_INDEX_PATH, compressed, 'application/gzip');
+  }
+
+  private async persistLocalSnapshotBackup(
+    entries: ProgressIndexEntry[],
+    tombstones: DeletionTombstones
+  ): Promise<void> {
+    const payload: ProgressIndexEntry[] | RemoteProgressIndexFile =
+      Object.keys(tombstones).length > 0 ? { entries, tombstones } : entries;
+    const compressed = await encodeJsonGzip(payload, this.compute);
+    await this.writeLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY, compressed);
   }
 
   async getCachedOrLoadProgressIndex(): Promise<ProgressIndexEntry[]> {
@@ -634,7 +730,11 @@ export class CloudSyncEngine {
     const provider = this.getSyncProvider();
     if (provider && this.isOnline() && (await provider.isAuthenticated().catch(() => false))) {
       try {
-        return await this.readRemoteProgressIndex(provider);
+        const remote = await this.readRemoteProgressIndex(provider);
+        if (remote.length > 0) {
+          return await this.persistAndCacheProgressIndex(remote);
+        }
+        return remote;
       } catch {
         return [];
       }
@@ -653,11 +753,41 @@ export class CloudSyncEngine {
 
   private async syncSettingsWithProvider(
     provider: SyncProvider,
-    localSettingsDirty: boolean
-  ): Promise<void> {
+    localSettingsDirty: boolean,
+    mode: 'merge' | 'push-only' | 'pull-only' = 'merge'
+  ): Promise<number> {
+    if (mode === 'push-only') {
+      const localUpdatedAt = getSyncedSettingsUpdatedAt();
+      const effectiveUpdatedAt = localUpdatedAt > 0 ? localUpdatedAt : this.now();
+      const payload: RemoteSettingsFile = {
+        updatedAt: effectiveUpdatedAt,
+        settings: loadSyncedSettings(),
+        language: getLanguagePreference(),
+      };
+      await provider.writeSyncFile(SYNC_SETTINGS_PATH, encodeJsonUtf8(payload), 'application/json');
+      setSyncedSettingsUpdatedAt(effectiveUpdatedAt);
+      return effectiveUpdatedAt;
+    }
+
     const remoteRaw = await provider.readSyncFile(SYNC_SETTINGS_PATH);
     const remoteFile = remoteRaw ? decodeJsonUtf8<RemoteSettingsFile>(remoteRaw) : null;
     const localUpdatedAt = getSyncedSettingsUpdatedAt();
+
+    if (mode === 'pull-only') {
+      if (remoteFile) {
+        const effectiveRemoteTs = remoteFile.updatedAt > 0 ? remoteFile.updatedAt : this.now();
+        applyRemoteSyncedSettings(remoteFile.settings, effectiveRemoteTs);
+        if (
+          remoteFile.language === 'auto' ||
+          remoteFile.language === 'en' ||
+          remoteFile.language === 'ru'
+        ) {
+          setLanguagePreference(remoteFile.language);
+        }
+        return effectiveRemoteTs;
+      }
+      return localUpdatedAt;
+    }
 
     const shouldPush =
       !remoteFile ||
@@ -673,7 +803,7 @@ export class CloudSyncEngine {
       };
       await provider.writeSyncFile(SYNC_SETTINGS_PATH, encodeJsonUtf8(payload), 'application/json');
       setSyncedSettingsUpdatedAt(effectiveUpdatedAt);
-      return;
+      return effectiveUpdatedAt;
     }
 
     if (remoteFile && remoteFile.updatedAt > localUpdatedAt) {
@@ -685,7 +815,9 @@ export class CloudSyncEngine {
       ) {
         setLanguagePreference(remoteFile.language);
       }
+      return remoteFile.updatedAt;
     }
+    return localUpdatedAt;
   }
 
   /**
@@ -796,18 +928,367 @@ export class CloudSyncEngine {
     return this.syncNow({ forcePull: true });
   }
 
-  private async runSyncCycle(options?: {
-    forcePull?: boolean;
-    fullPush?: boolean;
-  }): Promise<SyncCycleResult> {
-    const queue = await listSyncQueue();
-    const provider = this.getSyncProvider();
-    const forcePull = Boolean(options?.forcePull || options?.fullPush);
-    const shouldFullPush = Boolean(
-      options?.fullPush || (options?.forcePull && this.status.lastSyncAt === null)
-    );
+  async notifySyncBackendChanged(backendId: string | null): Promise<void> {
+    this.lastBackgroundPullAt = 0;
+    if (!backendId) {
+      this.updateStatus({
+        lastSyncAt: null,
+        lastOutcome: 'no-provider',
+        lastError: undefined,
+        lastErrorCode: undefined,
+        lastErrorProvider: undefined,
+      });
+      return;
+    }
+    const baseline = await getSyncBackendBaseline(backendId).catch(() => null);
+    const lastSyncAt = baseline?.lastSyncAt || readPersistedLastSyncAt(backendId);
+    this.updateStatus({
+      lastSyncAt: lastSyncAt ?? null,
+      lastError: undefined,
+      lastErrorCode: undefined,
+      lastErrorProvider: undefined,
+    });
+  }
 
-    if (!provider) {
+  /**
+   * Explicitly migrates or replaces sync state when switching Active Sync Backend:
+   * - `'merge-upload'`: keeps current local history & settings, unions with remote (no false deletions),
+   *   and uploads the merged index and settings to the target backend.
+   * - `'load-remote-only'`: replaces remote-only history entries with the target backend's remote index
+   *   (always preserving books physically cached on this device) and applies remote settings if present.
+   */
+  async switchSyncBackend(
+    targetProvider: SyncProvider,
+    strategy: SyncBackendSwitchStrategy,
+    options?: { backendId?: string }
+  ): Promise<SyncCycleResult> {
+    if (this.activeSyncPromise) {
+      await this.activeSyncPromise.catch(() => {});
+    }
+    const run = this.runSwitchSyncBackend(targetProvider, strategy, options?.backendId);
+    this.activeSyncPromise = run;
+    try {
+      return await run;
+    } finally {
+      this.activeSyncPromise = null;
+    }
+  }
+
+  private async runSwitchSyncBackend(
+    targetProvider: SyncProvider,
+    strategy: SyncBackendSwitchStrategy,
+    explicitBackendId?: string
+  ): Promise<SyncCycleResult> {
+    const backendId = this.resolveBackendKey(targetProvider, explicitBackendId);
+    if (!backendId) {
+      return {
+        outcome: 'no-provider',
+        lastSyncAt: this.status.lastSyncAt,
+        syncedBooks: 0,
+        pulledBooks: 0,
+        conflicts: 0,
+      };
+    }
+
+    if (!this.isOnline()) {
+      const remainingQueue = await listSyncQueue();
+      this.updateStatus({ pendingCount: remainingQueue.length, lastOutcome: 'offline' });
+      return {
+        outcome: 'offline',
+        lastSyncAt: this.status.lastSyncAt,
+        syncedBooks: 0,
+        pulledBooks: 0,
+        conflicts: 0,
+      };
+    }
+
+    let authed = false;
+    try {
+      authed = await targetProvider.isAuthenticated();
+    } catch {
+      authed = false;
+    }
+    if (!authed) {
+      const remainingQueue = await listSyncQueue();
+      this.updateStatus({
+        pendingCount: remainingQueue.length,
+        lastOutcome: 'unauthenticated',
+        lastErrorCode: 'AUTH_EXPIRED',
+        lastErrorProvider: targetProvider.providerType,
+      });
+      return {
+        outcome: 'unauthenticated',
+        lastSyncAt: this.status.lastSyncAt,
+        syncedBooks: 0,
+        pulledBooks: 0,
+        conflicts: 0,
+        errorCode: 'AUTH_EXPIRED',
+        errorProvider: targetProvider.providerType,
+      };
+    }
+
+    this.updateStatus({
+      isSyncing: true,
+      lastError: undefined,
+      lastErrorCode: undefined,
+      lastErrorProvider: undefined,
+    });
+
+    try {
+      const [remoteBundle, localIndexBefore, localTombstones, localBooks, localStates] =
+        await Promise.all([
+          this.readRemoteProgressIndexBundle(targetProvider),
+          getPersistedProgressIndex(),
+          getPersistedTombstones(),
+          listBooks(),
+          listBookStates(),
+        ]);
+
+      const stateByHash = new Map(localStates.map((s) => [s.pathHash, s]));
+
+      if (strategy === 'load-remote-only') {
+        const nextMap = new Map<string, ProgressIndexEntry>();
+        for (const remoteEntry of remoteBundle.entries) {
+          const tombAt = remoteBundle.tombstones[remoteEntry.bookId];
+          if (tombAt !== undefined && remoteEntry.t <= tombAt) {
+            continue;
+          }
+          nextMap.set(remoteEntry.bookId, remoteEntry);
+        }
+
+        const prevByBookId = new Map(localIndexBefore.map((e) => [e.bookId, e]));
+        // Always keep books physically cached on this device!
+        for (const meta of localBooks) {
+          const st = stateByHash.get(meta.pathHash);
+          const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(
+            meta,
+            remoteBundle.entries
+          );
+          const existingRemote = nextMap.get(bookId);
+          const prevEntry = prevByBookId.get(bookId);
+          const localEntry = this.buildProgressIndexEntry(
+            updatedMeta,
+            st ?? {
+              pathHash: updatedMeta.pathHash,
+              updatedAt: prevEntry?.t ?? updatedMeta.lastOpenedAt ?? 0,
+              percent: prevEntry?.p ?? 0,
+              anchor: prevEntry?.anchor,
+              bookmarks: prevEntry?.bookmarks,
+              syncBookId: bookId,
+              perBookOverrides: prevEntry?.perBookOverrides,
+            },
+            bookId,
+            contentHash || prevEntry?.contentHash || ''
+          );
+          if (existingRemote) {
+            if ((existingRemote.t || 0) > (localEntry.t || 0)) {
+              const adopted = entryToBookStateRecord(updatedMeta.pathHash, existingRemote);
+              await putBookState(adopted);
+              this.recordSessionBaseUpdatedAt(updatedMeta.pathHash, adopted.updatedAt);
+              this.emitRemoteStateAdopted(adopted);
+              nextMap.set(bookId, mergeProgressEntry(localEntry, existingRemote));
+            } else {
+              nextMap.set(bookId, mergeProgressEntry(existingRemote, localEntry));
+            }
+          } else {
+            nextMap.set(bookId, localEntry);
+          }
+        }
+
+        const sortedIndex = await this.persistAndCacheProgressIndex(Array.from(nextMap.values()));
+        await putPersistedTombstones(remoteBundle.tombstones);
+        await this.persistLocalSnapshotBackup(sortedIndex, remoteBundle.tombstones);
+        const settingsTs = await this.syncSettingsWithProvider(targetProvider, false, 'pull-only');
+        await clearSyncQueue();
+
+        const finishedAt = this.now();
+        this.lastBackgroundPullAt = finishedAt;
+        writePersistedLastSyncAt(backendId, finishedAt);
+        await putSyncBackendBaseline({
+          backendId,
+          entries: sortedIndex,
+          tombstones: remoteBundle.tombstones,
+          lastSyncAt: finishedAt,
+          settingsUpdatedAt: settingsTs,
+        });
+
+        this.updateStatus({
+          isSyncing: false,
+          lastSyncAt: finishedAt,
+          pendingCount: 0,
+          lastOutcome: 'synced',
+          lastError: undefined,
+          lastErrorCode: undefined,
+          lastErrorProvider: undefined,
+        });
+
+        this.emitSyncUpdated({
+          reason: 'sync-cycle',
+          pulledBooks: remoteBundle.entries.length,
+          syncedBooks: 0,
+        });
+
+        return {
+          outcome: 'synced',
+          lastSyncAt: finishedAt,
+          syncedBooks: 0,
+          pulledBooks: remoteBundle.entries.length,
+          conflicts: 0,
+        };
+      }
+
+      // Strategy: 'merge-upload' (recommended default)
+      const mergedTombstones = mergeTombstones(localTombstones, remoteBundle.tombstones);
+      const indexMap = new Map<string, ProgressIndexEntry>();
+      for (const remoteEntry of remoteBundle.entries) {
+        const tombAt = mergedTombstones[remoteEntry.bookId];
+        if (tombAt !== undefined && remoteEntry.t <= tombAt) {
+          continue;
+        }
+        if (tombAt !== undefined && remoteEntry.t > tombAt) {
+          delete mergedTombstones[remoteEntry.bookId];
+        }
+        indexMap.set(remoteEntry.bookId, remoteEntry);
+      }
+
+      const prevIds = new Set(localIndexBefore.map((e) => e.bookId));
+      const localHandledBookIds = new Set<string>();
+
+      for (const localEntry of localIndexBefore) {
+        const tombAt = mergedTombstones[localEntry.bookId];
+        if (tombAt !== undefined) {
+          if (localEntry.t <= tombAt) {
+            continue;
+          }
+          delete mergedTombstones[localEntry.bookId];
+        }
+        localHandledBookIds.add(localEntry.bookId);
+        const existingRemote = indexMap.get(localEntry.bookId);
+        if (!existingRemote) {
+          indexMap.set(localEntry.bookId, localEntry);
+        } else {
+          indexMap.set(localEntry.bookId, mergeProgressEntry(localEntry, existingRemote));
+        }
+      }
+
+      // Ensure any locally cached/opened books are also represented at latest local state
+      for (const meta of localBooks) {
+        const st = stateByHash.get(meta.pathHash);
+        if (!st && !(meta.lastOpenedAt > 0)) continue;
+        const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(
+          meta,
+          Array.from(indexMap.values())
+        );
+        const effectiveState: BookStateRecord = st ?? {
+          pathHash: updatedMeta.pathHash,
+          updatedAt: updatedMeta.lastOpenedAt,
+          percent: 0,
+          syncBookId: bookId,
+        };
+        const tombAt = mergedTombstones[bookId];
+        const localTs = Math.max(updatedMeta.lastOpenedAt || 0, effectiveState.updatedAt || 0);
+        if (tombAt !== undefined) {
+          if (localTs <= tombAt) continue;
+          delete mergedTombstones[bookId];
+        }
+        const localEntry = this.buildProgressIndexEntry(
+          updatedMeta,
+          effectiveState,
+          bookId,
+          contentHash
+        );
+        const existing = indexMap.get(bookId);
+        if (!existing) {
+          indexMap.set(bookId, localEntry);
+        } else if (existing.t > effectiveState.updatedAt && !localHandledBookIds.has(bookId)) {
+          const adopted = entryToBookStateRecord(updatedMeta.pathHash, existing);
+          await putBookState(adopted);
+          this.recordSessionBaseUpdatedAt(updatedMeta.pathHash, adopted.updatedAt);
+          this.emitRemoteStateAdopted(adopted);
+          indexMap.set(bookId, mergeProgressEntry(localEntry, existing));
+        } else {
+          indexMap.set(bookId, mergeProgressEntry(existing, localEntry));
+          this.recordSessionBaseUpdatedAt(updatedMeta.pathHash, Math.max(effectiveState.updatedAt, existing.t));
+        }
+      }
+
+      const sortedIndex = sortProgressIndexEntries(Array.from(indexMap.values()));
+      await this.writeRemoteProgressIndex(targetProvider, sortedIndex, mergedTombstones);
+      const settingsTs = await this.syncSettingsWithProvider(targetProvider, true, 'merge');
+      await clearSyncQueue();
+
+      let pulledBooks = 0;
+      for (const e of sortedIndex) {
+        if (!prevIds.has(e.bookId)) pulledBooks += 1;
+      }
+
+      const finishedAt = this.now();
+      this.lastBackgroundPullAt = finishedAt;
+      writePersistedLastSyncAt(backendId, finishedAt);
+      await putSyncBackendBaseline({
+        backendId,
+        entries: sortedIndex,
+        tombstones: mergedTombstones,
+        lastSyncAt: finishedAt,
+        settingsUpdatedAt: settingsTs,
+      });
+
+      this.updateStatus({
+        isSyncing: false,
+        lastSyncAt: finishedAt,
+        pendingCount: 0,
+        lastOutcome: 'synced',
+        lastError: undefined,
+        lastErrorCode: undefined,
+        lastErrorProvider: undefined,
+      });
+
+      this.emitSyncUpdated({
+        reason: 'sync-cycle',
+        pulledBooks,
+        syncedBooks: sortedIndex.length,
+      });
+
+      return {
+        outcome: 'synced',
+        lastSyncAt: finishedAt,
+        syncedBooks: sortedIndex.length,
+        pulledBooks,
+        conflicts: 0,
+      };
+    } catch (err) {
+      return this.handleSyncCycleError(err);
+    }
+  }
+
+  /**
+   * Explicitly uploads the current local reading history (`progress-index.json.gz`) and
+   * synced settings (`settings.json`) to the active (or specified) sync backend, updating its baseline.
+   */
+  async pushLocalToCloud(
+    explicitProvider?: SyncProvider,
+    explicitBackendId?: string
+  ): Promise<SyncCycleResult> {
+    if (this.activeSyncPromise) {
+      await this.activeSyncPromise.catch(() => {});
+    }
+    const run = this.runPushLocalToCloud(explicitProvider, explicitBackendId);
+    this.activeSyncPromise = run;
+    try {
+      return await run;
+    } finally {
+      this.activeSyncPromise = null;
+    }
+  }
+
+  private async runPushLocalToCloud(
+    explicitProvider?: SyncProvider,
+    explicitBackendId?: string
+  ): Promise<SyncCycleResult> {
+    const provider = explicitProvider ?? this.getSyncProvider();
+    const backendId = this.resolveBackendKey(provider, explicitBackendId);
+    if (!provider || !backendId) {
+      const queue = await listSyncQueue();
       this.updateStatus({ pendingCount: queue.length, lastOutcome: 'no-provider' });
       return {
         outcome: 'no-provider',
@@ -819,6 +1300,7 @@ export class CloudSyncEngine {
     }
 
     if (!this.isOnline()) {
+      const queue = await listSyncQueue();
       this.updateStatus({ pendingCount: queue.length, lastOutcome: 'offline' });
       return {
         outcome: 'offline',
@@ -829,10 +1311,210 @@ export class CloudSyncEngine {
       };
     }
 
+    let authed = false;
+    try {
+      authed = await provider.isAuthenticated();
+    } catch {
+      authed = false;
+    }
+    if (!authed) {
+      const queue = await listSyncQueue();
+      this.updateStatus({
+        pendingCount: queue.length,
+        lastOutcome: 'unauthenticated',
+        lastErrorCode: 'AUTH_EXPIRED',
+        lastErrorProvider: provider.providerType,
+      });
+      return {
+        outcome: 'unauthenticated',
+        lastSyncAt: this.status.lastSyncAt,
+        syncedBooks: 0,
+        pulledBooks: 0,
+        conflicts: 0,
+        errorCode: 'AUTH_EXPIRED',
+        errorProvider: provider.providerType,
+      };
+    }
+
+    this.updateStatus({
+      isSyncing: true,
+      lastError: undefined,
+      lastErrorCode: undefined,
+      lastErrorProvider: undefined,
+    });
+
+    try {
+      const [localIndex, localTombstones, localBooks, localStates] = await Promise.all([
+        getPersistedProgressIndex(),
+        getPersistedTombstones(),
+        listBooks(),
+        listBookStates(),
+      ]);
+
+      const stateByHash = new Map(localStates.map((s) => [s.pathHash, s]));
+      const nextTombstones: DeletionTombstones = { ...localTombstones };
+      const indexMap = new Map<string, ProgressIndexEntry>();
+
+      for (const entry of localIndex) {
+        const tombAt = nextTombstones[entry.bookId];
+        if (tombAt !== undefined && entry.t <= tombAt) {
+          continue;
+        }
+        if (tombAt !== undefined && entry.t > tombAt) {
+          delete nextTombstones[entry.bookId];
+        }
+        indexMap.set(entry.bookId, entry);
+      }
+
+      for (const meta of localBooks) {
+        const st = stateByHash.get(meta.pathHash);
+        if (!st && !(meta.lastOpenedAt > 0)) continue;
+        const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(
+          meta,
+          Array.from(indexMap.values())
+        );
+        const effectiveState: BookStateRecord = st ?? {
+          pathHash: updatedMeta.pathHash,
+          updatedAt: updatedMeta.lastOpenedAt,
+          percent: 0,
+          syncBookId: bookId,
+        };
+        const tombAt = nextTombstones[bookId];
+        const localTs = Math.max(updatedMeta.lastOpenedAt || 0, effectiveState.updatedAt || 0);
+        if (tombAt !== undefined) {
+          if (localTs <= tombAt) continue;
+          delete nextTombstones[bookId];
+        }
+        const localEntry = this.buildProgressIndexEntry(
+          updatedMeta,
+          effectiveState,
+          bookId,
+          contentHash
+        );
+        const existing = indexMap.get(bookId);
+        indexMap.set(bookId, existing ? mergeProgressEntry(existing, localEntry) : localEntry);
+        this.recordSessionBaseUpdatedAt(updatedMeta.pathHash, localEntry.t);
+      }
+
+      const sortedIndex = sortProgressIndexEntries(Array.from(indexMap.values()));
+      await this.writeRemoteProgressIndex(provider, sortedIndex, nextTombstones);
+      const settingsTs = await this.syncSettingsWithProvider(provider, true, 'push-only');
+      await clearSyncQueue();
+
+      const finishedAt = this.now();
+      this.lastBackgroundPullAt = finishedAt;
+      writePersistedLastSyncAt(backendId, finishedAt);
+      await putSyncBackendBaseline({
+        backendId,
+        entries: sortedIndex,
+        tombstones: nextTombstones,
+        lastSyncAt: finishedAt,
+        settingsUpdatedAt: settingsTs,
+      });
+
+      this.updateStatus({
+        isSyncing: false,
+        lastSyncAt: finishedAt,
+        pendingCount: 0,
+        lastOutcome: 'synced',
+        lastError: undefined,
+        lastErrorCode: undefined,
+        lastErrorProvider: undefined,
+      });
+
+      this.emitSyncUpdated({
+        reason: 'sync-cycle',
+        pulledBooks: 0,
+        syncedBooks: sortedIndex.length,
+      });
+
+      return {
+        outcome: 'synced',
+        lastSyncAt: finishedAt,
+        syncedBooks: sortedIndex.length,
+        pulledBooks: 0,
+        conflicts: 0,
+      };
+    } catch (err) {
+      return this.handleSyncCycleError(err);
+    }
+  }
+
+  private async handleSyncCycleError(err: unknown): Promise<SyncCycleResult> {
+    const msg = err instanceof Error ? err.message : String(err);
+    const remainingQueue = await listSyncQueue();
+    const offlineLike = !this.isOnline() || isNetworkOrOfflineError(err);
+    const outcome: SyncOutcome = offlineLike ? 'offline' : 'error';
+    const errorCode: CloudErrorCode | undefined = offlineLike
+      ? undefined
+      : err instanceof CloudStorageError
+        ? err.code
+        : 'UNKNOWN';
+    const errorProvider = err instanceof CloudStorageError ? err.providerType : undefined;
+    if (!offlineLike) {
+      console.error('[CloudSyncEngine] Cloud sync failed:', err);
+    }
+    this.updateStatus({
+      isSyncing: false,
+      pendingCount: remainingQueue.length,
+      lastOutcome: outcome,
+      lastError: offlineLike ? undefined : msg,
+      lastErrorCode: errorCode,
+      lastErrorProvider: errorProvider,
+    });
+    return {
+      outcome,
+      lastSyncAt: this.status.lastSyncAt,
+      syncedBooks: 0,
+      pulledBooks: 0,
+      conflicts: 0,
+      error: offlineLike ? undefined : msg,
+      errorCode,
+      errorProvider,
+    };
+  }
+
+  private async runSyncCycle(options?: {
+    forcePull?: boolean;
+    fullPush?: boolean;
+  }): Promise<SyncCycleResult> {
+    const queue = await listSyncQueue();
+    const provider = this.getSyncProvider();
+    const backendId = this.resolveBackendKey(provider);
+
+    if (!provider || !backendId) {
+      this.updateStatus({ pendingCount: queue.length, lastOutcome: 'no-provider' });
+      return {
+        outcome: 'no-provider',
+        lastSyncAt: this.status.lastSyncAt,
+        syncedBooks: 0,
+        pulledBooks: 0,
+        conflicts: 0,
+      };
+    }
+
+    const baseline = await getSyncBackendBaseline(backendId).catch(() => null);
+    const isInitialBackendSync = baseline === null;
+    const forcePull = Boolean(options?.forcePull || options?.fullPush);
+    const shouldFullPush = Boolean(
+      options?.fullPush || (options?.forcePull && isInitialBackendSync)
+    );
+
+    if (!this.isOnline()) {
+      this.updateStatus({ pendingCount: queue.length, lastOutcome: 'offline' });
+      return {
+        outcome: 'offline',
+        lastSyncAt: baseline?.lastSyncAt ?? this.status.lastSyncAt,
+        syncedBooks: 0,
+        pulledBooks: 0,
+        conflicts: 0,
+      };
+    }
+
     if (queue.length === 0 && !forcePull && !shouldFullPush) {
       return {
         outcome: 'noop-clean',
-        lastSyncAt: this.status.lastSyncAt,
+        lastSyncAt: baseline?.lastSyncAt ?? this.status.lastSyncAt,
         syncedBooks: 0,
         pulledBooks: 0,
         conflicts: 0,
@@ -849,7 +1531,7 @@ export class CloudSyncEngine {
       this.updateStatus({ pendingCount: queue.length, lastOutcome: 'unauthenticated' });
       return {
         outcome: 'unauthenticated',
-        lastSyncAt: this.status.lastSyncAt,
+        lastSyncAt: baseline?.lastSyncAt ?? this.status.lastSyncAt,
         syncedBooks: 0,
         pulledBooks: 0,
         conflicts: 0,
@@ -906,27 +1588,13 @@ export class CloudSyncEngine {
         }
       }
 
-      let prevIndexIds = new Set<string>();
-      if (forcePull) {
-        const cachedIdxBytes = await this.readLocalCacheBytes(SYNC_CACHE_PROGRESS_KEY);
-        if (cachedIdxBytes) {
-          try {
-            const parsed = await decodeJsonGzip<
-              ProgressIndexEntry[] | { entries?: ProgressIndexEntry[] }
-            >(cachedIdxBytes, this.compute);
-            const { entries: list } = parseProgressIndexPayload(parsed);
-            prevIndexIds = new Set(list.map((entry) => entry.bookId));
-          } catch {
-            // Ignore malformed local index cache.
-          }
-        }
-      }
-
-      const [remoteIndexBundle, localTombstones] = await Promise.all([
+      const [remoteIndexBundle, localIndexBefore, localTombstones] = await Promise.all([
         this.readRemoteProgressIndexBundle(provider),
+        getPersistedProgressIndex(),
         getPersistedTombstones(),
       ]);
 
+      const prevIndexIds = new Set(localIndexBefore.map((entry) => entry.bookId));
       const remoteTombstones = remoteIndexBundle.tombstones;
       const mergedTombstones = mergeTombstones(localTombstones, remoteTombstones);
 
@@ -941,6 +1609,7 @@ export class CloudSyncEngine {
       let conflicts = 0;
       const pushedBookIds = new Set<string>();
       const pulledBookIds = new Set<string>();
+      const handledBookIds = new Set<string>();
 
       for (const pathHash of dirtyBookPathHashes) {
         const queueItemsForBook = queue.filter(
@@ -975,6 +1644,7 @@ export class CloudSyncEngine {
           meta,
           Array.from(indexMap.values())
         );
+        handledBookIds.add(bookId);
 
         const tombAt = mergedTombstones[bookId];
         if (tombAt !== undefined) {
@@ -1078,6 +1748,7 @@ export class CloudSyncEngine {
             meta,
             Array.from(indexMap.values())
           );
+          handledBookIds.add(bookId);
           const tombAt = mergedTombstones[bookId];
           if (tombAt !== undefined) {
             const localTs = Math.max(updatedMeta.lastOpenedAt || 0, st.updatedAt || 0);
@@ -1093,6 +1764,33 @@ export class CloudSyncEngine {
           const prevEntry = indexMap.get(bookId);
           if (!prevEntry || prevEntry.t < nextEntry.t || prevEntry.p !== nextEntry.p) {
             indexMap.set(bookId, nextEntry);
+            indexChanged = true;
+          }
+        }
+      }
+
+      // Preserve and union existing local progressIndex entries (including remote-only history
+      // entries when syncing with an unbaselined/empty backend or merging offline history).
+      for (const localEntry of localIndexBefore) {
+        if (handledBookIds.has(localEntry.bookId)) continue;
+        const tombAt = mergedTombstones[localEntry.bookId];
+        if (tombAt !== undefined) {
+          if ((localEntry.t || 0) <= tombAt) {
+            continue;
+          }
+          delete mergedTombstones[localEntry.bookId];
+          if (remoteTombstones[localEntry.bookId] !== undefined) {
+            indexChanged = true;
+          }
+        }
+        const existingRemote = indexMap.get(localEntry.bookId);
+        if (!existingRemote) {
+          indexMap.set(localEntry.bookId, localEntry);
+          indexChanged = true;
+        } else {
+          const mergedEntry = mergeProgressEntry(localEntry, existingRemote);
+          indexMap.set(localEntry.bookId, mergedEntry);
+          if (!areEntriesEquivalent(mergedEntry, existingRemote)) {
             indexChanged = true;
           }
         }
@@ -1150,6 +1848,7 @@ export class CloudSyncEngine {
 
       const sortedIndex = await this.persistAndCacheProgressIndex(Array.from(indexMap.values()));
       await putPersistedTombstones(mergedTombstones);
+      await this.persistLocalSnapshotBackup(sortedIndex, mergedTombstones);
 
       if (forcePull) {
         for (const entry of sortedIndex) {
@@ -1173,7 +1872,7 @@ export class CloudSyncEngine {
         }
       }
 
-      await this.syncSettingsWithProvider(provider, settingsDirty);
+      const settingsTs = await this.syncSettingsWithProvider(provider, settingsDirty, 'merge');
       if (settingsDirty) {
         for (const q of queue) {
           if (q.type === QUEUE_TYPE_SETTINGS && q.id !== undefined) {
@@ -1186,7 +1885,14 @@ export class CloudSyncEngine {
       const remainingQueue = await listSyncQueue();
       const finishedAt = this.now();
       this.lastBackgroundPullAt = finishedAt;
-      writePersistedLastSyncAt(finishedAt);
+      writePersistedLastSyncAt(backendId, finishedAt);
+      await putSyncBackendBaseline({
+        backendId,
+        entries: sortedIndex,
+        tombstones: mergedTombstones,
+        lastSyncAt: finishedAt,
+        settingsUpdatedAt: settingsTs,
+      });
 
       this.updateStatus({
         isSyncing: false,
@@ -1214,37 +1920,7 @@ export class CloudSyncEngine {
         conflicts,
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const remainingQueue = await listSyncQueue();
-      const offlineLike = !this.isOnline() || isNetworkOrOfflineError(err);
-      const outcome: SyncOutcome = offlineLike ? 'offline' : 'error';
-      const errorCode: CloudErrorCode | undefined = offlineLike
-        ? undefined
-        : err instanceof CloudStorageError
-          ? err.code
-          : 'UNKNOWN';
-      const errorProvider = err instanceof CloudStorageError ? err.providerType : undefined;
-      if (!offlineLike) {
-        console.error('[CloudSyncEngine] Cloud sync failed:', err);
-      }
-      this.updateStatus({
-        isSyncing: false,
-        pendingCount: remainingQueue.length,
-        lastOutcome: outcome,
-        lastError: offlineLike ? undefined : msg,
-        lastErrorCode: errorCode,
-        lastErrorProvider: errorProvider,
-      });
-      return {
-        outcome,
-        lastSyncAt: this.status.lastSyncAt,
-        syncedBooks: 0,
-        pulledBooks: 0,
-        conflicts: 0,
-        error: offlineLike ? undefined : msg,
-        errorCode,
-        errorProvider,
-      };
+      return this.handleSyncCycleError(err);
     }
   }
 
@@ -1520,15 +2196,22 @@ export class CloudSyncEngine {
     if (provider && this.isOnline() && (await provider.isAuthenticated().catch(() => false))) {
       try {
         const remoteBundle = await this.readRemoteProgressIndexBundle(provider);
-        const filteredIdx = remoteBundle.entries.filter(
+        const filteredRemote = remoteBundle.entries.filter(
           (e) => !matchesIndex(e) && !deletedBookIds.has(e.bookId)
         );
         const mergedTombstones = mergeTombstones(remoteBundle.tombstones, tombstones);
+        const mergedMap = new Map<string, ProgressIndexEntry>();
+        for (const e of filteredRemote) mergedMap.set(e.bookId, e);
+        for (const e of nextIdx) {
+          const prev = mergedMap.get(e.bookId);
+          mergedMap.set(e.bookId, prev ? mergeProgressEntry(prev, e) : e);
+        }
+        const mergedFilteredIdx = sortProgressIndexEntries(Array.from(mergedMap.values()));
         if (
-          filteredIdx.length !== remoteBundle.entries.length ||
+          mergedFilteredIdx.length !== remoteBundle.entries.length ||
           !areTombstonesEqual(mergedTombstones, remoteBundle.tombstones)
         ) {
-          await this.writeRemoteProgressIndex(provider, filteredIdx, mergedTombstones);
+          await this.writeRemoteProgressIndex(provider, mergedFilteredIdx, mergedTombstones);
         } else {
           await putPersistedTombstones(mergedTombstones);
         }
@@ -1615,8 +2298,19 @@ export class CloudSyncEngine {
       try {
         const remoteBundle = await this.readRemoteProgressIndexBundle(provider);
         const mergedTombstones = mergeTombstones(remoteBundle.tombstones, tombstones);
-        const filteredRemoteIdx = remoteBundle.entries.filter((e) => !removedIds.has(e.bookId));
-        await this.writeRemoteProgressIndex(provider, filteredRemoteIdx, mergedTombstones);
+        const mergedMap = new Map<string, ProgressIndexEntry>();
+        for (const e of remoteBundle.entries) {
+          if (!removedIds.has(e.bookId)) mergedMap.set(e.bookId, e);
+        }
+        for (const e of sortedNextIdx) {
+          const prev = mergedMap.get(e.bookId);
+          mergedMap.set(e.bookId, prev ? mergeProgressEntry(prev, e) : e);
+        }
+        await this.writeRemoteProgressIndex(
+          provider,
+          sortProgressIndexEntries(Array.from(mergedMap.values())),
+          mergedTombstones
+        );
         syncedRemote = true;
       } catch {
         // Offline / transient network errors shouldn't discard local pruning.
@@ -1695,7 +2389,7 @@ export class CloudSyncEngine {
     this.cachedProgressIndex = null;
     this.cachedProgressIndexRev = -1;
     this.lastBackgroundPullAt = 0;
-    writePersistedLastSyncAt(null);
+    writePersistedLastSyncAt(null, null);
     await clearSyncQueue();
     await clearPersistedSyncCache();
     this.updateStatus({

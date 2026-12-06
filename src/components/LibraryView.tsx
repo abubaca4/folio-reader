@@ -1322,6 +1322,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       {connectionsOpen && (
         <LazyCloudConnectionsModal
           open={connectionsOpen}
+          onNotify={showToast}
           onClose={() => {
             setConnectionsOpen(false);
             void refreshLibrary();

@@ -340,6 +340,7 @@ export function App({
     const store = getConnectionStore();
     const engine = configureCloudSyncEngine({
       getSyncProvider: () => store.getActiveSyncProvider(),
+      getActiveSyncSourceId: () => store.getActiveSyncSourceId(),
       getBookSourceProvider: (sourceId) => store.getBookSourceProvider(sourceId),
     });
     const stopLifecycle = engine.startLifecycleListeners();

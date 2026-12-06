@@ -2264,6 +2264,28 @@
   flex-shrink: 0;
 }
 
+.cloud-conn-sync-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sync-switch-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sync-switch-option-hint {
+  margin: 2px 0 4px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--color-text-muted);
+}
+
 @keyframes folioSpin {
   from {
     transform: rotate(0deg);
