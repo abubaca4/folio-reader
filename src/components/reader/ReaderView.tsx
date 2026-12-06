@@ -39,6 +39,7 @@ import { navigateTo } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
+  formatCloudError,
   getBookChapters,
   getBookMetadata,
   getBookState,
@@ -753,13 +754,33 @@ export function ReaderView({
     const initialStatus = engine.getStatus();
     setLastSyncAt(initialStatus.lastSyncAt);
     setIsSyncingCloud(initialStatus.isSyncing);
-    setSyncError(initialStatus.lastError);
+    setSyncError(
+      initialStatus.lastError || initialStatus.lastErrorCode
+        ? formatCloudError(
+            {
+              errorCode: initialStatus.lastErrorCode,
+              errorProvider: initialStatus.lastErrorProvider,
+            },
+            t
+          )
+        : undefined
+    );
 
     const unsubEngine = engine.subscribeEvents({
       onStatusChange: (st) => {
         setLastSyncAt(st.lastSyncAt);
         setIsSyncingCloud(st.isSyncing);
-        setSyncError(st.lastError);
+        setSyncError(
+          st.lastError || st.lastErrorCode
+            ? formatCloudError(
+                {
+                  errorCode: st.lastErrorCode,
+                  errorProvider: st.lastErrorProvider,
+                },
+                t
+              )
+            : undefined
+        );
       },
       onRemoteStateAdopted: (remote) => {
         if (book && remote.pathHash === book.pathHash) {
@@ -885,15 +906,11 @@ export function ReaderView({
         } else if (res.outcome === 'unauthenticated') {
           showToast(t('library.cloudNotConnectedError'));
         } else if (res.outcome === 'error') {
-          showToast(t('reader.syncCloudError', { message: res.error ?? 'Unknown error' }));
+          showToast(formatCloudError(res, t));
         }
       } catch (err) {
         console.error('[ReaderView] Manual sync failed:', err);
-        showToast(
-          t('reader.syncCloudError', {
-            message: err instanceof Error ? err.message : String(err),
-          })
-        );
+        showToast(formatCloudError(err, t));
       }
     })();
   }, [persistBookStateNow, showToast, t]);

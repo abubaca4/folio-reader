@@ -1,3 +1,4 @@
+import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
   type CloudFileEntry,
@@ -72,16 +73,101 @@ export interface DropboxProviderOptions {
   now?: () => number;
 }
 
-export class DropboxApiError extends Error {
-  readonly status: number;
+export class DropboxApiError extends CloudStorageError {
   readonly summary?: string;
 
-  constructor(message: string, status: number, summary?: string) {
-    super(message);
+  constructor(
+    message: string,
+    status: number,
+    summary?: string,
+    code: CloudErrorCode = 'UNKNOWN',
+    rawDetail?: string
+  ) {
+    super({
+      code,
+      providerType: 'dropbox',
+      status,
+      rawDetail: rawDetail ?? summary,
+      message,
+    });
     this.name = 'DropboxApiError';
-    this.status = status;
     this.summary = summary;
   }
+}
+
+function collectDropboxErrorTags(value: unknown, out: string[] = []): string[] {
+  if (!value || typeof value !== 'object') return out;
+  if (Array.isArray(value)) {
+    for (const item of value) collectDropboxErrorTags(item, out);
+    return out;
+  }
+  const obj = value as Record<string, unknown>;
+  if (typeof obj['.tag'] === 'string') {
+    out.push(obj['.tag'].toLowerCase());
+  }
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === 'object') {
+      collectDropboxErrorTags(val, out);
+    }
+  }
+  return out;
+}
+
+export function mapDropboxErrorCode(
+  status: number,
+  summary?: string,
+  tags: readonly string[] = []
+): CloudErrorCode {
+  const hay = `${(summary ?? '').toLowerCase()} ${tags.join(' ')}`;
+
+  if (
+    hay.includes('invalid_access_token') ||
+    hay.includes('expired_access_token') ||
+    hay.includes('user_suspended') ||
+    hay.includes('invalid_grant')
+  ) {
+    return 'AUTH_EXPIRED';
+  }
+  if (hay.includes('missing_scope') || hay.includes('no_write_permission')) {
+    return 'MISSING_PERMISSIONS';
+  }
+  if (hay.includes('insufficient_space')) {
+    return 'INSUFFICIENT_SPACE';
+  }
+  if (hay.includes('too_many_requests') || hay.includes('too_many_write_operations')) {
+    return 'RATE_LIMITED';
+  }
+  if (hay.includes('payload_too_large')) {
+    return 'PAYLOAD_TOO_LARGE';
+  }
+  if (hay.includes('restricted_content')) {
+    return 'RESTRICTED_CONTENT';
+  }
+  if (hay.includes('malformed_path') || hay.includes('disallowed_name')) {
+    return 'INVALID_PATH';
+  }
+  if (hay.includes('not_file')) {
+    return 'NOT_FILE';
+  }
+  if (hay.includes('not_folder')) {
+    return 'NOT_FOLDER';
+  }
+  if (hay.includes('not_found')) {
+    return 'NOT_FOUND';
+  }
+  if (hay.includes('conflict')) {
+    return 'CONFLICT';
+  }
+
+  if (status === 401) return 'AUTH_EXPIRED';
+  if (status === 403) return 'MISSING_PERMISSIONS';
+  if (status === 404) return 'NOT_FOUND';
+  if (status === 409) return 'CONFLICT';
+  if (status === 413) return 'PAYLOAD_TOO_LARGE';
+  if (status === 429) return 'RATE_LIMITED';
+  if (status >= 500 && status <= 599) return 'SERVER_ERROR';
+  if (status === 0) return 'NETWORK_ERROR';
+  return 'UNKNOWN';
 }
 
 interface DropboxMetadataItem {
@@ -477,18 +563,34 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     if (errorCode) {
       const desc = parsedUrl.searchParams.get('error_description') ?? errorCode;
       this.writePendingPkce(null);
-      throw new DropboxApiError(`Dropbox OAuth failed: ${desc}`, 400, errorCode);
+      throw new DropboxApiError(
+        `Dropbox OAuth failed: ${desc}`,
+        400,
+        errorCode,
+        'AUTH_EXPIRED',
+        desc
+      );
     }
 
     const code = parsedUrl.searchParams.get('code');
     const state = parsedUrl.searchParams.get('state');
     if (!code || !state) {
-      throw new DropboxApiError('Dropbox OAuth callback missing code or state', 400);
+      throw new DropboxApiError(
+        'Dropbox OAuth callback missing code or state',
+        400,
+        undefined,
+        'AUTH_EXPIRED'
+      );
     }
 
     const pending = this.readPendingPkce();
     if (!pending || pending.state !== state) {
-      throw new DropboxApiError('Dropbox OAuth state mismatch or expired PKCE session', 400);
+      throw new DropboxApiError(
+        'Dropbox OAuth state mismatch or expired PKCE session',
+        400,
+        undefined,
+        'AUTH_EXPIRED'
+      );
     }
 
     const body = new URLSearchParams({
@@ -499,7 +601,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       redirect_uri: pending.redirectUri,
     });
 
-    const response = await this.fetchFn(DROPBOX_TOKEN_URL, {
+    const response = await this.performFetch(DROPBOX_TOKEN_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -508,7 +610,12 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     });
 
     if (!response.ok) {
-      throw await this.buildApiError(response, 'Dropbox OAuth code exchange failed');
+      const err = await this.buildApiError(
+        response,
+        'Dropbox OAuth code exchange failed',
+        'AUTH_EXPIRED'
+      );
+      this.throwLoggedError(err, 'OAuth code exchange');
     }
 
     const data = (await response.json()) as DropboxTokenResponse;
@@ -534,7 +641,12 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       const appKey = this.requireAppKey();
       const current = this.readTokens();
       if (!current?.refreshToken) {
-        throw new DropboxApiError('Dropbox refresh token is not available', 401);
+        throw new DropboxApiError(
+          'Dropbox refresh token is not available',
+          401,
+          undefined,
+          'AUTH_EXPIRED'
+        );
       }
 
       const body = new URLSearchParams({
@@ -543,7 +655,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
         client_id: appKey,
       });
 
-      const response = await this.fetchFn(DROPBOX_TOKEN_URL, {
+      const response = await this.performFetch(DROPBOX_TOKEN_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -552,11 +664,15 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       });
 
       if (!response.ok) {
-        const err = await this.buildApiError(response, 'Dropbox access token refresh failed');
+        const err = await this.buildApiError(
+          response,
+          'Dropbox access token refresh failed',
+          response.status === 400 ? 'AUTH_EXPIRED' : undefined
+        );
         if (response.status === 400 || response.status === 401) {
           this.writeTokens(null);
         }
-        throw err;
+        this.throwLoggedError(err, 'Token refresh');
       }
 
       const data = (await response.json()) as DropboxTokenResponse;
@@ -601,11 +717,16 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   private async ensureValidAccessToken(): Promise<string> {
     const tokens = this.readTokens();
     if (!tokens) {
-      throw new DropboxApiError('Dropbox account is not authenticated', 401);
+      throw new DropboxApiError('Dropbox account is not authenticated', 401, undefined, 'AUTH_EXPIRED');
     }
     if (tokens.expiresAt <= this.now() + TOKEN_EXPIRY_SKEW_MS) {
       if (!tokens.refreshToken) {
-        throw new DropboxApiError('Dropbox access token expired and no refresh token exists', 401);
+        throw new DropboxApiError(
+          'Dropbox access token expired and no refresh token exists',
+          401,
+          undefined,
+          'AUTH_EXPIRED'
+        );
       }
       const refreshed = await this.refreshAccessToken();
       return refreshed.accessToken;
@@ -660,14 +781,47 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     };
   }
 
-  private async buildApiError(response: Response, fallbackMessage: string): Promise<DropboxApiError> {
+  private async performFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    try {
+      return await this.fetchFn(input, init);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      const raw = err instanceof Error ? err.message : String(err);
+      console.warn('[DropboxProvider] Network request failed:', err);
+      throw new DropboxApiError(
+        'Dropbox network request failed',
+        0,
+        undefined,
+        'NETWORK_ERROR',
+        raw
+      );
+    }
+  }
+
+  private async buildApiError(
+    response: Response,
+    fallbackMessage: string,
+    defaultCode?: CloudErrorCode
+  ): Promise<DropboxApiError> {
     let summary: string | undefined;
+    let rawText: string | undefined;
+    let tags: string[] = [];
     try {
       const text = await response.text();
       if (text) {
+        rawText = text;
         try {
-          const json = JSON.parse(text) as { error_summary?: string; error_description?: string };
-          summary = json.error_summary ?? json.error_description ?? text;
+          const json = JSON.parse(text) as Record<string, unknown>;
+          summary =
+            (typeof json.error_summary === 'string' ? json.error_summary : undefined) ??
+            (typeof json.error_description === 'string' ? json.error_description : undefined) ??
+            (typeof json.error === 'string' ? json.error : undefined);
+          tags = collectDropboxErrorTags(json);
+          if (!summary) {
+            summary = text;
+          }
         } catch {
           summary = text;
         }
@@ -675,8 +829,20 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     } catch {
       // Ignore body read failures.
     }
+    const mapped = mapDropboxErrorCode(response.status, summary, tags);
+    const code = mapped === 'UNKNOWN' && defaultCode ? defaultCode : mapped;
+    const rawDetail = rawText || summary || `HTTP ${response.status}`;
     const msg = summary ? `${fallbackMessage}: ${summary}` : `${fallbackMessage} (${response.status})`;
-    return new DropboxApiError(msg, response.status, summary);
+    return new DropboxApiError(msg, response.status, summary, code, rawDetail);
+  }
+
+  private throwLoggedError(err: DropboxApiError, context: string): never {
+    console.error(`[DropboxProvider] ${context}:`, {
+      code: err.code,
+      status: err.status,
+      rawDetail: err.rawDetail ?? err.summary,
+    });
+    throw err;
   }
 
   private async authorizedFetch(
@@ -693,7 +859,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   private async apiRpc<T>(endpoint: string, payload: Record<string, unknown>): Promise<T> {
     const response = await this.authorizedFetch((token) =>
-      this.fetchFn(`${DROPBOX_API_BASE}${endpoint}`, {
+      this.performFetch(`${DROPBOX_API_BASE}${endpoint}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -704,7 +870,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     );
 
     if (!response.ok) {
-      throw await this.buildApiError(response, `Dropbox API ${endpoint} failed`);
+      const err = await this.buildApiError(response, `Dropbox API ${endpoint} failed`);
+      this.throwLoggedError(err, endpoint);
     }
     return (await response.json()) as T;
   }
@@ -718,7 +885,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     if (this.ensuredFolders.has(normalized)) return;
 
     const response = await this.authorizedFetch((token) =>
-      this.fetchFn(`${DROPBOX_API_BASE}/files/create_folder_v2`, {
+      this.performFetch(`${DROPBOX_API_BASE}/files/create_folder_v2`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -737,11 +904,11 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     }
 
     const err = await this.buildApiError(response, `Dropbox create_folder_v2 failed for ${normalized}`);
-    if (response.status === 409 && err.summary?.includes('path/conflict')) {
+    if (response.status === 409 && err.code === 'CONFLICT') {
       this.ensuredFolders.add(normalized);
       return;
     }
-    throw err;
+    this.throwLoggedError(err, 'ensureFolderExists');
   }
 
   async listDirectory(relativePath: string): Promise<CloudFileEntry[]> {
@@ -775,7 +942,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     if (!apiPath) return null;
 
     const response = await this.authorizedFetch((token) =>
-      this.fetchFn(`${DROPBOX_API_BASE}/files/get_metadata`, {
+      this.performFetch(`${DROPBOX_API_BASE}/files/get_metadata`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -793,7 +960,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       if (response.status === 409 && isNotFoundSummary(err.summary)) {
         return null;
       }
-      throw err;
+      this.throwLoggedError(err, 'getFileMeta');
     }
 
     const item = (await response.json()) as DropboxMetadataItem;
@@ -809,7 +976,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   ): Promise<ReadableStream<Uint8Array>> {
     const apiPath = this.toBooksApiPath(relativePath);
     const response = await this.authorizedFetch((token) =>
-      this.fetchFn(`${DROPBOX_CONTENT_BASE}/files/download`, {
+      this.performFetch(`${DROPBOX_CONTENT_BASE}/files/download`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -820,7 +987,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     );
 
     if (!response.ok) {
-      throw await this.buildApiError(response, `Dropbox download failed for ${relativePath}`);
+      const err = await this.buildApiError(response, `Dropbox download failed for ${relativePath}`);
+      this.throwLoggedError(err, 'downloadFileStream');
     }
     return readStreamFallbackFromResponse(response);
   }
@@ -830,7 +998,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
     const apiPath = this.toSyncApiPath(relativePath);
     const response = await this.authorizedFetch((token) =>
-      this.fetchFn(`${DROPBOX_CONTENT_BASE}/files/download`, {
+      this.performFetch(`${DROPBOX_CONTENT_BASE}/files/download`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -844,7 +1012,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       if (response.status === 409 && isNotFoundSummary(err.summary)) {
         return null;
       }
-      throw err;
+      this.throwLoggedError(err, 'readSyncFile');
     }
 
     return new Uint8Array(await response.arrayBuffer());
@@ -860,7 +1028,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     bodyCopy.set(data);
 
     const response = await this.authorizedFetch((token) =>
-      this.fetchFn(`${DROPBOX_CONTENT_BASE}/files/upload`, {
+      this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -878,14 +1046,15 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     );
 
     if (!response.ok) {
-      throw await this.buildApiError(response, `Dropbox writeSyncFile failed for ${relativePath}`);
+      const err = await this.buildApiError(response, `Dropbox writeSyncFile failed for ${relativePath}`);
+      this.throwLoggedError(err, 'writeSyncFile');
     }
   }
 
   async deleteSyncFile(relativePath: string): Promise<void> {
     const apiPath = this.toSyncApiPath(relativePath);
     const response = await this.authorizedFetch((token) =>
-      this.fetchFn(`${DROPBOX_API_BASE}/files/delete_v2`, {
+      this.performFetch(`${DROPBOX_API_BASE}/files/delete_v2`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -900,7 +1069,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       if (response.status === 409 && isNotFoundSummary(err.summary)) {
         return;
       }
-      throw err;
+      this.throwLoggedError(err, 'deleteSyncFile');
     }
   }
 }

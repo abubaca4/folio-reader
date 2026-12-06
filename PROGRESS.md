@@ -2,16 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Thin Parser Worker & Lazy Per-Format Chunks
-- **Active Task**: Refactoring `parser.worker.ts` / `ingestService.ts` / `registry.ts` into a thin dispatcher that dynamically imports `fb2Parser`, `epubParser`, and `zipArchive` (`@zip.js/zip.js`) only on demand, bumping `PATCH` (`0.23.2`), and documenting the rule in `AGENTS.md` Section 4.1
+- **Current Phase**: Phase 4.2 — Typed Cloud Error Layer, Dropbox v2 Error Mapping & Multi-Line Toast Fix
+- **Active Task**: Adding `CloudStorageError` (`src/storage/errors.ts`), mapping all Dropbox API v2 HTTP/tag/network errors cleanly, adding `en`/`ru` localized `formatCloudError(err, t)` across sync & library/reader UI, and fixing mobile multi-line toast clipping
 
 ## Active Work Plan (File-Level)
 
-Goal: Reduce `parser.worker-*.js` to a tiny dispatcher chunk and emit separate lazy Workbox-precached chunks for `fb2Parser`, `epubParser`, `saxes`, and `@zip.js/zip.js`.
+Goal: Never expose raw Dropbox JSON `error_summary` strings or clip multi-line toast notifications on mobile; surface concise, localized messages backed by typed error codes and console diagnostics.
 
-- [x] `src/parsers/registry.ts`, `src/parsers/ingestService.ts`, `src/workers/parser.worker.ts` — add lazy per-format loader (`getOrLoadByFormat` / `findOrLoadForFileName`) in `registry.ts`, drop static `./index` and `./zipArchive` imports in `ingestService.ts`, and dispatch lazily in `parser.worker.ts`
-- [x] `AGENTS.md` — document the per-format lazy worker chunk requirement in Section 4.1 for upcoming Phase 5 formats
-- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump `PATCH` version to `0.23.2`, run `npm run typecheck`, `npm test`, and `npm run build` (verify separate `fb2Parser`/`epubParser`/`saxes`/`zip` chunks + precache), and commit
+- [x] `src/storage/errors.ts`, `src/storage/index.ts`, `src/storage/dropbox/DropboxProvider.ts` — create `CloudStorageError` (`CloudErrorCode`), map all official Dropbox HTTP/tag/`TypeError` failures, log raw detail via `console.warn`/`console.error`
+- [x] `src/i18n/en.ts`, `src/i18n/ru.ts`, `src/storage/errors.ts`, `src/sync/syncEngine.ts`, `src/components/LibraryView.tsx`, `src/components/library/CloudBrowserView.tsx`, `src/components/library/CloudConnectionsModal.tsx`, `src/components/reader/ReaderView.tsx` — add `en`/`ru` error strings and shared `formatCloudError(err, t)` helper across all sync/cloud catch blocks
+- [x] `src/styles/app.css` — update `.reader-toast` from pill `border-radius: 999px` to `border-radius: 14px; padding: 12px 16px; max-width: min(420px, calc(100vw - 32px)); text-align: left; line-height: 1.4;`
+- [x] `src/storage/dropbox/DropboxProvider.test.ts`, `package.json`, `package-lock.json`, `PROGRESS.md` — add unit tests for all Dropbox v2 error mappings & `en`/`ru` `formatCloudError`, bump `PATCH` (`0.23.3`), run `npm run typecheck`, `npm test`, `npm run build`, and commit
 
 ## Phase Checklist
 
@@ -44,8 +45,8 @@ Goal: Reduce `parser.worker-*.js` to a tiny dispatcher chunk and emit separate l
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.23.2` thin parser worker dispatcher & lazy per-format chunks (on top of `e34d2e7`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 100 tests passed in 6.22s), `npm run build` (0 warnings; `folio-reader@0.23.2`, `parser.worker-r7bdX8r2.js` down to `9.46 kB` with separate `fb2Parser`/`epubParser`/`saxes`/`zip-fs-wasm` chunks, main entry `dist/assets/index-Cj6vNM1D.js` `143.74 kB` / `41.73 kB` gzip, 138 modules, `PWA v2.0.0` `dist/sw.js` precaching 38 entries / `608.95 KiB`)
+- **Last Commit**: pending commit of `0.23.3` Dropbox v2 typed error mapping & multi-line toast fix (on top of `ce97153`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 101 tests passed in 6.45s), `npm run build` (0 warnings; `folio-reader@0.23.3`, main entry `dist/assets/index-2aaYgvCE.js` `147.23 kB` / `42.89 kB` gzip, `parser.worker-r7bdX8r2.js` `9.46 kB`, 139 modules, `PWA v2.0.0` `dist/sw.js` precaching 38 entries / `616.98 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

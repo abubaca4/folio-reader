@@ -293,6 +293,26 @@ export const en = {
   'pwa.offlineReady': 'App ready for offline use',
   'pwa.updateAvailable': 'Update available — reload to apply',
   'pwa.reload': 'Reload',
+  'cloudError.INSUFFICIENT_SPACE':
+    'Your {provider} storage is full. Free up space in {provider} to continue syncing.',
+  'cloudError.AUTH_EXPIRED':
+    '{provider} session expired. Please reconnect in Cloud Connections.',
+  'cloudError.MISSING_PERMISSIONS':
+    '{provider} is missing required access permissions. Reconnect or check app permissions.',
+  'cloudError.NOT_FOUND': 'File or folder was not found in {provider}.',
+  'cloudError.NOT_FILE': 'Selected path in {provider} is a folder, not a file.',
+  'cloudError.NOT_FOLDER': 'Selected path in {provider} is a file, not a folder.',
+  'cloudError.CONFLICT': 'File conflict in {provider}. Please retry or refresh the folder.',
+  'cloudError.INVALID_PATH': 'Invalid folder or file path for {provider}.',
+  'cloudError.RESTRICTED_CONTENT': 'Access to this item is restricted by {provider}.',
+  'cloudError.RATE_LIMITED':
+    'Too many requests to {provider}. Please wait a moment and try again.',
+  'cloudError.PAYLOAD_TOO_LARGE':
+    'File is too large for this {provider} upload operation.',
+  'cloudError.SERVER_ERROR':
+    '{provider} server is temporarily unavailable. Please try again later.',
+  'cloudError.NETWORK_ERROR': 'Network error. Check your internet connection and try again.',
+  'cloudError.UNKNOWN': '{provider} sync failed. Please try again later.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

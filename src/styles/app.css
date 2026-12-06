@@ -1479,8 +1479,12 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
-  padding: 8px 14px;
-  border-radius: 999px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  max-width: min(420px, calc(100vw - 32px));
+  width: max-content;
+  text-align: left;
+  line-height: 1.4;
   background: var(--color-text);
   color: var(--color-surface);
   font-size: 0.85rem;

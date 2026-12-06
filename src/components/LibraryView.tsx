@@ -28,6 +28,8 @@ import { navigateTo } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
+  CloudStorageError,
+  formatCloudError,
   getAsset,
   getConnectionStore,
   getPersistedProgressIndex,
@@ -552,11 +554,16 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       });
       await handleIngestResult(result, true);
     } catch (err) {
-      setErrorMsg(
-        t('library.parseError', {
-          message: err instanceof Error ? err.message : String(err),
-        })
-      );
+      console.error('[LibraryView] Cloud open failed:', err);
+      if (err instanceof CloudStorageError || err instanceof TypeError) {
+        setErrorMsg(formatCloudError(err, t));
+      } else {
+        setErrorMsg(
+          t('library.parseError', {
+            message: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
     } finally {
       setBusyLabel(null);
     }
@@ -581,11 +588,16 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       setArchiveChoice(null);
       await handleIngestResult(result, true);
     } catch (err) {
-      setErrorMsg(
-        t('library.parseError', {
-          message: err instanceof Error ? err.message : String(err),
-        })
-      );
+      console.error('[LibraryView] Cloud open failed:', err);
+      if (err instanceof CloudStorageError || err instanceof TypeError) {
+        setErrorMsg(formatCloudError(err, t));
+      } else {
+        setErrorMsg(
+          t('library.parseError', {
+            message: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
     } finally {
       setBusyLabel(null);
     }
@@ -678,14 +690,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       } else if (res.outcome === 'unauthenticated') {
         showToast(t('library.cloudNotConnectedError'));
       } else if (res.outcome === 'error') {
-        showToast(t('reader.syncCloudError', { message: res.error ?? 'Unknown error' }));
+        showToast(formatCloudError(res, t));
       }
     } catch (err) {
-      showToast(
-        t('reader.syncCloudError', {
-          message: err instanceof Error ? err.message : String(err),
-        })
-      );
+      console.error('[LibraryView] Manual sync failed:', err);
+      showToast(formatCloudError(err, t));
     } finally {
       setIsSyncingDrawer(false);
     }
@@ -723,11 +732,16 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         navigateTo({ name: 'reader', pathHash: res.metadata.pathHash });
       }
     } catch (err) {
-      setErrorMsg(
-        t('library.parseError', {
-          message: err instanceof Error ? err.message : String(err),
-        })
-      );
+      console.error('[LibraryView] Cloud open failed:', err);
+      if (err instanceof CloudStorageError || err instanceof TypeError) {
+        setErrorMsg(formatCloudError(err, t));
+      } else {
+        setErrorMsg(
+          t('library.parseError', {
+            message: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
     } finally {
       setBusyLabel(null);
     }

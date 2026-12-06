@@ -295,4 +295,23 @@ export const ru: Record<TranslationKey, string> = {
   'pwa.offlineReady': 'Приложение готово к работе офлайн',
   'pwa.updateAvailable': 'Доступно обновление — перезагрузите страницу',
   'pwa.reload': 'Обновить',
+  'cloudError.INSUFFICIENT_SPACE':
+    'В вашем {provider} закончилось место. Освободите место в {provider}, чтобы продолжить синхронизацию.',
+  'cloudError.AUTH_EXPIRED':
+    'Сессия {provider} истекла. Подключитесь заново в настройках облака.',
+  'cloudError.MISSING_PERMISSIONS':
+    'У {provider} недостаточно прав доступа. Переподключите аккаунт или проверьте разрешения.',
+  'cloudError.NOT_FOUND': 'Файл или папка не найдены в {provider}.',
+  'cloudError.NOT_FILE': 'Указанный путь в {provider} является папкой, а не файлом.',
+  'cloudError.NOT_FOLDER': 'Указанный путь в {provider} является файлом, а не папкой.',
+  'cloudError.CONFLICT': 'Конфликт файлов в {provider}. Обновите каталог и повторите попытку.',
+  'cloudError.INVALID_PATH': 'Недопустимое имя или путь в {provider}.',
+  'cloudError.RESTRICTED_CONTENT': 'Доступ к этому файлу ограничен политикой {provider}.',
+  'cloudError.RATE_LIMITED':
+    'Слишком много запросов к {provider}. Подождите немного и повторите попытку.',
+  'cloudError.PAYLOAD_TOO_LARGE': 'Файл слишком велик для загрузки в {provider}.',
+  'cloudError.SERVER_ERROR': 'Сервер {provider} временно недоступен. Попробуйте позже.',
+  'cloudError.NETWORK_ERROR':
+    'Ошибка сети. Проверьте подключение к интернету и повторите попытку.',
+  'cloudError.UNKNOWN': 'Ошибка при работе с {provider}. Попробуйте повторить позже.',
 };

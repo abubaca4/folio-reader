@@ -2,7 +2,12 @@ import { useEffect, useState } from 'preact/hooks';
 import { DropboxIcon } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
-import { DEFAULT_DROPBOX_APP_KEY, useCloudConnections } from '@/storage';
+import {
+  CloudStorageError,
+  DEFAULT_DROPBOX_APP_KEY,
+  formatCloudError,
+  useCloudConnections,
+} from '@/storage';
 import { getCloudSyncEngine } from '@/sync';
 
 export interface CloudConnectionsModalProps {
@@ -75,7 +80,14 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
         window.location.assign(req.url);
       }
     } catch (err) {
-      setConnectError(err instanceof Error ? err.message : String(err));
+      console.error('[CloudConnectionsModal] OAuth redirect failed:', err);
+      setConnectError(
+        err instanceof CloudStorageError || err instanceof TypeError
+          ? formatCloudError(err, t)
+          : err instanceof Error
+            ? err.message
+            : String(err)
+      );
     }
   };
 

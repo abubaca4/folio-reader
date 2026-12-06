@@ -26,6 +26,7 @@ import {
   putPersistedProgressIndex,
   putPersistedTombstones,
 } from '@/storage/db';
+import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import {
   applyRemoteSyncedSettings,
@@ -107,6 +108,8 @@ export interface SyncCycleResult {
   pulledBooks: number;
   conflicts: number;
   error?: string;
+  errorCode?: CloudErrorCode;
+  errorProvider?: string;
 }
 
 export interface SyncConflictEvent {
@@ -133,6 +136,8 @@ export interface SyncEngineStatus {
   pendingCount: number;
   lastOutcome: SyncOutcome;
   lastError?: string;
+  lastErrorCode?: CloudErrorCode;
+  lastErrorProvider?: string;
 }
 
 export interface CloudSyncEngineOptions {
@@ -229,6 +234,7 @@ function areTombstonesEqual(a: DeletionTombstones, b: DeletionTombstones): boole
 }
 
 function isNetworkOrOfflineError(err: unknown): boolean {
+  if (err instanceof CloudStorageError) return err.code === 'NETWORK_ERROR';
   if (err instanceof TypeError) return true;
   if (err instanceof Error) {
     const msg = err.message.toLowerCase();
@@ -850,7 +856,13 @@ export class CloudSyncEngine {
       };
     }
 
-    this.updateStatus({ isSyncing: true, pendingCount: queue.length, lastError: undefined });
+    this.updateStatus({
+      isSyncing: true,
+      pendingCount: queue.length,
+      lastError: undefined,
+      lastErrorCode: undefined,
+      lastErrorProvider: undefined,
+    });
 
     try {
       const dirtyBookPathHashes = new Set<string>();
@@ -1181,6 +1193,9 @@ export class CloudSyncEngine {
         lastSyncAt: finishedAt,
         pendingCount: remainingQueue.length,
         lastOutcome: 'synced',
+        lastError: undefined,
+        lastErrorCode: undefined,
+        lastErrorProvider: undefined,
       });
 
       if (forcePull || syncedBooks > 0 || pulledBookIds.size > 0 || indexChanged || deletedLocally) {
@@ -1203,6 +1218,12 @@ export class CloudSyncEngine {
       const remainingQueue = await listSyncQueue();
       const offlineLike = !this.isOnline() || isNetworkOrOfflineError(err);
       const outcome: SyncOutcome = offlineLike ? 'offline' : 'error';
+      const errorCode: CloudErrorCode | undefined = offlineLike
+        ? undefined
+        : err instanceof CloudStorageError
+          ? err.code
+          : 'UNKNOWN';
+      const errorProvider = err instanceof CloudStorageError ? err.providerType : undefined;
       if (!offlineLike) {
         console.error('[CloudSyncEngine] Cloud sync failed:', err);
       }
@@ -1211,6 +1232,8 @@ export class CloudSyncEngine {
         pendingCount: remainingQueue.length,
         lastOutcome: outcome,
         lastError: offlineLike ? undefined : msg,
+        lastErrorCode: errorCode,
+        lastErrorProvider: errorProvider,
       });
       return {
         outcome,
@@ -1219,6 +1242,8 @@ export class CloudSyncEngine {
         pulledBooks: 0,
         conflicts: 0,
         error: offlineLike ? undefined : msg,
+        errorCode,
+        errorProvider,
       };
     }
   }
@@ -1673,7 +1698,13 @@ export class CloudSyncEngine {
     writePersistedLastSyncAt(null);
     await clearSyncQueue();
     await clearPersistedSyncCache();
-    this.updateStatus({ pendingCount: 0, lastSyncAt: null, lastError: undefined });
+    this.updateStatus({
+      pendingCount: 0,
+      lastSyncAt: null,
+      lastError: undefined,
+      lastErrorCode: undefined,
+      lastErrorProvider: undefined,
+    });
   }
 }
 

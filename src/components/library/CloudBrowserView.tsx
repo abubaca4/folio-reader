@@ -7,6 +7,7 @@ import {
   RefreshIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
+import { formatCloudError } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
   type CloudSyncEngine,
@@ -136,7 +137,8 @@ export function CloudBrowserView({
         setLiveEntries(sortLiveEntries(live));
       } catch (err) {
         if (!active) return;
-        setErrorMsg(err instanceof Error ? err.message : String(err));
+        console.error('[CloudBrowserView] Directory load failed:', err);
+        setErrorMsg(formatCloudError(err, t));
       } finally {
         if (active) setLoading(false);
       }
@@ -157,7 +159,8 @@ export function CloudBrowserView({
       const live = await sourceProvider.listDirectory(folderPath);
       setLiveEntries(sortLiveEntries(live));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      console.error('[CloudBrowserView] Navigate folder failed:', err);
+      setErrorMsg(formatCloudError(err, t));
     } finally {
       setLoading(false);
     }
@@ -176,7 +179,8 @@ export function CloudBrowserView({
       setLiveEntries(null);
       onCatalogRefreshed(updated);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      console.error('[CloudBrowserView] Refresh catalog failed:', err);
+      setErrorMsg(formatCloudError(err, t));
     } finally {
       setRefreshingCatalog(false);
       setRefreshProgress(null);
