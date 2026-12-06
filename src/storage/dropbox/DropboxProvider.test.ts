@@ -629,4 +629,119 @@ describe('DropboxProvider', () => {
       consoleWarnSpy.mockRestore();
     }
   });
+
+  it('implements native searchFiles via /2/files/search_v2 filtering to folders and supported book formats', async () => {
+    const tokenStorage = createMockStorage({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'valid-token',
+        expiresAt: 9_999_999_999,
+      }),
+    });
+
+    const seenBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      seenBodies.push({ url, body });
+
+      if (url.endsWith('/2/files/create_folder_v2')) {
+        return jsonResponse({ metadata: { name: 'Library', path_display: '/Library' } });
+      }
+      if (url.endsWith('/2/files/search_v2')) {
+        return jsonResponse({
+          matches: [
+            {
+              metadata: {
+                '.tag': 'metadata',
+                metadata: {
+                  '.tag': 'folder',
+                  id: 'id:fld-dune',
+                  name: 'Dune Series',
+                  path_display: '/Library/SciFi/Dune Series',
+                },
+              },
+            },
+            {
+              metadata: {
+                '.tag': 'metadata',
+                metadata: {
+                  '.tag': 'file',
+                  id: 'id:file-dune',
+                  name: 'Dune.fb2.zip',
+                  path_display: '/Library/SciFi/Dune.fb2.zip',
+                  size: 4096,
+                  rev: 'rev-dune',
+                  content_hash: 'hash-dune',
+                  server_modified: '2026-11-01T10:00:00Z',
+                },
+              },
+            },
+            {
+              metadata: {
+                '.tag': 'metadata',
+                metadata: {
+                  '.tag': 'file',
+                  id: 'id:file-jpg',
+                  name: 'DuneCover.jpg',
+                  path_display: '/Library/SciFi/DuneCover.jpg',
+                  size: 512,
+                },
+              },
+            },
+          ],
+          has_more: true,
+          cursor: 'search-cursor-1',
+        });
+      }
+      if (url.endsWith('/2/files/search/continue_v2')) {
+        expect(body.cursor).toBe('search-cursor-1');
+        return jsonResponse({
+          matches: [
+            {
+              metadata: {
+                '.tag': 'metadata',
+                metadata: {
+                  '.tag': 'file',
+                  id: 'id:file-messiah',
+                  name: 'Dune Messiah.epub',
+                  path_display: '/Library/SciFi/Dune Messiah.epub',
+                  size: 8192,
+                  server_modified: '2026-11-02T12:00:00Z',
+                },
+              },
+            },
+          ],
+          has_more: false,
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const provider = new DropboxProvider({
+      appKey: 'app-key',
+      booksSubfolder: '/Library',
+      fetchFn: fetchMock,
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+    });
+
+    expect(await provider.searchFiles('   ')).toEqual([]);
+
+    const results = await provider.searchFiles('dune', 'SciFi');
+    expect(seenBodies.find((c) => c.url.endsWith('/2/files/search_v2'))?.body).toEqual({
+      query: 'dune',
+      options: {
+        path: '/Library/SciFi',
+        max_results: 100,
+        file_status: 'active',
+        filename_only: false,
+      },
+    });
+    expect(results.map((r) => [r.name, r.relativePath, r.isFolder])).toEqual([
+      ['Dune Series', 'SciFi/Dune Series', true],
+      ['Dune.fb2.zip', 'SciFi/Dune.fb2.zip', false],
+      ['Dune Messiah.epub', 'SciFi/Dune Messiah.epub', false],
+    ]);
+  });
 });

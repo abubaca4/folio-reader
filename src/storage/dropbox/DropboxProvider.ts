@@ -3,6 +3,7 @@ import {
   type BookSourceProvider,
   type CloudFileEntry,
   formatSourceUri,
+  isSupportedCloudBookFileName,
   normalizeRelativePosixPath,
   type SyncProvider,
 } from '@/storage/providers';
@@ -187,6 +188,19 @@ interface DropboxListFolderResponse {
   entries: DropboxMetadataItem[];
   cursor: string;
   has_more: boolean;
+}
+
+interface DropboxSearchMatchV2 {
+  metadata?: {
+    '.tag'?: string;
+    metadata?: DropboxMetadataItem;
+  };
+}
+
+interface DropboxSearchV2Response {
+  matches: DropboxSearchMatchV2[];
+  has_more: boolean;
+  cursor?: string;
 }
 
 interface DropboxTokenResponse {
@@ -935,6 +949,55 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     return items
       .filter((item) => item['.tag'] === 'file' || item['.tag'] === 'folder')
       .map((item) => this.mapMetadataToCloudEntry(item));
+  }
+
+  async searchFiles(query: string, basePath = ''): Promise<CloudFileEntry[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+
+    if (this.booksSubfolder) {
+      await this.ensureFolderExists(`/${this.booksSubfolder}`);
+    }
+
+    const apiPath = this.toBooksApiPath(basePath);
+    const options: Record<string, unknown> = {
+      max_results: 100,
+      file_status: 'active',
+      filename_only: false,
+    };
+    if (apiPath) {
+      options.path = apiPath;
+    }
+
+    const matches: DropboxSearchMatchV2[] = [];
+    let page = await this.apiRpc<DropboxSearchV2Response>('/files/search_v2', {
+      query: trimmed,
+      options,
+    });
+    if (Array.isArray(page.matches)) {
+      matches.push(...page.matches);
+    }
+
+    while (page.has_more && page.cursor && matches.length < 200) {
+      page = await this.apiRpc<DropboxSearchV2Response>('/files/search/continue_v2', {
+        cursor: page.cursor,
+      });
+      if (Array.isArray(page.matches)) {
+        matches.push(...page.matches);
+      }
+    }
+
+    const out: CloudFileEntry[] = [];
+    for (const match of matches) {
+      const item = match.metadata?.metadata;
+      if (!item) continue;
+      if (item['.tag'] === 'folder') {
+        out.push(this.mapMetadataToCloudEntry(item));
+      } else if (item['.tag'] === 'file' && isSupportedCloudBookFileName(item.name)) {
+        out.push(this.mapMetadataToCloudEntry(item));
+      }
+    }
+    return out;
   }
 
   async getFileMeta(relativePath: string): Promise<CloudFileEntry | null> {

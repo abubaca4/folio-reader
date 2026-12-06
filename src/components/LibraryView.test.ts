@@ -11,15 +11,18 @@ import {
   clearFolioDBDataForTests,
   clearPersistedSyncCache,
   clearSyncQueue,
+  CloudStorageError,
   ConnectionStore,
   type DropboxKeyValueStorage,
   getBookChapters,
   getBookMetadata,
   getBookState,
+  getCachedDirectoryListing,
   getConnectionStore,
   getPersistedProgressIndex,
   putBookMetadata,
   putBookState,
+  putCachedDirectoryListing,
   putChaptersBatch,
   putPersistedProgressIndex,
   resetConnectionStoreForTests,
@@ -33,11 +36,10 @@ import {
   PROGRESS_INDEX_PATH,
   type ProgressIndexEntry,
   resetCloudSyncEngineForTests,
-  type SourceCatalogFile,
   upsertLocalProgressIndexForBook,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
-import { CloudBrowserView } from './library/CloudBrowserView';
+import { CloudBrowserView, readSavedCloudSort, readSavedCloudViewMode } from './library/CloudBrowserView';
 import { CloudConnectionsModal } from './library/CloudConnectionsModal';
 import { formatShortDate, LibraryView } from './LibraryView';
 
@@ -322,78 +324,105 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(modal?.querySelector('[data-testid="provider-capabilities-list"]')).toBeNull();
   });
 
-  it('browses cached catalog-<sourceId>.json.gz in CloudBrowserView with download-free % and manual Refresh Catalog', async () => {
-    const syncFiles = new Map<string, Uint8Array>();
-    const initialCatalog: SourceCatalogFile = {
-      sourceId: 'dropbox:main',
-      providerType: 'dropbox',
-      generatedAt: 1000,
-      entries: [
-        {
-          id: 'id:1',
-          name: 'RenamedCopy.epub',
-          relativePath: 'SciFi/RenamedCopy.epub',
-          size: 50000,
-          mtime: 2000,
-          providerHash: 'dbx-provider-hash-match',
-        },
-      ],
-    };
-    syncFiles.set(
-      'catalog-dropbox_main.json.gz',
-      new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(initialCatalog))))
-    );
+  it('CloudBrowserView uses local SWR directory cache, evicts 404 prefixes, supports fallback/native search, and persists Explorer view modes & sorting', async () => {
+    await putCachedDirectoryListing('webdav:nas', '', [
+      { id: 'f1', name: 'SciFi', relativePath: 'SciFi', isFolder: true, size: 0, mtime: 1000 },
+      {
+        id: 'b-stale',
+        name: 'StaleCached.epub',
+        relativePath: 'StaleCached.epub',
+        isFolder: false,
+        size: 10_000,
+        mtime: 1500,
+      },
+    ]);
+    await putCachedDirectoryListing('webdav:nas', 'SciFi', [
+      { id: 'f-nested', name: 'OldSub', relativePath: 'SciFi/OldSub', isFolder: true, size: 0, mtime: 900 },
+      {
+        id: 'b-sub',
+        name: 'Hyperion.epub',
+        relativePath: 'SciFi/Hyperion.epub',
+        isFolder: false,
+        size: 50_000,
+        mtime: 4000,
+        providerHash: 'dbx-provider-hash-match',
+      },
+    ]);
+    await putCachedDirectoryListing('webdav:nas', 'SciFi/OldSub', [
+      {
+        id: 'b-sub2',
+        name: 'Endymion.fb2',
+        relativePath: 'SciFi/OldSub/Endymion.fb2',
+        isFolder: false,
+        size: 25_000,
+        mtime: 3000,
+      },
+    ]);
 
     const progressIndex: ProgressIndexEntry[] = [
       {
         bookId: 'bk_sw',
         contentHash: 'content-sw',
-        pathSuffix: 'old/original.epub',
-        fileName: 'original.epub',
-        providerHashes: { dropbox: 'dbx-provider-hash-match' },
-        title: 'SW vs WH40K',
+        pathSuffix: 'scifi/hyperion.epub',
+        fileName: 'hyperion.epub',
+        providerHashes: { 'webdav:nas': 'dbx-provider-hash-match' },
+        title: 'Hyperion',
         p: 48.2,
         t: 5000,
       },
     ];
 
-    const syncProvider: SyncProvider = {
-      providerType: 'dropbox',
-      displayName: 'Mock Sync',
-      async isAuthenticated() {
-        return true;
-      },
-      async authenticate() {},
-      async logout() {},
-      async readSyncFile(p) {
-        return syncFiles.get(p) ?? null;
-      },
-      async writeSyncFile(p, d) {
-        syncFiles.set(p, new Uint8Array(d));
-      },
-      async deleteSyncFile(p) {
-        syncFiles.delete(p);
-      },
-    };
-
-    const downloadSpy = vi.fn(async () => {
-      throw new Error('Should not download during folder browse');
+    let releaseRootFetch!: () => void;
+    const rootGate = new Promise<void>((r) => {
+      releaseRootFetch = r;
     });
-    const listSpy = vi.fn<BookSourceProvider['listDirectory']>(async () => [
-      {
-        id: 'id:2',
-        name: 'FreshFromCloud.fb2',
-        relativePath: 'FreshFromCloud.fb2',
-        isFolder: false,
-        size: 12000,
-        mtime: 3000,
-      } satisfies CloudFileEntry,
-    ]);
+
+    const listSpy = vi.fn<BookSourceProvider['listDirectory']>(async (relPath) => {
+      if (relPath === '') {
+        await rootGate;
+        return [
+          { id: 'f1', name: 'SciFi', relativePath: 'SciFi', isFolder: true, size: 0, mtime: 1000 },
+          { id: 'f2', name: 'Archive', relativePath: 'Archive', isFolder: true, size: 0, mtime: 2000 },
+          {
+            id: 'b-fresh-a',
+            name: 'Alpha.fb2',
+            relativePath: 'Alpha.fb2',
+            isFolder: false,
+            size: 120_000,
+            mtime: 2000,
+          },
+          {
+            id: 'b-fresh-z',
+            name: 'Zeta.epub',
+            relativePath: 'Zeta.epub',
+            isFolder: false,
+            size: 30_000,
+            mtime: 8000,
+          },
+          {
+            id: 'b-ignored',
+            name: 'cover.jpg',
+            relativePath: 'cover.jpg',
+            isFolder: false,
+            size: 500,
+            mtime: 1000,
+          },
+        ];
+      }
+      if (relPath === 'SciFi') {
+        throw new CloudStorageError({
+          code: 'NOT_FOUND',
+          providerType: 'webdav',
+          status: 404,
+        });
+      }
+      return [];
+    });
 
     const sourceProvider: BookSourceProvider = {
-      sourceId: 'dropbox:main',
-      providerType: 'dropbox',
-      displayName: 'Main Dropbox',
+      sourceId: 'webdav:nas',
+      providerType: 'webdav',
+      displayName: 'Home NAS',
       async isAuthenticated() {
         return true;
       },
@@ -403,49 +432,212 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       async getFileMeta() {
         return null;
       },
-      downloadFileStream: downloadSpy,
+      async downloadFileStream() {
+        throw new Error('Should not download during folder browse');
+      },
     };
 
-    const engine = configureCloudSyncEngine({
-      getSyncProvider: () => syncProvider,
-      getBookSourceProvider: () => sourceProvider,
-      fileStore: createMemoryFileStore(),
-      compute: nodeCompute,
-    });
-
+    const openedEntries: CloudFileEntry[] = [];
     render(
       h(CloudBrowserView, {
         sourceProvider,
-        syncEngine: engine,
         cachedBooks: [],
         progressIndex,
         busy: false,
         onBack: () => {},
-        onOpenCloudBook: () => {},
+        onOpenCloudBook: (entry) => openedEntries.push(entry),
         onCacheOrPinCloudBook: () => {},
-        onCatalogRefreshed: () => {},
       }),
       host
     );
 
-    await new Promise((r) => setTimeout(r, 50));
+    // 1. Immediately renders stale cache alongside non-blocking "Updating..." indicator
+    await new Promise((r) => setTimeout(r, 30));
+    expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cloud-file-StaleCached.epub"]')).not.toBeNull();
 
-    // Cached catalog avoids live listDirectory calls completely on open.
-    expect(listSpy).not.toHaveBeenCalled();
-    expect(downloadSpy).not.toHaveBeenCalled();
+    // 2. Live response updates UI and IndexedDB cache cleanly
+    releaseRootFetch();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cloud-file-StaleCached.epub"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cloud-file-Alpha.fb2"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cloud-file-Zeta.epub"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cloud-file-cover.jpg"]')).toBeNull();
+    expect(
+      (await getCachedDirectoryListing('webdav:nas', ''))?.entries.map((e) => e.name)
+    ).toContain('Alpha.fb2');
 
-    // Navigate into SciFi folder -> shows download-free % matched by providerHash!
-    (host.querySelector('[data-testid="cloud-folder-SciFi"]') as HTMLElement).click();
+    // 3. Fallback search across current folder + locally cached subfolders (including Hyperion with relativePath & %)
+    const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
+    searchInput.value = 'hyper';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    const hyperRow = host.querySelector('[data-testid="cloud-file-Hyperion.epub"]') as HTMLElement;
+    expect(hyperRow).not.toBeNull();
+    expect(hyperRow.textContent).toContain('SciFi/Hyperion.epub');
+    expect(host.querySelector('[data-testid="cloud-progress-Hyperion.epub"]')?.textContent).toBe('48.2%');
+
+    // Clear search
+    (host.querySelector('[data-testid="cloud-search-clear-btn"]') as HTMLButtonElement).click();
     await new Promise((r) => setTimeout(r, 20));
-    expect(host.querySelector('[data-testid="cloud-progress-RenamedCopy.epub"]')?.textContent).toBe(
-      '48.2%'
-    );
+    expect(searchInput.value).toBe('');
 
-    // Click manual Refresh Catalog -> triggers listDirectory and updates catalog.
-    (host.querySelector('[data-testid="refresh-catalog-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(listSpy).toHaveBeenCalledTimes(1);
-    expect(syncFiles.has('catalog-dropbox_main.json.gz')).toBe(true);
+    // 4. Explorer View Mode switching + persistence
+    const viewSelect = host.querySelector('[data-testid="cloud-view-mode-select"]') as HTMLSelectElement;
+    for (const mode of ['details', 'list', 'icons', 'tiles'] as const) {
+      viewSelect.value = mode;
+      viewSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(
+        host.querySelector('[data-testid="cloud-entries-list"]')?.getAttribute('data-view-mode')
+      ).toBe(mode);
+      expect(readSavedCloudViewMode()).toBe(mode);
+    }
+
+    // Details mode renders table headers + rows
+    viewSelect.value = 'details';
+    viewSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(host.querySelector('table.cloud-details-table')).not.toBeNull();
+
+    // 5. Sorting keeps folders ALWAYS before files across Name / Size / Modified Date & dir toggle
+    const readOrder = () =>
+      Array.from(host.querySelectorAll('[data-testid="cloud-entries-list"] tbody tr')).map((el) =>
+        el.getAttribute('data-testid')
+      );
+
+    // Default Name ASC -> folders Archive, SciFi then files Alpha.fb2, Zeta.epub
+    expect(readOrder()).toEqual([
+      'cloud-folder-Archive',
+      'cloud-folder-SciFi',
+      'cloud-file-Alpha.fb2',
+      'cloud-file-Zeta.epub',
+    ]);
+
+    const sortField = host.querySelector('[data-testid="cloud-sort-field-select"]') as HTMLSelectElement;
+    const sortDirBtn = host.querySelector('[data-testid="cloud-sort-dir-btn"]') as HTMLButtonElement;
+
+    // Sort by Size DESC -> folders still first, then Alpha.fb2 (120k) before Zeta.epub (30k)
+    sortField.value = 'size';
+    sortField.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(readOrder()).toEqual([
+      'cloud-folder-Archive',
+      'cloud-folder-SciFi',
+      'cloud-file-Alpha.fb2',
+      'cloud-file-Zeta.epub',
+    ]);
+    expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'desc' });
+
+    // Toggle to Size ASC -> folders still first, then Zeta.epub (30k) before Alpha.fb2 (120k)
+    sortDirBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(readOrder()).toEqual([
+      'cloud-folder-Archive',
+      'cloud-folder-SciFi',
+      'cloud-file-Zeta.epub',
+      'cloud-file-Alpha.fb2',
+    ]);
+    expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'asc' });
+
+    // Sort by Modified Date DESC -> folders (SciFi 1000, Archive 2000 -> Archive first), then files Zeta (8000) before Alpha (2000)
+    sortField.value = 'mtime';
+    sortField.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(readOrder()).toEqual([
+      'cloud-folder-Archive',
+      'cloud-folder-SciFi',
+      'cloud-file-Zeta.epub',
+      'cloud-file-Alpha.fb2',
+    ]);
+
+    // 6. Opening folder that returns 404 NOT_FOUND immediately evicts both 'SciFi' and nested child 'SciFi/OldSub'
+    (host.querySelector('[data-testid="cloud-folder-SciFi"]') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-browser-error"]')).not.toBeNull();
+    expect(await getCachedDirectoryListing('webdav:nas', 'SciFi')).toBeNull();
+    expect(await getCachedDirectoryListing('webdav:nas', 'SciFi/OldSub')).toBeNull();
+    expect(await getCachedDirectoryListing('webdav:nas', '')).not.toBeNull();
+  });
+
+  it('CloudBrowserView runs debounced native provider searchFiles when implemented and supports account removal cache purge', async () => {
+    const searchSpy = vi.fn<NonNullable<BookSourceProvider['searchFiles']>>(async (q) => [
+      {
+        id: 'id:matched-1',
+        name: `Match-${q}.epub`,
+        relativePath: `Nested/Match-${q}.epub`,
+        isFolder: false,
+        size: 7777,
+        mtime: 9000,
+      },
+    ]);
+
+    const kvStore = createMemoryKV();
+    const store = new ConnectionStore({
+      storage: createMemoryKV(),
+      sessionStorage: createMemoryKV(),
+      providerFactoryOptions: { tokenStorage: kvStore, pkceStorage: createMemoryKV() },
+    });
+    store.upsertDropboxConnection({
+      sourceId: 'dropbox:acct1',
+      displayName: 'Test Dropbox',
+      appKey: 'app-key',
+      booksSubfolder: '',
+    });
+    await putCachedDirectoryListing('dropbox:acct1', 'Nested', [
+      { id: 'c1', name: 'CachedSub.fb2', relativePath: 'Nested/CachedSub.fb2', isFolder: false, size: 100, mtime: 10 },
+    ]);
+
+    const provider: BookSourceProvider = {
+      sourceId: 'dropbox:acct1',
+      providerType: 'dropbox',
+      displayName: 'Test Dropbox',
+      async isAuthenticated() {
+        return true;
+      },
+      async authenticate() {},
+      async logout() {},
+      async listDirectory() {
+        return [];
+      },
+      searchFiles: searchSpy,
+      async getFileMeta() {
+        return null;
+      },
+      async downloadFileStream() {
+        throw new Error('unused');
+      },
+    };
+
+    render(
+      h(CloudBrowserView, {
+        sourceProvider: provider,
+        cachedBooks: [],
+        progressIndex: [],
+        busy: false,
+        onBack: () => {},
+        onOpenCloudBook: () => {},
+        onCacheOrPinCloudBook: () => {},
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
+    searchInput.value = 'galax';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // Debounced (~300ms): not yet called immediately
+    expect(searchSpy).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 340));
+    expect(searchSpy).toHaveBeenCalledWith('galax', '');
+    expect(host.querySelector('[data-testid="cloud-file-Match-galax.epub"]')).not.toBeNull();
+
+    // Removing the connection purges all locally cached directory listings for that accountId
+    await store.removeConnection('dropbox:acct1');
+    expect(await getCachedDirectoryListing('dropbox:acct1', 'Nested')).toBeNull();
+    expect(await getCachedDirectoryListing('dropbox:acct1', '')).toBeNull();
   });
 
   it('shows spinning drawer Sync feedback + toast, pulls remote items, and downloads clean case-preserving Dropbox path across devices', async () => {

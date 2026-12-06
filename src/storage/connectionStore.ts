@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
-import { deletePersistedLastSyncAt, deleteSyncBackendBaseline } from './db';
+import {
+  deletePersistedLastSyncAt,
+  deleteSyncBackendBaseline,
+  purgeAccountDirectoryCache,
+} from './db';
 import {
   computeRuntimeRedirectUri,
   DEFAULT_DROPBOX_APP_KEY,
@@ -476,9 +480,12 @@ export class ConnectionStore {
     const nextConnections = state.connections.filter((c) => c.sourceId !== sourceId);
     const nextSyncId = state.activeSyncSourceId === sourceId ? null : state.activeSyncSourceId;
     this.saveState({ connections: nextConnections, activeSyncSourceId: nextSyncId });
-    // Remove ONLY this account's stored sync baseline; never wipe local progressIndex or settings.
+    // Remove ONLY this account's stored sync baseline & local directory cache; never wipe local progressIndex or settings.
     deletePersistedLastSyncAt(sourceId);
-    await deleteSyncBackendBaseline(sourceId).catch(() => {});
+    await Promise.all([
+      deleteSyncBackendBaseline(sourceId).catch(() => {}),
+      purgeAccountDirectoryCache(sourceId).catch(() => {}),
+    ]);
   }
 
   private getProviderInstance(sourceId: string): (DropboxProvider | LazyWebDavProvider) | undefined {

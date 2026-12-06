@@ -76,7 +76,7 @@ Separate **where books are stored** from **where reading progress & settings are
 
 * **`SyncProvider` (at most 1 active at a time)**:
 
-  * Stores **only** compact sync metadata (`progress-index.json.gz`, `settings.json`, plus optional small custom fonts/backgrounds and manual per-source `catalog-<sourceId>.json.gz`).
+  * Stores **only** compact sync metadata (`progress-index.json.gz`, `settings.json`, plus optional small custom fonts/backgrounds). Directory listings are cached **locally only** in IndexedDB `dirCache` (keyed by `(accountId, normalizedPath)`).
 
   * Decoupling allows using providers with strict file-access restrictions (such as **Google Drive `drive.appdata`** hidden App Data folder, which requires **no** CASA security audit) purely for state synchronization while opening books from local files, Dropbox, or WebDAV.
 
@@ -104,6 +104,7 @@ export interface BookSourceProvider {
   logout(): Promise<void>;
 
   listDirectory(relativePath: string): Promise<CloudFileEntry[]>;
+  searchFiles?(query: string, basePath?: string): Promise<CloudFileEntry[]>;
   getFileMeta(relativePath: string): Promise<CloudFileEntry | null>;
   downloadFileStream(relativePath: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
 }
@@ -137,9 +138,9 @@ export interface SyncProvider {
 
   * Store a configurable public Dropbox `appKey` (allow users to override it in Settings; document free Dropbox App Console setup — App Folder or Full Dropbox + SPA Redirect URIs — in `README.md`).
 
-  * Implement both `BookSourceProvider` (listing via `/2/files/list_folder` + `/continue`, metadata via `/2/files/get_metadata`, streaming download via `/2/files/download`) and `SyncProvider` (reading/writing sync files under `/.cloudreader/`).
+  * Implement both `BookSourceProvider` (listing via `/2/files/list_folder` + `/continue`, native search via `/2/files/search_v2` + `/continue_v2`, metadata via `/2/files/get_metadata`, streaming download via `/2/files/download`) and `SyncProvider` (reading/writing sync files under `/.cloudreader/`).
 
-  * Store per-source catalog cache (`catalog-<sourceId>.json.gz`) generated **only on manual "Refresh Catalog" button click** (prevents slow scans across 3,000–4,000+ files).
+  * Directory listings are cached **locally only** per `(accountId, normalizedPath)` in IndexedDB `dirCache` with stale-while-revalidate refresh, `NOT_FOUND` (404) prefix eviction, and full purge on account removal (keeps read-only shares clean).
 
 * **Planned Subsequent Providers** (keep interfaces cleanly compatible; implement after Dropbox is verified):
 
@@ -437,7 +438,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * **Library Side Drawer** (same slide-out drawer pattern as Reader):
     * **Open from file** (local file picker in Web PWA; in future Tauri local mode, opens the built-in directory browser for the configured local library folder).
-    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens its folder browser directly with manual **Refresh Catalog** button; if 2+ are connected → shows source picker first, then folder navigation).
+    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens `CloudBrowserView` directly; if 2+ are connected → shows source picker first, then `CloudBrowserView` with SWR local per-path IndexedDB caching, debounced provider-aware search, Explorer view modes — Details/Table, Compact List, Tiles, Large Icons — and folders-first sorting).
     * **Cloud Connections Management**: add/remove cloud providers via `+ Add connection`, switch the active **Sync Backend** (`SyncProvider`) through the state-aware probe + migration/overwrite dialog (or non-destructive Local-only fallback), and clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
     * **ZIP Filename Encoding** setting (`Auto` / `UTF-8` / `CP866` / `Windows-1251`) lives inside this drawer.
 

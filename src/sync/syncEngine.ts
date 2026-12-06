@@ -80,23 +80,6 @@ export interface RemoteSettingsFile {
   language?: LanguagePreference;
 }
 
-export interface CatalogFileEntry {
-  id: string;
-  name: string;
-  relativePath: string;
-  size: number;
-  mtime: number;
-  eTag?: string;
-  providerHash?: string;
-}
-
-export interface SourceCatalogFile {
-  sourceId: string;
-  providerType: string;
-  generatedAt: number;
-  entries: CatalogFileEntry[];
-}
-
 export type SyncOutcome =
   | 'synced'
   | 'noop-clean'
@@ -178,26 +161,7 @@ export interface CloudSyncEngineOptions {
   onSyncUpdated?: (event: SyncUpdatedEvent) => void;
 }
 
-const SUPPORTED_CATALOG_EXTENSIONS = ['.fb2.zip', '.fb2', '.epub', '.zip', '.7z', '.rar'];
 const SYNC_CACHE_PROGRESS_KEY = '__sync_cache_progress-index.json.gz';
-
-function getCatalogCacheKey(sourceId: string): string {
-  return `__sync_cache_${getCatalogSyncPath(sourceId)}`;
-}
-
-export function isSupportedCatalogFileName(name: string): boolean {
-  const lower = name.trim().toLowerCase();
-  return SUPPORTED_CATALOG_EXTENSIONS.some((ext) => lower.endsWith(ext));
-}
-
-export function sanitizeCatalogSourceId(sourceId: string): string {
-  const cleaned = sourceId.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
-  return cleaned || 'default';
-}
-
-export function getCatalogSyncPath(sourceId: string): string {
-  return `catalog-${sanitizeCatalogSourceId(sourceId)}.json.gz`;
-}
 
 function entryToBookStateRecord(pathHash: string, entry: ProgressIndexEntry): BookStateRecord {
   return {
@@ -2138,107 +2102,6 @@ export class CloudSyncEngine {
     await this.markBookStateDirty(updatedMeta.pathHash);
     this.emitRemoteBookUpdated(updatedMeta, updatedState);
     return { status: 'updated', metadata: updatedMeta, state: updatedState };
-  }
-
-  /**
-   * Manual per-source catalog generator (`catalog-<sourceId>.json.gz`).
-   * MUST only be invoked explicitly on user "Refresh Catalog" action — never automatically.
-   */
-  async refreshSourceCatalog(
-    sourceProvider: BookSourceProvider,
-    options?: {
-      startPath?: string;
-      signal?: AbortSignal;
-      onProgress?: (progress: { scannedFolders: number; foundBooks: number }) => void;
-    }
-  ): Promise<SourceCatalogFile> {
-    if (!(await sourceProvider.isAuthenticated())) {
-      throw new Error(`Book source "${sourceProvider.displayName}" is not authenticated`);
-    }
-
-    const queue: string[] = [options?.startPath ?? ''];
-    const visited = new Set<string>();
-    const entries: CatalogFileEntry[] = [];
-    let scannedFolders = 0;
-
-    while (queue.length > 0) {
-      if (options?.signal?.aborted) {
-        throw new Error('Catalog refresh cancelled');
-      }
-      const folderPath = queue.shift()!;
-      const normKey = folderPath.toLowerCase();
-      if (visited.has(normKey)) continue;
-      visited.add(normKey);
-
-      const children = await sourceProvider.listDirectory(folderPath);
-      scannedFolders += 1;
-
-      for (const child of children) {
-        if (child.isFolder) {
-          queue.push(child.relativePath);
-        } else if (isSupportedCatalogFileName(child.name)) {
-          entries.push({
-            id: child.id,
-            name: child.name,
-            relativePath: child.relativePath,
-            size: child.size,
-            mtime: child.mtime,
-            eTag: child.eTag,
-            providerHash: child.providerHash,
-          });
-        }
-      }
-
-      options?.onProgress?.({ scannedFolders, foundBooks: entries.length });
-    }
-
-    entries.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-    const catalog: SourceCatalogFile = {
-      sourceId: sourceProvider.sourceId,
-      providerType: sourceProvider.providerType,
-      generatedAt: this.now(),
-      entries,
-    };
-
-    const gz = await encodeJsonGzip(catalog, this.compute);
-    await this.writeLocalCacheBytes(getCatalogCacheKey(sourceProvider.sourceId), gz);
-
-    const syncProvider = this.getSyncProvider();
-    if (syncProvider && (await syncProvider.isAuthenticated())) {
-      await syncProvider.writeSyncFile(
-        getCatalogSyncPath(sourceProvider.sourceId),
-        gz,
-        'application/gzip'
-      );
-    }
-
-    return catalog;
-  }
-
-  /**
-   * Reads a previously cached `catalog-<sourceId>.json.gz` (from local store first, or from
-   * active `SyncProvider` if online). Returns null if Refresh Catalog has never been run.
-   */
-  async readCachedSourceCatalog(sourceId: string): Promise<SourceCatalogFile | null> {
-    const cacheKey = getCatalogCacheKey(sourceId);
-    const localBytes = await this.readLocalCacheBytes(cacheKey);
-    if (localBytes) {
-      try {
-        return await decodeJsonGzip<SourceCatalogFile>(localBytes, this.compute);
-      } catch {
-        // Fall through to remote fetch if local copy is corrupted.
-      }
-    }
-
-    const syncProvider = this.getSyncProvider();
-    if (!syncProvider || !this.isOnline() || !(await syncProvider.isAuthenticated().catch(() => false))) {
-      return null;
-    }
-
-    const remoteBytes = await syncProvider.readSyncFile(getCatalogSyncPath(sourceId));
-    if (!remoteBytes) return null;
-    await this.writeLocalCacheBytes(cacheKey, remoteBytes);
-    return decodeJsonGzip<SourceCatalogFile>(remoteBytes, this.compute);
   }
 
   /**

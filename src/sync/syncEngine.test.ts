@@ -12,17 +12,22 @@ import {
   deleteBookState,
   getBookMetadata,
   getBookState,
+  getCachedDirectoryListing,
   getPersistedProgressIndex,
   getPersistedTombstones,
   getSyncBackendBaseline,
   listBooks,
+  listCachedDirectoriesForAccount,
   listSyncQueue,
   loadDeviceSettings,
   loadSyncedSettings,
   putBookMetadata,
   putBookState,
+  putCachedDirectoryListing,
   putPersistedProgressIndex,
   putSyncBackendBaseline,
+  evictDirectoryCachePrefix,
+  purgeAccountDirectoryCache,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
   saveDeviceSettings,
@@ -35,11 +40,9 @@ import type { ProgressIndexEntry } from './bookIdentity';
 import {
   CloudSyncEngine,
   type DeletionTombstones,
-  getCatalogSyncPath,
   PROGRESS_INDEX_PATH,
   type RemoteProgressIndexFile,
   type RemoteSettingsFile,
-  type SourceCatalogFile,
   SYNC_SETTINGS_PATH,
 } from './syncEngine';
 import { openOrCacheCloudBook } from './cloudBookLoader';
@@ -592,59 +595,34 @@ describe('CloudSyncEngine', () => {
     expect(savedState?.anchor?.chapterIndex).toBe(4);
   });
 
-  it('builds manual per-source catalog-<sourceId>.json.gz across nested folders filtering supported formats', async () => {
-    const syncProvider = createMemorySyncProvider(true);
-    const sourceProvider: BookSourceProvider = {
-      sourceId: 'dropbox:main',
-      providerType: 'dropbox',
-      displayName: 'Main Dropbox',
-      async isAuthenticated() {
-        return true;
-      },
-      async authenticate() {},
-      async logout() {},
-      async getFileMeta() {
-        return null;
-      },
-      async downloadFileStream() {
-        throw new Error('not needed');
-      },
-      async listDirectory(relativePath) {
-        if (relativePath === '') {
-          return [
-            { id: 'f1', name: 'SciFi', relativePath: 'SciFi', isFolder: true, size: 0, mtime: 0 },
-            { id: 'b1', name: 'cover.jpg', relativePath: 'cover.jpg', isFolder: false, size: 100, mtime: 10 },
-            { id: 'b2', name: 'Story.fb2.zip', relativePath: 'Story.fb2.zip', isFolder: false, size: 500, mtime: 20, providerHash: 'ph-2' },
-          ];
-        }
-        if (relativePath === 'SciFi') {
-          return [
-            { id: 'b3', name: 'Dune.epub', relativePath: 'SciFi/Dune.epub', isFolder: false, size: 900, mtime: 30, providerHash: 'ph-3' },
-            { id: 'b4', name: 'Notes.txt', relativePath: 'SciFi/Notes.txt', isFolder: false, size: 50, mtime: 40 },
-          ];
-        }
-        return [];
-      },
-    };
+  it('stores per-path directory listings locally in IndexedDB, evicts 404 prefixes, and purges by account', async () => {
+    await putCachedDirectoryListing('dropbox:main', '', [
+      { id: 'f1', name: 'SciFi', relativePath: 'SciFi', isFolder: true, size: 0, mtime: 10 },
+    ]);
+    await putCachedDirectoryListing('dropbox:main', '/SciFi/', [
+      { id: 'b1', name: 'Dune.epub', relativePath: 'SciFi/Dune.epub', isFolder: false, size: 900, mtime: 20 },
+    ]);
+    await putCachedDirectoryListing('dropbox:main', 'SciFi/Sub', [
+      { id: 'b2', name: 'Sub.fb2', relativePath: 'SciFi/Sub/Sub.fb2', isFolder: false, size: 400, mtime: 30 },
+    ]);
+    await putCachedDirectoryListing('webdav:nas', 'SciFi', [
+      { id: 'w1', name: 'Other.fb2', relativePath: 'SciFi/Other.fb2', isFolder: false, size: 300, mtime: 40 },
+    ]);
 
-    const engine = new CloudSyncEngine({
-      getSyncProvider: () => syncProvider,
-      fileStore: createMemoryFileStore(),
-      compute: nodeCompute,
-      now: () => 77_000,
-    });
+    expect((await getCachedDirectoryListing('dropbox:main', 'SciFi'))?.entries).toHaveLength(1);
+    expect(await listCachedDirectoriesForAccount('dropbox:main')).toHaveLength(3);
 
-    const catalog = await engine.refreshSourceCatalog(sourceProvider);
-    expect(catalog.sourceId).toBe('dropbox:main');
-    expect(catalog.entries.map((e) => e.relativePath)).toEqual(['SciFi/Dune.epub', 'Story.fb2.zip']);
+    // 404 on 'SciFi' evicts both 'SciFi' and nested child 'SciFi/Sub', preserving root '' and other accounts
+    await evictDirectoryCachePrefix('dropbox:main', 'SciFi');
+    expect(await getCachedDirectoryListing('dropbox:main', 'SciFi')).toBeNull();
+    expect(await getCachedDirectoryListing('dropbox:main', 'SciFi/Sub')).toBeNull();
+    expect(await getCachedDirectoryListing('dropbox:main', '')).not.toBeNull();
+    expect(await getCachedDirectoryListing('webdav:nas', 'SciFi')).not.toBeNull();
 
-    const storedGz = syncProvider.files.get(getCatalogSyncPath('dropbox:main'))!;
-    expect(storedGz).toBeDefined();
-    const decoded = JSON.parse(
-      new TextDecoder().decode(await nodeCompute.gzipDecompress(storedGz))
-    ) as SourceCatalogFile;
-    expect(decoded.entries).toHaveLength(2);
-    expect(decoded.entries[0]!.providerHash).toBe('ph-3');
+    // Account purge deletes all cached listings for 'webdav:nas' without affecting 'dropbox:main'
+    await purgeAccountDirectoryCache('webdav:nas');
+    expect(await getCachedDirectoryListing('webdav:nas', 'SciFi')).toBeNull();
+    expect(await getCachedDirectoryListing('dropbox:main', '')).not.toBeNull();
   });
 
   it('writes progress-index.json.gz and settings.json via real DropboxProvider SyncProvider', async () => {

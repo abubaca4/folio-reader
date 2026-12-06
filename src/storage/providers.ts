@@ -17,6 +17,22 @@ export interface CloudFileEntry {
   providerHash?: string;
 }
 
+export type CloudEntry = CloudFileEntry;
+
+export const SUPPORTED_CLOUD_BOOK_EXTENSIONS = [
+  '.fb2.zip',
+  '.fb2',
+  '.epub',
+  '.zip',
+  '.7z',
+  '.rar',
+] as const;
+
+export function isSupportedCloudBookFileName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return SUPPORTED_CLOUD_BOOK_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
 export interface BookSourceProvider {
   readonly sourceId: string;
   readonly providerType: ProviderType;
@@ -28,6 +44,7 @@ export interface BookSourceProvider {
   logout(): Promise<void>;
 
   listDirectory(relativePath: string): Promise<CloudFileEntry[]>;
+  searchFiles?(query: string, basePath?: string): Promise<CloudFileEntry[]>;
   getFileMeta(relativePath: string): Promise<CloudFileEntry | null>;
   downloadFileStream(relativePath: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
 }

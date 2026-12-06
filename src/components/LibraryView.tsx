@@ -52,7 +52,7 @@ import {
   subscribeSyncUpdated,
 } from '@/sync';
 import type { BookFormat, BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
-import { formatBytes } from '@/utils/formatBytes';
+import { formatBytes, formatShortDate } from '@/utils/formatBytes';
 
 const LazyCloudBrowserView = lazyView(
   () => import('@/components/library/CloudBrowserView').then((m) => m.CloudBrowserView),
@@ -83,15 +83,7 @@ function isSupportedReaderFormat(format: string): boolean {
   return lower === 'fb2' || lower === 'epub';
 }
 
-export function formatShortDate(ts: number): string {
-  if (!Number.isFinite(ts) || ts <= 0) return '';
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return '';
-  const yy = String(d.getFullYear() % 100).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yy}-${mm}-${dd}`;
-}
+export { formatShortDate };
 
 interface UnifiedHistoryItem {
   key: string;
@@ -1056,7 +1048,6 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       {activeCloudProvider ? (
         <LazyCloudBrowserView
           sourceProvider={activeCloudProvider}
-          syncEngine={getCloudSyncEngine()}
           cachedBooks={books}
           progressIndex={progressIndex}
           busy={busyLabel !== null}
@@ -1075,9 +1066,6 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                 pinAfterCache: true,
               });
             }
-          }}
-          onCatalogRefreshed={() => {
-            void refreshLibrary();
           }}
         />
       ) : (

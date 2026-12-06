@@ -11,10 +11,19 @@ import type {
 
 import type { CustomAssetRecord } from '@/types/reader';
 import type { ProgressIndexEntry } from '@/sync/bookIdentity';
+import { type CloudFileEntry, normalizeRelativePosixPath } from './providers';
 
 export interface SyncCacheRecord {
   key: string;
   value: unknown;
+  updatedAt: number;
+}
+
+export interface CachedDirectoryRecord {
+  cacheKey: string;
+  accountId: string;
+  normalizedPath: string;
+  entries: CloudFileEntry[];
   updatedAt: number;
 }
 
@@ -77,10 +86,17 @@ export interface FolioDBSchema extends DBSchema {
     key: string;
     value: SyncCacheRecord;
   };
+  dirCache: {
+    key: string;
+    value: CachedDirectoryRecord;
+    indexes: {
+      'by-accountId': string;
+    };
+  };
 }
 
 const DB_NAME = 'folio-reader-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise: Promise<IDBPDatabase<FolioDBSchema>> | null = null;
 let dbInstance: IDBPDatabase<FolioDBSchema> | null = null;
@@ -128,6 +144,10 @@ export function getFolioDB(): Promise<IDBPDatabase<FolioDBSchema>> {
         if (!db.objectStoreNames.contains('syncCache')) {
           db.createObjectStore('syncCache', { keyPath: 'key' });
         }
+        if (!db.objectStoreNames.contains('dirCache')) {
+          const dirCache = db.createObjectStore('dirCache', { keyPath: 'cacheKey' });
+          dirCache.createIndex('by-accountId', 'accountId');
+        }
       },
     }).then((db) => {
       dbInstance = db;
@@ -157,6 +177,7 @@ export async function clearFolioDBDataForTests(): Promise<void> {
     db.clear('rawFilesFallback'),
     db.clear('customAssets'),
     db.clear('syncCache'),
+    db.clear('dirCache'),
   ]);
 }
 
@@ -762,4 +783,86 @@ export async function clearPersistedSyncCache(): Promise<void> {
   const db = await getFolioDB();
   await db.clear('syncCache');
   persistedProgressIndexRev += 1;
+}
+
+export function normalizeCachedDirectoryPath(rawPath: string): string {
+  return normalizeRelativePosixPath(rawPath);
+}
+
+export function makeDirectoryCacheKey(accountId: string, rawPath: string): string {
+  return `${accountId}::${normalizeCachedDirectoryPath(rawPath)}`;
+}
+
+export async function getCachedDirectoryListing(
+  accountId: string,
+  path: string
+): Promise<CachedDirectoryRecord | null> {
+  if (!accountId.trim()) return null;
+  const db = await getFolioDB();
+  const row = await db.get('dirCache', makeDirectoryCacheKey(accountId, path));
+  return row ?? null;
+}
+
+export async function putCachedDirectoryListing(
+  accountId: string,
+  path: string,
+  entries: CloudFileEntry[]
+): Promise<void> {
+  if (!accountId.trim()) return;
+  const normalizedPath = normalizeCachedDirectoryPath(path);
+  const db = await getFolioDB();
+  await db.put('dirCache', {
+    cacheKey: makeDirectoryCacheKey(accountId, normalizedPath),
+    accountId,
+    normalizedPath,
+    entries,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function listCachedDirectoriesForAccount(
+  accountId: string
+): Promise<CachedDirectoryRecord[]> {
+  if (!accountId.trim()) return [];
+  const db = await getFolioDB();
+  return db.getAllFromIndex('dirCache', 'by-accountId', accountId);
+}
+
+export async function evictDirectoryCachePrefix(
+  accountId: string,
+  prefixPath: string
+): Promise<void> {
+  if (!accountId.trim()) return;
+  const prefix = normalizeCachedDirectoryPath(prefixPath);
+  if (!prefix) {
+    await purgeAccountDirectoryCache(accountId);
+    return;
+  }
+  const prefixLower = prefix.toLowerCase();
+  const childPrefixLower = `${prefixLower}/`;
+  const db = await getFolioDB();
+  const tx = db.transaction('dirCache', 'readwrite');
+  const index = tx.store.index('by-accountId');
+  let cursor = await index.openCursor(accountId);
+  while (cursor) {
+    const pLower = cursor.value.normalizedPath.toLowerCase();
+    if (pLower === prefixLower || pLower.startsWith(childPrefixLower)) {
+      await cursor.delete();
+    }
+    cursor = await cursor.continue();
+  }
+  await tx.done;
+}
+
+export async function purgeAccountDirectoryCache(accountId: string): Promise<void> {
+  if (!accountId.trim()) return;
+  const db = await getFolioDB();
+  const tx = db.transaction('dirCache', 'readwrite');
+  const index = tx.store.index('by-accountId');
+  let cursor = await index.openKeyCursor(accountId);
+  while (cursor) {
+    await tx.store.delete(cursor.primaryKey);
+    cursor = await cursor.continue();
+  }
+  await tx.done;
 }

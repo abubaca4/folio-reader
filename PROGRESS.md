@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a — State-Aware Sync Backend Switching & Uncached History Lookup Prompt
-- **Active Task**: Replacing manual push with state-aware Cloud/Local sync backend transitions (probe + 2-option empty-cloud / 3-option populated-cloud dialogs + safe account removal baseline cleanup) and adding "Open from device / Open from cloud" prompt with `CloudBrowserView` lookup hint for uncached unlinked books
+- **Current Phase**: Phase 4.3a — Local-Only Per-Path Directory Cache, Provider Search & Explorer Views
+- **Active Task**: Replacing cloud `catalog-*.json.gz` with local-only IndexedDB per-path SWR directory caching (+ `NOT_FOUND` prefix & account-removal eviction), adding provider-aware `searchFiles` (`/2/files/search_v2` in Dropbox + cached subfolder fallback), and adding Explorer-style View modes & sorting to `CloudBrowserView`
 
 ## Active Work Plan (File-Level)
 
-Goal: Make every sync backend switch, account removal, and uncached history click safe, predictable, and zero-data-loss.
+Goal: Keep `BookSourceProvider` clean for read-only shares, make browsing instant & offline-tolerant via SWR directory caching, and deliver Explorer-grade search, view modes, and sorting.
 
-- [x] `src/storage/connectionStore.ts`, `src/sync/syncEngine.ts` — delete removed account's baseline cleanly on `removeConnection()`, add `probeSyncBackend(provider)`, and implement state-aware switch strategies (`upload-local`, `start-empty`, `merge`, `use-local`, `use-cloud`) + A→Local→A / A→B→A isolation
-- [x] `src/components/library/CloudConnectionsModal.tsx` — remove manual Push button, add Cloud → Local-only non-destructive switch + toast, probe Cloud B on switch (abort + error toast on failure), skip dialog on empty local, 2-option + Cancel dialog for empty B, and 3-option + Cancel dialog for populated B
-- [x] `src/components/LibraryView.tsx`, `src/components/library/CloudBrowserView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts`, `src/styles/app.css` — add `"Book not cached"` (`Open from device` / `Open from cloud`) dialog when uncached local/unlinked book is clicked and cloud sources exist (else direct file picker), CloudBrowserView `"Looking for: ..."` banner, and full EN/RU translations
-- [x] `src/sync/syncEngine.test.ts`, `src/components/LibraryView.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add unit tests for all sync transitions, probe abort, account removal, uncached prompt, keep `AGENTS.md` & `PROGRESS.md` in sync, bump MINOR (`0.26.0`), and verify `typecheck` / `npm test` / `npm run build`
+- [x] `src/storage/providers.ts`, `src/storage/db.ts`, `src/storage/connectionStore.ts`, `src/storage/dropbox/DropboxProvider.ts` — add optional `searchFiles?` on `BookSourceProvider`, implement Dropbox `/2/files/search_v2` filtering folders + supported books, add IndexedDB per-path directory cache + `NOT_FOUND` prefix & account-removal purge helpers
+- [x] `src/sync/syncEngine.ts`, `src/components/LibraryView.tsx` — remove cloud `catalog-*.json.gz` reading/writing (`refreshSourceCatalog`, `readCachedSourceCatalog`, `SourceCatalogFile`) and simplify `CloudBrowserView` wiring
+- [x] `src/components/library/CloudBrowserView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts`, `src/styles/app.css` — implement SWR per-path directory loading (`Updating...` indicator + background refresh + `NOT_FOUND` prefix eviction), debounced ~300ms provider-aware search with fallback across cached subfolders, Explorer View modes (Details/Table, Compact List, Tiles, Large Icons) & Sorting (Name, Modified date, Size; folders-first), persisted UI prefs, and EN/RU strings
+- [x] `src/sync/syncEngine.test.ts`, `src/storage/dropbox/DropboxProvider.test.ts`, `src/components/LibraryView.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — update/add unit tests for SWR dir cache, 404 prefix & account-removal eviction, Dropbox `search_v2`, fallback subfolder search, view modes & sorting, keep `AGENTS.md` & `PROGRESS.md` in sync, bump MINOR (`0.27.0`), and verify `typecheck` / `npm test` / `npm run build`
 
 ## Phase Checklist
 
@@ -47,8 +47,8 @@ Goal: Make every sync backend switch, account removal, and uncached history clic
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.26.0` state-aware sync backend switching & uncached book Open from device/cloud prompt (on top of `848b324`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 11 files, 112 tests passed in 6.23s), `npm run build` (0 warnings; `folio-reader@0.26.0`, lazy `dist/assets/CloudConnectionsModal-Bqs5UvFD.js` `16.39 kB`, lazy `dist/assets/CloudBrowserView-DvOgMldX.js` `6.38 kB`, main entry `dist/assets/index-Bw2zAapb.js` `173.69 kB` / `49.02 kB` gzip, `parser.worker-r7bdX8r2.js` `9.46 kB`, 141 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `666.28 KiB`)
+- **Last Commit**: pending commit of `0.27.0` local per-path SWR directory cache, provider-aware search & Explorer view modes/sorting (on top of `f751dac`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 11 files, 114 tests passed in 6.85s), `npm run build` (0 warnings; `folio-reader@0.27.0`, lazy `dist/assets/CloudBrowserView-Duuq4hrq.js` `13.11 kB`, lazy `dist/assets/cloud-dropbox-B4xURNFO.js` `19.54 kB`, main entry `dist/assets/index-DRMvcjVL.js` `174.48 kB` / `49.15 kB` gzip, `parser.worker-BwnfR1Wv.js` `9.60 kB`, 141 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `677.82 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).
