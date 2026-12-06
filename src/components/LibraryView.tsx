@@ -40,7 +40,7 @@ import {
   type StorageBreakdown,
   stripLocalCloudCachePrefix,
 } from '@/storage';
-import type { CloudFileEntry } from '@/storage/providers';
+import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
   getCloudSyncEngine,
   matchBookIdentity,
@@ -137,16 +137,30 @@ function renderSourceIcon(providerType: string | undefined) {
   return <LocalFileIcon className="cloud-source-icon" />;
 }
 
-function LocalBookPromptModal({
+function formatBookLookupHint(item: Pick<UnifiedHistoryItem, 'title' | 'fileName'>): string {
+  const title = item.title?.trim();
+  const fileName = item.fileName?.trim();
+  if (title && fileName && title.toLowerCase() !== fileName.toLowerCase()) {
+    return `${title} (${fileName})`;
+  }
+  return title || fileName;
+}
+
+function UncachedBookPromptModal({
   item,
-  onChooseFile,
+  sources,
+  onOpenFromDevice,
+  onOpenFromCloudSource,
   onCancel,
 }: {
   item: UnifiedHistoryItem;
-  onChooseFile: () => void;
+  sources: BookSourceProvider[];
+  onOpenFromDevice: () => void;
+  onOpenFromCloudSource: (sourceId: string) => void;
   onCancel: () => void;
 }) {
   const { t } = useI18n();
+  const [showSources, setShowSources] = useState(false);
   useOverlayBackHandler(true, onCancel);
 
   useEffect(() => {
@@ -166,39 +180,82 @@ function LocalBookPromptModal({
       class="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={t('library.localBookPromptTitle')}
-      data-testid="local-book-prompt-modal"
+      aria-label={t('library.uncachedBookTitle')}
+      data-testid="uncached-book-prompt-modal"
       onClick={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
     >
       <div class="modal-dialog card confirm-modal-dialog">
         <div class="modal-header-row">
-          <strong>{t('library.localBookPromptTitle')}</strong>
+          <strong>{t('library.uncachedBookTitle')}</strong>
           <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onCancel}>
             ×
           </button>
         </div>
         <p class="confirm-dialog-message">
-          {t('library.localBookPromptBody', {
+          {t('library.uncachedBookBody', {
             title: item.title,
             fileName: item.fileName,
             percent: item.percent,
           })}
         </p>
-        <div class="confirm-dialog-actions">
+        <div class="confirm-dialog-actions" style={{ marginTop: '12px', flexWrap: 'wrap', gap: '8px' }}>
           <button type="button" class="nav-btn" onClick={onCancel}>
             {t('common.cancel')}
           </button>
           <button
             type="button"
-            class="primary-btn"
-            data-testid="choose-local-file-btn"
-            onClick={onChooseFile}
+            class="nav-btn"
+            data-testid="uncached-open-cloud-btn"
+            onClick={() => {
+              if (sources.length === 1) {
+                onOpenFromCloudSource(sources[0]!.sourceId);
+              } else {
+                setShowSources((v) => !v);
+              }
+            }}
           >
-            {t('library.chooseLocalFileBtn')}
+            {t('library.openFromCloud')}
+          </button>
+          <button
+            type="button"
+            class="primary-btn"
+            data-testid="uncached-open-device-btn"
+            onClick={onOpenFromDevice}
+          >
+            {t('library.openFromDevice')}
           </button>
         </div>
+        {showSources && sources.length > 1 && (
+          <div
+            class="drawer-nested-list"
+            data-testid="uncached-cloud-source-list"
+            style={{ marginTop: '10px' }}
+          >
+            <div class="muted" style={{ fontSize: '0.78rem', marginBottom: '4px' }}>
+              {t('library.openFromCloudChooseSource')}
+            </div>
+            {sources.map((src) => (
+              <button
+                key={src.sourceId}
+                type="button"
+                class="nav-btn drawer-action-btn"
+                data-testid={`uncached-pick-source-${src.sourceId}`}
+                onClick={() => onOpenFromCloudSource(src.sourceId)}
+              >
+                {src.providerType === 'dropbox' ? (
+                  <DropboxIcon className="ui-icon" />
+                ) : src.providerType === 'webdav' ? (
+                  <WebDavServerIcon className="ui-icon" />
+                ) : (
+                  <CloudIcon className="ui-icon" />
+                )}
+                <span>{src.displayName}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -281,11 +338,13 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [activeCloudSourceId, setActiveCloudSourceId] = useState<string | null>(null);
+  const [cloudLookupHint, setCloudLookupHint] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [contextItem, setContextItem] = useState<UnifiedHistoryItem | null>(null);
   const [propertiesBook, setPropertiesBook] = useState<BookMetadata | null>(null);
-  const [localPromptState, setLocalPromptState] = useState<{
+  const [uncachedPromptState, setUncachedPromptState] = useState<{
     item: UnifiedHistoryItem;
+    sources: BookSourceProvider[];
     pinAfterImport?: boolean;
   } | null>(null);
   const pendingLocalMatchRef = useRef<{
@@ -612,17 +671,26 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     sourceUri?: string;
   }) => {
     const store = getConnectionStore();
+    const state = store.getState();
+    const candidates = store.getBookSourceProviders();
+    const connectionsById = new Map(state.connections.map((c) => [c.sourceId, c]));
+
     if (item.sourceId) {
-      const direct = store.getBookSourceProvider(item.sourceId);
-      if (direct && (await direct.isAuthenticated().catch(() => false))) {
-        return direct;
+      const configured = connectionsById.get(item.sourceId);
+      if (configured?.enabled) {
+        const direct = store.getBookSourceProvider(item.sourceId);
+        if (direct && (await direct.isAuthenticated().catch(() => false))) {
+          return direct;
+        }
       }
     }
-    const parsedUri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
-    const candidates = store.getBookSourceProviders();
-    const connectionsById = new Map(store.getState().connections.map((c) => [c.sourceId, c]));
 
-    if (parsedUri?.accountLabel) {
+    const parsedUri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
+    if (!parsedUri || parsedUri.providerType === 'local') {
+      return null;
+    }
+
+    if (parsedUri.accountLabel) {
       const targetLabel = parsedUri.accountLabel.toLowerCase();
       for (const p of candidates) {
         if (p.providerType !== parsedUri.providerType) continue;
@@ -638,22 +706,30 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           return p;
         }
       }
+      return null;
     }
 
-    for (const p of candidates) {
-      if (parsedUri && p.providerType !== parsedUri.providerType) continue;
-      if (await p.isAuthenticated().catch(() => false)) {
-        return p;
+    if (!item.sourceId) {
+      for (const p of candidates) {
+        if (p.providerType !== parsedUri.providerType) continue;
+        if (await p.isAuthenticated().catch(() => false)) {
+          return p;
+        }
       }
     }
 
-    const authedProviders = [];
+    return null;
+  };
+
+  const getConnectedCloudBookSources = async (): Promise<BookSourceProvider[]> => {
+    const candidates = getConnectionStore().getBookSourceProviders();
+    const authed: BookSourceProvider[] = [];
     for (const p of candidates) {
       if (await p.isAuthenticated().catch(() => false)) {
-        authedProviders.push(p);
+        authed.push(p);
       }
     }
-    return authedProviders.length === 1 ? authedProviders[0]! : null;
+    return authed;
   };
 
   const showToast = useCallback((message: string) => {
@@ -737,6 +813,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       }
       await refreshLibrary();
       if (!options?.cacheOnly) {
+        setCloudLookupHint(null);
         navigateTo({ name: 'reader', pathHash: res.metadata.pathHash });
       }
     } catch (err) {
@@ -755,6 +832,23 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     }
   };
 
+  const promptOrPickForUncachedItem = async (
+    item: UnifiedHistoryItem,
+    pinAfterImport: boolean
+  ) => {
+    const connectedSources = await getConnectedCloudBookSources();
+    if (connectedSources.length === 0) {
+      pendingLocalMatchRef.current = { item, pinAfterImport };
+      fileInputRef.current?.click();
+      return;
+    }
+    setUncachedPromptState({
+      item,
+      sources: connectedSources,
+      pinAfterImport,
+    });
+  };
+
   const handleOpenHistoryItem = async (item: UnifiedHistoryItem) => {
     if (item.localBook) {
       navigateTo({ name: 'reader', pathHash: item.localBook.pathHash });
@@ -768,24 +862,21 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       );
       return;
     }
-    if (isLocalOriginItem(item)) {
-      setLocalPromptState({ item, pinAfterImport: false });
-      return;
+    if (!isLocalOriginItem(item) && item.relativePath) {
+      const provider = await resolveProviderForCloudItem(item);
+      if (provider) {
+        await openCloudEntry(provider, {
+          id: item.bookId ?? item.relativePath,
+          name: item.fileName,
+          relativePath: stripLocalCloudCachePrefix(item.relativePath),
+          isFolder: false,
+          size: item.fileSize ?? 0,
+          mtime: item.lastReadAt,
+        });
+        return;
+      }
     }
-    if (!item.relativePath) return;
-    const provider = await resolveProviderForCloudItem(item);
-    if (!provider) {
-      setErrorMsg(t('library.cloudNotConnectedError'));
-      return;
-    }
-    await openCloudEntry(provider, {
-      id: item.bookId ?? item.relativePath,
-      name: item.fileName,
-      relativePath: stripLocalCloudCachePrefix(item.relativePath),
-      isFolder: false,
-      size: item.fileSize ?? 0,
-      mtime: item.lastReadAt,
-    });
+    await promptOrPickForUncachedItem(item, false);
   };
 
   const handleTogglePinHistoryItem = async (item: UnifiedHistoryItem) => {
@@ -803,28 +894,25 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       );
       return;
     }
-    if (isLocalOriginItem(item)) {
-      setLocalPromptState({ item, pinAfterImport: true });
-      return;
+    if (!isLocalOriginItem(item) && item.relativePath) {
+      const provider = await resolveProviderForCloudItem(item);
+      if (provider) {
+        await openCloudEntry(
+          provider,
+          {
+            id: item.bookId ?? item.relativePath,
+            name: item.fileName,
+            relativePath: stripLocalCloudCachePrefix(item.relativePath),
+            isFolder: false,
+            size: item.fileSize ?? 0,
+            mtime: item.lastReadAt,
+          },
+          { cacheOnly: true, pinAfterCache: true }
+        );
+        return;
+      }
     }
-    if (!item.relativePath) return;
-    const provider = await resolveProviderForCloudItem(item);
-    if (!provider) {
-      setErrorMsg(t('library.cloudNotConnectedError'));
-      return;
-    }
-    await openCloudEntry(
-      provider,
-      {
-        id: item.bookId ?? item.relativePath,
-        name: item.fileName,
-        relativePath: stripLocalCloudCachePrefix(item.relativePath),
-        isFolder: false,
-        size: item.fileSize ?? 0,
-        mtime: item.lastReadAt,
-      },
-      { cacheOnly: true, pinAfterCache: true }
-    );
+    await promptOrPickForUncachedItem(item, true);
   };
 
   const clearLongPressTimer = () => {
@@ -972,7 +1060,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           cachedBooks={books}
           progressIndex={progressIndex}
           busy={busyLabel !== null}
-          onBack={() => setActiveCloudSourceId(null)}
+          lookupHint={cloudLookupHint}
+          onBack={() => {
+            setActiveCloudSourceId(null);
+            setCloudLookupHint(null);
+          }}
           onOpenCloudBook={(entry) => void openCloudEntry(activeCloudProvider, entry)}
           onCacheOrPinCloudBook={(entry, cachedMeta) => {
             if (cachedMeta) {
@@ -1310,7 +1402,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           pendingLocalMatchRef.current = null;
           fileInputRef.current?.click();
         }}
-        onOpenCloudSource={(sourceId) => setActiveCloudSourceId(sourceId)}
+        onOpenCloudSource={(sourceId) => {
+          setCloudLookupHint(null);
+          setActiveCloudSourceId(sourceId);
+        }}
         onOpenCloudConnections={() => setConnectionsOpen(true)}
         onImportDevBook={(entry) => void importDevTestBook(entry)}
         onSyncNow={() => {
@@ -1330,16 +1425,26 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         />
       )}
 
-      {localPromptState && (
-        <LocalBookPromptModal
-          item={localPromptState.item}
-          onChooseFile={() => {
-            pendingLocalMatchRef.current = localPromptState;
-            setLocalPromptState(null);
+      {uncachedPromptState && (
+        <UncachedBookPromptModal
+          item={uncachedPromptState.item}
+          sources={uncachedPromptState.sources}
+          onOpenFromDevice={() => {
+            pendingLocalMatchRef.current = {
+              item: uncachedPromptState.item,
+              pinAfterImport: uncachedPromptState.pinAfterImport,
+            };
+            setUncachedPromptState(null);
             fileInputRef.current?.click();
           }}
+          onOpenFromCloudSource={(sourceId) => {
+            const hint = formatBookLookupHint(uncachedPromptState.item);
+            setUncachedPromptState(null);
+            setCloudLookupHint(hint);
+            setActiveCloudSourceId(sourceId);
+          }}
           onCancel={() => {
-            setLocalPromptState(null);
+            setUncachedPromptState(null);
           }}
         />
       )}

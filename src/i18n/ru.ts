@@ -101,22 +101,39 @@ export const ru: Record<TranslationKey, string> = {
   'library.disconnect': 'Удалить',
   'library.useForSync': 'Синхр. здесь',
   'library.syncingHere': 'Активная синхр.',
-  'library.pushSyncBtn': 'Выгрузить историю и настройки',
-  'library.pushSyncConfirmTitle': 'Выгрузить историю и настройки?',
-  'library.pushSyncConfirmBody':
-    'Выгрузить текущую локальную историю чтения (progress-index.json.gz) и настройки приложения в {backend}? Существующие файлы синхронизации на этом бэкенде будут обновлены/перезаписаны.',
-  'library.pushSyncSuccess': 'История чтения и настройки выгружены в облако',
+  'library.syncDisabledKeptLocalToast':
+    'Облачная синхронизация отключена — история чтения сохранена локально',
   'library.switchSyncTitle': 'Сменить активный бэкенд синхронизации?',
-  'library.switchSyncBody':
-    'Вы переключаете облачную синхронизацию на {target}. Выберите, как поступить с текущей историей чтения и настройками:',
-  'library.switchSyncMergeBtn': 'Объединить и выгрузить текущую историю и настройки (Рекомендуется)',
+  'library.switchSyncBodyEmptyRemote':
+    'На «{target}» пока нет данных синхронизации. Выберите, как поступить с локальной историей и настройками:',
+  'library.switchSyncBodyPopulatedRemote':
+    'История чтения есть и на устройстве, и на «{target}». Выберите действие:',
+  'library.switchSyncUploadLocalBtn':
+    'Выгрузить локальную историю и настройки в облако (Рекомендуется)',
+  'library.switchSyncUploadLocalHint':
+    'Сохранит всю локальную историю и настройки и загрузит их в {target}.',
+  'library.switchSyncStartEmptyBtn': 'Начать с пустой облачной истории',
+  'library.switchSyncStartEmptyHint':
+    'Очистит некэшированные облачные записи (кэшированные книги останутся на устройстве) и оставит {target} пустым.',
+  'library.switchSyncMergeBtn': 'Объединить истории (Рекомендуется)',
   'library.switchSyncMergeHint':
-    'Сохранит локальную историю и настройки, объединит с данными {target} без удаления записей и выгрузит результат.',
-  'library.switchSyncLoadRemoteBtn': 'Загрузить только с нового бэкенда',
-  'library.switchSyncLoadRemoteHint':
-    'Заменит облачные записи истории данными с {target} (кэшированные на устройстве книги останутся) и применит настройки сервера, если они есть.',
-  'library.switchSyncMergeSuccess': 'История и настройки объединены и выгружены в {target}',
+    'Безопасно объединит локальную историю и {target} (побеждает более новая позиция) и выгрузит результат.',
+  'library.switchSyncUseLocalBtn': 'Использовать локальную (перезаписать облако)',
+  'library.switchSyncUseLocalHint':
+    'Выгрузит локальную историю и настройки в {target}, заменив файлы на сервере.',
+  'library.switchSyncUseCloudBtn': 'Использовать облачную (заменить локальную)',
+  'library.switchSyncUseCloudHint':
+    'Заменит некэшированные записи историей с {target} (кэшированные книги останутся) и применит настройки сервера.',
+  'library.switchSyncUploadSuccess': 'История чтения и настройки выгружены в {target}',
+  'library.switchSyncStartEmptySuccess': 'Синхронизация переключена на пустой {target}',
+  'library.switchSyncMergeSuccess': 'Истории чтения объединены с {target}',
   'library.switchSyncLoadSuccess': 'История чтения загружена с {target}',
+  'library.uncachedBookTitle': 'Книга не в кеше',
+  'library.uncachedBookBody':
+    '«{title}» ({fileName}) есть в истории ({percent}%), но файл сейчас не кэширован на этом устройстве.',
+  'library.openFromDevice': 'Открыть с устройства',
+  'library.openFromCloudChooseSource': 'Выберите облачный источник для поиска книги:',
+  'library.cloudLookingFor': 'Поиск книги: {target}',
   'library.chooseCloudSource': 'Выберите облачный источник',
   'library.noCloudSources': 'Сначала подключите облачный источник ниже.',
   'library.refreshCatalog': 'Обновить каталог',

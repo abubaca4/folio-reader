@@ -192,9 +192,9 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
   * Tapping/clicking the **status bar** triggers an immediate manual sync and updates the displayed last-sync timestamp.
 
-  * Scope sync baselines (`SyncBackendBaseline` in IndexedDB `syncCache`: `entries`, `tombstones`, `lastSyncAt`, `settingsUpdatedAt`) **per sync backend ID** rather than globally. Disabling sync or switching backends NEVER silently wipes local `progressIndex`; syncing with an unbaselined backend performs a safe union merge (newer `updatedAt` wins, respecting explicit tombstones only) instead of treating missing remote entries as deletions.
+  * Scope sync baselines (`SyncBackendBaseline` in IndexedDB `syncCache`: `entries`, `tombstones`, `lastSyncAt`, `settingsUpdatedAt`) **per sync backend ID** rather than globally. Disabling sync, switching backends, or removing the active sync account NEVER silently wipes local `progressIndex` or settings (removing an account deletes only that removed account's stored baseline and falls back cleanly to Local-only). Syncing with an unbaselined backend performs a safe union merge (newer `updatedAt` wins, respecting explicit tombstones only) instead of treating missing remote entries as deletions.
 
-  * Switching the **Active Sync Backend** in `CloudConnectionsModal` when local history or settings exist opens a confirmation migration dialog (**Merge & upload current history and settings** [recommended default], **Load from new backend only** preserving physically cached books, or **Cancel**). `CloudConnectionsModal` also provides a secondary **Push history & settings** action (with confirmation dialog) to explicitly upload local `progress-index.json.gz` and settings and refresh that backend's baseline.
+  * Switching the **Active Sync Backend** in `CloudConnectionsModal` uses a state-aware transition flow (no standalone Push button): Cloud → Local-only switches immediately preserving local `progressIndex` with a toast; switching to Cloud B probes B first (aborting with `CloudStorageError` toast on failure), pulls immediately without dialog if local `progressIndex` is empty, offers **Upload local history & settings to cloud** vs. **Start with empty cloud history** (+ Cancel) when local is non-empty and B is empty, and offers **Merge histories** / **Use local (overwrite cloud)** / **Use cloud (replace local)** (+ Cancel) when both have data.
 
 * **Conflict Resolution (3-Way Merge)**: Record `sessionBaseUpdatedAt` (the book's `updatedAt` timestamp when the reading session begins) and encapsulate merge decisions in `resolveStateConflict(sessionBaseUpdatedAt, localState, remoteState)` (`src/sync/conflictResolution.ts`):
 
@@ -427,7 +427,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
   * **Compact Top Cache Bar**: A slim single-line bar at the top showing current **Book Cache** size (book payloads only, excluding service data) + a **Clear** button (clears unpinned book cache after confirmation).
 
   * **Clean Book Row Interactions**:
-    * Clicking/tapping anywhere on a book row opens the book directly (no separate "Open" text button).
+    * Clicking/tapping anywhere on a book row opens the book directly (no separate "Open" text button). For uncached books without a connected cloud source binding (local-origin, AlReader-imported, or removed cloud account): opens **"Book not cached"** (**Open from device** / **Open from cloud** with `Looking for: <book>` hint banner in `CloudBrowserView`) when `>= 1` `BookSourceProvider` is connected, or opens the local file picker directly when none are connected.
     * Shows cover thumbnail (only if cached locally), `Title` / `Author`, format/size/date, reading `%`, and a compact status indicator: a **green "Cached" badge** if stored locally, or the **source provider icon** (e.g., Dropbox / WebDAV) if cloud-only.
     * Compact **Pin icon button** (lights up when pinned offline; replaces text "Pin" button).
     * **Context Menu** (triggered by **long-press** on mobile, or right-click / subtle `⋮` button on desktop):
@@ -438,7 +438,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
   * **Library Side Drawer** (same slide-out drawer pattern as Reader):
     * **Open from file** (local file picker in Web PWA; in future Tauri local mode, opens the built-in directory browser for the configured local library folder).
     * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens its folder browser directly with manual **Refresh Catalog** button; if 2+ are connected → shows source picker first, then folder navigation).
-    * **Cloud Connections Management**: add/remove cloud providers via `+ Add connection`, switch the active **Sync Backend** (`SyncProvider`) with safe migration options (**Merge & upload** vs. **Load from new backend only**) when local history/settings exist, and manually push local `progress-index.json.gz` + settings via **Push history & settings**. Clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
+    * **Cloud Connections Management**: add/remove cloud providers via `+ Add connection`, switch the active **Sync Backend** (`SyncProvider`) through the state-aware probe + migration/overwrite dialog (or non-destructive Local-only fallback), and clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
     * **ZIP Filename Encoding** setting (`Auto` / `UTF-8` / `CP866` / `Windows-1251`) lives inside this drawer.
 
 ### 6.5 Themes, Custom Cloud Resources & Typography

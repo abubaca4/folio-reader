@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a — Multi-Backend Sync Isolation, Migration Dialog & Manual Push
-- **Active Task**: Scoping sync baselines per backend account ID (fixing history wipe on switch), adding the Switch Sync Backend Migration Dialog (`Merge & upload` / `Load from new backend only` / `Cancel`) and manual `Push history & settings` action in `CloudConnectionsModal`, plus regression tests, docs, and `0.25.0` MINOR bump
+- **Current Phase**: Phase 4.3a — State-Aware Sync Backend Switching & Uncached History Lookup Prompt
+- **Active Task**: Replacing manual push with state-aware Cloud/Local sync backend transitions (probe + 2-option empty-cloud / 3-option populated-cloud dialogs + safe account removal baseline cleanup) and adding "Open from device / Open from cloud" prompt with `CloudBrowserView` lookup hint for uncached unlinked books
 
 ## Active Work Plan (File-Level)
 
-Goal: Eliminate reading history loss when switching sync backends and give users explicit migration and manual push controls.
+Goal: Make every sync backend switch, account removal, and uncached history click safe, predictable, and zero-data-loss.
 
-- [x] `src/storage/providers.ts`, `src/storage/db.ts`, `src/storage/connectionStore.ts`, `src/storage/index.ts` — add optional `sourceId` to `SyncProvider`, add `ConnectionStore.getSyncProvider(sourceId)`, and store/retrieve `SyncBackendBaseline` per backend account ID in IndexedDB `syncCache`
-- [x] `src/sync/syncEngine.ts`, `src/App.tsx` — isolate baselines & `lastSyncAt` per backend ID, fix `readRemoteProgressIndexBundle` not to overwrite local `progressIndex`, treat unbaselined/missing remote entries as non-destructive union merge, and add `switchSyncBackend(...)` (`merge-upload` / `load-remote-only`), `pushLocalToCloud()`, and `notifySyncBackendChanged(...)`
-- [x] `src/components/library/CloudConnectionsModal.tsx`, `src/components/LibraryView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts`, `src/styles/app.css` — add Switch Sync Backend migration dialog, None-backend non-destructive switch, manual `Push history & settings` button + confirmation dialog + toast feedback, and complete `en`/`ru` translations
-- [x] `src/sync/syncEngine.test.ts`, `src/components/LibraryView.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add fast Vitest tests for backend switching (`merge-upload`, `load-remote-only`, A→B→A baseline isolation, manual push & errors), keep `AGENTS.md` in sync, bump MINOR (`0.25.0`), and verify with `npm run typecheck`, `npm test`, and `npm run build`
+- [x] `src/storage/connectionStore.ts`, `src/sync/syncEngine.ts` — delete removed account's baseline cleanly on `removeConnection()`, add `probeSyncBackend(provider)`, and implement state-aware switch strategies (`upload-local`, `start-empty`, `merge`, `use-local`, `use-cloud`) + A→Local→A / A→B→A isolation
+- [x] `src/components/library/CloudConnectionsModal.tsx` — remove manual Push button, add Cloud → Local-only non-destructive switch + toast, probe Cloud B on switch (abort + error toast on failure), skip dialog on empty local, 2-option + Cancel dialog for empty B, and 3-option + Cancel dialog for populated B
+- [x] `src/components/LibraryView.tsx`, `src/components/library/CloudBrowserView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts`, `src/styles/app.css` — add `"Book not cached"` (`Open from device` / `Open from cloud`) dialog when uncached local/unlinked book is clicked and cloud sources exist (else direct file picker), CloudBrowserView `"Looking for: ..."` banner, and full EN/RU translations
+- [x] `src/sync/syncEngine.test.ts`, `src/components/LibraryView.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add unit tests for all sync transitions, probe abort, account removal, uncached prompt, keep `AGENTS.md` & `PROGRESS.md` in sync, bump MINOR (`0.26.0`), and verify `typecheck` / `npm test` / `npm run build`
 
 ## Phase Checklist
 
@@ -47,8 +47,8 @@ Goal: Eliminate reading history loss when switching sync backends and give users
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.25.0` per-backend sync baseline isolation, Switch Sync Backend migration dialog, and manual Push history & settings (on top of `424cd8a`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 11 files, 111 tests passed in 6.22s), `npm run build` (0 warnings; `folio-reader@0.25.0`, lazy `dist/assets/CloudConnectionsModal-DgSKaPay.js` `15.12 kB`, lazy `dist/assets/cloud-webdav-CC8Gs7Bn.js` `11.50 kB`, main entry `dist/assets/index-CWMWmUvp.js` `169.59 kB` / `48.10 kB` gzip, `parser.worker-r7bdX8r2.js` `9.46 kB`, 141 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `659.69 KiB`)
+- **Last Commit**: pending commit of `0.26.0` state-aware sync backend switching & uncached book Open from device/cloud prompt (on top of `848b324`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 11 files, 112 tests passed in 6.23s), `npm run build` (0 warnings; `folio-reader@0.26.0`, lazy `dist/assets/CloudConnectionsModal-Bqs5UvFD.js` `16.39 kB`, lazy `dist/assets/CloudBrowserView-DvOgMldX.js` `6.38 kB`, main entry `dist/assets/index-Bw2zAapb.js` `173.69 kB` / `49.02 kB` gzip, `parser.worker-r7bdX8r2.js` `9.46 kB`, 141 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `666.28 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

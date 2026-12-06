@@ -712,20 +712,15 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(solarisRow.querySelector('[data-testid="book-status-local"]')).not.toBeNull();
     expect(solarisRow.querySelector('[data-testid="book-status-cloud"]')).toBeNull();
 
-    // Tapping uncached local-origin row opens cross-device prompt instead of error banner.
+    // Tapping uncached local-origin row with NO connected cloud sources skips dialog and triggers file picker directly.
+    const fileInput = host.querySelector('[data-testid="file-input"]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(fileInput, 'click');
     solarisRow.click();
     await new Promise((r) => setTimeout(r, 30));
     expect(host.querySelector('[data-testid="parse-error"]')).toBeNull();
-    const promptModal = host.querySelector('[data-testid="local-book-prompt-modal"]');
-    expect(promptModal).not.toBeNull();
-    expect(promptModal?.textContent).toContain('Solaris');
-    expect(promptModal?.textContent).toContain('67.5%');
+    expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).toBeNull();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
 
-    // Click "Choose file on this device", pick the local file -> relinks & opens at synced 67.5%.
-    (host.querySelector('[data-testid="choose-local-file-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 20));
-
-    const fileInput = host.querySelector('[data-testid="file-input"]') as HTMLInputElement;
     const pickedFile = new File([localFb2], 'Solaris.fb2', { type: 'application/xml' });
     Object.defineProperty(fileInput, 'files', {
       configurable: true,
@@ -1010,7 +1005,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await new Promise((r) => setTimeout(r, 30));
 
     expect(host.querySelector('[data-testid="parse-error"]')).toBeNull();
-    expect(host.querySelector('[data-testid="local-book-prompt-modal"]')).toBeNull();
+    expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).toBeNull();
     expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain('.docx');
   });
 
@@ -1124,35 +1119,26 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(keptRow.textContent).toContain('61.8%');
   });
 
-  it('CloudConnectionsModal shows Switch Sync Backend migration dialog (Merge / Load / Cancel), preserves history on None, and handles manual Push', async () => {
+  it('CloudConnectionsModal handles state-aware switch transitions (empty local auto-pull, 2-option empty remote, 3-option populated remote, probe failure abort, disable & remove)', async () => {
     const fileStore = createMemoryFileStore();
     setPlatformFileStore(fileStore);
 
     const dropboxRemoteFiles = new Map<string, Uint8Array>();
     const webdavRemoteFiles = new Map<string, Uint8Array>();
-    let webdavPutStatus = 204;
+    let webdavProbeStatus = 200;
 
-    dropboxRemoteFiles.set(
-      '/.cloudreader/progress-index.json.gz',
-      new Uint8Array(
-        gzipSync(
-          new TextEncoder().encode(
-            JSON.stringify([
-              {
-                bookId: 'bk_dbx_only',
-                contentHash: 'hash-dbx-only',
-                pathSuffix: 'books/solaris.fb2',
-                fileName: 'solaris.fb2',
-                sourceUri: 'alex@dropbox:/books/solaris.fb2',
-                title: 'Solaris (Remote Only)',
-                p: 48,
-                t: 9_000,
-              },
-            ] satisfies ProgressIndexEntry[])
-          )
-        )
-      )
-    );
+    const remotePopulatedEntries: ProgressIndexEntry[] = [
+      {
+        bookId: 'bk_from_nas',
+        contentHash: 'hash-from-nas',
+        pathSuffix: 'books/anathem.epub',
+        fileName: 'anathem.epub',
+        sourceUri: 'nas@webdav:/books/anathem.epub',
+        title: 'Anathem',
+        p: 61,
+        t: 11_000,
+      },
+    ];
 
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
@@ -1175,6 +1161,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }
       if (url.startsWith('https://nas.example.com/dav')) {
         if (method === 'GET') {
+          if (webdavProbeStatus >= 400) {
+            return new Response('Auth expired', { status: webdavProbeStatus });
+          }
           const bytes = webdavRemoteFiles.get(url);
           return bytes
             ? new Response(new Uint8Array(bytes), { status: 200 })
@@ -1184,9 +1173,6 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
           return new Response('', { status: 201 });
         }
         if (method === 'PUT') {
-          if (webdavPutStatus >= 400) {
-            return new Response('Insufficient Storage', { status: webdavPutStatus });
-          }
           webdavRemoteFiles.set(url, new Uint8Array(init?.body as Uint8Array));
           return new Response('', { status: 204 });
         }
@@ -1197,7 +1183,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const kvStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'tok-dbx',
-        expiresAt: 9_999_999_999,
+        expiresAt: Date.now() + 3_600_000,
       }),
     });
     const store = new ConnectionStore({
@@ -1222,38 +1208,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       booksRootPath: '',
       auth: { type: 'none' },
     });
-    store.setActiveSyncSourceId('dropbox:default');
     setConnectionStoreForTests(store);
-
-    // Seed local progressIndex + cached book
-    await putBookMetadata(
-      makeBook({
-        pathHash: 'local-cached-modal',
-        syncBookId: 'bk_cached_modal',
-        title: 'Local Cached Modal Book',
-        lastOpenedAt: 8_000,
-      })
-    );
-    await putPersistedProgressIndex([
-      {
-        bookId: 'bk_dbx_only',
-        contentHash: 'hash-dbx-only',
-        pathSuffix: 'books/solaris.fb2',
-        fileName: 'solaris.fb2',
-        title: 'Solaris (Remote Only)',
-        p: 48,
-        t: 9_000,
-      },
-      {
-        bookId: 'bk_cached_modal',
-        contentHash: 'hash-cached-modal',
-        pathSuffix: 'books/cached.fb2',
-        fileName: 'cached.fb2',
-        title: 'Local Cached Modal Book',
-        p: 15,
-        t: 8_000,
-      },
-    ]);
 
     configureCloudSyncEngine({
       getSyncProvider: () => store.getActiveSyncProvider(),
@@ -1281,52 +1236,201 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     );
     await new Promise((r) => setTimeout(r, 40));
 
+    // Must NOT have a standalone Push history & settings button
+    expect(host.querySelector('[data-testid="push-history-settings-btn"]')).toBeNull();
     const select = host.querySelector('[data-testid="drawer-sync-backend-select"]') as HTMLSelectElement;
-    expect(select.value).toBe('dropbox:default');
-    expect(host.querySelector('[data-testid="push-history-settings-btn"]')).not.toBeNull();
 
-    // 1. Switch select to WebDAV -> migration dialog opens; Cancel reverts <select> without modifying state
+    // 1. Empty local -> populated WebDAV: skips dialog and pulls remote entries directly
+    webdavRemoteFiles.set(
+      'https://nas.example.com/dav/.cloudreader/progress-index.json.gz',
+      new Uint8Array(
+        gzipSync(new TextEncoder().encode(JSON.stringify(remotePopulatedEntries)))
+      )
+    );
     select.value = 'webdav:nas';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => host.querySelector('[data-testid="sync-switch-dialog"]') !== null);
+    await waitFor(() => store.getActiveSyncSourceId() === 'webdav:nas');
+    expect(host.querySelector('[data-testid="sync-switch-dialog"]')).toBeNull();
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual(['bk_from_nas']);
 
+    // 2. Non-empty local -> empty Dropbox: shows 2-option + Cancel dialog
+    select.value = 'dropbox:default';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => host.querySelector('[data-testid="sync-switch-upload-local-btn"]') !== null);
+    expect(host.querySelector('[data-testid="sync-switch-start-empty-btn"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="sync-switch-merge-btn"]')).toBeNull();
+
+    // Cancel reverts dropdown cleanly
     (host.querySelector('[data-testid="sync-switch-cancel-btn"]') as HTMLButtonElement).click();
     await new Promise((r) => setTimeout(r, 30));
-    expect(host.querySelector('[data-testid="sync-switch-dialog"]')).toBeNull();
+    expect(store.getActiveSyncSourceId()).toBe('webdav:nas');
+    expect(select.value).toBe('webdav:nas');
+
+    // Confirm "Upload local history & settings to cloud"
+    select.value = 'dropbox:default';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => host.querySelector('[data-testid="sync-switch-upload-local-btn"]') !== null);
+    (host.querySelector('[data-testid="sync-switch-upload-local-btn"]') as HTMLButtonElement).click();
+    await waitFor(() => store.getActiveSyncSourceId() === 'dropbox:default');
+    expect(dropboxRemoteFiles.has('/.cloudreader/progress-index.json.gz')).toBe(true);
+
+    // 3. Probe failure on WebDAV (401) aborts switch, keeps Dropbox active, shows CloudStorageError toast
+    webdavProbeStatus = 401;
+    select.value = 'webdav:nas';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => toasted.some((m) => m.includes('session expired')));
     expect(store.getActiveSyncSourceId()).toBe('dropbox:default');
     expect(select.value).toBe('dropbox:default');
+    expect(host.querySelector('[data-testid="sync-switch-dialog"]')).toBeNull();
 
-    // 2. Switch again and choose "Merge & upload" -> switches to WebDAV and uploads all entries (including remote-only!)
+    // 4. Non-empty local -> populated WebDAV: shows 3-option + Cancel dialog (Merge / Use local / Use cloud)
+    webdavProbeStatus = 200;
+    await putPersistedProgressIndex([
+      ...remotePopulatedEntries,
+      {
+        bookId: 'bk_local_extra',
+        contentHash: 'hash-local-extra',
+        pathSuffix: 'local/extra.fb2',
+        fileName: 'extra.fb2',
+        title: 'Local Extra',
+        p: 25,
+        t: 15_000,
+      },
+    ]);
     select.value = 'webdav:nas';
     select.dispatchEvent(new Event('change', { bubbles: true }));
     await waitFor(() => host.querySelector('[data-testid="sync-switch-merge-btn"]') !== null);
+    expect(host.querySelector('[data-testid="sync-switch-use-local-btn"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="sync-switch-use-cloud-btn"]')).not.toBeNull();
 
+    // Choose Merge -> preserves both books & uploads
     (host.querySelector('[data-testid="sync-switch-merge-btn"]') as HTMLButtonElement).click();
     await waitFor(() => store.getActiveSyncSourceId() === 'webdav:nas');
-    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toContain('bk_dbx_only');
-    expect(webdavRemoteFiles.has('https://nas.example.com/dav/.cloudreader/progress-index.json.gz')).toBe(
-      true
-    );
-    expect(webdavRemoteFiles.has('https://nas.example.com/dav/.cloudreader/settings.json')).toBe(true);
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual([
+      'bk_local_extra',
+      'bk_from_nas',
+    ]);
 
-    // 3. Push history & settings confirmation dialog -> confirm uploads & shows success toast, 507 error shows CloudStorageError toast
-    (host.querySelector('[data-testid="push-history-settings-btn"]') as HTMLButtonElement).click();
-    await waitFor(() => host.querySelector('[data-testid="confirm-dialog"]') !== null);
-    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
-    await waitFor(() => toasted.some((m) => m.includes('uploaded to cloud')));
-
-    webdavPutStatus = 507;
-    (host.querySelector('[data-testid="push-history-settings-btn"]') as HTMLButtonElement).click();
-    await waitFor(() => host.querySelector('[data-testid="confirm-dialog"]') !== null);
-    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
-    await waitFor(() => toasted.some((m) => m.includes('WebDAV storage is full')));
-
-    // 4. Switch to None/Disabled -> does NOT wipe local progressIndex
+    // 5. Switch to Local-only -> preserves local progressIndex & shows toast
     select.value = '';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 40));
-    expect(store.getActiveSyncSourceId()).toBeNull();
-    expect(host.querySelector('[data-testid="push-history-settings-btn"]')).toBeNull();
-    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toContain('bk_dbx_only');
+    await waitFor(() => store.getActiveSyncSourceId() === null);
+    expect(toasted.some((m) => m.includes('kept locally'))).toBe(true);
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toContain('bk_from_nas');
+
+    // 6. Re-enable WebDAV and remove active sync account -> falls back to Local-only cleanly preserving history
+    select.value = 'webdav:nas';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => host.querySelector('[data-testid="sync-switch-merge-btn"]') !== null);
+    (host.querySelector('[data-testid="sync-switch-merge-btn"]') as HTMLButtonElement).click();
+    await waitFor(() => store.getActiveSyncSourceId() === 'webdav:nas');
+
+    (host.querySelector('[data-testid="remove-conn-webdav:nas"]') as HTMLButtonElement).click();
+    await waitFor(() => store.getActiveSyncSourceId() === null);
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toContain('bk_from_nas');
+  });
+
+  it('opens "Book not cached" (Open from device / Open from cloud) dialog for uncached unlinked book when cloud sources are connected and opens CloudBrowserView with lookup hint', async () => {
+    const fileStore = createMemoryFileStore();
+    setPlatformFileStore(fileStore);
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.startsWith('https://nas.example.com/dav') && method === 'PROPFIND') {
+        return new Response(
+          `<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/Dune.fb2</d:href>
+    <d:propstat><d:prop><d:getcontentlength>128</d:getcontentlength><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+</d:multistatus>`,
+          { status: 207, headers: { 'Content-Type': 'application/xml' } }
+        );
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const store = new ConnectionStore({
+      storage: createMemoryKV(),
+      sessionStorage: createMemoryKV(),
+      providerFactoryOptions: {
+        fetchFn: fetchMock,
+        tokenStorage: createMemoryKV(),
+        pkceStorage: createMemoryKV(),
+      },
+    });
+    store.upsertWebDavConnection({
+      sourceId: 'webdav:nas',
+      displayName: 'Home NAS',
+      baseUrl: 'https://nas.example.com/dav',
+      booksRootPath: '',
+      auth: { type: 'none' },
+    });
+    setConnectionStoreForTests(store);
+
+    // Uncached local/AlReader entry AND uncached entry from a removed Dropbox account
+    await putPersistedProgressIndex([
+      {
+        bookId: 'bk_unlinked_local',
+        contentHash: 'hash-unlinked-local',
+        pathSuffix: 'local/dune.fb2',
+        fileName: 'Dune.fb2',
+        sourceUri: 'local:/local/Dune.fb2',
+        format: 'fb2',
+        title: 'Dune (AlReader)',
+        p: 42.5,
+        t: 10_000,
+      },
+      {
+        bookId: 'bk_removed_cloud',
+        contentHash: 'hash-removed-cloud',
+        pathSuffix: 'books/hyperion.epub',
+        fileName: 'Hyperion.epub',
+        sourceId: 'dropbox:removed_account',
+        sourceUri: 'removed@dropbox:/books/Hyperion.epub',
+        format: 'epub',
+        title: 'Hyperion',
+        p: 31,
+        t: 9_000,
+      },
+    ]);
+
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Clicking uncached entry from removed account ALSO shows Open from device / Open from cloud dialog
+    (host.querySelector('[data-testid="book-row-cloud:bk_removed_cloud"]') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 30));
+    const removedModal = host.querySelector('[data-testid="uncached-book-prompt-modal"]');
+    expect(removedModal).not.toBeNull();
+    expect(removedModal?.textContent).toContain('Hyperion');
+    expect(host.querySelector('[data-testid="uncached-open-device-btn"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="uncached-open-cloud-btn"]')).not.toBeNull();
+
+    // Dismiss and click local/AlReader uncached item
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).toBeNull();
+
+    (host.querySelector('[data-testid="book-row-cloud:bk_unlinked_local"]') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 30));
+    const promptModal = host.querySelector('[data-testid="uncached-book-prompt-modal"]');
+    expect(promptModal).not.toBeNull();
+    expect(promptModal?.textContent).toContain('Dune (AlReader)');
+
+    // Clicking "Open from cloud" opens CloudBrowserView with subtle "Looking for:" hint banner
+    (host.querySelector('[data-testid="uncached-open-cloud-btn"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 60));
+    const browser = host.querySelector('[data-testid="cloud-browser-view"]');
+    expect(browser).not.toBeNull();
+    const hint = host.querySelector('[data-testid="cloud-lookup-hint"]');
+    expect(hint).not.toBeNull();
+    expect(hint?.textContent).toContain('Dune (AlReader)');
   });
 });

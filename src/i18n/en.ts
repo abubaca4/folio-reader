@@ -99,22 +99,37 @@ export const en = {
   'library.disconnect': 'Remove',
   'library.useForSync': 'Use for Sync',
   'library.syncingHere': 'Active Sync',
-  'library.pushSyncBtn': 'Push history & settings',
-  'library.pushSyncConfirmTitle': 'Push history & settings?',
-  'library.pushSyncConfirmBody':
-    'Upload your current local reading history (progress-index.json.gz) and app settings to {backend}? Existing remote sync files on this backend will be updated/overwritten.',
-  'library.pushSyncSuccess': 'Reading history and settings uploaded to cloud',
+  'library.syncDisabledKeptLocalToast': 'Cloud sync disabled — reading history kept locally',
   'library.switchSyncTitle': 'Switch active sync backend?',
-  'library.switchSyncBody':
-    'You are switching cloud sync to {target}. Choose how to handle your current reading history and app settings:',
-  'library.switchSyncMergeBtn': 'Merge & upload current history and settings (Recommended)',
+  'library.switchSyncBodyEmptyRemote':
+    '"{target}" currently has no sync history. Choose how to proceed with your local reading history and settings:',
+  'library.switchSyncBodyPopulatedRemote':
+    'Both this device and "{target}" have reading history. Choose which history to keep:',
+  'library.switchSyncUploadLocalBtn': 'Upload local history & settings to cloud (Recommended)',
+  'library.switchSyncUploadLocalHint':
+    'Keeps all local history and settings and uploads them to {target}.',
+  'library.switchSyncStartEmptyBtn': 'Start with empty cloud history',
+  'library.switchSyncStartEmptyHint':
+    'Clears uncached remote-only entries (cached books remain on this device) and leaves {target} clean.',
+  'library.switchSyncMergeBtn': 'Merge histories (Recommended)',
   'library.switchSyncMergeHint':
-    'Keeps local reading history and settings, merges any entries from {target} without deleting books, and uploads the result.',
-  'library.switchSyncLoadRemoteBtn': 'Load from new backend only',
-  'library.switchSyncLoadRemoteHint':
-    'Replaces remote-only history entries with {target} (locally cached books stay on this device) and applies remote settings if present.',
-  'library.switchSyncMergeSuccess': 'History and settings merged & uploaded to {target}',
+    'Unions local and {target} entries cleanly (newer position wins) and uploads the merged result.',
+  'library.switchSyncUseLocalBtn': 'Use local (overwrite cloud)',
+  'library.switchSyncUseLocalHint':
+    'Uploads local history and settings to {target}, replacing its remote sync files.',
+  'library.switchSyncUseCloudBtn': 'Use cloud (replace local)',
+  'library.switchSyncUseCloudHint':
+    'Replaces uncached history entries with {target} (cached books stay on device) and applies remote settings if present.',
+  'library.switchSyncUploadSuccess': 'Uploaded reading history and settings to {target}',
+  'library.switchSyncStartEmptySuccess': 'Switched sync to empty {target}',
+  'library.switchSyncMergeSuccess': 'Merged reading histories with {target}',
   'library.switchSyncLoadSuccess': 'Loaded reading history from {target}',
+  'library.uncachedBookTitle': 'Book not cached',
+  'library.uncachedBookBody':
+    '"{title}" ({fileName}) is saved in your history ({percent}%) without a cached file on this device.',
+  'library.openFromDevice': 'Open from device',
+  'library.openFromCloudChooseSource': 'Choose cloud source to look for this book:',
+  'library.cloudLookingFor': 'Looking for: {target}',
   'library.chooseCloudSource': 'Choose Cloud Source',
   'library.noCloudSources': 'Connect a cloud source below first.',
   'library.refreshCatalog': 'Refresh Catalog',

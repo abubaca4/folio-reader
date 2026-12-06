@@ -6,6 +6,7 @@ import {
   CacheManager,
   getBookMetadata,
   getBookState,
+  getPersistedProgressIndex,
   putBookMetadata,
   putBookState,
 } from '@/storage';
@@ -126,8 +127,10 @@ export async function openOrCacheCloudBook(
   let matchedIndexEntry: import('./bookIdentity').ProgressIndexEntry | undefined;
   let restoredState: BookStateRecord | undefined;
 
-  if (syncEngine) {
-    const progressIdx = await syncEngine.getCachedOrLoadProgressIndex();
+  const progressIdx = syncEngine
+    ? await syncEngine.getCachedOrLoadProgressIndex()
+    : await getPersistedProgressIndex();
+  if (progressIdx.length > 0) {
     const match = matchBookIdentity(progressIdx, {
       contentHash: contentHash || undefined,
       providerHash: entry.providerHash,

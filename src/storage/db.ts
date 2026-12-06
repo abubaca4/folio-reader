@@ -590,7 +590,68 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
 const SYNC_CACHE_INDEX_IDB_KEY = 'progressIndex';
 const SYNC_CACHE_TOMBSTONES_IDB_KEY = 'tombstones';
 const SYNC_CACHE_BASELINE_PREFIX = 'baseline:';
+const LAST_SYNC_AT_STORAGE_KEY = 'folio-reader-last-sync-at-v1';
+const LAST_SYNC_MAP_STORAGE_KEY = 'folio-reader-last-sync-map-v1';
 let persistedProgressIndexRev = 0;
+
+function readPersistedLastSyncMap(): Record<string, number> {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+      const raw = window.localStorage.getItem(LAST_SYNC_MAP_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          out[k] = v;
+        }
+      }
+      return out;
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return {};
+}
+
+export function readPersistedLastSyncAt(backendId: string | null): number | null {
+  if (!backendId) return null;
+  const map = readPersistedLastSyncMap();
+  return map[backendId] ?? null;
+}
+
+export function writePersistedLastSyncAt(backendId: string | null, ts: number | null): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      if (!backendId) {
+        if (ts === null) {
+          window.localStorage.removeItem(LAST_SYNC_MAP_STORAGE_KEY);
+          window.localStorage.removeItem(LAST_SYNC_AT_STORAGE_KEY);
+        }
+        return;
+      }
+      const map = readPersistedLastSyncMap();
+      if (ts && ts > 0) {
+        map[backendId] = ts;
+      } else {
+        delete map[backendId];
+      }
+      if (Object.keys(map).length === 0) {
+        window.localStorage.removeItem(LAST_SYNC_MAP_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(LAST_SYNC_MAP_STORAGE_KEY, JSON.stringify(map));
+      }
+    }
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
+export function deletePersistedLastSyncAt(backendId: string): void {
+  if (!backendId.trim()) return;
+  writePersistedLastSyncAt(backendId, null);
+}
 
 export interface SyncBackendBaseline {
   backendId: string;

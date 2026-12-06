@@ -27,6 +27,7 @@ export interface CloudBrowserViewProps {
   cachedBooks: BookMetadata[];
   progressIndex: readonly ProgressIndexEntry[];
   busy: boolean;
+  lookupHint?: string | null;
   onBack: () => void;
   onOpenCloudBook: (entry: CloudFileEntry) => void;
   onCacheOrPinCloudBook: (entry: CloudFileEntry, cachedMeta?: BookMetadata) => void;
@@ -99,6 +100,7 @@ export function CloudBrowserView({
   cachedBooks,
   progressIndex,
   busy,
+  lookupHint,
   onBack,
   onOpenCloudBook,
   onCacheOrPinCloudBook,
@@ -280,6 +282,12 @@ export function CloudBrowserView({
           );
         })}
       </nav>
+
+      {lookupHint && (
+        <div class="status-banner" role="status" data-testid="cloud-lookup-hint">
+          {t('library.cloudLookingFor', { target: lookupHint })}
+        </div>
+      )}
 
       {refreshProgress && (
         <div class="status-banner" role="status" data-testid="catalog-refresh-status">

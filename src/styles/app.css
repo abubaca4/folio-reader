@@ -2264,14 +2264,6 @@
   flex-shrink: 0;
 }
 
-.cloud-conn-sync-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
 .sync-switch-actions {
   display: flex;
   flex-direction: column;

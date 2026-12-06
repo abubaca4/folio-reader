@@ -27,6 +27,8 @@ import {
   putPersistedProgressIndex,
   putPersistedTombstones,
   putSyncBackendBaseline,
+  readPersistedLastSyncAt,
+  writePersistedLastSyncAt,
 } from '@/storage/db';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
@@ -142,7 +144,22 @@ export interface SyncEngineStatus {
   lastErrorProvider?: string;
 }
 
-export type SyncBackendSwitchStrategy = 'merge-upload' | 'load-remote-only';
+export type SyncBackendSwitchStrategy =
+  | 'upload-local'
+  | 'start-empty'
+  | 'merge'
+  | 'use-local'
+  | 'use-cloud'
+  | 'merge-upload'
+  | 'load-remote-only';
+
+export interface SyncBackendProbeResult {
+  backendId: string;
+  hasRemoteData: boolean;
+  remoteEntryCount: number;
+  remoteSettings: RemoteSettingsFile | null;
+  remoteBundle: { entries: ProgressIndexEntry[]; tombstones: DeletionTombstones };
+}
 
 export interface CloudSyncEngineOptions {
   getSyncProvider: () => SyncProvider | null;
@@ -312,64 +329,6 @@ function areEntriesEquivalent(a: ProgressIndexEntry, b: ProgressIndexEntry): boo
     a.anchor?.charOffset === b.anchor?.charOffset &&
     (a.bookmarks?.length ?? 0) === (b.bookmarks?.length ?? 0)
   );
-}
-
-const LAST_SYNC_AT_STORAGE_KEY = 'folio-reader-last-sync-at-v1';
-const LAST_SYNC_MAP_STORAGE_KEY = 'folio-reader-last-sync-map-v1';
-
-function readPersistedLastSyncMap(): Record<string, number> {
-  try {
-    if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
-      const raw = window.localStorage.getItem(LAST_SYNC_MAP_STORAGE_KEY);
-      if (!raw) return {};
-      const parsed = JSON.parse(raw) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-      const out: Record<string, number> = {};
-      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
-          out[k] = v;
-        }
-      }
-      return out;
-    }
-  } catch {
-    // Ignore storage read errors.
-  }
-  return {};
-}
-
-function readPersistedLastSyncAt(backendId: string | null): number | null {
-  if (!backendId) return null;
-  const map = readPersistedLastSyncMap();
-  if (map[backendId]) return map[backendId]!;
-  return null;
-}
-
-function writePersistedLastSyncAt(backendId: string | null, ts: number | null): void {
-  try {
-    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-      if (!backendId) {
-        if (ts === null) {
-          window.localStorage.removeItem(LAST_SYNC_MAP_STORAGE_KEY);
-          window.localStorage.removeItem(LAST_SYNC_AT_STORAGE_KEY);
-        }
-        return;
-      }
-      const map = readPersistedLastSyncMap();
-      if (ts && ts > 0) {
-        map[backendId] = ts;
-      } else {
-        delete map[backendId];
-      }
-      if (Object.keys(map).length === 0) {
-        window.localStorage.removeItem(LAST_SYNC_MAP_STORAGE_KEY);
-      } else {
-        window.localStorage.setItem(LAST_SYNC_MAP_STORAGE_KEY, JSON.stringify(map));
-      }
-    }
-  } catch {
-    // Ignore storage write errors.
-  }
 }
 
 export class CloudSyncEngine {
@@ -754,7 +713,8 @@ export class CloudSyncEngine {
   private async syncSettingsWithProvider(
     provider: SyncProvider,
     localSettingsDirty: boolean,
-    mode: 'merge' | 'push-only' | 'pull-only' = 'merge'
+    mode: 'merge' | 'push-only' | 'pull-only' = 'merge',
+    preloadedRemoteSettings?: RemoteSettingsFile | null
   ): Promise<number> {
     if (mode === 'push-only') {
       const localUpdatedAt = getSyncedSettingsUpdatedAt();
@@ -769,8 +729,13 @@ export class CloudSyncEngine {
       return effectiveUpdatedAt;
     }
 
-    const remoteRaw = await provider.readSyncFile(SYNC_SETTINGS_PATH);
-    const remoteFile = remoteRaw ? decodeJsonUtf8<RemoteSettingsFile>(remoteRaw) : null;
+    let remoteFile: RemoteSettingsFile | null;
+    if (preloadedRemoteSettings !== undefined) {
+      remoteFile = preloadedRemoteSettings;
+    } else {
+      const remoteRaw = await provider.readSyncFile(SYNC_SETTINGS_PATH);
+      remoteFile = remoteRaw ? decodeJsonUtf8<RemoteSettingsFile>(remoteRaw) : null;
+    }
     const localUpdatedAt = getSyncedSettingsUpdatedAt();
 
     if (mode === 'pull-only') {
@@ -951,21 +916,73 @@ export class CloudSyncEngine {
   }
 
   /**
-   * Explicitly migrates or replaces sync state when switching Active Sync Backend:
-   * - `'merge-upload'`: keeps current local history & settings, unions with remote (no false deletions),
-   *   and uploads the merged index and settings to the target backend.
-   * - `'load-remote-only'`: replaces remote-only history entries with the target backend's remote index
-   *   (always preserving books physically cached on this device) and applies remote settings if present.
+   * Probes a target sync backend to check authentication and whether `progress-index.json.gz`
+   * or `settings.json` already exists on it. Throws `CloudStorageError` / network errors so callers
+   * can abort backend switching cleanly without losing the previous backend or local data.
+   */
+  async probeSyncBackend(
+    targetProvider: SyncProvider,
+    explicitBackendId?: string
+  ): Promise<SyncBackendProbeResult> {
+    const backendId = this.resolveBackendKey(targetProvider, explicitBackendId);
+    if (!backendId) {
+      throw new CloudStorageError({
+        code: 'INVALID_PATH',
+        providerType: targetProvider.providerType,
+        message: 'Missing sync backend identifier',
+      });
+    }
+    if (!this.isOnline()) {
+      throw new CloudStorageError({
+        code: 'NETWORK_ERROR',
+        providerType: targetProvider.providerType,
+      });
+    }
+    const authed = await targetProvider.isAuthenticated();
+    if (!authed) {
+      throw new CloudStorageError({
+        code: 'AUTH_EXPIRED',
+        providerType: targetProvider.providerType,
+        status: 401,
+      });
+    }
+    const [remoteBundle, remoteSettingsRaw] = await Promise.all([
+      this.readRemoteProgressIndexBundle(targetProvider),
+      targetProvider.readSyncFile(SYNC_SETTINGS_PATH),
+    ]);
+    const remoteSettings = remoteSettingsRaw
+      ? decodeJsonUtf8<RemoteSettingsFile>(remoteSettingsRaw)
+      : null;
+    const hasRemoteData =
+      remoteBundle.entries.length > 0 ||
+      Object.keys(remoteBundle.tombstones).length > 0 ||
+      remoteSettings !== null;
+    return {
+      backendId,
+      hasRemoteData,
+      remoteEntryCount: remoteBundle.entries.length,
+      remoteSettings,
+      remoteBundle,
+    };
+  }
+
+  /**
+   * Explicitly migrates, overwrites, or initializes sync state when switching Active Sync Backend:
+   * - `'upload-local'` / `'use-local'`: uploads local history & settings to target backend (overwriting remote).
+   * - `'start-empty'`: clears non-cached remote-only entries (preserving physically cached books), leaving target clean.
+   * - `'merge'` / `'merge-upload'`: unions local & remote history (newer wins, no false deletions) and uploads merged result.
+   * - `'use-cloud'` / `'load-remote-only'`: replaces non-cached entries with target's remote index (preserving cached books)
+   *   and applies target's remote settings if present.
    */
   async switchSyncBackend(
     targetProvider: SyncProvider,
     strategy: SyncBackendSwitchStrategy,
-    options?: { backendId?: string }
+    options?: { backendId?: string; preloadedProbe?: SyncBackendProbeResult }
   ): Promise<SyncCycleResult> {
     if (this.activeSyncPromise) {
       await this.activeSyncPromise.catch(() => {});
     }
-    const run = this.runSwitchSyncBackend(targetProvider, strategy, options?.backendId);
+    const run = this.runSwitchSyncBackend(targetProvider, strategy, options);
     this.activeSyncPromise = run;
     try {
       return await run;
@@ -977,9 +994,13 @@ export class CloudSyncEngine {
   private async runSwitchSyncBackend(
     targetProvider: SyncProvider,
     strategy: SyncBackendSwitchStrategy,
-    explicitBackendId?: string
+    options?: { backendId?: string; preloadedProbe?: SyncBackendProbeResult }
   ): Promise<SyncCycleResult> {
-    const backendId = this.resolveBackendKey(targetProvider, explicitBackendId);
+    if (strategy === 'upload-local' || strategy === 'use-local') {
+      return this.runPushLocalToCloud(targetProvider, options?.backendId);
+    }
+
+    const backendId = this.resolveBackendKey(targetProvider, options?.backendId);
     if (!backendId) {
       return {
         outcome: 'no-provider',
@@ -1035,9 +1056,88 @@ export class CloudSyncEngine {
     });
 
     try {
+      const preloadedProbe = options?.preloadedProbe;
+      if (strategy === 'start-empty') {
+        const [localIndexBefore, localBooks, localStates] = await Promise.all([
+          getPersistedProgressIndex(),
+          listBooks(),
+          listBookStates(),
+        ]);
+        const stateByHash = new Map(localStates.map((s) => [s.pathHash, s]));
+        const prevByBookId = new Map(localIndexBefore.map((e) => [e.bookId, e]));
+        const cachedOnlyEntries: ProgressIndexEntry[] = [];
+
+        for (const meta of localBooks) {
+          const st = stateByHash.get(meta.pathHash);
+          const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(
+            meta,
+            []
+          );
+          const prevEntry = prevByBookId.get(bookId);
+          cachedOnlyEntries.push(
+            this.buildProgressIndexEntry(
+              updatedMeta,
+              st ?? {
+                pathHash: updatedMeta.pathHash,
+                updatedAt: prevEntry?.t ?? updatedMeta.lastOpenedAt ?? 0,
+                percent: prevEntry?.p ?? 0,
+                anchor: prevEntry?.anchor,
+                bookmarks: prevEntry?.bookmarks,
+                syncBookId: bookId,
+                perBookOverrides: prevEntry?.perBookOverrides,
+              },
+              bookId,
+              contentHash || prevEntry?.contentHash || ''
+            )
+          );
+        }
+
+        const sortedIndex = await this.persistAndCacheProgressIndex(cachedOnlyEntries);
+        await putPersistedTombstones({});
+        await this.persistLocalSnapshotBackup(sortedIndex, {});
+        await clearSyncQueue();
+
+        const finishedAt = this.now();
+        this.lastBackgroundPullAt = finishedAt;
+        writePersistedLastSyncAt(backendId, finishedAt);
+        await putSyncBackendBaseline({
+          backendId,
+          entries: [],
+          tombstones: {},
+          lastSyncAt: finishedAt,
+          settingsUpdatedAt: getSyncedSettingsUpdatedAt(),
+        });
+
+        this.updateStatus({
+          isSyncing: false,
+          lastSyncAt: finishedAt,
+          pendingCount: 0,
+          lastOutcome: 'synced',
+          lastError: undefined,
+          lastErrorCode: undefined,
+          lastErrorProvider: undefined,
+        });
+
+        this.emitSyncUpdated({
+          reason: 'sync-cycle',
+          pulledBooks: 0,
+          syncedBooks: 0,
+        });
+
+        return {
+          outcome: 'synced',
+          lastSyncAt: finishedAt,
+          syncedBooks: 0,
+          pulledBooks: 0,
+          conflicts: 0,
+        };
+      }
+
       const [remoteBundle, localIndexBefore, localTombstones, localBooks, localStates] =
         await Promise.all([
-          this.readRemoteProgressIndexBundle(targetProvider),
+          preloadedProbe
+            ? Promise.resolve(preloadedProbe.remoteBundle)
+            : this.readRemoteProgressIndexBundle(targetProvider),
           getPersistedProgressIndex(),
           getPersistedTombstones(),
           listBooks(),
@@ -1046,7 +1146,7 @@ export class CloudSyncEngine {
 
       const stateByHash = new Map(localStates.map((s) => [s.pathHash, s]));
 
-      if (strategy === 'load-remote-only') {
+      if (strategy === 'use-cloud' || strategy === 'load-remote-only') {
         const nextMap = new Map<string, ProgressIndexEntry>();
         for (const remoteEntry of remoteBundle.entries) {
           const tombAt = remoteBundle.tombstones[remoteEntry.bookId];
@@ -1098,7 +1198,12 @@ export class CloudSyncEngine {
         const sortedIndex = await this.persistAndCacheProgressIndex(Array.from(nextMap.values()));
         await putPersistedTombstones(remoteBundle.tombstones);
         await this.persistLocalSnapshotBackup(sortedIndex, remoteBundle.tombstones);
-        const settingsTs = await this.syncSettingsWithProvider(targetProvider, false, 'pull-only');
+        const settingsTs = await this.syncSettingsWithProvider(
+          targetProvider,
+          false,
+          'pull-only',
+          preloadedProbe?.remoteSettings
+        );
         await clearSyncQueue();
 
         const finishedAt = this.now();
@@ -1137,7 +1242,7 @@ export class CloudSyncEngine {
         };
       }
 
-      // Strategy: 'merge-upload' (recommended default)
+      // Strategy: 'merge' / 'merge-upload' (recommended default for populated remote)
       const mergedTombstones = mergeTombstones(localTombstones, remoteBundle.tombstones);
       const indexMap = new Map<string, ProgressIndexEntry>();
       for (const remoteEntry of remoteBundle.entries) {
@@ -1214,7 +1319,12 @@ export class CloudSyncEngine {
 
       const sortedIndex = sortProgressIndexEntries(Array.from(indexMap.values()));
       await this.writeRemoteProgressIndex(targetProvider, sortedIndex, mergedTombstones);
-      const settingsTs = await this.syncSettingsWithProvider(targetProvider, true, 'merge');
+      const settingsTs = await this.syncSettingsWithProvider(
+        targetProvider,
+        true,
+        'merge',
+        preloadedProbe?.remoteSettings
+      );
       await clearSyncQueue();
 
       let pulledBooks = 0;

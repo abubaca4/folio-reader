@@ -22,6 +22,7 @@ import {
   putBookMetadata,
   putBookState,
   putPersistedProgressIndex,
+  putSyncBackendBaseline,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
   saveDeviceSettings,
@@ -1031,7 +1032,7 @@ describe('CloudSyncEngine', () => {
     expect(await getPersistedTombstones()).toEqual({ bk_very_old: nowTs });
   });
 
-  it('switchSyncBackend merge-upload preserves cached & remote-only history from A and uploads to empty B without false deletions', async () => {
+  it('switchSyncBackend upload-local & start-empty handle empty Cloud B cleanly without false 3-way deletions', async () => {
     const providerA = {
       ...createMemorySyncProvider(true),
       sourceId: 'dropbox:acctA',
@@ -1061,7 +1062,6 @@ describe('CloudSyncEngine', () => {
       syncBookId: 'bk_cached_a',
     });
 
-    // Backend A has both the cached book AND a non-cached remote-only book
     const remoteAEntries: ProgressIndexEntry[] = [
       {
         bookId: 'bk_remote_only_a',
@@ -1100,13 +1100,7 @@ describe('CloudSyncEngine', () => {
       now: () => fakeClock,
     });
 
-    // Sync against populated A first
-    const syncARes = await engine.syncNow({ forcePull: true });
-    expect(syncARes.outcome).toBe('synced');
-    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual([
-      'bk_remote_only_a',
-      'bk_cached_a',
-    ]);
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
     const curSynced = loadSyncedSettings();
     saveSyncedSettings({
       ...curSynced,
@@ -1117,32 +1111,50 @@ describe('CloudSyncEngine', () => {
       },
     });
 
-    // Switch to empty WebDAV B via Merge & upload
+    // Probe empty B -> hasRemoteData === false
+    const probeB = await engine.probeSyncBackend(providerB, 'webdav:acctB');
+    expect(probeB.hasRemoteData).toBe(false);
+    expect(probeB.remoteEntryCount).toBe(0);
+
+    // 1. upload-local preserves remote-only + cached entries & settings and uploads to empty B
     fakeClock = 30_000;
-    const mergeRes = await engine.switchSyncBackend(providerB, 'merge-upload', {
+    const uploadRes = await engine.switchSyncBackend(providerB, 'upload-local', {
       backendId: 'webdav:acctB',
+      preloadedProbe: probeB,
     });
-    expect(mergeRes.outcome).toBe('synced');
-    activeBackendId = 'webdav:acctB';
-    activeProvider = providerB;
-
-    // Both remote-only & cached entries + settings are preserved locally AND uploaded to B
-    const localAfterMerge = await getPersistedProgressIndex();
-    expect(localAfterMerge.map((e) => e.bookId)).toEqual(['bk_remote_only_a', 'bk_cached_a']);
-
-    const remoteBEntries = await engine.readRemoteProgressIndex(providerB);
-    expect(remoteBEntries.map((e) => e.bookId)).toEqual(['bk_remote_only_a', 'bk_cached_a']);
+    expect(uploadRes.outcome).toBe('synced');
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual([
+      'bk_remote_only_a',
+      'bk_cached_a',
+    ]);
+    expect((await engine.readRemoteProgressIndex(providerB)).map((e) => e.bookId)).toEqual([
+      'bk_remote_only_a',
+      'bk_cached_a',
+    ]);
     const uploadedSettings = JSON.parse(
       new TextDecoder().decode(providerB.files.get(SYNC_SETTINGS_PATH)!)
     ) as RemoteSettingsFile;
     expect(uploadedSettings.settings.fontSize).toBe(23);
+    expect((await getSyncBackendBaseline('webdav:acctB'))?.lastSyncAt).toBe(30_000);
 
-    const baselineB = await getSyncBackendBaseline('webdav:acctB');
-    expect(baselineB?.lastSyncAt).toBe(30_000);
-    expect(baselineB?.entries.map((e) => e.bookId)).toEqual(['bk_remote_only_a', 'bk_cached_a']);
+    // 2. start-empty on fresh empty C clears remote-only entries locally while preserving cached books and leaving C empty
+    const providerC = {
+      ...createMemorySyncProvider(true),
+      sourceId: 'webdav:acctC',
+      displayName: 'WebDAV C',
+    };
+    fakeClock = 35_000;
+    const emptyRes = await engine.switchSyncBackend(providerC, 'start-empty', {
+      backendId: 'webdav:acctC',
+    });
+    expect(emptyRes.outcome).toBe('synced');
+    expect(providerC.files.size).toBe(0);
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual(['bk_cached_a']);
+    expect(await getBookMetadata(cachedBook.pathHash)).toBeDefined();
+    expect((await getSyncBackendBaseline('webdav:acctC'))?.entries).toEqual([]);
   });
 
-  it('switchSyncBackend load-remote-only replaces remote-only entries while preserving physically cached books', async () => {
+  it('switchSyncBackend merge, use-local, and use-cloud execute populated Cloud B transitions accurately', async () => {
     const providerA = {
       ...createMemorySyncProvider(true),
       sourceId: 'dropbox:acctA',
@@ -1172,13 +1184,13 @@ describe('CloudSyncEngine', () => {
       syncBookId: 'bk_physically_cached',
     });
 
-    await putPersistedProgressIndex([
+    const initialLocal: ProgressIndexEntry[] = [
       {
-        bookId: 'bk_old_remote_only',
-        contentHash: 'h-old-remote',
-        pathSuffix: 'old/remote.fb2',
-        fileName: 'remote.fb2',
-        title: 'Old Remote Only',
+        bookId: 'bk_local_only',
+        contentHash: 'h-local-only',
+        pathSuffix: 'old/localonly.fb2',
+        fileName: 'localonly.fb2',
+        title: 'Local Only',
         p: 80,
         t: 15_000,
       },
@@ -1191,7 +1203,8 @@ describe('CloudSyncEngine', () => {
         p: 33.3,
         t: 6_000,
       },
-    ]);
+    ];
+    await putPersistedProgressIndex(initialLocal);
 
     const newRemoteEntries: ProgressIndexEntry[] = [
       {
@@ -1242,20 +1255,68 @@ describe('CloudSyncEngine', () => {
       now: () => 40_000,
     });
 
-    const loadRes = await engine.switchSyncBackend(providerB, 'load-remote-only', {
-      backendId: 'webdav:acctB',
-    });
-    expect(loadRes.outcome).toBe('synced');
+    const probeB = await engine.probeSyncBackend(providerB, 'webdav:acctB');
+    expect(probeB.hasRemoteData).toBe(true);
+    expect(probeB.remoteEntryCount).toBe(1);
 
-    const localIds = (await getPersistedProgressIndex()).map((e) => e.bookId);
-    expect(localIds).not.toContain('bk_old_remote_only');
-    expect(localIds).toContain('bk_from_b');
-    expect(localIds).toContain('bk_physically_cached');
+    // 1. use-cloud replaces remote-only entries while preserving physically cached books & applying B's settings
+    const cloudRes = await engine.switchSyncBackend(providerB, 'use-cloud', {
+      backendId: 'webdav:acctB',
+      preloadedProbe: probeB,
+    });
+    expect(cloudRes.outcome).toBe('synced');
+    const afterCloudIds = (await getPersistedProgressIndex()).map((e) => e.bookId);
+    expect(afterCloudIds).not.toContain('bk_local_only');
+    expect(afterCloudIds).toContain('bk_from_b');
+    expect(afterCloudIds).toContain('bk_physically_cached');
     expect(await getBookMetadata(cachedBook.pathHash)).toBeDefined();
     expect(loadSyncedSettings().fontSize).toBe(19);
+
+    // 2. merge unions local + remote and uploads merged result
+    await putPersistedProgressIndex([
+      ...initialLocal,
+      {
+        bookId: 'bk_extra_local',
+        contentHash: 'h-extra',
+        pathSuffix: 'books/extra.fb2',
+        fileName: 'extra.fb2',
+        title: 'Extra',
+        p: 10,
+        t: 16_000,
+      },
+    ]);
+    const mergeRes = await engine.switchSyncBackend(providerB, 'merge', {
+      backendId: 'webdav:acctB',
+    });
+    expect(mergeRes.outcome).toBe('synced');
+    const remoteAfterMerge = (await engine.readRemoteProgressIndex(providerB)).map((e) => e.bookId);
+    expect(remoteAfterMerge).toContain('bk_from_b');
+    expect(remoteAfterMerge).toContain('bk_extra_local');
+    expect(remoteAfterMerge).toContain('bk_physically_cached');
+
+    // 3. use-local overwrites Cloud B with current local history & settings
+    await putPersistedProgressIndex(initialLocal);
+    saveSyncedSettings({
+      ...curRemoteBase,
+      fontSize: 29,
+      typography: {
+        ...curRemoteBase.typography,
+        body: { ...curRemoteBase.typography.body, sizePx: 29 },
+      },
+    });
+    const useLocalRes = await engine.switchSyncBackend(providerB, 'use-local', {
+      backendId: 'webdav:acctB',
+    });
+    expect(useLocalRes.outcome).toBe('synced');
+    const remoteAfterUseLocal = (await engine.readRemoteProgressIndex(providerB)).map((e) => e.bookId);
+    expect(remoteAfterUseLocal).toEqual(['bk_local_only', 'bk_physically_cached']);
+    const overwrittenSettings = JSON.parse(
+      new TextDecoder().decode(providerB.files.get(SYNC_SETTINGS_PATH)!)
+    ) as RemoteSettingsFile;
+    expect(overwrittenSettings.settings.fontSize).toBe(29);
   });
 
-  it('isolates per-backend baselines across A -> B -> A switches and treats unbaselined sync as union merge', async () => {
+  it('isolates baselines across A -> Local -> A and A -> B -> A, and cleans only removed account baseline', async () => {
     const providerA = {
       ...createMemorySyncProvider(true),
       sourceId: 'dropbox:isoA',
@@ -1294,8 +1355,31 @@ describe('CloudSyncEngine', () => {
       await nodeCompute.gzipCompress(new TextEncoder().encode(JSON.stringify([entryB])))
     );
 
-    let currentBackendId = 'dropbox:isoA';
-    let currentProvider: SyncProvider = providerA;
+    const store = new ConnectionStore({
+      storage: createMemoryKV(),
+      sessionStorage: createMemoryKV(),
+      providerFactoryOptions: {
+        tokenStorage: createMemoryKV(),
+        pkceStorage: createMemoryKV(),
+      },
+    });
+    store.upsertDropboxConnection({
+      sourceId: 'dropbox:isoA',
+      displayName: 'Backend A',
+      appKey: 'key-a',
+      booksSubfolder: '',
+    });
+    store.upsertWebDavConnection({
+      sourceId: 'webdav:isoB',
+      displayName: 'Backend B',
+      baseUrl: 'https://nas.example.com/dav',
+      booksRootPath: '',
+      auth: { type: 'none' },
+    });
+    store.setActiveSyncSourceId('dropbox:isoA');
+
+    let currentBackendId: string | null = 'dropbox:isoA';
+    let currentProvider: SyncProvider | null = providerA;
     let clock = 50_000;
 
     const engine = new CloudSyncEngine({
@@ -1306,105 +1390,86 @@ describe('CloudSyncEngine', () => {
       now: () => clock,
     });
 
-    // 1. Sync with A -> creates baseline A only
+    // 1. A synced -> baseline A exists
     expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
-    const baseA1 = await getSyncBackendBaseline('dropbox:isoA');
-    expect(baseA1?.lastSyncAt).toBe(50_000);
-    expect(baseA1?.entries.map((e) => e.bookId)).toEqual(['bk_iso_a']);
-    expect(await getSyncBackendBaseline('webdav:isoB')).toBeNull();
+    expect((await getSyncBackendBaseline('dropbox:isoA'))?.lastSyncAt).toBe(50_000);
 
-    // 2. Switch to unbaselined B using plain syncNow -> union merge preserves A's remote-only entry
+    // 2. A -> Local -> A: switching to Local preserves progressIndex AND baseline A
+    currentBackendId = null;
+    currentProvider = null;
+    await engine.notifySyncBackendChanged(null);
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual(['bk_iso_a']);
+    expect((await getSyncBackendBaseline('dropbox:isoA'))?.lastSyncAt).toBe(50_000);
+
+    currentBackendId = 'dropbox:isoA';
+    currentProvider = providerA;
+    clock = 55_000;
+    await engine.notifySyncBackendChanged('dropbox:isoA');
+    expect(engine.getStatus().lastSyncAt).toBe(50_000);
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+    expect((await getSyncBackendBaseline('dropbox:isoA'))?.lastSyncAt).toBe(55_000);
+
+    // 3. A -> B -> A: switching to unbaselined B unions entries; baselines remain isolated
     currentBackendId = 'webdav:isoB';
     currentProvider = providerB;
     clock = 60_000;
     expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
-
     expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual([
       'bk_iso_b',
       'bk_iso_a',
     ]);
-    expect((await engine.readRemoteProgressIndex(providerB)).map((e) => e.bookId)).toEqual([
-      'bk_iso_b',
-      'bk_iso_a',
-    ]);
-
-    // Baseline A remains untouched at t=50_000, while baseline B is isolated at t=60_000
-    expect((await getSyncBackendBaseline('dropbox:isoA'))?.lastSyncAt).toBe(50_000);
+    expect((await getSyncBackendBaseline('dropbox:isoA'))?.lastSyncAt).toBe(55_000);
     expect((await getSyncBackendBaseline('webdav:isoB'))?.lastSyncAt).toBe(60_000);
 
-    // 3. Switch back A via Load from new backend only, then notify backend disabled -> preserves local history
-    clock = 70_000;
-    await engine.switchSyncBackend(providerA, 'load-remote-only', { backendId: 'dropbox:isoA' });
-    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual(['bk_iso_a']);
-    expect((await getSyncBackendBaseline('dropbox:isoA'))?.lastSyncAt).toBe(70_000);
-    expect((await getSyncBackendBaseline('webdav:isoB'))?.entries.map((e) => e.bookId)).toEqual([
+    // 4. Removing active sync account B falls back to Local-only cleanly and removes ONLY B's baseline
+    store.setActiveSyncSourceId('webdav:isoB');
+    await putSyncBackendBaseline({
+      backendId: 'dropbox:isoA',
+      entries: [entryA],
+      tombstones: {},
+      lastSyncAt: 55_000,
+    });
+    await store.removeConnection('webdav:isoB');
+    expect(store.getActiveSyncSourceId()).toBeNull();
+    expect(await getSyncBackendBaseline('webdav:isoB')).toBeNull();
+    expect((await getSyncBackendBaseline('dropbox:isoA'))?.lastSyncAt).toBe(55_000);
+    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual([
       'bk_iso_b',
       'bk_iso_a',
     ]);
-
-    // Disabling sync does NOT wipe local progressIndex
-    await engine.notifySyncBackendChanged(null);
-    expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual(['bk_iso_a']);
   });
 
-  it('pushLocalToCloud uploads local progress-index.json.gz and settings, updates baseline, and surfaces CloudStorageError', async () => {
-    const provider = {
-      ...createMemorySyncProvider(true),
-      sourceId: 'webdav:push1',
-      displayName: 'Push WebDAV',
+  it('probeSyncBackend surfaces CloudStorageError on auth/network failure', async () => {
+    const unauthProvider = {
+      ...createMemorySyncProvider(false),
+      sourceId: 'webdav:bad',
+      displayName: 'Unauth WebDAV',
     };
-    await putPersistedProgressIndex([
-      {
-        bookId: 'bk_push_1',
-        contentHash: 'hash-push-1',
-        pathSuffix: 'books/push.fb2',
-        fileName: 'push.fb2',
-        title: 'Push Book',
-        p: 91.2,
-        t: 88_000,
-      },
-    ]);
-    const curPushSynced = loadSyncedSettings();
-    saveSyncedSettings({
-      ...curPushSynced,
-      fontSize: 25,
-      typography: {
-        ...curPushSynced.typography,
-        body: { ...curPushSynced.typography.body, sizePx: 25 },
-      },
-    });
-
     const engine = new CloudSyncEngine({
-      getSyncProvider: () => provider,
-      getActiveSyncSourceId: () => 'webdav:push1',
+      getSyncProvider: () => null,
       fileStore: createMemoryFileStore(),
       compute: nodeCompute,
-      now: () => 95_000,
+    });
+    await expect(engine.probeSyncBackend(unauthProvider, 'webdav:bad')).rejects.toMatchObject({
+      code: 'AUTH_EXPIRED',
+      providerType: 'dropbox',
     });
 
-    const pushRes = await engine.pushLocalToCloud();
-    expect(pushRes.outcome).toBe('synced');
-    expect(pushRes.syncedBooks).toBe(1);
-    expect((await engine.readRemoteProgressIndex(provider)).map((e) => e.bookId)).toEqual([
-      'bk_push_1',
-    ]);
-    const pushedSettings = JSON.parse(
-      new TextDecoder().decode(provider.files.get(SYNC_SETTINGS_PATH)!)
-    ) as RemoteSettingsFile;
-    expect(pushedSettings.settings.fontSize).toBe(25);
-    expect((await getSyncBackendBaseline('webdav:push1'))?.lastSyncAt).toBe(95_000);
-
-    // Failure surfaces CloudStorageError code cleanly
-    provider.writeSyncFile = async () => {
-      throw new CloudStorageError({
-        code: 'INSUFFICIENT_SPACE',
-        providerType: 'webdav',
-        status: 507,
-      });
+    const spaceErrProvider: SyncProvider = {
+      ...createMemorySyncProvider(true),
+      sourceId: 'webdav:err',
+      providerType: 'webdav',
+      async readSyncFile() {
+        throw new CloudStorageError({
+          code: 'SERVER_ERROR',
+          providerType: 'webdav',
+          status: 500,
+        });
+      },
     };
-    const errRes = await engine.pushLocalToCloud();
-    expect(errRes.outcome).toBe('error');
-    expect(errRes.errorCode).toBe('INSUFFICIENT_SPACE');
-    expect(errRes.errorProvider).toBe('webdav');
+    await expect(engine.probeSyncBackend(spaceErrProvider, 'webdav:err')).rejects.toMatchObject({
+      code: 'SERVER_ERROR',
+      providerType: 'webdav',
+    });
   });
 });
