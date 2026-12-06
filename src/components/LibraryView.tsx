@@ -30,13 +30,17 @@ import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
   CloudStorageError,
+  deleteCoverThumbnail,
+  ensureCoverThumbnailForBook,
   formatCloudError,
   getAsset,
   getConnectionStore,
+  getCoverThumbnail,
   getPersistedProgressIndex,
   listBooks,
   listBookStates,
   parseSourceUri,
+  resolveCanonicalBookThumbnailId,
   type StorageBreakdown,
   stripLocalCloudCachePrefix,
 } from '@/storage';
@@ -253,28 +257,57 @@ function UncachedBookPromptModal({
   );
 }
 
-function BookCoverThumb({ book, format }: { book?: BookMetadata; format: string }) {
+function BookCoverThumb({
+  book,
+  bookId,
+  format,
+}: {
+  book?: BookMetadata;
+  bookId?: string;
+  format: string;
+}) {
   const [url, setUrl] = useState<string | null>(null);
+  const resolvedBookId =
+    bookId?.trim() || (book ? resolveCanonicalBookThumbnailId(book) : '');
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
-    if (!book?.coverAssetId) {
-      setUrl(null);
-      return;
-    }
-    void getAsset(book.pathHash, book.coverAssetId).then((asset) => {
-      if (!active || !asset) return;
-      objectUrl = URL.createObjectURL(asset.blob);
-      setUrl(objectUrl);
-    });
+
+    const loadCover = async () => {
+      if (resolvedBookId) {
+        const thumb = await getCoverThumbnail(resolvedBookId).catch(() => undefined);
+        if (!active) return;
+        if (thumb?.blob) {
+          objectUrl = URL.createObjectURL(thumb.blob);
+          setUrl(objectUrl);
+          return;
+        }
+      }
+      if (book?.coverAssetId) {
+        const asset = await getAsset(book.pathHash, book.coverAssetId).catch(() => undefined);
+        if (!active) return;
+        if (asset?.blob) {
+          objectUrl = URL.createObjectURL(asset.blob);
+          setUrl(objectUrl);
+          // Lazily backfill persistent lossy thumbnail for books cached prior to 0.29.0.
+          void ensureCoverThumbnailForBook(book, resolvedBookId).catch(() => null);
+          return;
+        }
+      }
+      if (active) {
+        setUrl(null);
+      }
+    };
+
+    void loadCover();
     return () => {
       active = false;
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [book?.pathHash, book?.coverAssetId]);
+  }, [book?.pathHash, book?.coverAssetId, resolvedBookId]);
 
   if (!url) {
     return (
@@ -1134,7 +1167,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                     onTouchEnd={() => clearLongPressTimer()}
                     onTouchCancel={() => clearLongPressTimer()}
                   >
-                    <BookCoverThumb book={item.localBook} format={item.format} />
+                    <BookCoverThumb
+                      book={item.localBook}
+                      bookId={item.bookId}
+                      format={item.format}
+                    />
 
                     <div class="book-row-info">
                       <div class="book-row-title">{item.title}</div>
@@ -1309,6 +1346,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
               title: contextItem.title,
               authors: contextItem.author ? [contextItem.author] : [],
               genres: [],
+              syncBookId: contextItem.bookId,
               chapterCount: 0,
               totalChars: 0,
               fileSize: contextItem.fileSize ?? 0,
@@ -1343,6 +1381,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                 pathHash: contextItem.localBook?.pathHash,
               });
             } else {
+              if (effectiveBookId) {
+                await deleteCoverThumbnail(effectiveBookId).catch(() => {});
+              }
               await removeLocalProgressIndexEntries({
                 bookId: effectiveBookId,
                 sourceUri: contextItem.sourceUri,

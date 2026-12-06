@@ -11,6 +11,7 @@ import {
   clearSyncQueue,
   deleteBookContentData,
   deleteBookState,
+  deleteCoverThumbnail,
   deleteSyncQueueItems,
   enqueueSyncItem,
   getBookMetadata,
@@ -2155,10 +2156,14 @@ export class CloudSyncEngine {
       }
     }
 
+    if (params.pathHash) {
+      await deleteCoverThumbnail(params.pathHash).catch(() => {});
+    }
     const deletedAt = this.now();
     const tombstones = await getPersistedTombstones();
     for (const id of deletedBookIds) {
       tombstones[id] = Math.max(tombstones[id] ?? 0, deletedAt);
+      await deleteCoverThumbnail(id).catch(() => {});
     }
     await putPersistedTombstones(tombstones);
     this.emitSyncUpdated({ reason: 'history-removed', pulledBooks: 0, syncedBooks: 0 });

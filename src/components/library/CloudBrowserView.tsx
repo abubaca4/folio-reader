@@ -13,17 +13,24 @@ import {
 import { useI18n } from '@/i18n';
 import {
   CloudStorageError,
+  type CoverThumbnailRecord,
   evictDirectoryCachePrefix,
   formatCloudError,
+  getAllCoverThumbnails,
   getCachedDirectoryListing,
   isSupportedCloudBookFileName,
   listCachedDirectoriesForAccount,
   normalizeCachedDirectoryPath,
   putCachedDirectoryListing,
+  resolveCanonicalBookThumbnailId,
   type CachedDirectoryRecord,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
-import { matchRemoteEntryProgress, type ProgressIndexEntry } from '@/sync';
+import {
+  matchBookIdentity,
+  matchRemoteEntryProgress,
+  type ProgressIndexEntry,
+} from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
 
@@ -58,6 +65,7 @@ export interface CloudBrowserViewProps {
 const VIEW_MODE_STORAGE_KEY = 'folio-reader-cloud-view-mode-v1';
 const SORT_PREF_STORAGE_KEY = 'folio-reader-cloud-sort-v1';
 const SEARCH_DEBOUNCE_MS = 300;
+export const CLOUD_MOBILE_BREAKPOINT_PX = 768;
 export const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_BFS_CONCURRENCY = 5;
 
@@ -81,8 +89,18 @@ export const NATURAL_LATIN_FIRST_COLLATOR = new Intl.Collator('en', {
   sensitivity: 'base',
 });
 
-let memoryViewMode: CloudViewMode = 'tiles';
+let memoryViewMode: CloudViewMode | null = null;
 let memorySortPref: CloudSortState = { field: 'name', dir: 'asc', foldersFirst: true };
+
+export function getDefaultCloudViewMode(
+  viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1024
+): CloudViewMode {
+  return viewportWidth < CLOUD_MOBILE_BREAKPOINT_PX ? 'list' : 'details';
+}
+
+export function resetSavedCloudViewModeForTests(): void {
+  memoryViewMode = null;
+}
 
 export function readSavedCloudViewMode(): CloudViewMode {
   try {
@@ -100,7 +118,7 @@ export function readSavedCloudViewMode(): CloudViewMode {
   } catch {
     // Ignore storage access errors.
   }
-  return memoryViewMode;
+  return memoryViewMode ?? getDefaultCloudViewMode();
 }
 
 export function saveCloudViewMode(mode: CloudViewMode): void {
@@ -591,6 +609,99 @@ export function CloudBrowserView({
     return map;
   }, [cachedBooks, sourceProvider.sourceId]);
 
+  const cachedByNameAndSize = useMemo(() => {
+    const map = new Map<string, BookMetadata>();
+    for (const book of cachedBooks) {
+      if (book.fileName && book.fileSize > 0) {
+        const key = `${book.fileName.trim().toLowerCase()}::${book.fileSize}`;
+        if (!map.has(key)) {
+          map.set(key, book);
+        }
+      }
+    }
+    return map;
+  }, [cachedBooks]);
+
+  const [thumbRecordsById, setThumbRecordsById] = useState<Map<string, CoverThumbnailRecord>>(
+    () => new Map()
+  );
+
+  useEffect(() => {
+    let active = true;
+    void getAllCoverThumbnails()
+      .then((rows) => {
+        if (!active) return;
+        const next = new Map<string, CoverThumbnailRecord>();
+        for (const row of rows) {
+          next.set(row.bookId, row);
+        }
+        setThumbRecordsById(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [cachedBooks, progressIndex]);
+
+  const [thumbUrlsById, setThumbUrlsById] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const createdUrls: string[] = [];
+    const nextUrls: Record<string, string> = {};
+    if (thumbRecordsById.size > 0) {
+      for (const entry of displayedEntries) {
+        if (entry.isFolder) continue;
+        const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
+        const sizeBook =
+          cachedMeta ??
+          (entry.size > 0
+            ? cachedByNameAndSize.get(`${entry.name.trim().toLowerCase()}::${entry.size}`)
+            : undefined);
+        const progressMatch =
+          matchRemoteEntryProgress(progressIndex, {
+            relativePath: entry.relativePath,
+            name: entry.name,
+            size: entry.size,
+            providerHash: entry.providerHash,
+            providerHashKey: sourceProvider.sourceId,
+          }) ??
+          (sizeBook
+            ? matchBookIdentity(progressIndex, {
+                contentHash: sizeBook.contentHash,
+                fileName: entry.name,
+                fileSize: entry.size,
+                title: sizeBook.title,
+                author: sizeBook.authors[0],
+              })
+            : null);
+        const candidateBookId =
+          cachedMeta?.syncBookId ??
+          progressMatch?.entry.bookId ??
+          (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined);
+        if (!candidateBookId || nextUrls[candidateBookId]) continue;
+        const rec = thumbRecordsById.get(candidateBookId);
+        if (rec?.blob) {
+          const objUrl = URL.createObjectURL(rec.blob);
+          createdUrls.push(objUrl);
+          nextUrls[candidateBookId] = objUrl;
+        }
+      }
+    }
+    setThumbUrlsById(nextUrls);
+    return () => {
+      for (const url of createdUrls) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [
+    displayedEntries,
+    thumbRecordsById,
+    cachedByRelativePath,
+    cachedByNameAndSize,
+    progressIndex,
+    sourceProvider.sourceId,
+  ]);
+
   const breadcrumbs = currentPath ? currentPath.split('/').filter(Boolean) : [];
 
   const handleViewModeChange = (nextMode: CloudViewMode) => {
@@ -674,28 +785,67 @@ export function CloudBrowserView({
     if (entry.isFolder) {
       return {
         cachedMeta: undefined,
+        thumbUrl: undefined as string | undefined,
         pct: null as number | null,
         typeLabel: t('library.typeFolder'),
         dateLabel: formatShortDate(entry.mtime),
       };
     }
     const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
-    const progressMatch = matchRemoteEntryProgress(progressIndex, {
-      relativePath: entry.relativePath,
-      name: entry.name,
-      providerHash: entry.providerHash,
-      providerHashKey: sourceProvider.sourceId,
-    });
+    const sizeBook =
+      cachedMeta ??
+      (entry.size > 0
+        ? cachedByNameAndSize.get(`${entry.name.trim().toLowerCase()}::${entry.size}`)
+        : undefined);
+    const progressMatch =
+      matchRemoteEntryProgress(progressIndex, {
+        relativePath: entry.relativePath,
+        name: entry.name,
+        size: entry.size,
+        providerHash: entry.providerHash,
+        providerHashKey: sourceProvider.sourceId,
+      }) ??
+      (sizeBook
+        ? matchBookIdentity(progressIndex, {
+            contentHash: sizeBook.contentHash,
+            fileName: entry.name,
+            fileSize: entry.size,
+            title: sizeBook.title,
+            author: sizeBook.authors[0],
+          })
+        : null);
+    const matchedBookId =
+      cachedMeta?.syncBookId ??
+      progressMatch?.entry.bookId ??
+      (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined);
+    const thumbUrl = matchedBookId ? thumbUrlsById[matchedBookId] : undefined;
     const pct = progressMatch ? Math.round(progressMatch.entry.p * 10) / 10 : null;
     return {
       cachedMeta,
+      thumbUrl,
       pct,
       typeLabel: getFileExtensionLabel(entry.name),
       dateLabel: formatShortDate(entry.mtime),
     };
   };
 
-  const renderEntryIcon = (entry: CloudFileEntry, iconScale: 'sm' | 'md' | 'lg' | 'xl' = 'sm') => {
+  const renderEntryIcon = (
+    entry: CloudFileEntry,
+    iconScale: 'xs' | 'sm' | 'md' | 'lg' | 'xl' = 'sm',
+    thumbUrl?: string
+  ) => {
+    if (!entry.isFolder && thumbUrl) {
+      return (
+        <img
+          src={thumbUrl}
+          alt=""
+          class={`cloud-entry-thumb cloud-entry-thumb-${iconScale}`}
+          data-testid={`cloud-thumb-${entry.name}`}
+          loading="lazy"
+          decoding="async"
+        />
+      );
+    }
     const cls =
       iconScale === 'xl'
         ? 'cloud-entry-icon-xl'
@@ -703,7 +853,9 @@ export function CloudBrowserView({
           ? 'cloud-entry-icon-lg'
           : iconScale === 'md'
             ? 'cloud-entry-icon-md'
-            : 'ui-icon';
+            : iconScale === 'xs'
+              ? 'cloud-entry-icon-xs'
+              : 'ui-icon';
     return entry.isFolder ? <FolderIcon className={cls} /> : <LocalFileIcon className={cls} />;
   };
 
@@ -1031,7 +1183,7 @@ export function CloudBrowserView({
             </thead>
             <tbody>
               {displayedEntries.map((entry) => {
-                const { cachedMeta, pct, typeLabel, dateLabel } = getEntryMetaInfo(entry);
+                const { cachedMeta, thumbUrl, pct, typeLabel, dateLabel } = getEntryMetaInfo(entry);
                 return (
                   <tr
                     key={entry.relativePath}
@@ -1043,7 +1195,7 @@ export function CloudBrowserView({
                   >
                     <td>
                       <div class="cloud-details-name-cell">
-                        {renderEntryIcon(entry)}
+                        {renderEntryIcon(entry, 'sm', thumbUrl)}
                         <div style={{ minWidth: 0 }}>
                           <div class="cloud-entry-name-truncate">{entry.name}</div>
                           {isSearchActive && entry.relativePath !== entry.name && (
@@ -1074,17 +1226,22 @@ export function CloudBrowserView({
           data-view-mode={viewMode}
         >
           {displayedEntries.map((entry) => {
-            const { cachedMeta, pct, typeLabel, dateLabel } = getEntryMetaInfo(entry);
+            const { cachedMeta, thumbUrl, pct, typeLabel, dateLabel } = getEntryMetaInfo(entry);
             const isIconTileMode =
-              viewMode === 'xlarge' || viewMode === 'large' || viewMode === 'medium';
-            const iconScale: 'sm' | 'md' | 'lg' | 'xl' =
+              viewMode === 'xlarge' ||
+              viewMode === 'large' ||
+              viewMode === 'medium' ||
+              viewMode === 'small';
+            const iconScale: 'xs' | 'sm' | 'md' | 'lg' | 'xl' =
               viewMode === 'xlarge'
                 ? 'xl'
                 : viewMode === 'large'
                   ? 'lg'
                   : viewMode === 'medium'
                     ? 'md'
-                    : 'sm';
+                    : viewMode === 'small'
+                      ? 'xs'
+                      : 'sm';
             const iconWrapClass = isIconTileMode
               ? `cloud-icon-wrap-${viewMode}`
               : 'cloud-folder-icon-wrap';
@@ -1097,23 +1254,31 @@ export function CloudBrowserView({
                 }
                 onClick={() => handleEntryClick(entry)}
               >
-                <div class={iconWrapClass}>{renderEntryIcon(entry, iconScale)}</div>
+                <div class={iconWrapClass}>{renderEntryIcon(entry, iconScale, thumbUrl)}</div>
 
                 <div class="cloud-entry-body">
                   <div class="cloud-entry-title">{entry.name}</div>
                   {isSearchActive && entry.relativePath !== entry.name && (
                     <div class="muted cloud-entry-subpath">{entry.relativePath}</div>
                   )}
-                  <div class="cloud-entry-meta muted">
+                  <div
+                    class={`cloud-entry-meta muted ${viewMode === 'list' ? 'cloud-entry-list-meta-right' : ''}`}
+                  >
                     {entry.isFolder ? (
                       <>
                         {viewMode !== 'small' && viewMode !== 'list' && <span>{typeLabel}</span>}
                         {dateLabel && viewMode === 'tiles' && <span> • {dateLabel}</span>}
                       </>
+                    ) : viewMode === 'list' ? (
+                      <>
+                        <span>{typeLabel}</span>
+                        <span>{formatBytes(entry.size)}</span>
+                        {renderProgressAndCacheInline(entry, pct, cachedMeta)}
+                      </>
                     ) : (
                       <>
                         <span>{formatBytes(entry.size)}</span>
-                        {(viewMode === 'list' || viewMode === 'tiles') && <span> • {typeLabel}</span>}
+                        {viewMode === 'tiles' && <span> • {typeLabel}</span>}
                         {viewMode === 'tiles' && dateLabel && <span> • {dateLabel}</span>}
                         {pct !== null && (
                           <>

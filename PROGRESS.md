@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — CloudBrowserView Explorer Polish & SettingsView Column Balancing
-- **Active Task**: Adding cancellable recursive BFS subfolder search (5-min TTL + parent `mtime`/`eTag` freshness), all 7 Explorer view modes (`xlarge`..`tiles`), natural Latin-first collation + `foldersFirst` toggle, clearer "Refresh folder" button/tooltip, and automatic greedy 2-column height balancing in `SettingsView`
+- **Current Phase**: Phase 4.3a+ — Persistent Lossy Cover Thumbnails & Explorer List / Small Icons Polish
+- **Active Task**: Adding persistent `coverThumbnails` IndexedDB store (`image/webp` q=0.78 / `image/jpeg` q=0.80 max `160×240`, independent of book-file LRU eviction), showing thumbnails in `LibraryView` (including evicted history items) and `CloudBrowserView`, refining List (dense 1-col full-filename rows) vs. Small Icons (compact icon-above-label card grid), and responsive default view (`details` desktop / `list` mobile)
 
 ## Active Work Plan (File-Level)
 
-Goal: Deliver seamless subfolder search on WebDAV/folder-only providers, authentic Windows Explorer view sizes & Latin-first natural sorting, clear folder refresh labeling, and balanced desktop Settings columns without losing focus.
+Goal: Show instant, persistent lossy cover thumbnails across both Recent History (even when book bytes are evicted) and Cloud Browser rows/cards, clearly separate List vs. Small Icons layouts, and default to Details on desktop / List on mobile.
 
-- [x] `src/storage/db.ts`, `src/i18n/en.ts`, `src/i18n/ru.ts` — add optional `folderEtag` / `folderMtime` tracking on `CachedDirectoryRecord` / `putCachedDirectoryListing` and add EN/RU localization strings for 7 view modes, `foldersFirst` toggle, `"Refresh folder"` + tooltip, and recursive subfolder search progress/`Stop`
-- [x] `src/components/library/CloudBrowserView.tsx`, `src/styles/app.css` — implement cancellable recursive subfolder BFS (`concurrency = 5`, 5-min `SEARCH_CACHE_TTL_MS` + `folderEtag`/`folderMtime` staleness check, `Refresh folder` bypasses TTL while searching), 7 Explorer view modes (`xlarge`, `large`, `medium`, `small`, `list`, `details`, `tiles`; migrate `'icons'` → `'large'`), Latin-first natural collation (`Intl.Collator('en', { numeric: true, sensitivity: 'base' })`) + persisted `foldersFirst` toggle, and `"Refresh folder"` button/tooltip + spinning icon
-- [x] `src/components/SettingsView.tsx`, `src/styles/app.css` — implement pure `balanceSettingsColumns` greedy height-balancing helper keeping `General` card top-left, single-parent CSS flex column-wrap + `ResizeObserver` card placement on desktop (`>= 1024px`) so inputs never unmount or lose focus while preserving natural mobile order
-- [x] `src/components/LibraryView.test.ts`, `src/components/SettingsView.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add Vitest coverage for recursive BFS + TTL + 7 view modes + Latin-first collation + `foldersFirst` toggle + `balanceSettingsColumns`, update docs, bump MINOR (`0.28.0`), and verify `typecheck` / `npm test` / `npm run build`
+- [x] `src/storage/db.ts`, `src/storage/cacheManager.ts`, `src/storage/index.ts`, `src/sync/syncEngine.ts`, `src/sync/localHistory.ts` — bump `DB_VERSION = 5` adding `coverThumbnails` store keyed by canonical `bookId`, preserve thumbnails on `evictBook` / `removeBookFromCache`, delete thumbnails on permanent `removeFromHistory` & `clearAppServiceData`, and generate thumbnails during `upsertLocalProgressIndexForBook`
+- [x] `src/storage/coverThumbnails.ts`, `src/sync/bookIdentity.ts` — implement `computeThumbnailDimensions`, `OffscreenCanvas`/`<canvas>` lossy `image/webp` (`0.78`) → `image/jpeg` (`0.80`) downscaling (max `160×240`, never PNG, no upscaling), `ensureCoverThumbnailForBook`, and optional `fileSize` tie-breaking in `matchRemoteEntryProgress`
+- [x] `src/components/LibraryView.tsx`, `src/components/library/CloudBrowserView.tsx`, `src/styles/app.css` — render `coverThumbnails` in `LibraryView` (for both cached and uncached history items) and matched `CloudBrowserView` items across all 7 view modes; make `list` a dense 1-column full-filename list, make `small` a compact icon-above-label card grid, and default unset view mode to `'details'` (`>= 768px`) / `'list'` (`< 768px`)
+- [x] `src/storage/storage.test.ts`, `src/components/LibraryView.test.ts`, `AGENTS.md`, `docs/ROADMAP.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add Vitest coverage for thumbnail generation/aspect/WebP+JPEG encoding, eviction persistence & app-reset/history deletion, CloudBrowserView cover matching & responsive defaults, document future Tauri local-folder lazy thumbnail extraction, bump MINOR (`0.29.0`), and verify `npm test` + `npm run build`
 
 ## Phase Checklist
 
@@ -47,8 +47,8 @@ Goal: Deliver seamless subfolder search on WebDAV/folder-only providers, authent
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.28.0` CloudBrowserView Explorer polish & SettingsView 2-column height balancing (on top of `6a997d1`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 12 files, 119 tests passed in 6.23s), `npm run build` (0 warnings; `folio-reader@0.28.0`, lazy `dist/assets/CloudBrowserView-DAcAyvih.js` `16.88 kB`, lazy `dist/assets/SettingsView-D-kQ9eBO.js` `24.61 kB`, main entry `dist/assets/index-B_CRVTB0.js` `175.38 kB` / `49.41 kB` gzip, `parser.worker-BwnfR1Wv.js` `9.60 kB`, 141 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `685.89 KiB`)
+- **Last Commit**: pending commit of `0.29.0` persistent lossy WebP/JPEG cover thumbnails & CloudBrowserView List / Small Icons + responsive defaults (on top of `1d5e02b`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 12 files, 121 tests passed in 6.27s), `npm run build` (0 warnings; `folio-reader@0.29.0`, lazy `dist/assets/CloudBrowserView-B4tOaNJ0.js` `18.84 kB`, lazy `dist/assets/LibraryView-CYb1bXGE.js` `29.39 kB`, main entry `dist/assets/index-CfcZ-ppF.js` `179.39 kB` / `50.62 kB` gzip, `parser.worker-CkMn7U9y.js` `9.70 kB`, 142 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `693.07 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

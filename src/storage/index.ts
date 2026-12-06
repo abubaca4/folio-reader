@@ -1,5 +1,6 @@
 export * from './cacheManager';
 export * from './connectionStore';
+export * from './coverThumbnails';
 export * from './customAssets';
 export * from './db';
 export * from './dropbox/DropboxProvider';

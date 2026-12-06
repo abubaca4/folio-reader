@@ -295,7 +295,7 @@ To guarantee fast reading on Cortex-A53 and prevent truncation/OOM on huge books
 
   * Evict the **oldest opened unpinned book first** (removing its OPFS file, IndexedDB chapters, footnotes, and assets, while retaining lightweight sync progress metadata). Only evict pinned books as a last resort with a clear warning.
 
-* **Cover Display Rule**: Render cover thumbnails in Recent and Catalog lists **only for books already cached locally on the device**. Never download uncached remote files just to fetch covers.
+* **Cover Display Rule**: Persist compact lossy cover thumbnails (`coverThumbnails` IndexedDB store, max `160×240` px, `image/webp` q=0.78 or `image/jpeg` q=0.80 fallback — never PNG, never inside `progress-index.json.gz`) keyed by canonical `bookId` whenever a book is opened/parsed. Thumbnails survive book-file LRU eviction (`removeBookFromCache` / `evictBook`) so evicted history rows and matched `CloudBrowserView` items still show covers without re-downloading remote files; delete thumbnails only on permanent **"Remove from history"** or app-data reset. Never download uncached remote cloud files just to fetch covers (future Tauri local directory browsing will lazily extract and cache thumbnails locally for all local filesystem books).
 
 ## 5. Resilient Reading Position Anchoring
 
@@ -429,7 +429,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * **Clean Book Row Interactions**:
     * Clicking/tapping anywhere on a book row opens the book directly (no separate "Open" text button). For uncached books without a connected cloud source binding (local-origin, AlReader-imported, or removed cloud account): opens **"Book not cached"** (**Open from device** / **Open from cloud** with `Looking for: <book>` hint banner in `CloudBrowserView`) when `>= 1` `BookSourceProvider` is connected, or opens the local file picker directly when none are connected.
-    * Shows cover thumbnail (only if cached locally), `Title` / `Author`, format/size/date, reading `%`, and a compact status indicator: a **green "Cached" badge** if stored locally, or the **source provider icon** (e.g., Dropbox / WebDAV) if cloud-only.
+    * Shows cover thumbnail (from persistent `coverThumbnails` cache even after book-file cache eviction, falling back to full cached `assets` or format badge), `Title` / `Author`, format/size/date, reading `%`, and a compact status indicator: a **green "Cached" badge** if stored locally, or the **source provider icon** (e.g., Dropbox / WebDAV) if cloud-only.
     * Compact **Pin icon button** (lights up when pinned offline; replaces text "Pin" button).
     * **Context Menu** (triggered by **long-press** on mobile, or right-click / subtle `⋮` button on desktop):
       1. **Book Properties** (large cover + metadata + annotation).
@@ -438,7 +438,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * **Library Side Drawer** (same slide-out drawer pattern as Reader):
     * **Open from file** (local file picker in Web PWA; in future Tauri local mode, opens the built-in directory browser for the configured local library folder).
-    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens `CloudBrowserView` directly; if 2+ are connected → shows source picker first, then `CloudBrowserView` with SWR local per-path IndexedDB caching, debounced provider-aware search — native `searchFiles` or cancellable BFS crawl with concurrency 5, 5-minute TTL + parent `mtime`/`eTag` freshness check, and live streaming + Stop button, all 7 Explorer view modes `xlarge`/`large`/`medium`/`small`/`list`/`details`/`tiles`, Latin-first natural sorting via `Intl.Collator('en', { numeric: true, sensitivity: 'base' })`, and persisted `foldersFirst` toggle).
+    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens `CloudBrowserView` directly; if 2+ are connected → shows source picker first, then `CloudBrowserView` with SWR local per-path IndexedDB caching, debounced provider-aware search — native `searchFiles` or cancellable BFS crawl with concurrency 5, 5-minute TTL + parent `mtime`/`eTag` freshness check, and live streaming + Stop button, matched `coverThumbnails` cover art, responsive default view mode `details` on desktop `>= 768px` / `list` on mobile `< 768px`, all 7 Explorer view modes `xlarge`/`large`/`medium`/`small` (icon-above-label grids) + single-column full-filename `list` + `details` + `tiles`, Latin-first natural sorting via `Intl.Collator('en', { numeric: true, sensitivity: 'base' })`, and persisted `foldersFirst` toggle).
     * **Cloud Connections Management**: add/remove cloud providers via `+ Add connection`, switch the active **Sync Backend** (`SyncProvider`) through the state-aware probe + migration/overwrite dialog (or non-destructive Local-only fallback), and clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
     * **ZIP Filename Encoding** setting (`Auto` / `UTF-8` / `CP866` / `Windows-1251`) lives inside this drawer.
 

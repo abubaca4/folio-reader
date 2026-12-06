@@ -1,4 +1,5 @@
 import { getPlatform } from '@/platform';
+import { ensureCoverThumbnailForBook } from '@/storage/coverThumbnails';
 import {
   getBookMetadata,
   getBookState,
@@ -116,6 +117,7 @@ export function buildLocalProgressIndexEntry(
     sourceId: meta.sourceId || undefined,
     providerHashes,
     format: meta.format,
+    fileSize: meta.fileSize > 0 ? meta.fileSize : undefined,
     title: meta.title || undefined,
     author: meta.authors[0] || undefined,
     p: Math.round((state?.percent ?? 0) * 100) / 100,
@@ -220,6 +222,9 @@ export async function upsertLocalProgressIndexForBook(
   filtered.push(nextEntry);
   const sorted = sortProgressIndexEntries(filtered);
   await putPersistedProgressIndex(sorted);
+  if (!options?.skipMetaWrite && meta.coverAssetId) {
+    await ensureCoverThumbnailForBook(meta, bookId).catch(() => null);
+  }
   notifyLocalProgressIndexUpdated(sorted);
   return nextEntry;
 }

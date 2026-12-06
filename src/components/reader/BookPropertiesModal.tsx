@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
-import { getAsset } from '@/storage';
+import { getAsset, getCoverThumbnail } from '@/storage';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
 
@@ -25,18 +25,31 @@ export function BookPropertiesModal({
   useEffect(() => {
     let active = true;
     let url: string | null = null;
-    if (book.coverAssetId) {
-      void getAsset(book.pathHash, book.coverAssetId).then((asset) => {
-        if (!active || !asset) return;
-        url = URL.createObjectURL(asset.blob);
-        setCoverUrl(url);
-      });
-    }
+    const load = async () => {
+      if (book.coverAssetId) {
+        const asset = await getAsset(book.pathHash, book.coverAssetId);
+        if (!active) return;
+        if (asset?.blob) {
+          url = URL.createObjectURL(asset.blob);
+          setCoverUrl(url);
+          return;
+        }
+      }
+      if (book.syncBookId) {
+        const thumb = await getCoverThumbnail(book.syncBookId);
+        if (!active) return;
+        if (thumb?.blob) {
+          url = URL.createObjectURL(thumb.blob);
+          setCoverUrl(url);
+        }
+      }
+    };
+    void load();
     return () => {
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [book.pathHash, book.coverAssetId]);
+  }, [book.pathHash, book.coverAssetId, book.syncBookId]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

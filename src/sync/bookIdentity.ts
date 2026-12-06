@@ -16,6 +16,7 @@ export interface ProgressIndexEntry {
   /** Provider-computed content hashes (e.g. `{ dropbox: '...' }` or `{ 'dropbox:main': '...' }`) */
   providerHashes?: Record<string, string>;
   format?: string;
+  fileSize?: number;
   title?: string;
   author?: string;
   /** Reading progress percent (0.00 - 100.00) */
@@ -38,6 +39,7 @@ export interface BookIdentityQuery {
   /** Accepts either a canonical `sourceUri` (`user@dropbox:/books/Dune.epub`) or a relative POSIX path */
   pathOrUri?: string;
   fileName?: string;
+  fileSize?: number;
   title?: string;
   author?: string;
 }
@@ -376,13 +378,18 @@ export function matchBookIdentity(
       if (meta.verdict === 'conflict') {
         continue;
       }
+      const sizeBonus =
+        query.fileSize && query.fileSize > 0 && entry.fileSize && entry.fileSize === query.fileSize
+          ? 2
+          : 0;
+      const candidateScore = meta.score + sizeBonus;
 
       if (
         !bestFileCandidate ||
-        meta.score > bestFileCandidate.metaScore ||
-        (meta.score === bestFileCandidate.metaScore && entry.t > bestFileCandidate.entry.t)
+        candidateScore > bestFileCandidate.metaScore ||
+        (candidateScore === bestFileCandidate.metaScore && entry.t > bestFileCandidate.entry.t)
       ) {
-        bestFileCandidate = { entry, metaScore: meta.score };
+        bestFileCandidate = { entry, metaScore: candidateScore };
       }
     }
 
@@ -406,6 +413,7 @@ export function matchRemoteEntryProgress(
   params: {
     relativePath: string;
     name: string;
+    size?: number;
     providerHash?: string;
     providerHashKey?: string;
   }
@@ -415,5 +423,6 @@ export function matchRemoteEntryProgress(
     providerHashKey: params.providerHashKey,
     pathOrUri: params.relativePath,
     fileName: params.name,
+    fileSize: params.size,
   });
 }

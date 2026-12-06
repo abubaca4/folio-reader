@@ -7,6 +7,7 @@ import {
   clearAppServiceData,
   deleteBookContentData,
   deleteBookState,
+  deleteCoverThumbnail,
   estimateAppServiceData,
   estimateParsedBooksContentBytes,
   getBookMetadata,
@@ -159,13 +160,18 @@ export class CacheManager {
     await deleteBookContentData(pathHash);
     await deleteBookState(pathHash);
     if (meta) {
+      const canonicalBookId =
+        meta.syncBookId ??
+        `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
+      await deleteCoverThumbnail(canonicalBookId).catch(() => {});
+      await deleteCoverThumbnail(pathHash).catch(() => {});
       await removeLocalProgressIndexEntries({
-        bookId:
-          meta.syncBookId ??
-          `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`,
+        bookId: canonicalBookId,
         sourceUri: meta.sourceUri,
         pathSuffix: meta.relativePath ? normalizePathSuffix(meta.relativePath) : undefined,
       }).catch(() => {});
+    } else {
+      await deleteCoverThumbnail(pathHash).catch(() => {});
     }
     return size;
   }

@@ -3,15 +3,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPlatform } from '@/platform';
 import { CacheManager, CacheQuotaExceededError } from './cacheManager';
 import {
+  computeThumbnailDimensions,
+  generateCoverThumbnailBlob,
+} from './coverThumbnails';
+import {
   getBookChapters,
   getBookMetadata,
   getBookState,
+  getCoverThumbnail,
   IndexedDBFallbackFileStore,
   listBooks,
   listCustomAssets,
   putBookMetadata,
   putBookState,
   putChaptersBatch,
+  putCoverThumbnail,
   putCustomAsset,
   resetFolioDBForTests,
 } from './db';
@@ -212,5 +218,134 @@ describe('storage & LRU cache manager', () => {
     } finally {
       estSpy.mockRestore();
     }
+  });
+
+  it('downscales cover thumbnails within 160x240 as WebP/JPEG (never PNG) and preserves them across book eviction', async () => {
+    // 1. Aspect ratio & no-upscale dimension math
+    expect(computeThumbnailDimensions(800, 400)).toEqual({ width: 160, height: 80 });
+    expect(computeThumbnailDimensions(600, 1200)).toEqual({ width: 120, height: 240 });
+    expect(computeThumbnailDimensions(90, 120)).toEqual({ width: 90, height: 120 });
+
+    // 2. Canvas WebP (q=0.78) -> JPEG (q=0.80) fallback, rejecting PNG-only responses
+    const origCreateElement = document.createElement.bind(document);
+    let requestedFormats: Array<{ type: string; quality: unknown }> = [];
+    let simulateWebpSupported = true;
+    let simulateJpegSupported = true;
+
+    vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
+      if (tagName.toLowerCase() !== 'canvas') {
+        return origCreateElement(tagName);
+      }
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          drawImage: () => {},
+          fillRect: () => {},
+          fillStyle: '#fff',
+          imageSmoothingEnabled: true,
+          imageSmoothingQuality: 'high',
+        }),
+        toBlob: (
+          cb: (b: Blob | null) => void,
+          mime = 'image/png',
+          quality?: number
+        ) => {
+          requestedFormats.push({ type: mime, quality });
+          if (mime === 'image/webp' && simulateWebpSupported) {
+            cb(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }));
+            return;
+          }
+          if (mime === 'image/jpeg' && simulateJpegSupported) {
+            cb(new Blob([new Uint8Array([4, 5, 6])], { type: 'image/jpeg' }));
+            return;
+          }
+          // Simulate browser returning PNG fallback instead of requested lossy format
+          cb(new Blob([new Uint8Array([7, 8, 9])], { type: 'image/png' }));
+        },
+      } as unknown as HTMLCanvasElement;
+    }) as typeof document.createElement);
+
+    const origOffscreen = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas;
+    (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = undefined;
+
+    try {
+      const fakeSource = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+      const decodeMock = async () => ({
+        width: 480,
+        height: 960,
+        draw: () => {},
+      });
+
+      const webpRes = await generateCoverThumbnailBlob(fakeSource, { decode: decodeMock });
+      expect(webpRes?.mimeType).toBe('image/webp');
+      expect(webpRes?.width).toBe(120);
+      expect(webpRes?.height).toBe(240);
+      expect(requestedFormats[0]).toEqual({ type: 'image/webp', quality: 0.78 });
+
+      requestedFormats = [];
+      simulateWebpSupported = false;
+      const jpegRes = await generateCoverThumbnailBlob(fakeSource, { decode: decodeMock });
+      expect(jpegRes?.mimeType).toBe('image/jpeg');
+      expect(jpegRes?.width).toBe(120);
+      expect(jpegRes?.height).toBe(240);
+      expect(requestedFormats).toEqual([
+        { type: 'image/webp', quality: 0.78 },
+        { type: 'image/jpeg', quality: 0.8 },
+      ]);
+
+      simulateJpegSupported = false;
+      const noneRes = await generateCoverThumbnailBlob(fakeSource, { decode: decodeMock });
+      expect(noneRes).toBeNull();
+    } finally {
+      (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = origOffscreen;
+      vi.restoreAllMocks();
+    }
+
+    // 3. IndexedDB persistence across book eviction vs deletion on removeFromHistory / clearAppAndServiceData
+    const cache = new CacheManager(new IndexedDBFallbackFileStore());
+    await putBookMetadata(
+      makeBook({
+        pathHash: 'thumb-persist-book',
+        syncBookId: 'bk_thumb_persist',
+        isPinned: false,
+      })
+    );
+    await putCoverThumbnail({
+      bookId: 'bk_thumb_persist',
+      blob: new Blob([new Uint8Array([11, 22, 33])], { type: 'image/webp' }),
+      mimeType: 'image/webp',
+      width: 120,
+      height: 180,
+      updatedAt: 5000,
+    });
+
+    await cache.removeBookFromCache('thumb-persist-book');
+    expect(await getBookMetadata('thumb-persist-book')).toBeUndefined();
+    const afterEvict = await getCoverThumbnail('bk_thumb_persist');
+    expect(afterEvict?.mimeType).toBe('image/webp');
+    expect(afterEvict?.blob?.size).toBe(3);
+
+    // clearAppAndServiceData clears coverThumbnails too
+    await cache.clearAppAndServiceData();
+    expect(await getCoverThumbnail('bk_thumb_persist')).toBeUndefined();
+
+    // removeFromHistory permanently deletes the book's thumbnail
+    await putBookMetadata(
+      makeBook({
+        pathHash: 'thumb-delete-book',
+        syncBookId: 'bk_thumb_delete',
+      })
+    );
+    await putCoverThumbnail({
+      bookId: 'bk_thumb_delete',
+      blob: new Blob([new Uint8Array([99, 88])], { type: 'image/jpeg' }),
+      mimeType: 'image/jpeg',
+      width: 100,
+      height: 150,
+      updatedAt: 6000,
+    });
+    await cache.removeFromHistory('thumb-delete-book');
+    expect(await getCoverThumbnail('bk_thumb_delete')).toBeUndefined();
   });
 });

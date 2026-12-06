@@ -35,6 +35,16 @@ export interface RawFileFallbackRecord {
   updatedAt: number;
 }
 
+export interface CoverThumbnailRecord {
+  bookId: string;
+  blob?: Blob;
+  data?: ArrayBuffer;
+  mimeType: 'image/webp' | 'image/jpeg' | string;
+  width: number;
+  height: number;
+  updatedAt: number;
+}
+
 export interface FolioDBSchema extends DBSchema {
   books: {
     key: string;
@@ -95,10 +105,14 @@ export interface FolioDBSchema extends DBSchema {
       'by-accountId': string;
     };
   };
+  coverThumbnails: {
+    key: string;
+    value: CoverThumbnailRecord;
+  };
 }
 
 const DB_NAME = 'folio-reader-db';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 let dbPromise: Promise<IDBPDatabase<FolioDBSchema>> | null = null;
 let dbInstance: IDBPDatabase<FolioDBSchema> | null = null;
@@ -150,6 +164,9 @@ export function getFolioDB(): Promise<IDBPDatabase<FolioDBSchema>> {
           const dirCache = db.createObjectStore('dirCache', { keyPath: 'cacheKey' });
           dirCache.createIndex('by-accountId', 'accountId');
         }
+        if (!db.objectStoreNames.contains('coverThumbnails')) {
+          db.createObjectStore('coverThumbnails', { keyPath: 'bookId' });
+        }
       },
     }).then((db) => {
       dbInstance = db;
@@ -180,6 +197,7 @@ export async function clearFolioDBDataForTests(): Promise<void> {
     db.clear('customAssets'),
     db.clear('syncCache'),
     db.clear('dirCache'),
+    db.clear('coverThumbnails'),
   ]);
 }
 
@@ -481,18 +499,82 @@ export async function estimateAppServiceData(): Promise<{
 }
 
 /**
- * Clears reading progress (`states`), sync queue, and custom assets (`customAssets`)
- * while leaving cached books (`books`, `chapters`, `footnotes`, `assets`, OPFS) untouched.
+ * Clears reading progress (`states`), sync queue, custom assets (`customAssets`), and cover
+ * thumbnails (`coverThumbnails`) while leaving cached books (`books`, `chapters`, `footnotes`,
+ * `assets`, OPFS) untouched.
  */
 export async function clearAppServiceData(): Promise<void> {
   const db = await getFolioDB();
-  const tx = db.transaction(['states', 'syncQueue', 'customAssets'], 'readwrite');
+  const tx = db.transaction(
+    ['states', 'syncQueue', 'customAssets', 'coverThumbnails'],
+    'readwrite'
+  );
   await Promise.all([
     tx.objectStore('states').clear(),
     tx.objectStore('syncQueue').clear(),
     tx.objectStore('customAssets').clear(),
+    tx.objectStore('coverThumbnails').clear(),
   ]);
   await tx.done;
+}
+
+export async function putCoverThumbnail(record: CoverThumbnailRecord): Promise<void> {
+  const id = record.bookId.trim();
+  if (!id) return;
+  const needsArrayBuffer = !supportsBlobStructuredClone();
+  const payload: CoverThumbnailRecord = needsArrayBuffer
+    ? {
+        ...record,
+        bookId: id,
+        data:
+          record.data ??
+          (record.blob && typeof record.blob.arrayBuffer === 'function'
+            ? await record.blob.arrayBuffer()
+            : undefined),
+      }
+    : { ...record, bookId: id };
+  const db = await getFolioDB();
+  await db.put('coverThumbnails', payload);
+}
+
+function hydrateCoverThumbnailRecord(
+  rec: CoverThumbnailRecord | undefined
+): CoverThumbnailRecord | undefined {
+  if (!rec) return undefined;
+  if (
+    rec.data &&
+    (typeof rec.blob?.size !== 'number' || typeof rec.blob?.slice !== 'function')
+  ) {
+    return { ...rec, blob: new Blob([rec.data], { type: rec.mimeType }) };
+  }
+  return rec;
+}
+
+export async function getCoverThumbnail(
+  bookId: string
+): Promise<CoverThumbnailRecord | undefined> {
+  const id = bookId.trim();
+  if (!id) return undefined;
+  const db = await getFolioDB();
+  return hydrateCoverThumbnailRecord(await db.get('coverThumbnails', id));
+}
+
+export async function getAllCoverThumbnails(): Promise<CoverThumbnailRecord[]> {
+  const db = await getFolioDB();
+  const rows = await db.getAll('coverThumbnails');
+  const hydrated: CoverThumbnailRecord[] = [];
+  for (const row of rows) {
+    const rec = hydrateCoverThumbnailRecord(row);
+    if (rec) hydrated.push(rec);
+  }
+  return hydrated;
+}
+
+export async function deleteCoverThumbnail(bookId: string): Promise<void> {
+  const id = bookId.trim();
+  if (!id) return;
+  const db = await getFolioDB();
+  await db.delete('coverThumbnails', id);
 }
 
 export async function putCustomAsset(asset: CustomAssetRecord): Promise<void> {

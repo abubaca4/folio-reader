@@ -2483,12 +2483,13 @@
 }
 
 .cloud-entries-small {
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 6px;
 }
 
 .cloud-entries-list {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 4px;
 }
 
@@ -2512,24 +2513,40 @@
   background: var(--color-surface-elevated);
 }
 
-.cloud-entry-small {
-  padding: 4px 8px;
-  gap: 6px;
-}
-
-.cloud-entry-small .cloud-folder-icon-wrap {
-  width: 24px;
-  height: 24px;
-}
-
 .cloud-entry-list {
-  padding: 5px 8px;
+  padding: 6px 10px;
   gap: 8px;
 }
 
 .cloud-entry-list .cloud-folder-icon-wrap {
   width: 26px;
-  height: 26px;
+  height: 32px;
+}
+
+.cloud-entry-list .cloud-entry-body {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.cloud-entry-list .cloud-entry-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  flex: 1 1 180px;
+}
+
+.cloud-entry-list-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .cloud-entry-body {
@@ -2569,6 +2586,12 @@
   gap: 6px;
 }
 
+.cloud-entry-small {
+  padding: 8px 6px 6px;
+  gap: 4px;
+  font-size: 0.78rem;
+}
+
 .cloud-entry-icon-card .cloud-entry-title {
   white-space: normal;
   display: -webkit-box;
@@ -2590,7 +2613,8 @@
 
 .cloud-icon-wrap-xlarge,
 .cloud-icon-wrap-large,
-.cloud-icon-wrap-medium {
+.cloud-icon-wrap-medium,
+.cloud-icon-wrap-small {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2615,6 +2639,11 @@
   height: 42px;
 }
 
+.cloud-icon-wrap-small {
+  width: 32px;
+  height: 32px;
+}
+
 .cloud-entry-icon-xl {
   width: 48px;
   height: 48px;
@@ -2628,4 +2657,42 @@
 .cloud-entry-icon-md {
   width: 24px;
   height: 24px;
+}
+
+.cloud-entry-icon-xs {
+  width: 20px;
+  height: 20px;
+}
+
+.cloud-entry-thumb {
+  display: block;
+  object-fit: contain;
+  border-radius: 3px;
+  background: var(--color-surface-elevated);
+  flex-shrink: 0;
+}
+
+.cloud-entry-thumb-xl {
+  width: 54px;
+  height: 76px;
+}
+
+.cloud-entry-thumb-lg {
+  width: 40px;
+  height: 56px;
+}
+
+.cloud-entry-thumb-md {
+  width: 30px;
+  height: 42px;
+}
+
+.cloud-entry-thumb-sm {
+  width: 24px;
+  height: 32px;
+}
+
+.cloud-entry-thumb-xs {
+  width: 22px;
+  height: 30px;
 }
