@@ -1,6 +1,7 @@
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
+  type CatalogSourceIdentity,
   type CloudFileEntry,
   formatHttpRangeHeader,
   formatSourceUri,
@@ -9,6 +10,7 @@ import {
   parseContentRangeHeader,
   type RangeDownloadOptions,
   type RangeDownloadResponse,
+  type SyncFileMeta,
   type SyncProvider,
 } from '@/storage/providers';
 
@@ -406,6 +408,20 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     if (tokens?.accountLabel) return tokens.accountLabel;
     if (tokens?.accountId) return tokens.accountId.slice(0, 12);
     return 'user';
+  }
+
+  getCatalogSourceIdentity(): CatalogSourceIdentity {
+    const tokens = this.readTokens();
+    const acct =
+      tokens?.accountId?.trim() ||
+      tokens?.accountLabel?.trim() ||
+      this.accountLabelOverride ||
+      this.sourceId;
+    return {
+      providerType: this.providerType,
+      accountIdOrUrl: acct,
+      booksSubfolder: this.booksSubfolder,
+    };
   }
 
   formatSourceUri(relativePath: string): string {
@@ -1187,6 +1203,35 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
     return this.readRawApiPath(this.toSyncApiPath(relativePath), 'readSyncFile');
+  }
+
+  async getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {
+    const apiPath = this.toSyncApiPath(relativePath);
+    const response = await this.authorizedFetch((token) =>
+      this.performFetch(`${DROPBOX_API_BASE}/files/get_metadata`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ path: apiPath }),
+      })
+    );
+    if (!response.ok) {
+      return null;
+    }
+    const meta = (await response.json()) as {
+      rev?: string;
+      size?: number;
+      server_modified?: string;
+      client_modified?: string;
+    };
+    const mtime = Date.parse(meta.server_modified || meta.client_modified || '');
+    return {
+      eTag: meta.rev,
+      size: typeof meta.size === 'number' ? meta.size : undefined,
+      mtime: Number.isFinite(mtime) ? mtime : undefined,
+    };
   }
 
   async writeSyncFile(

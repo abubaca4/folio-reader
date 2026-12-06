@@ -18,9 +18,11 @@ import {
 } from './dropbox/DropboxProvider';
 import type {
   BookSourceProvider,
+  CatalogSourceIdentity,
   CloudFileEntry,
   RangeDownloadOptions,
   RangeDownloadResponse,
+  SyncFileMeta,
   SyncProvider,
 } from './providers';
 import type { WebDavProvider } from './webdav/WebDavProvider';
@@ -178,6 +180,14 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
     return getWebDavAccountLabel(this.config);
   }
 
+  getCatalogSourceIdentity(): CatalogSourceIdentity {
+    return {
+      providerType: this.providerType,
+      accountIdOrUrl: this.config.baseUrl.trim().replace(/\/+$/, ''),
+      booksSubfolder: this.config.booksRootPath,
+    };
+  }
+
   async isAuthenticated(): Promise<boolean> {
     return Boolean(this.config.baseUrl.trim());
   }
@@ -234,6 +244,11 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
     const impl = await this.load();
     return impl.readSyncFile(relativePath);
+  }
+
+  async getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {
+    const impl = await this.load();
+    return impl.getSyncFileMeta(relativePath);
   }
 
   async writeSyncFile(

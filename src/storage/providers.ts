@@ -78,12 +78,21 @@ export function parseContentRangeHeader(rawHeader: string | null): {
   };
 }
 
+export interface CatalogSourceIdentity {
+  providerType: ProviderType | string;
+  /** Account label (Dropbox) or normalized server baseUrl (WebDAV). */
+  accountIdOrUrl: string;
+  /** Normalized books subfolder / root path (empty string for source root). */
+  booksSubfolder: string;
+}
+
 export interface BookSourceProvider {
   readonly sourceId: string;
   readonly providerType: ProviderType;
   readonly displayName: string;
 
   getAccountLabel?(): string | undefined;
+  getCatalogSourceIdentity?(): CatalogSourceIdentity;
   isAuthenticated(): Promise<boolean>;
   authenticate(): Promise<void>;
   logout(): Promise<void>;
@@ -96,9 +105,15 @@ export interface BookSourceProvider {
     relativePath: string,
     options?: RangeDownloadOptions
   ): Promise<RangeDownloadResponse>;
-  /** Optional per-cloud config file (`/cloud-config.json` on Dropbox, `.folio-reader/cloud-config.json` on WebDAV). */
+  /** Optional per-cloud config file (`/cloud-config.json` on Dropbox, `<syncFolder>/cloud-config.json` on WebDAV). */
   readCloudConfigFile?(): Promise<Uint8Array | null>;
   writeCloudConfigFile?(data: Uint8Array): Promise<void>;
+}
+
+export interface SyncFileMeta {
+  eTag?: string;
+  mtime?: number;
+  size?: number;
 }
 
 export interface SyncProvider {
@@ -111,6 +126,7 @@ export interface SyncProvider {
   logout(): Promise<void>;
 
   readSyncFile(relativePath: string): Promise<Uint8Array | null>;
+  getSyncFileMeta?(relativePath: string): Promise<SyncFileMeta | null>;
   writeSyncFile(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
   deleteSyncFile(relativePath: string): Promise<void>;
 }

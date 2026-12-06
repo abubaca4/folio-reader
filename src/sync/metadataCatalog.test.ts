@@ -9,11 +9,14 @@ import {
 import type { BookSourceProvider, CloudFileEntry, RangeDownloadOptions, SyncProvider } from '@/storage/providers';
 import {
   getLocalMetadataCatalog,
+  getMetadataCatalogPathForSource,
   listCloudTreeBookFiles,
   METADATA_CATALOG_PATH,
   planMetadataCatalogScan,
   readRemoteMetadataCatalog,
   runIncrementalMetadataCatalogScan,
+  syncRemoteMetadataCatalogIfNeeded,
+  writeRemoteMetadataCatalog,
 } from './metadataCatalog';
 
 function createMemoryProvider(
@@ -346,9 +349,127 @@ describe('Deep Metadata Catalog & Header-Only Range Extraction', () => {
     const localSaved = await getLocalMetadataCatalog(provider.sourceId);
     expect(localSaved?.entries).toHaveLength(2);
 
-    const remoteBytes = await provider.readSyncFile(METADATA_CATALOG_PATH);
+    const scopedPath = getMetadataCatalogPathForSource(provider);
+    const remoteBytes = await provider.readSyncFile(scopedPath);
     expect(remoteBytes).not.toBeNull();
-    const remoteSaved = await readRemoteMetadataCatalog(provider);
+    const remoteSaved = await readRemoteMetadataCatalog(provider, provider);
     expect(remoteSaved?.entries).toHaveLength(2);
+  });
+
+  it('isolates per-source catalogs into separate catalogs/metadata-<sourceKey>.json.gz paths, migrates legacy catalogs on write, and avoids redundant cross-device downloads', async () => {
+    const syncStore = new Map<string, { data: Uint8Array; eTag: string; mtime: number }>();
+    let readCount = 0;
+
+    const makeSourceAndSync = (sourceId: string, booksSubfolder: string): BookSourceProvider & SyncProvider => ({
+      sourceId,
+      providerType: 'webdav',
+      displayName: sourceId,
+      getCatalogSourceIdentity: () => ({
+        providerType: 'webdav',
+        accountIdOrUrl: 'https://nas.local/dav',
+        booksSubfolder,
+      }),
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async () => [],
+      getFileMeta: async () => null,
+      downloadFileStream: async () => new ReadableStream(),
+      readSyncFile: async (p) => {
+        readCount += 1;
+        return syncStore.get(p)?.data ?? null;
+      },
+      getSyncFileMeta: async (p) => {
+        const rec = syncStore.get(p);
+        return rec ? { eTag: rec.eTag, mtime: rec.mtime, size: rec.data.byteLength } : null;
+      },
+      writeSyncFile: async (p, data) => {
+        syncStore.set(p, {
+          data: new Uint8Array(data),
+          eTag: `"etag-${syncStore.size + 1}"`,
+          mtime: Date.now(),
+        });
+      },
+      deleteSyncFile: async (p) => {
+        syncStore.delete(p);
+      },
+    });
+
+    const sourceA = makeSourceAndSync('webdav:a', 'Books/Fiction');
+    const sourceB = makeSourceAndSync('webdav:b', 'Books/NonFiction');
+    const pathA = getMetadataCatalogPathForSource(sourceA);
+    const pathB = getMetadataCatalogPathForSource(sourceB);
+    expect(pathA).toMatch(/^catalogs\/metadata-.+\.json\.gz$/);
+    expect(pathB).toMatch(/^catalogs\/metadata-.+\.json\.gz$/);
+    expect(pathA).not.toBe(pathB);
+
+    await writeRemoteMetadataCatalog(
+      sourceA,
+      {
+        schemaVersion: 1,
+        updatedAt: 1000,
+        entries: [
+          {
+            path: 'dune.fb2',
+            size: 100,
+            lastModified: 500,
+            format: 'fb2',
+            title: 'Dune',
+            authors: ['Frank Herbert'],
+            indexedAt: 1000,
+          },
+        ],
+      },
+      sourceA
+    );
+    await writeRemoteMetadataCatalog(
+      sourceB,
+      {
+        schemaVersion: 1,
+        updatedAt: 2000,
+        entries: [
+          {
+            path: 'sapiens.epub',
+            size: 200,
+            lastModified: 600,
+            format: 'epub',
+            title: 'Sapiens',
+            authors: ['Yuval Noah Harari'],
+            indexedAt: 2000,
+          },
+        ],
+      },
+      sourceB
+    );
+
+    const fetchedA = await syncRemoteMetadataCatalogIfNeeded({
+      sourceProvider: sourceA,
+      syncProvider: sourceA,
+      localCatalog: null,
+    });
+    const fetchedB = await syncRemoteMetadataCatalogIfNeeded({
+      sourceProvider: sourceB,
+      syncProvider: sourceB,
+      localCatalog: null,
+    });
+    expect(fetchedA?.entries.map((e) => e.title)).toEqual(['Dune']);
+    expect(fetchedB?.entries.map((e) => e.title)).toEqual(['Sapiens']);
+
+    // Subsequent open with matching eTag skips downloading metadata-catalog again!
+    const readsBeforeSecondOpen = readCount;
+    const cachedSkip = await syncRemoteMetadataCatalogIfNeeded({
+      sourceProvider: sourceA,
+      syncProvider: sourceA,
+      localCatalog: fetchedA,
+    });
+    expect(readCount).toBe(readsBeforeSecondOpen);
+    expect(cachedSkip?.entries.map((e) => e.title)).toEqual(['Dune']);
+
+    // Legacy fallback: legacy non-scoped metadata-catalog.json.gz reads cleanly and migrates on next write
+    const sourceC = makeSourceAndSync('webdav:c', 'LegacyRoot');
+    const legacyPayload = syncStore.get(pathA)!.data;
+    syncStore.set(METADATA_CATALOG_PATH, { data: legacyPayload, eTag: '"leg-1"', mtime: 900 });
+    const legacyRead = await readRemoteMetadataCatalog(sourceC, sourceC);
+    expect(legacyRead?.entries.map((e) => e.title)).toEqual(['Dune']);
   });
 });

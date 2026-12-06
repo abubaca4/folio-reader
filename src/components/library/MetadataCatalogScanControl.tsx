@@ -72,7 +72,7 @@ export function MetadataCatalogScanControl({
       let existing = await getLocalMetadataCatalog(sourceId);
       if (!existing && sync) {
         try {
-          existing = await readRemoteMetadataCatalog(sync);
+          existing = await readRemoteMetadataCatalog(sync, src);
           if (existing) {
             await saveLocalMetadataCatalog(sourceId, existing);
             notifyMetadataCatalogUpdated(sourceId);
@@ -100,7 +100,7 @@ export function MetadataCatalogScanControl({
           await saveLocalMetadataCatalog(sourceId, updated);
           if (sync) {
             try {
-              await writeRemoteMetadataCatalog(sync, updated);
+              await writeRemoteMetadataCatalog(sync, updated, src);
             } catch {
               // Read-only shares still keep local IndexedDB index
             }

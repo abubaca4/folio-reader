@@ -1,8 +1,14 @@
 import { getPlatform } from '@/platform';
+import {
+  computeCatalogSourceKey,
+  getMetadataCatalogSyncPath,
+  parseCloudConfigJson,
+} from '@/storage/cloudConfig';
 import { getFolioDB } from '@/storage/db';
 import { CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
+  type CatalogSourceIdentity,
   type CloudFileEntry,
   isSupportedCloudBookFileName,
   normalizeRelativePosixPath,
@@ -13,6 +19,28 @@ export const METADATA_CATALOG_PATH = 'metadata-catalog.json.gz';
 export const METADATA_CATALOG_SCHEMA_VERSION = 1 as const;
 const LOCAL_CATALOG_CACHE_PREFIX = '__metadata_catalog_v1_';
 const TREE_SCAN_CONCURRENCY = 5;
+
+export function resolveMetadataCatalogSourceIdentity(
+  sourceProvider: BookSourceProvider
+): CatalogSourceIdentity {
+  if (typeof sourceProvider.getCatalogSourceIdentity === 'function') {
+    return sourceProvider.getCatalogSourceIdentity();
+  }
+  return {
+    providerType: sourceProvider.providerType,
+    accountIdOrUrl: sourceProvider.getAccountLabel?.() || sourceProvider.sourceId,
+    booksSubfolder: '',
+  };
+}
+
+export function getMetadataCatalogPathForSource(sourceProvider?: BookSourceProvider | string): string {
+  if (!sourceProvider) return METADATA_CATALOG_PATH;
+  const sourceKey =
+    typeof sourceProvider === 'string'
+      ? sourceProvider
+      : computeCatalogSourceKey(resolveMetadataCatalogSourceIdentity(sourceProvider));
+  return getMetadataCatalogSyncPath(sourceKey);
+}
 
 export interface MetadataCatalogEntry {
   path: string;
@@ -31,6 +59,8 @@ export interface MetadataCatalogEntry {
 export interface MetadataCatalogFile {
   schemaVersion: 1;
   updatedAt: number;
+  remoteEtag?: string;
+  sourceKey?: string;
   entries: MetadataCatalogEntry[];
 }
 
@@ -88,6 +118,8 @@ export async function getLocalMetadataCatalog(
     return {
       schemaVersion: METADATA_CATALOG_SCHEMA_VERSION,
       updatedAt: typeof val.updatedAt === 'number' ? val.updatedAt : 0,
+      ...(typeof val.remoteEtag === 'string' && val.remoteEtag ? { remoteEtag: val.remoteEtag } : {}),
+      ...(typeof val.sourceKey === 'string' && val.sourceKey ? { sourceKey: val.sourceKey } : {}),
       entries: val.entries,
     };
   } catch {
@@ -176,27 +208,100 @@ export function planMetadataCatalogScan(
 }
 
 export async function readRemoteMetadataCatalog(
-  syncProvider: SyncProvider
+  syncProvider: SyncProvider,
+  sourceProviderOrKey?: BookSourceProvider | string
 ): Promise<MetadataCatalogFile | null> {
-  const raw = await syncProvider.readSyncFile(METADATA_CATALOG_PATH);
+  const scopedPath = getMetadataCatalogPathForSource(sourceProviderOrKey);
+  let raw = await syncProvider.readSyncFile(scopedPath);
+  let matchedPath = scopedPath;
+
+  // Graceful fallback to legacy non-scoped path (migration happens on next write)
+  if ((!raw || raw.byteLength === 0) && scopedPath !== METADATA_CATALOG_PATH) {
+    raw = await syncProvider.readSyncFile(METADATA_CATALOG_PATH);
+    matchedPath = METADATA_CATALOG_PATH;
+  }
   if (!raw || raw.byteLength === 0) return null;
+
   const decompressed = await getPlatform().compute.gzipDecompress(raw);
   const parsed = JSON.parse(new TextDecoder().decode(decompressed)) as Partial<MetadataCatalogFile>;
   if (!parsed || !Array.isArray(parsed.entries)) return null;
+
+  let remoteEtag: string | undefined;
+  if (typeof syncProvider.getSyncFileMeta === 'function') {
+    const meta = await syncProvider.getSyncFileMeta(matchedPath).catch(() => null);
+    if (meta?.eTag) remoteEtag = meta.eTag;
+  }
+
   return {
     schemaVersion: METADATA_CATALOG_SCHEMA_VERSION,
     updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+    ...(remoteEtag ? { remoteEtag } : {}),
     entries: parsed.entries,
   };
 }
 
 export async function writeRemoteMetadataCatalog(
   syncProvider: SyncProvider,
-  catalog: MetadataCatalogFile
+  catalog: MetadataCatalogFile,
+  sourceProviderOrKey?: BookSourceProvider | string
 ): Promise<void> {
+  const targetPath = getMetadataCatalogPathForSource(sourceProviderOrKey);
   const jsonBytes = new TextEncoder().encode(JSON.stringify(catalog));
   const compressed = await getPlatform().compute.gzipCompress(jsonBytes);
-  await syncProvider.writeSyncFile(METADATA_CATALOG_PATH, compressed, 'application/gzip');
+  await syncProvider.writeSyncFile(targetPath, compressed, 'application/gzip');
+}
+
+/**
+ * Ensures the source's metadata catalog is synced into local IndexedDB on other devices when
+ * `metadataCatalog.enabled === true`, using `lastIndexedAt` and remote `eTag` checks to skip
+ * redundant downloads when the local cache is already up to date.
+ */
+export async function syncRemoteMetadataCatalogIfNeeded(params: {
+  sourceProvider: BookSourceProvider;
+  syncProvider: SyncProvider | null;
+  localCatalog: MetadataCatalogFile | null;
+}): Promise<MetadataCatalogFile | null> {
+  const { sourceProvider, syncProvider, localCatalog } = params;
+  if (!syncProvider) return localCatalog;
+
+  const authed = await syncProvider.isAuthenticated().catch(() => false);
+  if (!authed) return localCatalog;
+
+  const scopedPath = getMetadataCatalogPathForSource(sourceProvider);
+  let shouldDownload = !localCatalog;
+
+  if (localCatalog) {
+    // Prefer lightweight metadata checks (`getSyncFileMeta` eTag + optional `cloud-config.json` lastIndexedAt)
+    if (typeof syncProvider.getSyncFileMeta === 'function') {
+      const remoteMeta = await syncProvider.getSyncFileMeta(scopedPath).catch(() => null);
+      if (remoteMeta?.eTag && localCatalog.remoteEtag) {
+        shouldDownload = remoteMeta.eTag !== localCatalog.remoteEtag;
+      } else if (remoteMeta?.mtime && localCatalog.updatedAt > 0 && remoteMeta.mtime > localCatalog.updatedAt) {
+        shouldDownload = true;
+      }
+    }
+    if (!shouldDownload && typeof sourceProvider.readCloudConfigFile === 'function') {
+      const rawCfg = await sourceProvider.readCloudConfigFile().catch(() => null);
+      const parsedCfg = parseCloudConfigJson(rawCfg);
+      const remoteIndexedAt = parsedCfg?.metadataCatalog.lastIndexedAt;
+      if (remoteIndexedAt && remoteIndexedAt > (localCatalog.updatedAt || 0)) {
+        shouldDownload = true;
+      }
+    }
+  }
+
+  if (!shouldDownload) {
+    return localCatalog;
+  }
+
+  const remoteCatalog = await readRemoteMetadataCatalog(syncProvider, sourceProvider).catch(() => null);
+  if (!remoteCatalog) {
+    return localCatalog;
+  }
+
+  await saveLocalMetadataCatalog(sourceProvider.sourceId, remoteCatalog).catch(() => {});
+  notifyMetadataCatalogUpdated(sourceProvider.sourceId);
+  return remoteCatalog;
 }
 
 /**
@@ -320,7 +425,7 @@ export async function runIncrementalMetadataCatalogScan(params: {
   await saveLocalMetadataCatalog(sourceProvider.sourceId, catalog);
   if (syncProvider) {
     try {
-      await writeRemoteMetadataCatalog(syncProvider, catalog);
+      await writeRemoteMetadataCatalog(syncProvider, catalog, sourceProvider);
     } catch {
       // Read-only shares or offline failures still preserve the local IndexedDB catalog mirror.
     }

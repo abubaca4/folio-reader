@@ -1,8 +1,56 @@
-import { normalizeRelativePosixPath } from './providers';
+import { type CatalogSourceIdentity, normalizeRelativePosixPath } from './providers';
 
 export const CLOUD_CONFIG_SCHEMA_VERSION = 1 as const;
 export const DROPBOX_CLOUD_CONFIG_PATH = '/cloud-config.json';
-export const WEBDAV_CLOUD_CONFIG_PATH = '.folio-reader/cloud-config.json';
+export const WEBDAV_CLOUD_CONFIG_PATH = '.cloudreader/cloud-config.json';
+export const WEBDAV_LEGACY_CLOUD_CONFIG_PATH = '.folio-reader/cloud-config.json';
+
+function fnv1a32(input: string, seed: number): string {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+function normalizeAccountOrUrlForKey(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return 'default';
+  try {
+    const u = new URL(trimmed);
+    const portPart = u.port ? `:${u.port}` : '';
+    const cleanPath = u.pathname.replace(/\/+$/, '');
+    return `${u.protocol.toLowerCase()}//${u.hostname.toLowerCase()}${portPart}${cleanPath}`;
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
+/**
+ * Generates a short deterministic filename-safe key for a book source from
+ * `(providerType, accountIdOrUrl, normalizedBooksSubfolder)` so separate sources or
+ * subfolders never collide inside the unified sync directory.
+ */
+export function computeCatalogSourceKey(identity: CatalogSourceIdentity): string {
+  const providerType = (identity.providerType || 'cloud').trim().toLowerCase() || 'cloud';
+  const accountOrUrl = normalizeAccountOrUrlForKey(identity.accountIdOrUrl || '');
+  const subfolder = normalizeRelativePosixPath(identity.booksSubfolder || '').toLowerCase();
+  const canonical = `${providerType}\n${accountOrUrl}\n${subfolder}`;
+  const readableSlug = `${providerType}-${subfolder || accountOrUrl}`
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 20)
+    .replace(/-+$/, '');
+  const hashHex = fnv1a32(canonical, 0x811c9dc5) + fnv1a32(canonical, 0x9e3779b9).slice(0, 4);
+  return readableSlug ? `${readableSlug}-${hashHex}` : hashHex;
+}
+
+export function getMetadataCatalogSyncPath(sourceKey: string): string {
+  return `catalogs/metadata-${sourceKey}.json.gz`;
+}
 
 export interface CloudMetadataCatalogSettings {
   enabled: boolean;

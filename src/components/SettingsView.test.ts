@@ -1,12 +1,24 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { h, render } from 'preact';
+import {
+  clearFolioDBDataForTests,
+  putPersistedProgressIndex,
+  putPersistedTombstones,
+  resetFolioDBForTests,
+} from '@/storage/db';
+import type { ProgressIndexEntry } from '@/sync/bookIdentity';
 import {
   balanceSettingsColumns,
   SETTINGS_CARD_IDS,
   SettingsView,
 } from './SettingsView';
+
+afterEach(async () => {
+  await clearFolioDBDataForTests();
+  await resetFolioDBForTests();
+});
 
 describe('SettingsView 2-column height balancing', () => {
   it('keeps General anchored top-left and greedily minimizes column height skew', () => {
@@ -136,6 +148,49 @@ describe('SettingsView 2-column height balancing', () => {
       HTMLElement.prototype.getBoundingClientRect = origGetRect;
       (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = origResizeObserver;
       Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+      render(null, host);
+      host.remove();
+    }
+  });
+
+  it('displays full unpacked non-tombstone progressIndex count and byte size in App & Service Data stats', async () => {
+    const entries: ProgressIndexEntry[] = [];
+    for (let i = 1; i <= 210; i++) {
+      entries.push({
+        bookId: `bk_${i}`,
+        contentHash: `hash_${i}`,
+        pathSuffix: `Folder/Book_${i}.fb2`,
+        fileName: `Book_${i}.fb2`,
+        p: (i % 95) + 1,
+        t: 1_000_000 + i,
+        title: `Synced Novel ${i}`,
+        author: `Author ${i}`,
+      });
+    }
+    // Include one older tombstoned entry that should be excluded from the count
+    entries.push({
+      bookId: 'bk_deleted',
+      contentHash: 'hash_del',
+      pathSuffix: 'Deleted.fb2',
+      fileName: 'Deleted.fb2',
+      p: 10,
+      t: 500,
+    });
+    await putPersistedTombstones({ bk_deleted: 1000 });
+    await putPersistedProgressIndex(entries);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      render(h(SettingsView, {}), host);
+      await new Promise((r) => setTimeout(r, 80));
+
+      const progressEl = host.querySelector('[data-testid="service-data-progress"]');
+      expect(progressEl?.textContent).toContain('210 book(s)');
+      // Unpacked JSON for 211 entries is ~35+ KB (must not be 0 B!)
+      expect(progressEl?.textContent).not.toContain('(0 B)');
+      expect(progressEl?.textContent).toMatch(/\d+(\.\d+)?\s*(KB|MB)/);
+    } finally {
       render(null, host);
       host.remove();
     }

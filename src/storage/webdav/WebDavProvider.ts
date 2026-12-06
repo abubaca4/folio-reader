@@ -1,6 +1,7 @@
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
+  type CatalogSourceIdentity,
   type CloudFileEntry,
   formatHttpRangeHeader,
   formatSourceUri,
@@ -8,6 +9,7 @@ import {
   parseContentRangeHeader,
   type RangeDownloadOptions,
   type RangeDownloadResponse,
+  type SyncFileMeta,
   type SyncProvider,
 } from '@/storage/providers';
 import {
@@ -332,6 +334,14 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     }
     const parsed = new URL(this.normalizedBaseUrl);
     return sanitizeUriLabel(parsed.hostname || 'webdav');
+  }
+
+  getCatalogSourceIdentity(): CatalogSourceIdentity {
+    return {
+      providerType: this.providerType,
+      accountIdOrUrl: this.normalizedBaseUrl,
+      booksSubfolder: this.booksRootPath,
+    };
   }
 
   formatSourceUri(relativePath: string): string {
@@ -694,8 +704,8 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     return asCollection ? `${url}/` : url;
   }
 
-  async readCloudConfigFile(): Promise<Uint8Array | null> {
-    const url = this.buildBasePathUrl('.folio-reader/cloud-config.json', false);
+  private async readBaseRootLegacyFile(baseRelativePath: string): Promise<Uint8Array | null> {
+    const url = this.buildBasePathUrl(baseRelativePath, false);
     const response = await this.performFetch(url, {
       method: 'GET',
       headers: this.getAuthHeaders(),
@@ -704,34 +714,26 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
       return null;
     }
     if (!response.ok) {
-      throw await this.buildHttpError(response, 'readCloudConfigFile');
+      throw await this.buildHttpError(response, `readLegacy(${baseRelativePath})`);
     }
     return new Uint8Array(await response.arrayBuffer());
   }
 
+  async readCloudConfigFile(): Promise<Uint8Array | null> {
+    const unified = await this.readSyncFile('cloud-config.json');
+    if (unified) return unified;
+    if (this.syncFolder !== '.folio-reader') {
+      try {
+        return await this.readBaseRootLegacyFile('.folio-reader/cloud-config.json');
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
   async writeCloudConfigFile(data: Uint8Array): Promise<void> {
-    const dirUrl = this.buildBasePathUrl('.folio-reader', true);
-    const mkResp = await this.performFetch(dirUrl, {
-      method: 'MKCOL',
-      headers: this.getAuthHeaders(),
-    });
-    if (!mkResp.ok && mkResp.status !== 405 && mkResp.status !== 301) {
-      throw await this.buildHttpError(mkResp, 'MKCOL .folio-reader');
-    }
-    const url = this.buildBasePathUrl('.folio-reader/cloud-config.json', false);
-    const bodyCopy = new Uint8Array(data.byteLength);
-    bodyCopy.set(data);
-    const response = await this.performFetch(url, {
-      method: 'PUT',
-      headers: {
-        ...this.getAuthHeaders(),
-        'Content-Type': 'application/json',
-      },
-      body: bodyCopy,
-    });
-    if (!response.ok) {
-      throw await this.buildHttpError(response, 'writeCloudConfigFile');
-    }
+    await this.writeSyncFile('cloud-config.json', data, 'application/json');
   }
 
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
@@ -741,12 +743,44 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
       headers: this.getAuthHeaders(),
     });
     if (response.status === 404) {
+      if (
+        normalizeRelativePosixPath(relativePath) === 'metadata-catalog.json.gz' &&
+        this.syncFolder !== '.folio-reader'
+      ) {
+        try {
+          return await this.readBaseRootLegacyFile('.folio-reader/metadata-catalog.json.gz');
+        } catch {
+          return null;
+        }
+      }
       return null;
     }
     if (!response.ok) {
       throw await this.buildHttpError(response, 'readSyncFile');
     }
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {
+    const url = this.buildSyncUrl(relativePath, false);
+    const response = await this.performFetch(url, {
+      method: 'HEAD',
+      headers: this.getAuthHeaders(),
+    });
+    if (response.status === 404 || response.status === 405 || response.status === 501) {
+      return null;
+    }
+    if (!response.ok) {
+      return null;
+    }
+    const len = parseSizeBytes(response.headers.get('Content-Length'));
+    const mtime = parseTimestampMs(response.headers.get('Last-Modified'));
+    const eTag = normalizeEtag(response.headers.get('ETag'));
+    return {
+      ...(eTag ? { eTag } : {}),
+      ...(mtime > 0 ? { mtime } : {}),
+      ...(len > 0 ? { size: len } : {}),
+    };
   }
 
   async writeSyncFile(

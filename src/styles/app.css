@@ -2336,6 +2336,26 @@
   margin-bottom: 10px;
 }
 
+.cloud-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cloud-search-meta-toggle {
+  font-size: 0.85rem;
+  user-select: none;
+}
+
+.cloud-load-more-sentinel {
+  padding: 10px 8px;
+  text-align: center;
+  font-size: 0.82rem;
+}
+
 .cloud-search-box {
   position: relative;
   display: flex;

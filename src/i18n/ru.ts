@@ -426,4 +426,6 @@ export const ru: Record<TranslationKey, string> = {
   'library.metadataCatalogUpToDate': 'Каталог метаданных актуален ({total} книг).',
   'library.metadataCatalogLastIndexed': 'в каталоге: {count}',
   'library.metadataCatalogError': 'Ошибка сканирования каталога: {message}',
+  'library.searchByMetadataToggle': 'По метаданным',
+  'library.searchByMetadataPlaceholder': 'Поиск по названию, автору или серии…',
 };

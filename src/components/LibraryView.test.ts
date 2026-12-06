@@ -482,7 +482,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
     searchInput.value = 'hyper';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 240));
     const hyperRow = host.querySelector('[data-testid="cloud-file-Hyperion.epub"]') as HTMLElement;
     expect(hyperRow).not.toBeNull();
     expect(hyperRow.textContent).toContain('SciFi/Hyperion.epub');
@@ -2135,7 +2135,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(notifications.some((m) => m.includes('1') && m.includes('2'))).toBe(true);
   });
 
-  it('CloudBrowserView searches cataloged title, author, and series and displays matched metadata', async () => {
+  it('CloudBrowserView separates filename vs "By metadata" search mode and slices results incrementally at 60 items', async () => {
     const kv = new Map<string, string>();
     const store = new ConnectionStore({
       storage: {
@@ -2153,33 +2153,48 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
     setConnectionStoreForTests(store);
 
+    const catalogEntries = [
+      {
+        path: 'Archive/book01.fb2',
+        size: 1024,
+        lastModified: 1000,
+        format: 'fb2',
+        title: 'Dune',
+        authors: ['Frank Herbert'],
+        series: 'Dune Chronicles',
+        seriesIndex: 1,
+        indexedAt: 5000,
+      },
+      {
+        path: 'Archive/book02.epub',
+        size: 2048,
+        lastModified: 2000,
+        format: 'epub',
+        title: 'The Fall of Hyperion',
+        authors: ['Dan Simmons'],
+        series: 'Hyperion Cantos',
+        seriesIndex: 2,
+        indexedAt: 5000,
+      },
+    ];
+    for (let i = 1; i <= 125; i++) {
+      catalogEntries.push({
+        path: `Bulk/file_${String(i).padStart(3, '0')}.fb2`,
+        size: 1024 + i,
+        lastModified: 3000 + i,
+        format: 'fb2',
+        title: `Bulk Saga ${i}`,
+        authors: ['Bulk Author'],
+        series: 'Saga Cycle',
+        seriesIndex: i,
+        indexedAt: 5000,
+      });
+    }
+
     await saveLocalMetadataCatalog('webdav:cat', {
       schemaVersion: 1,
       updatedAt: 5000,
-      entries: [
-        {
-          path: 'Archive/book01.fb2',
-          size: 1024,
-          lastModified: 1000,
-          format: 'fb2',
-          title: 'Dune',
-          authors: ['Frank Herbert'],
-          series: 'Dune Chronicles',
-          seriesIndex: 1,
-          indexedAt: 5000,
-        },
-        {
-          path: 'Archive/book02.epub',
-          size: 2048,
-          lastModified: 2000,
-          format: 'epub',
-          title: 'The Fall of Hyperion',
-          authors: ['Dan Simmons'],
-          series: 'Hyperion Cantos',
-          seriesIndex: 2,
-          indexedAt: 5000,
-        },
-      ],
+      entries: catalogEntries,
     });
 
     const sourceProvider: BookSourceProvider = {
@@ -2196,6 +2211,14 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
           relativePath: 'Archive',
           isFolder: true,
           size: 0,
+          mtime: 1000,
+        },
+        {
+          id: 'Archive/book01.fb2',
+          name: 'book01.fb2',
+          relativePath: 'Archive/book01.fb2',
+          isFolder: false,
+          size: 1024,
           mtime: 1000,
         },
       ],
@@ -2218,29 +2241,49 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await new Promise((r) => setTimeout(r, 60));
 
     const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
+    const metaToggle = host.querySelector('[data-testid="cloud-search-metadata-toggle"]') as HTMLInputElement;
     expect(searchInput).not.toBeNull();
+    expect(metaToggle).not.toBeNull();
+    expect(metaToggle.checked).toBe(false);
 
-    // Search by Author ("Herbert") even though filename is generic "book01.fb2"
+    // 1. Default unchecked mode: strict filename/path search must NOT return author-only match "Herbert"
     searchInput.value = 'Herbert';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 240));
+    expect(host.querySelector('[data-testid="cloud-file-book01.fb2"]')).toBeNull();
+
+    // 2. Enable "By metadata" -> strict catalog metadata search finds Frank Herbert's Dune
+    metaToggle.checked = true;
+    metaToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
 
     const book01Meta = host.querySelector('[data-testid="cloud-meta-book01.fb2"]');
     expect(book01Meta).not.toBeNull();
     expect(book01Meta?.textContent).toContain('Dune');
     expect(book01Meta?.textContent).toContain('Frank Herbert');
     expect(book01Meta?.textContent).toContain('Dune Chronicles #1');
-    expect(host.querySelector('[data-testid="cloud-file-book02.epub"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cloud-file-book01.fb2"]')?.textContent).toContain(
+      'Archive/book01.fb2'
+    );
 
     // Search by Series ("Cantos")
     searchInput.value = 'Cantos';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 240));
 
     const book02Meta = host.querySelector('[data-testid="cloud-meta-book02.epub"]');
     expect(book02Meta).not.toBeNull();
     expect(book02Meta?.textContent).toContain('The Fall of Hyperion');
     expect(book02Meta?.textContent).toContain('Dan Simmons');
     expect(book02Meta?.textContent).toContain('Hyperion Cantos #2');
+
+    // 3. Large result set (>60 matches) renders incremental initial slice of 60 rows + load-more sentinel
+    searchInput.value = 'Bulk Author';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 240));
+    const renderedBulkRows = host.querySelectorAll('[data-testid^="cloud-file-file_"]');
+    expect(renderedBulkRows.length).toBe(60);
+    const sentinel = host.querySelector('[data-testid="cloud-load-more-sentinel"]');
+    expect(sentinel?.textContent).toContain('60 / 125');
   });
 });

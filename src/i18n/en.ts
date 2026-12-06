@@ -423,6 +423,8 @@ export const en = {
   'library.metadataCatalogUpToDate': 'Metadata catalog is already up to date ({total} books).',
   'library.metadataCatalogLastIndexed': '{count} indexed',
   'library.metadataCatalogError': 'Metadata catalog scan failed: {message}',
+  'library.searchByMetadataToggle': 'By metadata',
+  'library.searchByMetadataPlaceholder': 'Search by title, author, or series…',
 } as const;
 
 export type TranslationKey = keyof typeof en;

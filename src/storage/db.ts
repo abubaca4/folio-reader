@@ -484,10 +484,13 @@ export async function estimateAppServiceData(): Promise<{
   customAssetsBytes: number;
 }> {
   const db = await getFolioDB();
-  const [states, queue, customAssets] = await Promise.all([
+  const [states, queue, customAssets, books, progressRow, tombstonesRow] = await Promise.all([
     db.getAll('states'),
     db.getAll('syncQueue'),
     db.getAll('customAssets'),
+    db.getAll('books'),
+    db.get('syncCache', SYNC_CACHE_INDEX_IDB_KEY),
+    db.get('syncCache', SYNC_CACHE_TOMBSTONES_IDB_KEY),
   ]);
 
   let readingStatesBytes = 0;
@@ -497,6 +500,45 @@ export async function estimateAppServiceData(): Promise<{
   for (const q of queue) {
     readingStatesBytes += JSON.stringify(q).length * 2;
   }
+
+  const tombstones: Record<string, number> = {};
+  if (tombstonesRow?.value && typeof tombstonesRow.value === 'object') {
+    for (const [bookId, ts] of Object.entries(tombstonesRow.value as Record<string, unknown>)) {
+      if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+        tombstones[bookId] = ts;
+      }
+    }
+    readingStatesBytes += new TextEncoder().encode(JSON.stringify(tombstones)).byteLength;
+  }
+
+  const progressEntries = Array.isArray(progressRow?.value)
+    ? (progressRow.value as ProgressIndexEntry[])
+    : [];
+  const countedBookIds = new Set<string>();
+  for (const entry of progressEntries) {
+    if (!entry || typeof entry.bookId !== 'string') continue;
+    const delTs = tombstones[entry.bookId];
+    if (typeof delTs === 'number' && entry.t <= delTs) continue;
+    countedBookIds.add(entry.bookId);
+  }
+  if (progressEntries.length > 0) {
+    readingStatesBytes += new TextEncoder().encode(JSON.stringify(progressEntries)).byteLength;
+  }
+
+  const syncIdByPathHash = new Map<string, string>();
+  for (const book of books) {
+    if (book.syncBookId) {
+      syncIdByPathHash.set(book.pathHash, book.syncBookId);
+    }
+  }
+  let extraLocalStatesCount = 0;
+  for (const st of states) {
+    const syncId = syncIdByPathHash.get(st.pathHash);
+    if (!syncId || !countedBookIds.has(syncId)) {
+      extraLocalStatesCount += 1;
+    }
+  }
+
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
       for (const k of [
@@ -520,7 +562,7 @@ export async function estimateAppServiceData(): Promise<{
   }
 
   return {
-    readingStatesCount: states.length,
+    readingStatesCount: countedBookIds.size + extraLocalStatesCount,
     readingStatesBytes,
     customAssetsCount: customAssets.length,
     customAssetsBytes,
@@ -535,7 +577,7 @@ export async function estimateAppServiceData(): Promise<{
 export async function clearAppServiceData(): Promise<void> {
   const db = await getFolioDB();
   const tx = db.transaction(
-    ['states', 'syncQueue', 'customAssets', 'coverThumbnails', 'partialDownloads'],
+    ['states', 'syncQueue', 'customAssets', 'coverThumbnails', 'partialDownloads', 'syncCache'],
     'readwrite'
   );
   await Promise.all([
@@ -544,8 +586,11 @@ export async function clearAppServiceData(): Promise<void> {
     tx.objectStore('customAssets').clear(),
     tx.objectStore('coverThumbnails').clear(),
     tx.objectStore('partialDownloads').clear(),
+    tx.objectStore('syncCache').delete(SYNC_CACHE_INDEX_IDB_KEY),
+    tx.objectStore('syncCache').delete(SYNC_CACHE_TOMBSTONES_IDB_KEY),
   ]);
   await tx.done;
+  persistedProgressIndexRev += 1;
 }
 
 export async function putCoverThumbnail(record: CoverThumbnailRecord): Promise<void> {

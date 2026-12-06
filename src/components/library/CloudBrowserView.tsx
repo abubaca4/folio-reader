@@ -37,12 +37,12 @@ import {
   type MetadataCatalogEntry,
   type MetadataCatalogFile,
   type ProgressIndexEntry,
-  readRemoteMetadataCatalog,
-  saveLocalMetadataCatalog,
   subscribeMetadataCatalogUpdated,
+  syncRemoteMetadataCatalogIfNeeded,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
+import { CloudSearchWorkerClient } from './cloudSearchClient';
 import { MetadataCatalogScanControl } from './MetadataCatalogScanControl';
 
 export type CloudViewMode =
@@ -76,7 +76,9 @@ export interface CloudBrowserViewProps {
 
 const VIEW_MODE_STORAGE_KEY = 'folio-reader-cloud-view-mode-v1';
 const SORT_PREF_STORAGE_KEY = 'folio-reader-cloud-sort-v1';
-const SEARCH_DEBOUNCE_MS = 300;
+const SEARCH_WORKER_DEBOUNCE_MS = 200;
+const SEARCH_REMOTE_DEBOUNCE_MS = 300;
+export const CLOUD_LIST_RENDER_BATCH_SIZE = 60;
 export const CLOUD_MOBILE_BREAKPOINT_PX = 768;
 export const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_BFS_CONCURRENCY = 5;
@@ -251,13 +253,6 @@ function getFileExtensionLabel(name: string): string {
   return 'FILE';
 }
 
-function matchesCatalogMetadata(entry: MetadataCatalogEntry, qLower: string): boolean {
-  if (entry.title.toLowerCase().includes(qLower)) return true;
-  if (entry.authors.some((a) => a.toLowerCase().includes(qLower))) return true;
-  if (entry.series && entry.series.toLowerCase().includes(qLower)) return true;
-  return false;
-}
-
 function formatCatalogMetaLine(entry: MetadataCatalogEntry): string {
   const parts: string[] = [];
   if (entry.title) parts.push(entry.title);
@@ -298,7 +293,11 @@ export function CloudBrowserView({
   const [sortState, setSortState] = useState<CloudSortState>(() => readSavedCloudSort());
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchByMetadata, setSearchByMetadata] = useState(false);
+  const [workerQuery, setWorkerQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [workerSearchResults, setWorkerSearchResults] = useState<CloudFileEntry[] | null>(null);
+  const [visibleCount, setVisibleCount] = useState(CLOUD_LIST_RENDER_BATCH_SIZE);
   const [cachedSubfolderEntries, setCachedSubfolderEntries] = useState<CloudFileEntry[]>([]);
   const [crawlDiscoveredEntries, setCrawlDiscoveredEntries] = useState<CloudFileEntry[]>([]);
   const [subfolderSearchProgress, setSubfolderSearchProgress] = useState<{
@@ -315,6 +314,8 @@ export function CloudBrowserView({
   const bypassSearchTtlRef = useRef(false);
   const entriesRef = useRef<CloudFileEntry[] | null>(entries);
   entriesRef.current = entries;
+  const searchWorkerRef = useRef<CloudSearchWorkerClient | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -386,77 +387,124 @@ export function CloudBrowserView({
   );
 
   useEffect(() => {
+    const client = new CloudSearchWorkerClient();
+    searchWorkerRef.current = client;
+    return () => {
+      client.dispose();
+      if (searchWorkerRef.current === client) {
+        searchWorkerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     bfsAbortRef.current?.abort();
     bfsAbortRef.current = null;
+    searchWorkerRef.current?.cancelPending();
     setSearchQuery('');
+    setSearchByMetadata(false);
+    setWorkerQuery('');
     setDebouncedQuery('');
+    setWorkerSearchResults(null);
     setRemoteSearchResults(null);
     setCachedSubfolderEntries([]);
     setCrawlDiscoveredEntries([]);
     setSubfolderSearchProgress(null);
     setCatalogStatusMsg(null);
+    setVisibleCount(CLOUD_LIST_RENDER_BATCH_SIZE);
     void loadDirectory('');
   }, [sourceProvider, loadDirectory]);
 
-  // Load metadata catalog from IndexedDB (and remote once if enabled + missing locally)
+  // Cross-device auto-apply + catalog load from IndexedDB (fetching remote only when missing/newer)
   useEffect(() => {
-    if (!metadataCatalogEnabled) {
-      setMetadataCatalog(null);
-      return;
-    }
     let active = true;
-    const refreshFromLocalOrRemote = async (allowRemoteFallback: boolean) => {
+    const syncStore = getConnectionStore();
+
+    const syncCatalog = async (allowRemoteCheck: boolean) => {
+      if (allowRemoteCheck) {
+        await syncStore
+          .applyRemoteCloudConfig(sourceProvider.sourceId, { allowAutoApplySubfolder: false })
+          .catch(() => {});
+        if (!active) return;
+      }
+
+      const effectiveEnabled =
+        Boolean(syncStore.getConnection(sourceProvider.sourceId)?.metadataCatalogEnabled) ||
+        metadataCatalogEnabled;
+      if (!effectiveEnabled) {
+        if (active) setMetadataCatalog(null);
+        return;
+      }
+
       const local = await getLocalMetadataCatalog(sourceProvider.sourceId).catch(() => null);
       if (!active) return;
       if (local) {
         setMetadataCatalog(local);
-        return;
       }
-      if (!allowRemoteFallback) return;
-      const syncProv = getConnectionStore().getSyncProvider(sourceProvider.sourceId);
-      if (!syncProv) return;
-      const authed = await syncProv.isAuthenticated().catch(() => false);
-      if (!active || !authed) return;
-      const remote = await readRemoteMetadataCatalog(syncProv).catch(() => null);
-      if (!active || !remote) return;
-      await saveLocalMetadataCatalog(sourceProvider.sourceId, remote).catch(() => {});
-      if (active) setMetadataCatalog(remote);
+
+      if (!allowRemoteCheck) return;
+      const syncProv = syncStore.getSyncProvider(sourceProvider.sourceId);
+      const synced = await syncRemoteMetadataCatalogIfNeeded({
+        sourceProvider,
+        syncProvider: syncProv,
+        localCatalog: local,
+      }).catch(() => local);
+      if (active && synced) {
+        setMetadataCatalog(synced);
+      }
     };
 
-    void refreshFromLocalOrRemote(true);
+    void syncCatalog(true);
     const unsub = subscribeMetadataCatalogUpdated((updatedSourceId) => {
       if (updatedSourceId === sourceProvider.sourceId) {
-        void refreshFromLocalOrRemote(false);
+        void getLocalMetadataCatalog(sourceProvider.sourceId)
+          .then((local) => {
+            if (active) setMetadataCatalog(local);
+          })
+          .catch(() => {});
       }
     });
     return () => {
       active = false;
       unsub();
     };
-  }, [sourceProvider.sourceId, metadataCatalogEnabled]);
+  }, [sourceProvider, metadataCatalogEnabled]);
 
-  // Debounce search query and cancel any in-flight BFS immediately when query edits or clears
+  const hasIndexedCatalog =
+    metadataCatalogEnabled && Boolean(metadataCatalog && metadataCatalog.entries.length > 0);
+  const effectiveMetadataMode = searchByMetadata && hasIndexedCatalog;
+
+  // Debounce worker search (~200ms) and remote/BFS search (~300ms) so typing stays 60fps
   useEffect(() => {
     bfsAbortRef.current?.abort();
     bfsAbortRef.current = null;
     setSubfolderSearchProgress(null);
     const trimmed = searchQuery.trim();
     if (!trimmed) {
+      searchWorkerRef.current?.cancelPending();
+      setWorkerQuery('');
       setDebouncedQuery('');
+      setWorkerSearchResults(null);
       setRemoteSearchResults(null);
       setCrawlDiscoveredEntries([]);
       setIsSearchingRemote(false);
       return;
     }
-    const timer = window.setTimeout(() => {
+    const workerTimer = window.setTimeout(() => {
+      setWorkerQuery(trimmed);
+    }, SEARCH_WORKER_DEBOUNCE_MS);
+    const remoteTimer = window.setTimeout(() => {
       setDebouncedQuery(trimmed);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
+    }, SEARCH_REMOTE_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(workerTimer);
+      window.clearTimeout(remoteTimer);
+    };
   }, [searchQuery]);
 
-  // Keep snapshot of locally cached directories under currentPath while searching
+  // Keep snapshot of locally cached directories under currentPath while searching filenames
   useEffect(() => {
-    if (!searchQuery.trim()) return;
+    if (!searchQuery.trim() || effectiveMetadataMode) return;
     let active = true;
     void listCachedDirectoriesForAccount(sourceProvider.sourceId)
       .then((records) => {
@@ -475,12 +523,73 @@ export function CloudBrowserView({
     return () => {
       active = false;
     };
-  }, [searchQuery, currentPath, sourceProvider.sourceId, entries]);
+  }, [searchQuery, effectiveMetadataMode, currentPath, sourceProvider.sourceId, entries]);
 
-  // Execute provider native searchFiles OR cancellable BFS across uncached/stale subfolders
+  // Push pre-normalized dataset into search Web Worker whenever entries/catalog update
+  useEffect(() => {
+    const client = searchWorkerRef.current;
+    if (!client) return;
+    const combinedFiles: CloudFileEntry[] = [
+      ...(entries ?? []),
+      ...cachedSubfolderEntries,
+      ...crawlDiscoveredEntries,
+    ];
+    const catalogEntries =
+      metadataCatalogEnabled && metadataCatalog ? metadataCatalog.entries : [];
+    client.setDataset(combinedFiles, catalogEntries);
+  }, [
+    entries,
+    cachedSubfolderEntries,
+    crawlDiscoveredEntries,
+    metadataCatalogEnabled,
+    metadataCatalog,
+  ]);
+
+  // Dispatch non-blocking search + sort to worker (stale responses dropped via monotonic requestId)
+  useEffect(() => {
+    const q = workerQuery.trim();
+    if (!q) {
+      setWorkerSearchResults(null);
+      return;
+    }
+    const client = searchWorkerRef.current;
+    if (!client) return;
+    let cancelled = false;
+    void client
+      .search({
+        query: q,
+        mode: effectiveMetadataMode ? 'metadata' : 'filename',
+        currentPath,
+        sortField: sortState.field,
+        sortDir: sortState.dir,
+        foldersFirst: sortState.foldersFirst,
+        remoteEntries: effectiveMetadataMode ? undefined : (remoteSearchResults ?? undefined),
+      })
+      .then((matched) => {
+        if (cancelled || matched === null) return;
+        setWorkerSearchResults(matched);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    workerQuery,
+    effectiveMetadataMode,
+    currentPath,
+    sortState,
+    remoteSearchResults,
+    entries,
+    cachedSubfolderEntries,
+    crawlDiscoveredEntries,
+    metadataCatalog,
+    metadataCatalogEnabled,
+  ]);
+
+  // Execute provider native searchFiles OR cancellable BFS (filename mode only; metadata mode searches indexed catalog in worker)
   useEffect(() => {
     const trimmed = debouncedQuery.trim();
-    if (!trimmed) {
+    if (!trimmed || effectiveMetadataMode) {
+      setIsSearchingRemote(false);
       return;
     }
 
@@ -630,7 +739,7 @@ export function CloudBrowserView({
         bfsAbortRef.current = null;
       }
     };
-  }, [debouncedQuery, currentPath, sourceProvider, searchCrawlNonce]);
+  }, [debouncedQuery, effectiveMetadataMode, currentPath, sourceProvider, searchCrawlNonce]);
 
   const catalogByLowerPath = useMemo(() => {
     const map = new Map<string, MetadataCatalogEntry>();
@@ -641,90 +750,49 @@ export function CloudBrowserView({
     return map;
   }, [metadataCatalogEnabled, metadataCatalog]);
 
-  const localSearchMatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const seen = new Map<string, CloudFileEntry>();
-    for (const item of [
-      ...(entries ?? []),
-      ...cachedSubfolderEntries,
-      ...crawlDiscoveredEntries,
-    ]) {
-      if (!isWithinPrefix(item.relativePath, currentPath)) continue;
-      const key = normalizeCachedDirectoryPath(item.relativePath).toLowerCase();
-      if (!seen.has(key)) {
-        seen.set(key, item);
-      }
-    }
-    const matched: CloudFileEntry[] = [];
-    const matchedKeys = new Set<string>();
-    for (const [key, item] of seen.entries()) {
-      const catEntry = catalogByLowerPath.get(key);
-      if (
-        item.name.toLowerCase().includes(q) ||
-        item.relativePath.toLowerCase().includes(q) ||
-        (catEntry ? matchesCatalogMetadata(catEntry, q) : false)
-      ) {
-        matched.push(item);
-        matchedKeys.add(key);
-      }
-    }
-    if (metadataCatalogEnabled && metadataCatalog) {
-      for (const cat of metadataCatalog.entries) {
-        if (!isWithinPrefix(cat.path, currentPath)) continue;
-        const normPath = normalizeCachedDirectoryPath(cat.path);
-        const key = normPath.toLowerCase();
-        if (matchedKeys.has(key)) continue;
-        if (normPath.toLowerCase().includes(q) || matchesCatalogMetadata(cat, q)) {
-          const baseName = normPath.split('/').pop() || normPath;
-          matched.push({
-            id: normPath,
-            name: baseName,
-            relativePath: normPath,
-            isFolder: false,
-            size: cat.size,
-            mtime: cat.lastModified,
-            eTag: cat.etagOrRev,
-          });
-          matchedKeys.add(key);
-        }
-      }
-    }
-    return matched;
-  }, [
-    searchQuery,
-    entries,
-    cachedSubfolderEntries,
-    crawlDiscoveredEntries,
-    currentPath,
-    catalogByLowerPath,
-    metadataCatalogEnabled,
-    metadataCatalog,
-  ]);
-
   const isSearchActive = searchQuery.trim().length > 0;
 
   const displayedEntries = useMemo(() => {
-    let rawList: CloudFileEntry[];
-    if (!isSearchActive) {
-      rawList = entries ?? [];
-    } else if (remoteSearchResults) {
-      const merged = new Map<string, CloudFileEntry>();
-      for (const r of remoteSearchResults) {
-        merged.set(normalizeCachedDirectoryPath(r.relativePath).toLowerCase(), r);
-      }
-      for (const l of localSearchMatches) {
-        const key = normalizeCachedDirectoryPath(l.relativePath).toLowerCase();
-        if (!merged.has(key)) {
-          merged.set(key, l);
-        }
-      }
-      rawList = Array.from(merged.values());
-    } else {
-      rawList = localSearchMatches;
+    if (isSearchActive) {
+      return workerSearchResults ?? [];
     }
-    return sortCloudEntries(rawList, sortState.field, sortState.dir, sortState.foldersFirst);
-  }, [isSearchActive, remoteSearchResults, localSearchMatches, entries, sortState]);
+    return sortCloudEntries(
+      entries ?? [],
+      sortState.field,
+      sortState.dir,
+      sortState.foldersFirst
+    );
+  }, [isSearchActive, workerSearchResults, entries, sortState]);
+
+  const visibleEntries = useMemo(
+    () => displayedEntries.slice(0, visibleCount),
+    [displayedEntries, visibleCount]
+  );
+  const hasMoreEntries = visibleCount < displayedEntries.length;
+
+  useEffect(() => {
+    setVisibleCount(CLOUD_LIST_RENDER_BATCH_SIZE);
+  }, [searchQuery, searchByMetadata, currentPath, sourceProvider.sourceId, viewMode]);
+
+  useEffect(() => {
+    if (!hasMoreEntries) return;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (obsEntries) => {
+        if (obsEntries.some((item) => item.isIntersecting)) {
+          setVisibleCount((prev) =>
+            Math.min(displayedEntries.length, prev + CLOUD_LIST_RENDER_BATCH_SIZE)
+          );
+        }
+      },
+      { rootMargin: '200px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [hasMoreEntries, displayedEntries.length]);
 
   const cachedByRelativePath = useMemo(() => {
     const map = new Map<string, BookMetadata>();
@@ -1176,32 +1244,61 @@ export function CloudBrowserView({
 
       {/* Search + Explorer View Mode & Sort Toolbar */}
       <div class="cloud-explorer-toolbar">
-        <div class="cloud-search-box">
-          <SearchIcon className="ui-icon cloud-search-icon" />
-          <input
-            type="search"
-            class="text-input cloud-search-input"
-            data-testid="cloud-search-input"
-            placeholder={t('library.searchCloudPlaceholder')}
-            aria-label={t('library.searchCloudPlaceholder')}
-            value={searchQuery}
-            onInput={(e) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              class="nav-btn icon-only-btn cloud-search-clear-btn"
-              data-testid="cloud-search-clear-btn"
-              aria-label={t('library.clearSearch')}
-              title={t('library.clearSearch')}
-              onClick={() => {
-                setSearchQuery('');
-                setDebouncedQuery('');
-                setRemoteSearchResults(null);
-              }}
+        <div class="cloud-search-row">
+          <div class="cloud-search-box">
+            <SearchIcon className="ui-icon cloud-search-icon" />
+            <input
+              type="search"
+              class="text-input cloud-search-input"
+              data-testid="cloud-search-input"
+              placeholder={
+                effectiveMetadataMode
+                  ? t('library.searchByMetadataPlaceholder')
+                  : t('library.searchCloudPlaceholder')
+              }
+              aria-label={
+                effectiveMetadataMode
+                  ? t('library.searchByMetadataPlaceholder')
+                  : t('library.searchCloudPlaceholder')
+              }
+              value={searchQuery}
+              onInput={(e) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                class="nav-btn icon-only-btn cloud-search-clear-btn"
+                data-testid="cloud-search-clear-btn"
+                aria-label={t('library.clearSearch')}
+                title={t('library.clearSearch')}
+                onClick={() => {
+                  searchWorkerRef.current?.cancelPending();
+                  setSearchQuery('');
+                  setWorkerQuery('');
+                  setDebouncedQuery('');
+                  setWorkerSearchResults(null);
+                  setRemoteSearchResults(null);
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          {hasIndexedCatalog && (
+            <label
+              class="cloud-inline-control cloud-search-meta-toggle"
+              style={{ cursor: 'pointer', whiteSpace: 'nowrap' }}
             >
-              ×
-            </button>
+              <input
+                type="checkbox"
+                data-testid="cloud-search-metadata-toggle"
+                checked={searchByMetadata}
+                onChange={(e) =>
+                  setSearchByMetadata((e.currentTarget as HTMLInputElement).checked)
+                }
+              />
+              <span>{t('library.searchByMetadataToggle')}</span>
+            </label>
           )}
         </div>
 
@@ -1377,7 +1474,7 @@ export function CloudBrowserView({
               </tr>
             </thead>
             <tbody>
-              {displayedEntries.map((entry) => {
+              {visibleEntries.map((entry) => {
                 const { cachedMeta, catMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
                   getEntryMetaInfo(entry);
                 return (
@@ -1429,7 +1526,7 @@ export function CloudBrowserView({
           data-testid="cloud-entries-list"
           data-view-mode={viewMode}
         >
-          {displayedEntries.map((entry) => {
+          {visibleEntries.map((entry) => {
             const { cachedMeta, catMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
               getEntryMetaInfo(entry);
             const isIconTileMode =
@@ -1519,6 +1616,15 @@ export function CloudBrowserView({
             );
           })}
         </ul>
+      )}
+      {hasMoreEntries && (
+        <div
+          ref={loadMoreSentinelRef}
+          class="cloud-load-more-sentinel muted"
+          data-testid="cloud-load-more-sentinel"
+        >
+          {t('common.loading')} ({visibleEntries.length} / {displayedEntries.length})
+        </div>
       )}
     </section>
   );

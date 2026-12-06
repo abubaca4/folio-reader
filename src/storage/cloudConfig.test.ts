@@ -2,14 +2,17 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   clearFolioDBDataForTests,
+  computeCatalogSourceKey,
   ConnectionStore,
   DROPBOX_CLOUD_CONFIG_PATH,
   type DropboxKeyValueStorage,
+  getMetadataCatalogSyncPath,
   parseCloudConfigJson,
   resetConnectionStoreForTests,
   resetFolioDBForTests,
   serializeCloudConfigJson,
   WEBDAV_CLOUD_CONFIG_PATH,
+  WEBDAV_LEGACY_CLOUD_CONFIG_PATH,
 } from './index';
 import { WebDavProvider } from './webdav/WebDavProvider';
 
@@ -188,7 +191,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     }
   });
 
-  it('reads/writes .folio-reader/cloud-config.json on WebDAV without ever issuing MOVE/DELETE on books folders and handles read-only shares', async () => {
+  it('reads/writes cloud-config.json inside the unified sync directory on WebDAV, falls back to legacy .folio-reader/, and isolates per-source catalog keys', async () => {
     const methodsCalled: Array<{ method: string; path: string }> = [];
     const serverFiles = new Map<string, Uint8Array>();
 
@@ -224,6 +227,19 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
       fetchFn: mockFetch,
     });
 
+    // 1. Legacy .folio-reader/cloud-config.json fallback reads cleanly even before unified file exists
+    const legacyBytes = serializeCloudConfigJson({
+      schemaVersion: 1,
+      booksSubfolder: 'Legacy/Books',
+      metadataCatalog: { enabled: true },
+      updatedAt: 1111,
+    });
+    serverFiles.set(`/dav/${WEBDAV_LEGACY_CLOUD_CONFIG_PATH}`, legacyBytes);
+    const legacyRead = parseCloudConfigJson(await webdav.readCloudConfigFile());
+    expect(legacyRead?.booksSubfolder).toBe('Legacy/Books');
+
+    // 2. Writing cloud-config.json goes into unified .cloudreader/ WITHOUT creating .folio-reader/
+    methodsCalled.length = 0;
     const payload = serializeCloudConfigJson({
       schemaVersion: 1,
       booksSubfolder: 'Reading/SciFi',
@@ -232,11 +248,30 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     });
     await webdav.writeCloudConfigFile(payload);
     expect(serverFiles.has(`/dav/${WEBDAV_CLOUD_CONFIG_PATH}`)).toBe(true);
+    expect(
+      methodsCalled.some(
+        (m) => m.method === 'MKCOL' && m.path.includes('.folio-reader')
+      )
+    ).toBe(false);
     expect(methodsCalled.some((m) => m.method === 'MOVE' || m.method === 'DELETE')).toBe(false);
 
     const readBack = parseCloudConfigJson(await webdav.readCloudConfigFile());
     expect(readBack?.booksSubfolder).toBe('Reading/SciFi');
     expect(readBack?.metadataCatalog.enabled).toBe(true);
+
+    // 3. Deterministic per-source keys isolate multiple sources/subfolders on the same server
+    const keySciFi = computeCatalogSourceKey({
+      providerType: 'webdav',
+      accountIdOrUrl: 'http://localhost:8080/dav/',
+      booksSubfolder: 'Reading/SciFi',
+    });
+    const keyFantasy = computeCatalogSourceKey({
+      providerType: 'webdav',
+      accountIdOrUrl: 'http://localhost:8080/dav',
+      booksSubfolder: 'Reading/Fantasy',
+    });
+    expect(keySciFi).not.toBe(keyFantasy);
+    expect(getMetadataCatalogSyncPath(keySciFi)).not.toBe(getMetadataCatalogSyncPath(keyFantasy));
 
     // Changing subfolder in ConnectionStore updates config pointer without renaming server folders
     const store = new ConnectionStore({

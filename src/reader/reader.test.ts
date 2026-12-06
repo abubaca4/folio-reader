@@ -2529,9 +2529,10 @@ describe('reader metrics, anchoring, search & settings', () => {
       await new Promise((r) => setTimeout(r, 40));
       const serviceBox = settingsHost.querySelector('[data-testid="app-service-data-section"]');
       expect(serviceBox).not.toBeNull();
+      // 'saved-progress' state + evicted 'unpinned-book' preserved in progressIndex = 2 entries
       expect(
         settingsHost.querySelector('[data-testid="service-data-progress"]')?.textContent
-      ).toContain('1 book(s)');
+      ).toContain('2 book(s)');
       expect(
         settingsHost.querySelector('[data-testid="service-data-assets"]')?.textContent
       ).toContain('1 item(s)');
