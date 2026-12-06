@@ -2246,10 +2246,10 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(metaToggle).not.toBeNull();
     expect(metaToggle.checked).toBe(false);
 
-    // 1. Default unchecked mode: strict filename/path search must NOT return author-only match "Herbert"
+    // 1. Default unchecked mode: strict entry.name search (instant 0ms dispatch) must NOT return author-only match "Herbert"
     searchInput.value = 'Herbert';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 240));
+    await new Promise((r) => setTimeout(r, 30));
     expect(host.querySelector('[data-testid="cloud-file-book01.fb2"]')).toBeNull();
 
     // 2. Enable "By metadata" -> strict catalog metadata search finds Frank Herbert's Dune
@@ -2266,10 +2266,10 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       'Archive/book01.fb2'
     );
 
-    // Search by Series ("Cantos")
+    // Search by Series ("Cantos") - instant 0ms worker dispatch!
     searchInput.value = 'Cantos';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 240));
+    await new Promise((r) => setTimeout(r, 30));
 
     const book02Meta = host.querySelector('[data-testid="cloud-meta-book02.epub"]');
     expect(book02Meta).not.toBeNull();

@@ -104,6 +104,49 @@ describe('cloudSearchCore & CloudSearchWorkerClient', () => {
     expect(metadataRejectsFilenameOnly).toHaveLength(0);
   });
 
+  it('matches strictly against entry.name (not ancestor folder names) in default filename mode', () => {
+    const dataset = createCloudSearchDataset(
+      [
+        {
+          id: 'dir1',
+          name: 'Алексей Глушановский',
+          relativePath: 'Алексей Глушановский',
+          isFolder: true,
+          size: 0,
+          mtime: 1000,
+        },
+        {
+          id: 'dir2',
+          name: 'Путь демона',
+          relativePath: 'Алексей Глушановский/Путь демона',
+          isFolder: true,
+          size: 0,
+          mtime: 1000,
+        },
+        {
+          id: 'f1',
+          name: 'Glushanovskiy.fb2.zip',
+          relativePath: 'Алексей Глушановский/Путь демона/Glushanovskiy.fb2.zip',
+          isFolder: false,
+          size: 512_000,
+          mtime: 2000,
+        },
+      ],
+      []
+    );
+
+    const results = executeCloudSearch(dataset, {
+      query: 'алексей',
+      mode: 'filename',
+      currentPath: '',
+      sortField: 'name',
+      sortDir: 'asc',
+      foldersFirst: true,
+    });
+
+    expect(results.map((r) => r.relativePath)).toEqual(['Алексей Глушановский']);
+  });
+
   it('ignores stale worker responses using monotonic requestId tracking', async () => {
     const posted: CloudSearchWorkerInboundMessage[] = [];
     const fakeWorker: SearchWorkerLike = {

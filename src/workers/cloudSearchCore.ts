@@ -9,7 +9,6 @@ export interface PreparedFileEntry {
   entry: CloudFileEntry;
   normPathLower: string;
   lowerName: string;
-  lowerPath: string;
 }
 
 export interface PreparedCatalogEntry {
@@ -130,7 +129,6 @@ export function createCloudSearchDataset(
       entry: item,
       normPathLower: normLower,
       lowerName: item.name.toLowerCase(),
-      lowerPath: normLower,
     });
   }
 
@@ -192,7 +190,7 @@ export function executeCloudSearch(
       }
     }
   } else {
-    // Filename/folder search mode: strictly filenames & paths (never mixes catalog-only metadata hits)
+    // Filename/folder search mode: strictly match entry.name (never ancestor folder names or metadata)
     const seen = new Set<string>();
     if (params.remoteEntries) {
       for (const remote of params.remoteEntries) {
@@ -200,7 +198,7 @@ export function executeCloudSearch(
         if (!normLower || seen.has(normLower)) continue;
         seen.add(normLower);
         if (!isWithinPrefixLower(normLower, prefixLower)) continue;
-        if (remote.name.toLowerCase().includes(q) || normLower.includes(q)) {
+        if (remote.name.toLowerCase().includes(q)) {
           results.push(remote);
         }
       }
@@ -209,7 +207,7 @@ export function executeCloudSearch(
       if (seen.has(item.normPathLower)) continue;
       seen.add(item.normPathLower);
       if (!isWithinPrefixLower(item.normPathLower, prefixLower)) continue;
-      if (item.lowerName.includes(q) || item.lowerPath.includes(q)) {
+      if (item.lowerName.includes(q)) {
         results.push(item.entry);
       }
     }

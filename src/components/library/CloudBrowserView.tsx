@@ -76,8 +76,7 @@ export interface CloudBrowserViewProps {
 
 const VIEW_MODE_STORAGE_KEY = 'folio-reader-cloud-view-mode-v1';
 const SORT_PREF_STORAGE_KEY = 'folio-reader-cloud-sort-v1';
-const SEARCH_WORKER_DEBOUNCE_MS = 200;
-const SEARCH_REMOTE_DEBOUNCE_MS = 300;
+const SEARCH_REMOTE_DEBOUNCE_MS = 250;
 export const CLOUD_LIST_RENDER_BATCH_SIZE = 60;
 export const CLOUD_MOBILE_BREAKPOINT_PX = 768;
 export const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -294,7 +293,6 @@ export function CloudBrowserView({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchByMetadata, setSearchByMetadata] = useState(false);
-  const [workerQuery, setWorkerQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [workerSearchResults, setWorkerSearchResults] = useState<CloudFileEntry[] | null>(null);
   const [visibleCount, setVisibleCount] = useState(CLOUD_LIST_RENDER_BATCH_SIZE);
@@ -403,7 +401,6 @@ export function CloudBrowserView({
     searchWorkerRef.current?.cancelPending();
     setSearchQuery('');
     setSearchByMetadata(false);
-    setWorkerQuery('');
     setDebouncedQuery('');
     setWorkerSearchResults(null);
     setRemoteSearchResults(null);
@@ -474,7 +471,7 @@ export function CloudBrowserView({
     metadataCatalogEnabled && Boolean(metadataCatalog && metadataCatalog.entries.length > 0);
   const effectiveMetadataMode = searchByMetadata && hasIndexedCatalog;
 
-  // Debounce worker search (~200ms) and remote/BFS search (~300ms) so typing stays 60fps
+  // Debounce ONLY remote/BFS network search (~250ms); worker search dispatches immediately (0ms)
   useEffect(() => {
     bfsAbortRef.current?.abort();
     bfsAbortRef.current = null;
@@ -482,7 +479,6 @@ export function CloudBrowserView({
     const trimmed = searchQuery.trim();
     if (!trimmed) {
       searchWorkerRef.current?.cancelPending();
-      setWorkerQuery('');
       setDebouncedQuery('');
       setWorkerSearchResults(null);
       setRemoteSearchResults(null);
@@ -490,14 +486,10 @@ export function CloudBrowserView({
       setIsSearchingRemote(false);
       return;
     }
-    const workerTimer = window.setTimeout(() => {
-      setWorkerQuery(trimmed);
-    }, SEARCH_WORKER_DEBOUNCE_MS);
     const remoteTimer = window.setTimeout(() => {
       setDebouncedQuery(trimmed);
     }, SEARCH_REMOTE_DEBOUNCE_MS);
     return () => {
-      window.clearTimeout(workerTimer);
       window.clearTimeout(remoteTimer);
     };
   }, [searchQuery]);
@@ -545,9 +537,9 @@ export function CloudBrowserView({
     metadataCatalog,
   ]);
 
-  // Dispatch non-blocking search + sort to worker (stale responses dropped via monotonic requestId)
+  // Dispatch non-blocking search + sort immediately (0ms debounce) to worker (stale responses dropped via monotonic requestId)
   useEffect(() => {
-    const q = workerQuery.trim();
+    const q = searchQuery.trim();
     if (!q) {
       setWorkerSearchResults(null);
       return;
@@ -573,7 +565,7 @@ export function CloudBrowserView({
       cancelled = true;
     };
   }, [
-    workerQuery,
+    searchQuery,
     effectiveMetadataMode,
     currentPath,
     sortState,
@@ -1274,7 +1266,6 @@ export function CloudBrowserView({
                 onClick={() => {
                   searchWorkerRef.current?.cancelPending();
                   setSearchQuery('');
-                  setWorkerQuery('');
                   setDebouncedQuery('');
                   setWorkerSearchResults(null);
                   setRemoteSearchResults(null);
