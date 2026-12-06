@@ -544,10 +544,16 @@ export class CloudSyncEngine {
       (contentHash && meta.contentHash !== contentHash) ||
       meta.sourceUri !== sourceUri
     ) {
+      // Re-read latest metadata before writing so concurrent user mutations (e.g. pinning or deletion)
+      // that happened while background sync was awaiting I/O are never clobbered or resurrected.
+      const latestMeta = await getBookMetadata(meta.pathHash);
+      if (!latestMeta) {
+        return { bookId, contentHash, updatedMeta: meta };
+      }
       const updatedMeta: BookMetadata = {
-        ...meta,
-        syncBookId: bookId,
-        contentHash: contentHash || meta.contentHash,
+        ...latestMeta,
+        syncBookId: latestMeta.syncBookId ?? bookId,
+        contentHash: contentHash || latestMeta.contentHash,
         sourceUri,
       };
       await putBookMetadata(updatedMeta);
@@ -2127,11 +2133,13 @@ export class CloudSyncEngine {
       });
 
     const reparsed = await reparse(book);
+    const latestBook = await getBookMetadata(book.pathHash);
     const updatedMeta: BookMetadata = {
       ...reparsed,
+      isPinned: latestBook?.isPinned ?? book.isPinned,
       sourceId: book.sourceId,
       sourceUri: book.sourceUri,
-      syncBookId: book.syncBookId,
+      syncBookId: latestBook?.syncBookId ?? book.syncBookId,
       contentHash: newContentHash,
       providerHash: remoteMeta.providerHash,
       remoteEtag: remoteMeta.eTag,

@@ -5,6 +5,7 @@ import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
   clearFolioDBDataForTests,
+  CacheManager,
   clearSyncQueue,
   CloudStorageError,
   ConnectionStore,
@@ -1673,5 +1674,70 @@ describe('CloudSyncEngine', () => {
     expect(targetFiles.has('assets/bg-CloudPaper.webp')).toBe(true);
     expect(targetFiles.has('assets/bg-Huge.png')).toBe(false);
     expect((await listCustomAssets('background')).map((b) => b.id)).toContain('bg-CloudPaper.webp');
+  });
+
+  it('resolveBookSyncIdentity preserves concurrent isPinned updates and avoids resurrecting deleted books', async () => {
+    const fileStore = createMemoryFileStore();
+    setPlatformFileStore(fileStore);
+    await fileStore.writeBytes('raw_pin_race', new Uint8Array([1, 2, 3, 4]));
+
+    const slowFileStore: LocalFileStore = {
+      ...fileStore,
+      async getFile(key) {
+        if (key === 'raw_pin_race') {
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        return fileStore.getFile(key);
+      },
+    };
+
+    const book: BookMetadata = {
+      pathHash: 'pin-race-book',
+      opfsKey: 'raw_pin_race',
+      relativePath: 'local/PinRace.fb2',
+      fileName: 'PinRace.fb2',
+      format: 'fb2',
+      title: 'Pin Race',
+      authors: ['Author'],
+      genres: [],
+      chapterCount: 1,
+      totalChars: 100,
+      fileSize: 4,
+      parserVersion: 1,
+      isPinned: false,
+      lastOpenedAt: 8000,
+      addedAt: 1000,
+      toc: [],
+    };
+    await putBookMetadata(book);
+    await putBookState({ pathHash: book.pathHash, updatedAt: 8000, percent: 25 });
+
+    const provider = createMemorySyncProvider();
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => provider,
+      fileStore: slowFileStore,
+      compute: nodeCompute,
+      now: () => 20_000,
+    });
+
+    // Start background sync while OPFS fingerprint hashing is slow, then pin concurrently
+    const syncPromise = engine.syncNow({ forcePull: true });
+    const cacheMgr = new CacheManager(fileStore);
+    await new Promise((r) => setTimeout(r, 5));
+    await cacheMgr.setPinned(book.pathHash, true);
+
+    const res = await syncPromise;
+    expect(res.outcome).toBe('synced');
+    const finalMeta = await getBookMetadata(book.pathHash);
+    expect(finalMeta?.isPinned).toBe(true);
+    expect(finalMeta?.syncBookId).toBeTruthy();
+
+    // Concurrent deletion while resolveBookSyncIdentity is hashing does not resurrect deleted metadata
+    await putBookMetadata({ ...book, pathHash: 'delete-race-book', syncBookId: undefined, contentHash: undefined });
+    const staleBook = (await getBookMetadata('delete-race-book'))!;
+    const resolvePromise = engine.resolveBookSyncIdentity(staleBook, []);
+    await deleteBookContentData('delete-race-book');
+    await resolvePromise;
+    expect(await getBookMetadata('delete-race-book')).toBeUndefined();
   });
 });

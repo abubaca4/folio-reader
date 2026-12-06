@@ -264,7 +264,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(rowButtons).not.toContain('Delete');
 
     // Pin icon button toggles pinned state cleanly without navigating
-    const pinBtn = host.querySelector('[data-testid="pin-btn-local-dune"]') as HTMLButtonElement;
+    const pinBtn = host.querySelector(
+      '[data-testid="book-row-local-dune"] [data-testid="pin-btn-local-dune"]'
+    ) as HTMLButtonElement;
     pinBtn.click();
     await vi.waitFor(async () => {
       expect((await getBookMetadata('local-dune'))?.isPinned).toBe(true);
@@ -1268,6 +1270,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       hobbitRow.click();
       await vi.waitFor(() => {
         expect(dropboxDownloadPaths).toEqual(['/Fantasy/The Hobbit.fb2']);
+        expect(window.location.hash.startsWith('#/reader/')).toBe(true);
       });
       expect(dropboxDownloadPaths[0]).not.toContain('cloud/dropbox:');
     } finally {

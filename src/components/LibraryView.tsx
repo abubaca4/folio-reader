@@ -341,6 +341,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const longPressPointRef = useRef<{ x: number; y: number } | null>(null);
   const suppressNextClickRef = useRef(false);
   const prevMenuSeqRef = useRef(openMenuSeq);
+  const refreshSeqRef = useRef(0);
 
   const [books, setBooks] = useState<BookMetadata[]>([]);
   const [historyItems, setHistoryItems] = useState<UnifiedHistoryItem[]>([]);
@@ -460,6 +461,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   }, [openMenuSeq]);
 
   const refreshLibrary = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     const cacheMgr = new CacheManager();
     const syncEngine = getCloudSyncEngine();
     const [cachedList, statesList, breakdown, idxList] = await Promise.all([
@@ -468,6 +470,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       cacheMgr.getStorageBreakdown(),
       syncEngine ? syncEngine.getCachedOrLoadProgressIndex() : getPersistedProgressIndex(),
     ]);
+    if (seq !== refreshSeqRef.current) return;
 
     setBooks(cachedList);
     setProgressIndex(idxList);

@@ -160,11 +160,12 @@ export async function refreshCachedCloudBookFromFile(params: {
 
   const blob = await platform.fileStore.getFile(targetOpfsKey);
   const newContentHash = blob ? await computeSampledContentHash(blob) : existingMeta.contentHash;
+  const freshMeta = (await getBookMetadata(existingMeta.pathHash)) ?? existingMeta;
   const updatedMeta = withRemoteVersionFields(ingestRes.metadata, sourceProvider, entry, {
-    sourceUri: existingMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+    sourceUri: freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
     contentHash: newContentHash,
-    syncBookId: existingMeta.syncBookId,
-    isPinned: existingMeta.isPinned,
+    syncBookId: freshMeta.syncBookId,
+    isPinned: freshMeta.isPinned,
   });
   await putBookMetadata(updatedMeta);
 
@@ -263,11 +264,12 @@ export async function openOrCacheCloudBook(
       if (reparsed.kind === 'book') {
         const blob = await platform.fileStore.getFile(dl.opfsKey);
         const newContentHash = blob ? await computeSampledContentHash(blob) : latestMeta.contentHash;
+        const freshMeta = (await getBookMetadata(latestMeta.pathHash)) ?? latestMeta;
         const updatedMeta = withRemoteVersionFields(reparsed.metadata, sourceProvider, effectiveEntry, {
-          sourceUri: latestMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+          sourceUri: freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
           contentHash: newContentHash,
-          syncBookId: latestMeta.syncBookId,
-          isPinned: latestMeta.isPinned,
+          syncBookId: freshMeta.syncBookId,
+          isPinned: freshMeta.isPinned,
         });
         await putBookMetadata(updatedMeta);
 

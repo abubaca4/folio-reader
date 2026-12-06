@@ -118,10 +118,11 @@ export class CacheManager {
     const existing = await getBookMetadata(pathHash);
     if (!existing) return undefined;
     if (isPinned) {
-      await this.ensurePersistentStorage();
+      await this.ensurePersistentStorage().catch(() => false);
     }
+    const latest = (await getBookMetadata(pathHash)) ?? existing;
     const updated: BookMetadata = {
-      ...existing,
+      ...latest,
       isPinned,
     };
     await putBookMetadata(updated);
