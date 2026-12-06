@@ -2471,6 +2471,23 @@
   white-space: nowrap;
 }
 
+.cloud-entry-actions-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cloud-drop-inline-banner {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 2px dashed var(--color-accent);
+  background: var(--color-surface-elevated);
+  color: var(--color-accent);
+  text-align: center;
+  font-size: 0.88rem;
+  margin-bottom: 10px;
+}
+
 .cloud-col-mtime,
 .cloud-col-size,
 .cloud-col-type,

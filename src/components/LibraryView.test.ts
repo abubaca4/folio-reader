@@ -35,6 +35,7 @@ import type { BookSourceProvider, CloudFileEntry, SyncProvider } from '@/storage
 import { DropboxProvider } from '@/storage/dropbox/DropboxProvider';
 import {
   configureCloudSyncEngine,
+  getLocalMetadataCatalog,
   PROGRESS_INDEX_PATH,
   type ProgressIndexEntry,
   resetCloudSyncEngineForTests,
@@ -2285,5 +2286,238 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(renderedBulkRows.length).toBe(60);
     const sentinel = host.querySelector('[data-testid="cloud-load-more-sentinel"]');
     expect(sentinel?.textContent).toContain('60 / 125');
+  });
+
+  it('CloudConnectionsModal persists WebDAV read-only setting and CloudBrowserView hides write controls when read-only', async () => {
+    const kv = new Map<string, string>();
+    const store = new ConnectionStore({
+      storage: {
+        getItem: (k) => kv.get(k) ?? null,
+        setItem: (k, v) => kv.set(k, v),
+        removeItem: (k) => kv.delete(k),
+      },
+    });
+    setConnectionStoreForTests(store);
+
+    render(
+      h(CloudConnectionsModal, {
+        open: true,
+        onClose: () => {},
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    (host.querySelector('[data-testid="add-connection-btn"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 15));
+    const select = host.querySelector('[data-testid="add-provider-type-select"]') as HTMLSelectElement;
+    select.value = 'webdav';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 15));
+
+    (host.querySelector('[data-testid="webdav-url-input"]') as HTMLInputElement).value =
+      'http://localhost:8089/ro';
+    (host.querySelector('[data-testid="webdav-url-input"]') as HTMLInputElement).dispatchEvent(
+      new Event('input', { bubbles: true })
+    );
+    const roCheckbox = host.querySelector('[data-testid="webdav-readonly-checkbox"]') as HTMLInputElement;
+    expect(roCheckbox.checked).toBe(false);
+    roCheckbox.checked = true;
+    roCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 10));
+
+    (host.querySelector('[data-testid="webdav-save-btn"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 30));
+
+    const saved = store.getConnection('webdav:default');
+    expect(saved?.providerType).toBe('webdav');
+    if (saved?.providerType === 'webdav') {
+      expect(saved.readOnly).toBe(true);
+    }
+    const provider = store.getBookSourceProvider('webdav:default')!;
+    expect(provider.canWrite).toBe(false);
+
+    // Render CloudBrowserView on read-only provider -> Upload / New Folder / ⋮ menus must NOT exist
+    render(null, host);
+    const roBrowserProvider: BookSourceProvider = {
+      sourceId: 'webdav:default',
+      providerType: 'webdav',
+      displayName: 'RO NAS',
+      canWrite: false,
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async () => [
+        { id: '1', name: 'ReadOnly.epub', relativePath: 'ReadOnly.epub', isFolder: false, size: 100, mtime: 1000 },
+      ],
+      getFileMeta: async () => null,
+      downloadFileStream: async () => new ReadableStream(),
+    };
+    render(
+      h(CloudBrowserView, {
+        sourceProvider: roBrowserProvider,
+        cachedBooks: [],
+        progressIndex: [],
+        busy: false,
+        onBack: () => {},
+        onOpenCloudBook: () => {},
+        onCacheOrPinCloudBook: () => {},
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(host.querySelector('[data-testid="cloud-upload-btn"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cloud-new-folder-btn"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cloud-entry-menu-btn-ReadOnly.epub"]')).toBeNull();
+  });
+
+  it('CloudBrowserView supports New Folder, Upload, Rename, Delete confirmation, and evicts nested dirCache/catalog entries', async () => {
+    const kv = new Map<string, string>();
+    const store = new ConnectionStore({
+      storage: {
+        getItem: (k) => kv.get(k) ?? null,
+        setItem: (k, v) => kv.set(k, v),
+        removeItem: (k) => kv.delete(k),
+      },
+    });
+    store.upsertWebDavConnection({
+      sourceId: 'webdav:rw',
+      displayName: 'Writable NAS',
+      baseUrl: 'http://localhost:8092/dav',
+      booksRootPath: '',
+      metadataCatalogEnabled: true,
+    });
+    setConnectionStoreForTests(store);
+
+    let rootEntries: CloudFileEntry[] = [
+      { id: 'f1', name: 'OldFolder', relativePath: 'OldFolder', isFolder: true, size: 0, mtime: 1000 },
+      { id: 'b1', name: 'Book.epub', relativePath: 'Book.epub', isFolder: false, size: 512, mtime: 1000 },
+    ];
+
+    // Pre-populate nested folder cache & catalog entries under OldFolder to verify eviction & updates
+    await putCachedDirectoryListing('webdav:rw', 'OldFolder', [
+      { id: 'nf', name: 'Child.fb2', relativePath: 'OldFolder/Child.fb2', isFolder: false, size: 50, mtime: 500 },
+    ]);
+    await putCachedDirectoryListing('webdav:rw', 'OldFolder/Sub', [
+      { id: 'nf2', name: 'Deep.fb2', relativePath: 'OldFolder/Sub/Deep.fb2', isFolder: false, size: 60, mtime: 500 },
+    ]);
+    await saveLocalMetadataCatalog('webdav:rw', {
+      schemaVersion: 1,
+      updatedAt: 1000,
+      entries: [
+        { path: 'OldFolder/Child.fb2', size: 50, lastModified: 500, format: 'fb2', title: 'Child', authors: ['A'], indexedAt: 1000 },
+        { path: 'Book.epub', size: 512, lastModified: 1000, format: 'epub', title: 'Book', authors: ['B'], indexedAt: 1000 },
+      ],
+    });
+
+    const rwProvider: BookSourceProvider = {
+      sourceId: 'webdav:rw',
+      providerType: 'webdav',
+      displayName: 'Writable NAS',
+      canWrite: true,
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async () => [...rootEntries],
+      getFileMeta: async () => null,
+      downloadFileStream: async () => new ReadableStream(),
+      createFolder: async (_parent, folderName) => {
+        rootEntries = [
+          ...rootEntries,
+          { id: folderName, name: folderName, relativePath: folderName, isFolder: true, size: 0, mtime: 2000 },
+        ];
+      },
+      uploadFile: async (_parent, file, onProgress) => {
+        onProgress?.(file.size, file.size);
+        rootEntries = [
+          ...rootEntries,
+          { id: file.name, name: file.name, relativePath: file.name, isFolder: false, size: file.size, mtime: 3000 },
+        ];
+      },
+      renameEntry: async (entryPath, newName, isFolder) => {
+        rootEntries = rootEntries.map((item) =>
+          item.relativePath === entryPath
+            ? { ...item, name: newName, relativePath: newName, isFolder }
+            : item
+        );
+      },
+      deleteEntry: async (entryPath) => {
+        rootEntries = rootEntries.filter((item) => item.relativePath !== entryPath);
+      },
+    };
+
+    render(
+      h(CloudBrowserView, {
+        sourceProvider: rwProvider,
+        cachedBooks: [],
+        progressIndex: [],
+        busy: false,
+        onBack: () => {},
+        onOpenCloudBook: () => {},
+        onCacheOrPinCloudBook: () => {},
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 50));
+
+    // 1. Create folder validation rejects ".." / "/" and creates valid folder
+    (host.querySelector('[data-testid="cloud-new-folder-btn"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 15));
+    const nfInput = host.querySelector('[data-testid="cloud-new-folder-input"]') as HTMLInputElement;
+    nfInput.value = 'Bad/Folder';
+    nfInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 10));
+    (host.querySelector('[data-testid="cloud-new-folder-submit"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(host.querySelector('[data-testid="cloud-new-folder-modal"]')?.textContent).toContain('/');
+
+    nfInput.value = 'AddedDir';
+    nfInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 10));
+    (host.querySelector('[data-testid="cloud-new-folder-submit"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-folder-AddedDir"]')).not.toBeNull();
+
+    // 1b. Upload file via hidden multi-file picker
+    const uploadInput = host.querySelector('[data-testid="cloud-upload-file-input"]') as HTMLInputElement;
+    const uploadFile = new File([new Uint8Array([1, 2, 3])], 'Uploaded.fb2', { type: 'text/xml' });
+    Object.defineProperty(uploadInput, 'files', { value: [uploadFile], configurable: true });
+    uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-file-Uploaded.fb2"]')).not.toBeNull();
+
+    // 2. Rename OldFolder -> RenamedFolder via context menu, evicting descendant caches & rewriting catalog path
+    (host.querySelector('[data-testid="cloud-entry-menu-btn-OldFolder"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 15));
+    (host.querySelector('[data-testid="cloud-menu-rename-OldFolder"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 15));
+    const renameInput = host.querySelector('[data-testid="cloud-rename-input"]') as HTMLInputElement;
+    renameInput.value = 'RenamedFolder';
+    renameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 10));
+    (host.querySelector('[data-testid="cloud-rename-submit"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(host.querySelector('[data-testid="cloud-folder-RenamedFolder"]')).not.toBeNull();
+    expect(await getCachedDirectoryListing('webdav:rw', 'OldFolder')).toBeNull();
+    expect(await getCachedDirectoryListing('webdav:rw', 'OldFolder/Sub')).toBeNull();
+    const renamedCat = await getLocalMetadataCatalog('webdav:rw');
+    expect(renamedCat?.entries.some((e) => e.path === 'RenamedFolder/Child.fb2')).toBe(true);
+
+    // 3. Delete RenamedFolder with folder warning confirmation -> prunes catalog entries cleanly
+    (host.querySelector('[data-testid="cloud-entry-menu-btn-RenamedFolder"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 15));
+    (host.querySelector('[data-testid="cloud-menu-delete-RenamedFolder"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 15));
+    const delDialog = host.querySelector('[data-testid="confirm-dialog"]');
+    expect(delDialog?.textContent).toContain('RenamedFolder');
+    expect(delDialog?.textContent).toContain('contents');
+    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(host.querySelector('[data-testid="cloud-folder-RenamedFolder"]')).toBeNull();
+    const afterDelCat = await getLocalMetadataCatalog('webdav:rw');
+    expect(afterDelCat?.entries.map((e) => e.path)).toEqual(['Book.epub']);
   });
 });

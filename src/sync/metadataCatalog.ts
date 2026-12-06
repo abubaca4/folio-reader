@@ -11,6 +11,7 @@ import {
   type CatalogSourceIdentity,
   type CloudFileEntry,
   isSupportedCloudBookFileName,
+  joinRelativePosixPath,
   normalizeRelativePosixPath,
   type SyncProvider,
 } from '@/storage/providers';
@@ -144,6 +145,68 @@ export async function deleteLocalMetadataCatalog(sourceId: string): Promise<void
   if (!sourceId.trim()) return;
   const db = await getFolioDB();
   await db.delete('syncCache', makeLocalCatalogKey(sourceId));
+}
+
+/**
+ * Updates or prunes local IndexedDB metadata catalog entries when a cloud file/folder is
+ * renamed (`newName` provided) or deleted (`newName` omitted).
+ */
+export async function updateLocalMetadataCatalogOnDeleteOrRename(params: {
+  sourceId: string;
+  entryPath: string;
+  isFolder: boolean;
+  newName?: string;
+}): Promise<void> {
+  const { sourceId, entryPath, isFolder, newName } = params;
+  const existing = await getLocalMetadataCatalog(sourceId);
+  if (!existing) return;
+
+  const normOld = normalizeRelativePosixPath(entryPath);
+  if (!normOld) return;
+  const oldLower = normOld.toLowerCase();
+  const oldPrefixLower = `${oldLower}/`;
+
+  let normNew = '';
+  if (newName) {
+    const lastSlash = normOld.lastIndexOf('/');
+    const parent = lastSlash > 0 ? normOld.slice(0, lastSlash) : '';
+    normNew = joinRelativePosixPath(parent, newName);
+  }
+
+  let changed = false;
+  const nextEntries: MetadataCatalogEntry[] = [];
+  for (const item of existing.entries) {
+    const normItem = normalizeRelativePosixPath(item.path);
+    const itemLower = normItem.toLowerCase();
+    const isDirect = !isFolder && itemLower === oldLower;
+    const isInsideFolder = isFolder && (itemLower === oldLower || itemLower.startsWith(oldPrefixLower));
+
+    if (!isDirect && !isInsideFolder) {
+      nextEntries.push(item);
+      continue;
+    }
+
+    changed = true;
+    if (!normNew) {
+      // Delete: drop matching item or folder descendants
+      continue;
+    }
+
+    if (isDirect) {
+      nextEntries.push({ ...item, path: normNew });
+    } else {
+      const rest = normItem.slice(normOld.length);
+      nextEntries.push({ ...item, path: `${normNew}${rest}` });
+    }
+  }
+
+  if (!changed) return;
+  await saveLocalMetadataCatalog(sourceId, {
+    ...existing,
+    entries: nextEntries,
+    updatedAt: Date.now(),
+  });
+  notifyMetadataCatalogUpdated(sourceId);
 }
 
 function isCatalogEntryUnchanged(

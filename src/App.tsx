@@ -292,8 +292,16 @@ export function App({
     const isFileDrag = (e: DragEvent) =>
       Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files'));
 
+    const isInsideWritableCloudDropzone = (e: DragEvent) =>
+      e.target instanceof Element && Boolean(e.target.closest('[data-cloud-writable-dropzone="true"]'));
+
     const onDragEnter = (e: DragEvent) => {
       if (!isFileDrag(e)) return;
+      if (isInsideWritableCloudDropzone(e)) {
+        dragDepthRef.current = 0;
+        setIsGlobalDragging(false);
+        return;
+      }
       e.preventDefault();
       dragDepthRef.current += 1;
       setIsGlobalDragging(true);
@@ -301,6 +309,11 @@ export function App({
 
     const onDragOver = (e: DragEvent) => {
       if (!isFileDrag(e)) return;
+      if (isInsideWritableCloudDropzone(e)) {
+        dragDepthRef.current = 0;
+        setIsGlobalDragging(false);
+        return;
+      }
       e.preventDefault();
       if (e.dataTransfer) {
         e.dataTransfer.dropEffect = 'copy';
@@ -313,6 +326,7 @@ export function App({
 
     const onDragLeave = (e: DragEvent) => {
       if (!isFileDrag(e) && dragDepthRef.current === 0) return;
+      if (isInsideWritableCloudDropzone(e)) return;
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
       if (dragDepthRef.current === 0) {
         setIsGlobalDragging(false);
@@ -320,6 +334,11 @@ export function App({
     };
 
     const onDrop = (e: DragEvent) => {
+      if (isInsideWritableCloudDropzone(e)) {
+        dragDepthRef.current = 0;
+        setIsGlobalDragging(false);
+        return;
+      }
       const files = e.dataTransfer?.files;
       if (!files?.length && !isFileDrag(e)) return;
       e.preventDefault();

@@ -6,12 +6,14 @@ import {
   formatHttpRangeHeader,
   formatSourceUri,
   isSupportedCloudBookFileName,
+  joinRelativePosixPath,
   normalizeRelativePosixPath,
   parseContentRangeHeader,
   type RangeDownloadOptions,
   type RangeDownloadResponse,
   type SyncFileMeta,
   type SyncProvider,
+  validateCloudEntryName,
 } from '@/storage/providers';
 
 const DROPBOX_AUTH_URL = 'https://www.dropbox.com/oauth2/authorize';
@@ -22,6 +24,8 @@ const DROPBOX_CONTENT_BASE = 'https://content.dropboxapi.com/2';
 const DEFAULT_SYNC_DIR = '.cloudreader';
 const TOKEN_EXPIRY_SKEW_MS = 60_000;
 const PKCE_TTL_MS = 15 * 60_000;
+const DEFAULT_DROPBOX_SIMPLE_UPLOAD_LIMIT_BYTES = 140 * 1024 * 1024;
+const DEFAULT_DROPBOX_SESSION_CHUNK_BYTES = 8 * 1024 * 1024;
 
 export const DEFAULT_DROPBOX_APP_KEY = (
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -78,6 +82,10 @@ export interface DropboxProviderOptions {
   onTokensChanged?: (tokens: DropboxAuthTokens | null) => void;
   /** Optional clock override (ms) */
   now?: () => number;
+  /** Threshold above which `uploadFile` switches to chunked upload_session (default: 140 MB) */
+  uploadSessionThresholdBytes?: number;
+  /** Chunk size for upload_session requests (default: 8 MB) */
+  uploadChunkSizeBytes?: number;
 }
 
 export class DropboxApiError extends CloudStorageError {
@@ -342,6 +350,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   readonly sourceId: string;
   readonly providerType = 'dropbox' as const;
   readonly displayName: string;
+  readonly canWrite = true as const;
 
   private appKey: string;
   private booksSubfolder: string;
@@ -353,6 +362,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   private readonly onAuthorizeRedirect?: (authorizeUrl: string) => void | Promise<void>;
   private readonly onTokensChanged?: (tokens: DropboxAuthTokens | null) => void;
   private readonly now: () => number;
+  private readonly uploadSessionThresholdBytes: number;
+  private readonly uploadChunkSizeBytes: number;
 
   private cachedTokens: DropboxAuthTokens | null | undefined = undefined;
   private refreshPromise: Promise<DropboxAuthTokens> | null = null;
@@ -371,6 +382,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     this.onAuthorizeRedirect = options.onAuthorizeRedirect;
     this.onTokensChanged = options.onTokensChanged;
     this.now = options.now ?? (() => Date.now());
+    this.uploadSessionThresholdBytes =
+      options.uploadSessionThresholdBytes ?? DEFAULT_DROPBOX_SIMPLE_UPLOAD_LIMIT_BYTES;
+    this.uploadChunkSizeBytes =
+      options.uploadChunkSizeBytes ?? DEFAULT_DROPBOX_SESSION_CHUNK_BYTES;
   }
 
   private get tokenStorageKey(): string {
@@ -1135,6 +1150,253 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       rev,
       lastModified,
     };
+  }
+
+  async createFolder(parentPath: string, folderName: string): Promise<void> {
+    const validName = validateCloudEntryName(folderName);
+    if (!validName) {
+      throw new DropboxApiError('Invalid folder name', 400, 'malformed_path', 'INVALID_PATH');
+    }
+    const targetRel = joinRelativePosixPath(parentPath, validName);
+    const apiPath = this.toBooksApiPath(targetRel);
+    const response = await this.authorizedFetch((token) =>
+      this.performFetch(`${DROPBOX_API_BASE}/files/create_folder_v2`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ path: apiPath, autorename: false }),
+      })
+    );
+    if (!response.ok) {
+      const err = await this.buildApiError(response, `Dropbox createFolder failed for ${apiPath}`);
+      this.throwLoggedError(err, 'createFolder');
+    }
+  }
+
+  async uploadFile(
+    parentPath: string,
+    file: File,
+    onProgress?: (loaded: number, total: number) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const validName = validateCloudEntryName(file.name);
+    if (!validName) {
+      throw new DropboxApiError('Invalid file name', 400, 'malformed_path', 'INVALID_PATH');
+    }
+    const targetRel = joinRelativePosixPath(parentPath, validName);
+    const apiPath = this.toBooksApiPath(targetRel);
+    const total = file.size;
+    onProgress?.(0, total);
+
+    if (total <= this.uploadSessionThresholdBytes) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const response = await this.authorizedFetch((token) =>
+        this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/octet-stream',
+            'Dropbox-API-Arg': encodeDropboxApiArg({
+              path: apiPath,
+              mode: 'overwrite',
+              autorename: false,
+              mute: false,
+            }),
+          },
+          body: bytes,
+          signal,
+        })
+      );
+      if (!response.ok) {
+        const err = await this.buildApiError(response, `Dropbox uploadFile failed for ${apiPath}`);
+        this.throwLoggedError(err, 'uploadFile');
+      }
+      onProgress?.(total, total);
+      return;
+    }
+
+    // Large file (> 140 MB): chunked upload session (`start` -> `append_v2` -> `finish`)
+    const chunkSize = Math.max(1, this.uploadChunkSizeBytes);
+    let offset = 0;
+    let sessionId = '';
+
+    while (offset < total) {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const end = Math.min(total, offset + chunkSize);
+      const chunkBuf = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      if (offset === 0) {
+        const startResp = await this.authorizedFetch((token) =>
+          this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload_session/start`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/octet-stream',
+              'Dropbox-API-Arg': encodeDropboxApiArg({ close: false }),
+            },
+            body: chunkBuf,
+            signal,
+          })
+        );
+        if (!startResp.ok) {
+          const err = await this.buildApiError(startResp, 'Dropbox upload_session/start failed');
+          this.throwLoggedError(err, 'upload_session/start');
+        }
+        const json = (await startResp.json()) as { session_id?: string };
+        if (!json.session_id) {
+          throw new DropboxApiError('Missing Dropbox upload session_id', 500, undefined, 'SERVER_ERROR');
+        }
+        sessionId = json.session_id;
+        offset = end;
+        onProgress?.(offset, total);
+        if (offset === total) {
+          const finishOnlyResp = await this.authorizedFetch((token) =>
+            this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload_session/finish`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/octet-stream',
+                'Dropbox-API-Arg': encodeDropboxApiArg({
+                  cursor: { session_id: sessionId, offset },
+                  commit: {
+                    path: apiPath,
+                    mode: 'overwrite',
+                    autorename: false,
+                    mute: false,
+                  },
+                }),
+              },
+              body: new Uint8Array(0),
+              signal,
+            })
+          );
+          if (!finishOnlyResp.ok) {
+            const err = await this.buildApiError(finishOnlyResp, 'Dropbox upload_session/finish failed');
+            this.throwLoggedError(err, 'upload_session/finish');
+          }
+        }
+      } else if (end < total) {
+        const appendResp = await this.authorizedFetch((token) =>
+          this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload_session/append_v2`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/octet-stream',
+              'Dropbox-API-Arg': encodeDropboxApiArg({
+                cursor: { session_id: sessionId, offset },
+                close: false,
+              }),
+            },
+            body: chunkBuf,
+            signal,
+          })
+        );
+        if (!appendResp.ok) {
+          const err = await this.buildApiError(appendResp, 'Dropbox upload_session/append_v2 failed');
+          this.throwLoggedError(err, 'upload_session/append_v2');
+        }
+        offset = end;
+        onProgress?.(offset, total);
+      } else {
+        const finishResp = await this.authorizedFetch((token) =>
+          this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload_session/finish`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/octet-stream',
+              'Dropbox-API-Arg': encodeDropboxApiArg({
+                cursor: { session_id: sessionId, offset },
+                commit: {
+                  path: apiPath,
+                  mode: 'overwrite',
+                  autorename: false,
+                  mute: false,
+                },
+              }),
+            },
+            body: chunkBuf,
+            signal,
+          })
+        );
+        if (!finishResp.ok) {
+          const err = await this.buildApiError(finishResp, 'Dropbox upload_session/finish failed');
+          this.throwLoggedError(err, 'upload_session/finish');
+        }
+        offset = end;
+        onProgress?.(offset, total);
+      }
+    }
+  }
+
+  async renameEntry(entryPath: string, newName: string, _isFolder: boolean): Promise<void> {
+    const validName = validateCloudEntryName(newName);
+    if (!validName) {
+      throw new DropboxApiError('Invalid entry name', 400, 'malformed_path', 'INVALID_PATH');
+    }
+    const normSrc = normalizeRelativePosixPath(entryPath);
+    if (!normSrc) {
+      throw new DropboxApiError('Source path is required', 400, 'malformed_path', 'INVALID_PATH');
+    }
+    const lastSlash = normSrc.lastIndexOf('/');
+    const parent = lastSlash > 0 ? normSrc.slice(0, lastSlash) : '';
+    const destRel = joinRelativePosixPath(parent, validName);
+    const fromPath = this.toBooksApiPath(normSrc);
+    const toPath = this.toBooksApiPath(destRel);
+    if (fromPath === toPath) return;
+
+    const response = await this.authorizedFetch((token) =>
+      this.performFetch(`${DROPBOX_API_BASE}/files/move_v2`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from_path: fromPath,
+          to_path: toPath,
+          autorename: false,
+        }),
+      })
+    );
+    if (!response.ok) {
+      const err = await this.buildApiError(response, `Dropbox renameEntry failed for ${fromPath}`);
+      this.throwLoggedError(err, 'renameEntry');
+    }
+  }
+
+  async deleteEntry(entryPath: string, _isFolder: boolean): Promise<void> {
+    const normSrc = normalizeRelativePosixPath(entryPath);
+    if (!normSrc) {
+      throw new DropboxApiError('Delete path is required', 400, 'malformed_path', 'INVALID_PATH');
+    }
+    const apiPath = this.toBooksApiPath(normSrc);
+    const response = await this.authorizedFetch((token) =>
+      this.performFetch(`${DROPBOX_API_BASE}/files/delete_v2`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ path: apiPath }),
+      })
+    );
+    if (!response.ok) {
+      const err = await this.buildApiError(response, `Dropbox deleteEntry failed for ${apiPath}`);
+      this.throwLoggedError(err, 'deleteEntry');
+    }
   }
 
   // -------------------- SyncProvider --------------------

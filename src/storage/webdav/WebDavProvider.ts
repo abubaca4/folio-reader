@@ -5,12 +5,14 @@ import {
   type CloudFileEntry,
   formatHttpRangeHeader,
   formatSourceUri,
+  joinRelativePosixPath,
   normalizeRelativePosixPath,
   parseContentRangeHeader,
   type RangeDownloadOptions,
   type RangeDownloadResponse,
   type SyncFileMeta,
   type SyncProvider,
+  validateCloudEntryName,
 } from '@/storage/providers';
 import {
   isBlockedMixedContentWebDavUrl,
@@ -51,7 +53,7 @@ export class WebDavApiError extends CloudStorageError {
 
 export function mapWebDavErrorCode(status: number): CloudErrorCode {
   if (status === 401) return 'AUTH_EXPIRED';
-  if (status === 403) return 'MISSING_PERMISSIONS';
+  if (status === 403 || status === 405) return 'MISSING_PERMISSIONS';
   if (status === 404) return 'NOT_FOUND';
   if (status === 409 || status === 412) return 'CONFLICT';
   if (status === 413) return 'PAYLOAD_TOO_LARGE';
@@ -306,6 +308,7 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
   readonly sourceId: string;
   readonly providerType = 'webdav' as const;
   readonly displayName: string;
+  readonly canWrite: boolean;
 
   private readonly normalizedBaseUrl: string;
   private readonly basePathnameDecoded: string;
@@ -325,6 +328,7 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     this.booksRootPath = normalizeRelativePosixPath(options.booksRootPath ?? '');
     this.syncFolder = normalizeRelativePosixPath(options.syncFolder ?? DEFAULT_SYNC_DIR) || DEFAULT_SYNC_DIR;
     this.auth = options.auth ?? { type: 'none' };
+    this.canWrite = !options.readOnly;
     this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
   }
 
@@ -618,8 +622,9 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
   /**
    * Downloads a file or HTTP byte range (`206 Partial Content`, falling back gracefully to `200 OK`
    * when servers ignore `Range` and throwing `RANGE_NOT_SATISFIABLE` on HTTP `416`).
-   * Ensure WebDAV nginx CORS exposes `Accept-Ranges, ETag, Content-Length, Content-Range, Last-Modified`
-   * and allows `Range` in `Access-Control-Allow-Headers`.
+   * Ensure WebDAV nginx CORS includes `MOVE` in `Access-Control-Allow-Methods`,
+   * exposes `Accept-Ranges, ETag, Content-Length, Content-Range, Last-Modified`,
+   * and allows `Authorization, Content-Type, Depth, If-Modified-Since, Range, Destination, Overwrite`.
    */
   async downloadFileRange(
     relativePath: string,
@@ -664,6 +669,117 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
       eTag,
       lastModified,
     };
+  }
+
+  private assertWritable(): void {
+    if (!this.canWrite) {
+      throw new WebDavApiError('WebDAV connection is configured as read-only', 403, 'MISSING_PERMISSIONS');
+    }
+  }
+
+  async createFolder(parentPath: string, folderName: string): Promise<void> {
+    this.assertWritable();
+    const validName = validateCloudEntryName(folderName);
+    if (!validName) {
+      throw new WebDavApiError('Invalid folder name', 400, 'INVALID_PATH');
+    }
+    const targetRel = joinRelativePosixPath(parentPath, validName);
+    const url = this.buildBooksUrl(targetRel, true);
+    const response = await this.performFetch(url, {
+      method: 'MKCOL',
+      headers: this.getAuthHeaders(),
+    });
+    if (response.status === 405) {
+      throw new WebDavApiError(`Folder already exists: ${targetRel}`, 405, 'CONFLICT');
+    }
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'createFolder');
+    }
+  }
+
+  async uploadFile(
+    parentPath: string,
+    file: File,
+    onProgress?: (loaded: number, total: number) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    this.assertWritable();
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const validName = validateCloudEntryName(file.name);
+    if (!validName) {
+      throw new WebDavApiError('Invalid file name', 400, 'INVALID_PATH');
+    }
+    const targetRel = joinRelativePosixPath(parentPath, validName);
+    const url = this.buildBooksUrl(targetRel, false);
+    const total = file.size;
+    onProgress?.(0, total);
+
+    const body: BodyInit =
+      total > 32 * 1024 * 1024 ? file : new Uint8Array(await file.arrayBuffer());
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const response = await this.performFetch(url, {
+      method: 'PUT',
+      headers: {
+        ...this.getAuthHeaders(),
+        'Content-Type': file.type || 'application/octet-stream',
+      },
+      body,
+      signal,
+    });
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'uploadFile');
+    }
+    onProgress?.(total, total);
+  }
+
+  async renameEntry(entryPath: string, newName: string, isFolder: boolean): Promise<void> {
+    this.assertWritable();
+    const validName = validateCloudEntryName(newName);
+    if (!validName) {
+      throw new WebDavApiError('Invalid entry name', 400, 'INVALID_PATH');
+    }
+    const normSrc = normalizeRelativePosixPath(entryPath);
+    if (!normSrc) {
+      throw new WebDavApiError('Source path is required', 400, 'INVALID_PATH');
+    }
+    const lastSlash = normSrc.lastIndexOf('/');
+    const parent = lastSlash > 0 ? normSrc.slice(0, lastSlash) : '';
+    const destRel = joinRelativePosixPath(parent, validName);
+    const srcUrl = this.buildBooksUrl(normSrc, isFolder);
+    const destUrl = this.buildBooksUrl(destRel, isFolder);
+    if (srcUrl === destUrl) return;
+
+    const response = await this.performFetch(srcUrl, {
+      method: 'MOVE',
+      headers: {
+        ...this.getAuthHeaders(),
+        Destination: destUrl,
+        Overwrite: 'F',
+      },
+    });
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'renameEntry');
+    }
+  }
+
+  async deleteEntry(entryPath: string, isFolder: boolean): Promise<void> {
+    this.assertWritable();
+    const normSrc = normalizeRelativePosixPath(entryPath);
+    if (!normSrc) {
+      throw new WebDavApiError('Delete path is required', 400, 'INVALID_PATH');
+    }
+    const url = this.buildBooksUrl(normSrc, isFolder);
+    const response = await this.performFetch(url, {
+      method: 'DELETE',
+      headers: this.getAuthHeaders(),
+    });
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'deleteEntry');
+    }
   }
 
   // -------------------- SyncProvider --------------------

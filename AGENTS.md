@@ -98,6 +98,7 @@ export interface BookSourceProvider {
   readonly sourceId: string;
   readonly providerType: string; // e.g. 'dropbox' | 'webdav' | 'local'
   readonly displayName: string;
+  readonly canWrite?: boolean;
 
   isAuthenticated(): Promise<boolean>;
   authenticate(): Promise<void>;
@@ -107,6 +108,10 @@ export interface BookSourceProvider {
   searchFiles?(query: string, basePath?: string): Promise<CloudFileEntry[]>;
   getFileMeta(relativePath: string): Promise<CloudFileEntry | null>;
   downloadFileStream(relativePath: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
+  createFolder?(parentPath: string, folderName: string): Promise<void>;
+  uploadFile?(parentPath: string, file: File, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal): Promise<void>;
+  renameEntry?(entryPath: string, newName: string, isFolder: boolean): Promise<void>;
+  deleteEntry?(entryPath: string, isFolder: boolean): Promise<void>;
 }
 
 export interface SyncProvider {
@@ -144,7 +149,7 @@ export interface SyncProvider {
 
 * **Planned Subsequent Providers** (keep interfaces cleanly compatible; implement after Dropbox is verified):
 
-  * **WebDAV (Self-Hosted NAS / Nextcloud)** — `BookSourceProvider` + `SyncProvider` (`src/storage/webdav/WebDavProvider.ts`, lazy-loaded into `cloud-webdav-*.js` on demand; `PROPFIND`, `GET` streaming, `PUT`, `MKCOL`, `DELETE`, `HEAD` + `nginx` CORS docs in `README.md`).
+  * **WebDAV (Self-Hosted NAS / Nextcloud)** — `BookSourceProvider` + `SyncProvider` (`src/storage/webdav/WebDavProvider.ts`, lazy-loaded into `cloud-webdav-*.js` on demand; `PROPFIND`, `GET` streaming, `PUT`, `MKCOL`, `MOVE`, `DELETE`, `HEAD`, optional `readOnly` share mode + `nginx` CORS docs in `README.md` including `MOVE`, `Destination, Overwrite`).
 
   * **Google Drive (`drive.appdata`)** — dedicated `SyncProvider` (non-restricted hidden app data folder, free for unlimited public users without CASA verification, ideal for syncing progress across local/multi-source books).
 
@@ -440,7 +445,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * **Library Side Drawer** (same slide-out drawer pattern as Reader):
     * **Open from file** (local file picker in Web PWA; in future Tauri local mode, opens the built-in directory browser for the configured local library folder).
-    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens `CloudBrowserView` directly; if 2+ are connected → shows source picker first, then `CloudBrowserView` with SWR local per-path IndexedDB caching, non-blocking **Web Worker search & sort** (`200ms` debounce, monotonic `requestId` cancellation, `60`-item `IntersectionObserver` incremental rendering), strict separation between default filename/folder search (`searchFiles` / `300ms`-debounced cancellable BFS concurrency-5 crawl) and opt-in **"By metadata"** catalog search across `title`/`authors`/`series`, matched `coverThumbnails` cover art, responsive default view mode `details` on desktop `>= 768px` / `list` on mobile `< 768px`, all 7 Explorer view modes `xlarge`/`large`/`medium`/`small` + single-column `list` + `details` + `tiles`, Latin-first natural sorting, and persisted `foldersFirst` toggle).
+    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens `CloudBrowserView` directly; if 2+ are connected → shows source picker first, then `CloudBrowserView` with SWR local per-path IndexedDB caching, writable file management (`Upload` + drag-and-drop, `New folder`, per-item `⋮` `Rename` / `Delete` confirmation with local directory cache & catalog eviction/pruning when `canWrite === true`), non-blocking **Web Worker search & sort** (`0ms` local/metadata worker dispatch, `250ms` remote searchFiles/BFS debounce, monotonic `requestId` cancellation, `60`-item `IntersectionObserver` incremental rendering), strict separation between default `entry.name` search and opt-in **"By metadata"** catalog search across `title`/`authors`/`series`, matched `coverThumbnails` cover art, responsive default view mode `details` on desktop `>= 768px` / `list` on mobile `< 768px`, all 7 Explorer view modes `xlarge`/`large`/`medium`/`small` + single-column `list` + `details` + `tiles`, Latin-first natural sorting, and persisted `foldersFirst` toggle).
     * **Cloud Connections Management**: add/remove/edit cloud providers via `+ Add connection` (auto-applying `cloud-config.json` when books subfolder is left empty), enable opt-in **Extended metadata catalog & search** + manual scan button with traffic confirmation dialog and cancelable progress, switch the active **Sync Backend** (`SyncProvider`) through the state-aware probe + migration/overwrite dialog (or non-destructive Local-only fallback), and clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
     * **ZIP Filename Encoding** setting (`Auto` / `UTF-8` / `CP866` / `Windows-1251`) lives inside this drawer.
 

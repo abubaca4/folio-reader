@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
   BackHistoryIcon,
   DownloadIcon,
   DropboxIcon,
+  FilePlusIcon,
   FolderIcon,
   LocalFileIcon,
+  MoreVerticalIcon,
   PinIcon,
   RefreshIcon,
   SearchIcon,
   WebDavServerIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
+import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CloudStorageError,
   type CoverThumbnailRecord,
@@ -28,6 +32,7 @@ import {
   resolveCanonicalBookThumbnailId,
   type CachedDirectoryRecord,
   useCloudConnections,
+  validateCloudEntryName,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
@@ -39,6 +44,7 @@ import {
   type ProgressIndexEntry,
   subscribeMetadataCatalogUpdated,
   syncRemoteMetadataCatalogIfNeeded,
+  updateLocalMetadataCatalogOnDeleteOrRename,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
@@ -279,8 +285,32 @@ export function CloudBrowserView({
   const [connState] = useCloudConnections();
   const connConfig = connState.connections.find((c) => c.sourceId === sourceProvider.sourceId);
   const metadataCatalogEnabled = Boolean(connConfig?.metadataCatalogEnabled);
+  const canWrite = Boolean(sourceProvider.canWrite);
   const [metadataCatalog, setMetadataCatalog] = useState<MetadataCatalogFile | null>(null);
   const [catalogStatusMsg, setCatalogStatusMsg] = useState<string | null>(null);
+
+  const [uploadProgress, setUploadProgress] = useState<{
+    index: number;
+    total: number;
+    fileName: string;
+    percent: number;
+  } | null>(null);
+  const [isCloudDragging, setIsCloudDragging] = useState(false);
+  const [writeOpBusy, setWriteOpBusy] = useState(false);
+  const [showNewFolderModal, setShowNewFolderModal] = useState(false);
+  const [newFolderDraft, setNewFolderDraft] = useState('');
+  const [newFolderError, setNewFolderError] = useState<string | null>(null);
+  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<CloudFileEntry | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CloudFileEntry | null>(null);
+
+  const uploadFileInputRef = useRef<HTMLInputElement>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const cloudDropDepthRef = useRef(0);
+  const newFolderInputRef = useRef<HTMLInputElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
 
   const [currentPath, setCurrentPath] = useState('');
   const [entries, setEntries] = useState<CloudFileEntry[] | null>(null);
@@ -316,6 +346,60 @@ export function CloudBrowserView({
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const tRef = useRef(t);
   tRef.current = t;
+
+  useOverlayBackHandler(
+    Boolean(showNewFolderModal || renameTarget || openMenuPath),
+    () => {
+      if (renameTarget) {
+        setRenameTarget(null);
+      } else if (showNewFolderModal) {
+        setShowNewFolderModal(false);
+      } else if (openMenuPath) {
+        setOpenMenuPath(null);
+      }
+    }
+  );
+
+  useEffect(() => {
+    if (!openMenuPath) return;
+    const handleOutsideClick = () => setOpenMenuPath(null);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuPath(null);
+    };
+    window.addEventListener('click', handleOutsideClick);
+    window.addEventListener('keydown', handleKey, true);
+    return () => {
+      window.removeEventListener('click', handleOutsideClick);
+      window.removeEventListener('keydown', handleKey, true);
+    };
+  }, [openMenuPath]);
+
+  useEffect(() => {
+    if (showNewFolderModal) {
+      window.setTimeout(() => newFolderInputRef.current?.focus(), 0);
+    }
+  }, [showNewFolderModal]);
+
+  useEffect(() => {
+    if (!renameTarget) return;
+    const input = renameInputRef.current;
+    if (!input) return;
+    window.setTimeout(() => {
+      input.focus();
+      const val = input.value;
+      if (renameTarget.isFolder) {
+        input.setSelectionRange(0, val.length);
+      } else {
+        const lower = val.toLowerCase();
+        const stemEnd = lower.endsWith('.fb2.zip')
+          ? Math.max(0, val.length - 8)
+          : val.lastIndexOf('.') > 0
+            ? val.lastIndexOf('.')
+            : val.length;
+        input.setSelectionRange(0, stemEnd);
+      }
+    }, 0);
+  }, [renameTarget]);
 
   const loadDirectory = useCallback(
     async (
@@ -1125,6 +1209,209 @@ export function CloudBrowserView({
     );
   };
 
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    if (!canWrite || typeof sourceProvider.uploadFile !== 'function') return;
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    uploadAbortRef.current?.abort();
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    setErrorMsg(null);
+    let uploadedCount = 0;
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]!;
+        if (controller.signal.aborted) break;
+        setUploadProgress({
+          index: i + 1,
+          total: files.length,
+          fileName: file.name,
+          percent: 0,
+        });
+        await sourceProvider.uploadFile(
+          currentPath,
+          file,
+          (loaded, total) => {
+            const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100;
+            setUploadProgress({
+              index: i + 1,
+              total: files.length,
+              fileName: file.name,
+              percent: pct,
+            });
+          },
+          controller.signal
+        );
+        uploadedCount += 1;
+      }
+      if (uploadedCount > 0) {
+        setCatalogStatusMsg(t('library.uploadComplete', { count: uploadedCount }));
+        await loadDirectory(currentPath, { explicitRefresh: true });
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (uploadedCount > 0) {
+          await loadDirectory(currentPath, { explicitRefresh: true });
+        }
+      } else {
+        setErrorMsg(formatCloudError(err, t));
+      }
+    } finally {
+      uploadAbortRef.current = null;
+      setUploadProgress(null);
+    }
+  };
+
+  const handleConfirmNewFolder = async () => {
+    if (!canWrite || typeof sourceProvider.createFolder !== 'function') return;
+    const valid = validateCloudEntryName(newFolderDraft);
+    if (!valid) {
+      setNewFolderError(t('library.invalidEntryName'));
+      return;
+    }
+    setWriteOpBusy(true);
+    setNewFolderError(null);
+    try {
+      await sourceProvider.createFolder(currentPath, valid);
+      setShowNewFolderModal(false);
+      setNewFolderDraft('');
+      setCatalogStatusMsg(t('library.folderCreated', { name: valid }));
+      await loadDirectory(currentPath, { explicitRefresh: true });
+    } catch (err) {
+      setNewFolderError(formatCloudError(err, t));
+    } finally {
+      setWriteOpBusy(false);
+    }
+  };
+
+  const openRenameDialogFor = (entry: CloudFileEntry) => {
+    setOpenMenuPath(null);
+    setRenameError(null);
+    setRenameDraft(entry.name);
+    setRenameTarget(entry);
+  };
+
+  const handleConfirmRename = async () => {
+    if (!renameTarget || !canWrite || typeof sourceProvider.renameEntry !== 'function') return;
+    const valid = validateCloudEntryName(renameDraft);
+    if (!valid) {
+      setRenameError(t('library.invalidEntryName'));
+      return;
+    }
+    if (valid === renameTarget.name) {
+      setRenameTarget(null);
+      return;
+    }
+    setWriteOpBusy(true);
+    setRenameError(null);
+    try {
+      const target = renameTarget;
+      await sourceProvider.renameEntry(target.relativePath, valid, target.isFolder);
+      if (target.isFolder) {
+        await evictDirectoryCachePrefix(sourceProvider.sourceId, target.relativePath).catch(() => {});
+      }
+      await updateLocalMetadataCatalogOnDeleteOrRename({
+        sourceId: sourceProvider.sourceId,
+        entryPath: target.relativePath,
+        isFolder: target.isFolder,
+        newName: valid,
+      }).catch(() => {});
+      setRenameTarget(null);
+      setCatalogStatusMsg(t('library.entryRenamed', { name: valid }));
+      await loadDirectory(currentPath, { explicitRefresh: true });
+    } catch (err) {
+      setRenameError(formatCloudError(err, t));
+    } finally {
+      setWriteOpBusy(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !canWrite || typeof sourceProvider.deleteEntry !== 'function') return;
+    const target = deleteTarget;
+    setWriteOpBusy(true);
+    setErrorMsg(null);
+    try {
+      await sourceProvider.deleteEntry(target.relativePath, target.isFolder);
+      if (target.isFolder) {
+        await evictDirectoryCachePrefix(sourceProvider.sourceId, target.relativePath).catch(() => {});
+      }
+      await updateLocalMetadataCatalogOnDeleteOrRename({
+        sourceId: sourceProvider.sourceId,
+        entryPath: target.relativePath,
+        isFolder: target.isFolder,
+      }).catch(() => {});
+      setDeleteTarget(null);
+      setCatalogStatusMsg(t('library.entryDeleted', { name: target.name }));
+      await loadDirectory(currentPath, { explicitRefresh: true });
+    } catch (err) {
+      setDeleteTarget(null);
+      setErrorMsg(formatCloudError(err, t));
+    } finally {
+      setWriteOpBusy(false);
+    }
+  };
+
+  const renderEntryActions = (entry: CloudFileEntry, cachedMeta?: BookMetadata) => {
+    const isMenuOpen = openMenuPath === entry.relativePath;
+    return (
+      <span class="cloud-entry-actions-wrap">
+        {!entry.isFolder && renderPinOrDownloadButton(entry, cachedMeta)}
+        {canWrite && (
+          <span class="book-menu-wrap">
+            <button
+              type="button"
+              class="nav-btn icon-only-btn"
+              data-testid={`cloud-entry-menu-btn-${entry.name}`}
+              aria-label={t('library.bookActionsMenu')}
+              title={t('library.bookActionsMenu')}
+              aria-expanded={isMenuOpen}
+              disabled={busy || writeOpBusy}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenMenuPath((prev) => (prev === entry.relativePath ? null : entry.relativePath));
+              }}
+            >
+              <MoreVerticalIcon className="ui-icon" />
+            </button>
+            {isMenuOpen && (
+              <div
+                class="book-context-menu card"
+                role="menu"
+                data-testid={`cloud-entry-menu-${entry.name}`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="book-context-menu-item"
+                  data-testid={`cloud-menu-rename-${entry.name}`}
+                  onClick={() => openRenameDialogFor(entry)}
+                >
+                  {t('library.rename')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="book-context-menu-item book-context-menu-danger"
+                  data-testid={`cloud-menu-delete-${entry.name}`}
+                  onClick={() => {
+                    setOpenMenuPath(null);
+                    setDeleteTarget(entry);
+                  }}
+                >
+                  {t('common.delete')}
+                </button>
+              </div>
+            )}
+          </span>
+        )}
+      </span>
+    );
+  };
+
   const renderProgressAndCacheInline = (
     entry: CloudFileEntry,
     pct: number | null,
@@ -1151,7 +1438,76 @@ export function CloudBrowserView({
   );
 
   return (
-    <section class="card" data-testid="cloud-browser-view">
+    <section
+      class="card cloud-browser-section"
+      data-testid="cloud-browser-view"
+      data-cloud-writable-dropzone={canWrite ? 'true' : undefined}
+      onDragEnter={
+        canWrite
+          ? (e) => {
+              if (!e.dataTransfer?.types || !Array.from(e.dataTransfer.types).includes('Files')) {
+                return;
+              }
+              e.preventDefault();
+              e.stopPropagation();
+              cloudDropDepthRef.current += 1;
+              setIsCloudDragging(true);
+            }
+          : undefined
+      }
+      onDragOver={
+        canWrite
+          ? (e) => {
+              if (!e.dataTransfer?.types || !Array.from(e.dataTransfer.types).includes('Files')) {
+                return;
+              }
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'copy';
+            }
+          : undefined
+      }
+      onDragLeave={
+        canWrite
+          ? (e) => {
+              e.stopPropagation();
+              cloudDropDepthRef.current = Math.max(0, cloudDropDepthRef.current - 1);
+              if (cloudDropDepthRef.current === 0) {
+                setIsCloudDragging(false);
+              }
+            }
+          : undefined
+      }
+      onDrop={
+        canWrite
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              cloudDropDepthRef.current = 0;
+              setIsCloudDragging(false);
+              if (e.dataTransfer?.files?.length) {
+                void handleUploadFiles(e.dataTransfer.files);
+              }
+            }
+          : undefined
+      }
+    >
+      {canWrite && (
+        <input
+          ref={uploadFileInputRef}
+          type="file"
+          multiple
+          class="sr-only"
+          data-testid="cloud-upload-file-input"
+          onChange={(e) => {
+            const input = e.currentTarget as HTMLInputElement;
+            if (input.files?.length) {
+              void handleUploadFiles(input.files);
+            }
+            input.value = '';
+          }}
+        />
+      )}
       <div class="cloud-browser-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
           <button
@@ -1194,6 +1550,32 @@ export function CloudBrowserView({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {canWrite && (
+            <>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="cloud-upload-btn"
+                disabled={Boolean(uploadProgress) || writeOpBusy}
+                onClick={() => uploadFileInputRef.current?.click()}
+              >
+                <FilePlusIcon className="ui-icon" /> <span>{t('library.uploadFiles')}</span>
+              </button>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="cloud-new-folder-btn"
+                disabled={writeOpBusy}
+                onClick={() => {
+                  setNewFolderError(null);
+                  setNewFolderDraft('');
+                  setShowNewFolderModal(true);
+                }}
+              >
+                <FolderIcon className="ui-icon" /> <span>{t('library.newFolder')}</span>
+              </button>
+            </>
+          )}
           {metadataCatalogEnabled && (
             <MetadataCatalogScanControl
               compact
@@ -1218,6 +1600,37 @@ export function CloudBrowserView({
           </button>
         </div>
       </div>
+
+      {uploadProgress && (
+        <div
+          class="cloud-search-progress-banner"
+          role="status"
+          data-testid="cloud-upload-progress"
+        >
+          <span>
+            {t('library.uploadingFileProgress', {
+              index: uploadProgress.index,
+              total: uploadProgress.total,
+              name: uploadProgress.fileName,
+              percent: uploadProgress.percent,
+            })}
+          </span>
+          <button
+            type="button"
+            class="nav-btn"
+            data-testid="cloud-upload-cancel-btn"
+            onClick={() => uploadAbortRef.current?.abort()}
+          >
+            {t('common.cancel')}
+          </button>
+        </div>
+      )}
+
+      {isCloudDragging && canWrite && (
+        <div class="cloud-drop-inline-banner" data-testid="cloud-drop-overlay">
+          <strong>{t('library.cloudDropOverlayHint')}</strong>
+        </div>
+      )}
 
       {catalogStatusMsg && (
         <div class="status-banner" role="status" data-testid="cloud-catalog-status">
@@ -1503,7 +1916,7 @@ export function CloudBrowserView({
                     </td>
                     <td class="muted cloud-col-type">{typeLabel}</td>
                     <td class="cloud-col-act" onClick={(e) => e.stopPropagation()}>
-                      {renderPinOrDownloadButton(entry, cachedMeta)}
+                      {renderEntryActions(entry, cachedMeta)}
                     </td>
                   </tr>
                 );
@@ -1598,9 +2011,9 @@ export function CloudBrowserView({
                   </div>
                 </div>
 
-                {!entry.isFolder && (
+                {(!entry.isFolder || canWrite) && (
                   <div class="cloud-entry-pin-slot" onClick={(e) => e.stopPropagation()}>
-                    {renderPinOrDownloadButton(entry, cachedMeta)}
+                    {renderEntryActions(entry, cachedMeta)}
                   </div>
                 )}
               </li>
@@ -1616,6 +2029,167 @@ export function CloudBrowserView({
         >
           {t('common.loading')} ({visibleEntries.length} / {displayedEntries.length})
         </div>
+      )}
+
+      {showNewFolderModal && (
+        <div
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          data-testid="cloud-new-folder-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !writeOpBusy) setShowNewFolderModal(false);
+          }}
+        >
+          <div class="modal-dialog card confirm-modal-dialog">
+            <div class="modal-header-row">
+              <strong>{t('library.newFolder')}</strong>
+              <button
+                type="button"
+                class="nav-btn"
+                disabled={writeOpBusy}
+                onClick={() => setShowNewFolderModal(false)}
+              >
+                ×
+              </button>
+            </div>
+            <label class="settings-field" style={{ marginTop: '8px' }}>
+              <span>{t('library.newFolderPrompt')}</span>
+              <input
+                ref={newFolderInputRef}
+                type="text"
+                class="text-input"
+                data-testid="cloud-new-folder-input"
+                value={newFolderDraft}
+                onInput={(e) => {
+                  setNewFolderDraft((e.currentTarget as HTMLInputElement).value);
+                  setNewFolderError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleConfirmNewFolder();
+                  } else if (e.key === 'Escape' && !writeOpBusy) {
+                    setShowNewFolderModal(false);
+                  }
+                }}
+              />
+            </label>
+            {newFolderError && (
+              <div class="error-banner" style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '6px' }}>
+                {newFolderError}
+              </div>
+            )}
+            <div class="jump-actions">
+              <button
+                type="button"
+                class="nav-btn"
+                disabled={writeOpBusy}
+                onClick={() => setShowNewFolderModal(false)}
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                class="primary-btn"
+                data-testid="cloud-new-folder-submit"
+                disabled={writeOpBusy}
+                onClick={() => void handleConfirmNewFolder()}
+              >
+                {t('common.confirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renameTarget && (
+        <div
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          data-testid="cloud-rename-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !writeOpBusy) setRenameTarget(null);
+          }}
+        >
+          <div class="modal-dialog card confirm-modal-dialog">
+            <div class="modal-header-row">
+              <strong>{t('library.rename')}</strong>
+              <button
+                type="button"
+                class="nav-btn"
+                disabled={writeOpBusy}
+                onClick={() => setRenameTarget(null)}
+              >
+                ×
+              </button>
+            </div>
+            <label class="settings-field" style={{ marginTop: '8px' }}>
+              <span>{t('library.renamePrompt')}</span>
+              <input
+                ref={renameInputRef}
+                type="text"
+                class="text-input"
+                data-testid="cloud-rename-input"
+                value={renameDraft}
+                onInput={(e) => {
+                  setRenameDraft((e.currentTarget as HTMLInputElement).value);
+                  setRenameError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleConfirmRename();
+                  } else if (e.key === 'Escape' && !writeOpBusy) {
+                    setRenameTarget(null);
+                  }
+                }}
+              />
+            </label>
+            {renameError && (
+              <div class="error-banner" style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '6px' }}>
+                {renameError}
+              </div>
+            )}
+            <div class="jump-actions">
+              <button
+                type="button"
+                class="nav-btn"
+                disabled={writeOpBusy}
+                onClick={() => setRenameTarget(null)}
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                class="primary-btn"
+                data-testid="cloud-rename-submit"
+                disabled={writeOpBusy}
+                onClick={() => void handleConfirmRename()}
+              >
+                {t('common.confirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <ConfirmDialog
+          title={t('library.deleteItemTitle', { name: deleteTarget.name })}
+          message={t(
+            deleteTarget.isFolder ? 'library.deleteFolderConfirm' : 'library.deleteFileConfirm',
+            { name: deleteTarget.name }
+          )}
+          confirmLabel={t('common.delete')}
+          cancelLabel={t('common.cancel')}
+          confirmDanger
+          onConfirm={() => void handleConfirmDelete()}
+          onCancel={() => {
+            if (!writeOpBusy) setDeleteTarget(null);
+          }}
+        />
       )}
     </section>
   );

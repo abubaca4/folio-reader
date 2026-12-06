@@ -80,6 +80,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
   const [wdRootPath, setWdRootPath] = useState('');
   const [wdUsername, setWdUsername] = useState('');
   const [wdPassword, setWdPassword] = useState('');
+  const [wdReadOnly, setWdReadOnly] = useState(false);
   const [wdTesting, setWdTesting] = useState(false);
   const [wdTestSuccess, setWdTestSuccess] = useState<string | null>(null);
   const [wdError, setWdError] = useState<string | null>(null);
@@ -226,6 +227,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     setWdRootPath('');
     setWdUsername('');
     setWdPassword('');
+    setWdReadOnly(false);
     setWdError(null);
     setWdTestSuccess(null);
   };
@@ -244,6 +246,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     setWdRootPath(conn.booksRootPath);
     setWdUsername(conn.auth.type === 'basic' ? conn.auth.username : '');
     setWdPassword(conn.auth.type === 'basic' ? conn.auth.password : '');
+    setWdReadOnly(Boolean(conn.readOnly));
     setWdError(null);
     setWdTestSuccess(null);
     setViewMode('edit-webdav');
@@ -368,6 +371,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
       booksRootPath: payload.booksRootPath,
       auth: payload.auth,
       enabled: true,
+      readOnly: wdReadOnly,
     });
     setViewMode('list');
     setEditingWebDavId(null);
@@ -597,8 +601,18 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             )}
                             <span>{conn.displayName}</span>
                           </span>
-                          <span class="provider-capability-badge">
-                            {t('library.capabilityBooksSync')}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                            <span class="provider-capability-badge">
+                              {t('library.capabilityBooksSync')}
+                            </span>
+                            {isWebDav && conn.readOnly && (
+                              <span
+                                class="badge"
+                                data-testid={`conn-readonly-badge-${conn.sourceId}`}
+                              >
+                                {t('library.webdavReadOnlyBadge')}
+                              </span>
+                            )}
                           </span>
                         </div>
                         <div class="muted" style={{ fontSize: '0.8rem' }}>
@@ -977,6 +991,15 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                       autocomplete="current-password"
                       onInput={(e) => setWdPassword((e.currentTarget as HTMLInputElement).value)}
                     />
+                  </label>
+                  <label class="checkbox-row" style={{ marginTop: '8px' }}>
+                    <input
+                      type="checkbox"
+                      data-testid="webdav-readonly-checkbox"
+                      checked={wdReadOnly}
+                      onChange={(e) => setWdReadOnly((e.currentTarget as HTMLInputElement).checked)}
+                    />
+                    <span>{t('library.webdavReadOnlyLabel')}</span>
                   </label>
                   {wdError && (
                     <div

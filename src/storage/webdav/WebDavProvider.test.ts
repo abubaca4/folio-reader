@@ -643,4 +643,99 @@ describe('WebDavProvider & WebDAV Integration', () => {
       rangeProvider.downloadFileRange('Book.epub', { startByte: 99, endByte: 105 })
     ).rejects.toMatchObject({ code: 'RANGE_NOT_SATISFIABLE', status: 416 });
   });
+
+  it('supports createFolder (MKCOL), uploadFile (PUT), renameEntry (MOVE + Destination + Overwrite: F), deleteEntry, and read-only guard', async () => {
+    const requests: Array<{ method: string; url: string; headers: Headers }> = [];
+    const writable = new WebDavProvider({
+      baseUrl: 'https://nas.example.com/dav',
+      booksRootPath: 'Library',
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const hdrs = new Headers(init?.headers);
+        requests.push({ method, url, headers: hdrs });
+
+        if (method === 'MKCOL' && url.includes('/Existing/')) {
+          return new Response('', { status: 405 });
+        }
+        if (method === 'MOVE' && hdrs.get('Destination')?.includes('Taken.epub')) {
+          return new Response('', { status: 412 });
+        }
+        if (method === 'DELETE' && url.includes('Locked.fb2')) {
+          return new Response('', { status: 403 });
+        }
+        return new Response('', { status: 201 });
+      },
+    });
+
+    expect(writable.canWrite).toBe(true);
+
+    // 1. createFolder -> MKCOL with trailing slash & 405 mapped to CONFLICT
+    await writable.createFolder('SciFi', 'New Folder');
+    expect(requests.at(-1)).toMatchObject({
+      method: 'MKCOL',
+      url: 'https://nas.example.com/dav/Library/SciFi/New%20Folder/',
+    });
+    await expect(writable.createFolder('', 'Existing')).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(writable.createFolder('', '../Bad')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+
+    // 2. uploadFile -> PUT with progress
+    const upProg: number[] = [];
+    await writable.uploadFile(
+      'SciFi',
+      new File([new Uint8Array([10, 20, 30])], 'Новый Файл.fb2', { type: 'application/x-fictionbook+xml' }),
+      (loaded) => upProg.push(loaded)
+    );
+    expect(upProg).toEqual([0, 3]);
+    expect(requests.at(-1)?.method).toBe('PUT');
+    expect(requests.at(-1)?.url).toBe(
+      'https://nas.example.com/dav/Library/SciFi/%D0%9D%D0%BE%D0%B2%D1%8B%D0%B9%20%D0%A4%D0%B0%D0%B9%D0%BB.fb2'
+    );
+
+    // 3. renameEntry -> MOVE with encoded Destination URL, Overwrite: F, trailing / for folders
+    await writable.renameEntry('SciFi/Old Name.fb2', 'New Name.fb2', false);
+    const fileMove = requests.at(-1)!;
+    expect(fileMove.method).toBe('MOVE');
+    expect(fileMove.url).toBe('https://nas.example.com/dav/Library/SciFi/Old%20Name.fb2');
+    expect(fileMove.headers.get('Destination')).toBe(
+      'https://nas.example.com/dav/Library/SciFi/New%20Name.fb2'
+    );
+    expect(fileMove.headers.get('Overwrite')).toBe('F');
+
+    await writable.renameEntry('SciFi/Old Folder', 'Renamed Folder', true);
+    const folderMove = requests.at(-1)!;
+    expect(folderMove.method).toBe('MOVE');
+    expect(folderMove.url).toBe('https://nas.example.com/dav/Library/SciFi/Old%20Folder/');
+    expect(folderMove.headers.get('Destination')).toBe(
+      'https://nas.example.com/dav/Library/SciFi/Renamed%20Folder/'
+    );
+    expect(folderMove.headers.get('Overwrite')).toBe('F');
+
+    await expect(writable.renameEntry('SciFi/Old.epub', 'Taken.epub', false)).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+
+    // 4. deleteEntry -> DELETE (trailing / for folders) + 403 mapping
+    await writable.deleteEntry('SciFi/Renamed Folder', true);
+    expect(requests.at(-1)).toMatchObject({
+      method: 'DELETE',
+      url: 'https://nas.example.com/dav/Library/SciFi/Renamed%20Folder/',
+    });
+    await expect(writable.deleteEntry('Locked.fb2', false)).rejects.toMatchObject({
+      code: 'MISSING_PERMISSIONS',
+    });
+
+    // 5. readOnly option enforces canWrite=false and blocks all writes before network
+    const readOnlyProvider = new WebDavProvider({
+      baseUrl: 'https://nas.example.com/dav',
+      readOnly: true,
+      fetchFn: async () => {
+        throw new Error('Should not execute network calls when readOnly is true');
+      },
+    });
+    expect(readOnlyProvider.canWrite).toBe(false);
+    await expect(readOnlyProvider.createFolder('', 'Folder')).rejects.toMatchObject({
+      code: 'MISSING_PERMISSIONS',
+    });
+  });
 });

@@ -385,7 +385,7 @@ export const en = {
   'cloudError.NOT_FOUND': 'File or folder was not found in {provider}.',
   'cloudError.NOT_FILE': 'Selected path in {provider} is a folder, not a file.',
   'cloudError.NOT_FOLDER': 'Selected path in {provider} is a file, not a folder.',
-  'cloudError.CONFLICT': 'File conflict in {provider}. Please retry or refresh the folder.',
+  'cloudError.CONFLICT': 'Name already exists or file conflict in {provider}.',
   'cloudError.INVALID_PATH': 'Invalid folder or file path for {provider}.',
   'cloudError.RESTRICTED_CONTENT': 'Access to this item is restricted by {provider}.',
   'cloudError.RATE_LIMITED':
@@ -425,6 +425,24 @@ export const en = {
   'library.metadataCatalogError': 'Metadata catalog scan failed: {message}',
   'library.searchByMetadataToggle': 'By metadata',
   'library.searchByMetadataPlaceholder': 'Search by title, author, or series…',
+  'library.webdavReadOnlyLabel': 'Read-only share (disable upload, rename, and delete)',
+  'library.webdavReadOnlyBadge': 'Read-only',
+  'library.uploadFiles': 'Upload',
+  'library.newFolder': 'New folder',
+  'library.newFolderPrompt': 'Enter new folder name:',
+  'library.rename': 'Rename',
+  'library.renamePrompt': 'Enter new name:',
+  'library.invalidEntryName': 'Name cannot be empty or contain "/", "\\", or "..".',
+  'library.deleteItemTitle': 'Delete "{name}"?',
+  'library.deleteFileConfirm': 'Permanently delete "{name}" from cloud storage?',
+  'library.deleteFolderConfirm':
+    'Permanently delete folder "{name}" and all contents inside it from cloud storage?',
+  'library.uploadingFileProgress': 'Uploading ({index}/{total}): {name} ({percent}%)',
+  'library.uploadComplete': 'Uploaded {count} file(s).',
+  'library.cloudDropOverlayHint': 'Drop file(s) to upload to current cloud folder',
+  'library.folderCreated': 'Created folder "{name}".',
+  'library.entryRenamed': 'Renamed to "{name}".',
+  'library.entryDeleted': 'Deleted "{name}".',
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -169,11 +169,16 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
             booksRootPath: this.config.booksRootPath,
             syncFolder: this.config.syncFolder,
             auth: this.config.auth,
+            readOnly: Boolean(this.config.readOnly),
             fetchFn: this.fetchFn,
           })
       );
     }
     return this.implPromise;
+  }
+
+  get canWrite(): boolean {
+    return !this.config.readOnly;
   }
 
   getAccountLabel(): string {
@@ -229,6 +234,31 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
   ): Promise<RangeDownloadResponse> {
     const impl = await this.load();
     return impl.downloadFileRange(relativePath, options);
+  }
+
+  async createFolder(parentPath: string, folderName: string): Promise<void> {
+    const impl = await this.load();
+    await impl.createFolder(parentPath, folderName);
+  }
+
+  async uploadFile(
+    parentPath: string,
+    file: File,
+    onProgress?: (loaded: number, total: number) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const impl = await this.load();
+    await impl.uploadFile(parentPath, file, onProgress, signal);
+  }
+
+  async renameEntry(entryPath: string, newName: string, isFolder: boolean): Promise<void> {
+    const impl = await this.load();
+    await impl.renameEntry(entryPath, newName, isFolder);
+  }
+
+  async deleteEntry(entryPath: string, isFolder: boolean): Promise<void> {
+    const impl = await this.load();
+    await impl.deleteEntry(entryPath, isFolder);
   }
 
   async readCloudConfigFile(): Promise<Uint8Array | null> {
@@ -318,6 +348,7 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
               : '.cloudreader',
           auth: sanitizeWebDavAuth(item.auth),
           enabled: item.enabled !== false,
+          ...(item.readOnly ? { readOnly: true } : {}),
           metadataCatalogEnabled: Boolean(item.metadataCatalogEnabled),
           lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
         });
@@ -489,6 +520,7 @@ export class ConnectionStore {
       syncFolder: input.syncFolder?.trim() || existing?.syncFolder || '.cloudreader',
       auth: input.auth ?? existing?.auth ?? { type: 'none' },
       enabled: input.enabled ?? existing?.enabled ?? true,
+      ...(input.readOnly ?? existing?.readOnly ? { readOnly: true } : {}),
       metadataCatalogEnabled:
         input.metadataCatalogEnabled ?? existing?.metadataCatalogEnabled ?? false,
       lastConnectedAt: input.lastConnectedAt ?? existing?.lastConnectedAt,

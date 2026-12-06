@@ -16,6 +16,8 @@ export interface WebDavProviderOptions {
   syncFolder?: string;
   /** Authentication credentials (stored locally, never logged) */
   auth?: WebDavAuthConfig;
+  /** Disables cloud write actions (`upload`, `createFolder`, `rename`, `delete`) when true */
+  readOnly?: boolean;
   /** Optional fetch implementation override (for testing) */
   fetchFn?: typeof fetch;
 }
@@ -29,6 +31,7 @@ export interface WebDavConnectionConfig {
   syncFolder: string;
   auth: WebDavAuthConfig;
   enabled: boolean;
+  readOnly?: boolean;
   metadataCatalogEnabled?: boolean;
   lastConnectedAt?: number;
 }

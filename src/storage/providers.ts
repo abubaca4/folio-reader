@@ -90,6 +90,7 @@ export interface BookSourceProvider {
   readonly sourceId: string;
   readonly providerType: ProviderType;
   readonly displayName: string;
+  readonly canWrite?: boolean;
 
   getAccountLabel?(): string | undefined;
   getCatalogSourceIdentity?(): CatalogSourceIdentity;
@@ -108,6 +109,16 @@ export interface BookSourceProvider {
   /** Optional per-cloud config file (`/cloud-config.json` on Dropbox, `<syncFolder>/cloud-config.json` on WebDAV). */
   readCloudConfigFile?(): Promise<Uint8Array | null>;
   writeCloudConfigFile?(data: Uint8Array): Promise<void>;
+
+  createFolder?(parentPath: string, folderName: string): Promise<void>;
+  uploadFile?(
+    parentPath: string,
+    file: File,
+    onProgress?: (loaded: number, total: number) => void,
+    signal?: AbortSignal
+  ): Promise<void>;
+  renameEntry?(entryPath: string, newName: string, isFolder: boolean): Promise<void>;
+  deleteEntry?(entryPath: string, isFolder: boolean): Promise<void>;
 }
 
 export interface SyncFileMeta {
@@ -165,6 +176,35 @@ export function normalizeRelativePosixPath(rawPath: string): string {
   if (inner === null) return normOuter;
   const normInner = normalizeSegmentPart(inner);
   return normInner ? `${normOuter}::${normInner}` : normOuter;
+}
+
+/**
+ * Validates a single cloud file or folder name against empty values, path separators,
+ * and `.` / `..` traversal segments. Returns normalized trimmed name or `null` if invalid.
+ */
+export function validateCloudEntryName(rawName: string): string | null {
+  const trimmed = rawName.trim();
+  if (
+    !trimmed ||
+    trimmed === '.' ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('..')
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Joins a normalized parent relative path with a validated child entry name.
+ */
+export function joinRelativePosixPath(parentPath: string, childName: string): string {
+  const normParent = normalizeRelativePosixPath(parentPath);
+  const cleanChild = childName.replace(/^\/+|\/+$/g, '').trim();
+  if (!normParent) return cleanChild;
+  if (!cleanChild) return normParent;
+  return `${normParent}/${cleanChild}`;
 }
 
 const SOURCE_URI_RE = /^(?:([^/@:\s]+)@)?([a-z0-9][a-z0-9._-]*):\/(.*)$/i;

@@ -834,4 +834,106 @@ describe('DropboxProvider', () => {
       rangeDbx.downloadFileRange('Book.epub', { startByte: 900, endByte: 999 })
     ).rejects.toMatchObject({ code: 'RANGE_NOT_SATISFIABLE', status: 416 });
   });
+
+  it('supports createFolder, simple & chunked uploadFile, renameEntry (move_v2), and deleteEntry (delete_v2)', async () => {
+    const tokenStorage = createMockStorage({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'tok-write-1',
+        expiresAt: Date.now() + 3_600_000,
+      }),
+    });
+
+    const apiCalls: Array<{ url: string; body?: unknown; arg?: unknown }> = [];
+    const uploadedSessions = new Map<string, Uint8Array[]>();
+
+    const provider = new DropboxProvider({
+      appKey: 'app-key',
+      booksSubfolder: 'Books',
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      uploadSessionThresholdBytes: 1024, // lower threshold for fast chunked test
+      uploadChunkSizeBytes: 500,
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        const apiArgRaw = headers.get('Dropbox-API-Arg');
+        const arg = apiArgRaw ? (JSON.parse(apiArgRaw) as Record<string, unknown>) : undefined;
+        let parsedBody: unknown = undefined;
+        if (typeof init?.body === 'string') {
+          parsedBody = JSON.parse(init.body);
+        }
+        apiCalls.push({ url, body: parsedBody, arg });
+
+        if (url === 'https://api.dropboxapi.com/2/files/create_folder_v2') {
+          const bodyObj = parsedBody as { path: string };
+          if (bodyObj.path.endsWith('/Existing')) {
+            return new Response(JSON.stringify({ error_summary: 'path/conflict/folder/' }), {
+              status: 409,
+            });
+          }
+          return new Response(JSON.stringify({ metadata: { name: 'SciFi' } }), { status: 200 });
+        }
+        if (url === 'https://content.dropboxapi.com/2/files/upload') {
+          return new Response(JSON.stringify({ name: 'small.fb2' }), { status: 200 });
+        }
+        if (url === 'https://content.dropboxapi.com/2/files/upload_session/start') {
+          uploadedSessions.set('sess-1', [new Uint8Array(init?.body as Uint8Array)]);
+          return new Response(JSON.stringify({ session_id: 'sess-1' }), { status: 200 });
+        }
+        if (url === 'https://content.dropboxapi.com/2/files/upload_session/append_v2') {
+          uploadedSessions.get('sess-1')?.push(new Uint8Array(init?.body as Uint8Array));
+          return new Response(null, { status: 200 });
+        }
+        if (url === 'https://content.dropboxapi.com/2/files/upload_session/finish') {
+          uploadedSessions.get('sess-1')?.push(new Uint8Array(init?.body as Uint8Array));
+          return new Response(JSON.stringify({ name: 'big.epub' }), { status: 200 });
+        }
+        if (url === 'https://api.dropboxapi.com/2/files/move_v2') {
+          return new Response(JSON.stringify({ metadata: { name: 'Renamed.epub' } }), { status: 200 });
+        }
+        if (url === 'https://api.dropboxapi.com/2/files/delete_v2') {
+          return new Response(JSON.stringify({ metadata: { name: 'Old.epub' } }), { status: 200 });
+        }
+        throw new Error(`Unexpected Dropbox write URL: ${url}`);
+      },
+    });
+
+    expect(provider.canWrite).toBe(true);
+
+    // 1. createFolder + 409 conflict mapping + client-side name validation
+    await provider.createFolder('Fantasy', 'SciFi');
+    expect(apiCalls.at(-1)?.body).toEqual({ path: '/Books/Fantasy/SciFi', autorename: false });
+    await expect(provider.createFolder('', 'Existing')).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(provider.createFolder('', 'Bad/Name')).rejects.toMatchObject({
+      code: 'INVALID_PATH',
+    });
+
+    // 2. Simple upload (<= threshold)
+    const smallFile = new File([new Uint8Array([1, 2, 3, 4])], 'small.fb2');
+    const smallProg: number[] = [];
+    await provider.uploadFile('Fantasy', smallFile, (loaded) => smallProg.push(loaded));
+    expect(smallProg.at(-1)).toBe(4);
+    expect(apiCalls.at(-1)?.url).toBe('https://content.dropboxapi.com/2/files/upload');
+    expect(apiCalls.at(-1)?.arg).toMatchObject({ path: '/Books/Fantasy/small.fb2', mode: 'overwrite' });
+
+    // 3. Chunked upload session (> threshold): 1,250 bytes in 500-byte chunks -> start + append_v2 + finish
+    const largeBytes = new Uint8Array(1250);
+    for (let i = 0; i < largeBytes.length; i++) largeBytes[i] = i % 251;
+    const bigFile = new File([largeBytes], 'big.epub');
+    const chunkProg: number[] = [];
+    await provider.uploadFile('Fantasy', bigFile, (loaded) => chunkProg.push(loaded));
+    expect(chunkProg).toEqual([0, 500, 1000, 1250]);
+    const chunks = uploadedSessions.get('sess-1') ?? [];
+    expect(chunks.map((c) => c.byteLength)).toEqual([500, 500, 250]);
+
+    // 4. renameEntry (move_v2) + deleteEntry (delete_v2)
+    await provider.renameEntry('Fantasy/Old.epub', 'Renamed.epub', false);
+    expect(apiCalls.at(-1)?.body).toEqual({
+      from_path: '/Books/Fantasy/Old.epub',
+      to_path: '/Books/Fantasy/Renamed.epub',
+      autorename: false,
+    });
+    await provider.deleteEntry('Fantasy/Renamed.epub', false);
+    expect(apiCalls.at(-1)?.body).toEqual({ path: '/Books/Fantasy/Renamed.epub' });
+  });
 });
