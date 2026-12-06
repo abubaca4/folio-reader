@@ -577,22 +577,42 @@ export async function deleteCoverThumbnail(bookId: string): Promise<void> {
   await db.delete('coverThumbnails', id);
 }
 
-export async function putCustomAsset(asset: CustomAssetRecord): Promise<void> {
-  const needsArrayBuffer = asset.kind === 'font' || !supportsBlobStructuredClone();
-  const record: CustomAssetRecord = needsArrayBuffer
-    ? { ...asset, data: asset.data ?? (await asset.blob.arrayBuffer()) }
-    : asset;
-  const db = await getFolioDB();
-  await db.put('customAssets', record);
-}
-
-export async function getCustomAsset(id: string): Promise<CustomAssetRecord | undefined> {
-  const db = await getFolioDB();
-  const rec = await db.get('customAssets', id);
+function hydrateCustomAssetRecord(
+  rec: CustomAssetRecord | undefined
+): CustomAssetRecord | undefined {
   if (!rec) return undefined;
   if (rec.data && (typeof rec.blob?.size !== 'number' || typeof rec.blob?.slice !== 'function')) {
     return { ...rec, blob: new Blob([rec.data], { type: rec.mimeType }) };
   }
+  return rec;
+}
+
+export async function putCustomAsset(asset: CustomAssetRecord): Promise<void> {
+  const needsArrayBuffer = asset.kind === 'font' || !supportsBlobStructuredClone();
+  const data =
+    asset.data ??
+    (needsArrayBuffer && !asset.deleted && typeof asset.blob?.arrayBuffer === 'function'
+      ? await asset.blob.arrayBuffer()
+      : undefined);
+  const size = asset.size ?? data?.byteLength ?? asset.blob?.size ?? 0;
+  const record: CustomAssetRecord = {
+    ...asset,
+    size,
+    updatedAt: asset.updatedAt ?? asset.addedAt ?? Date.now(),
+    data,
+  };
+  const db = await getFolioDB();
+  await db.put('customAssets', record);
+}
+
+export async function getCustomAssetRaw(id: string): Promise<CustomAssetRecord | undefined> {
+  const db = await getFolioDB();
+  return hydrateCustomAssetRecord(await db.get('customAssets', id));
+}
+
+export async function getCustomAsset(id: string): Promise<CustomAssetRecord | undefined> {
+  const rec = await getCustomAssetRaw(id);
+  if (!rec || rec.deleted) return undefined;
   return rec;
 }
 
@@ -601,12 +621,39 @@ export async function listCustomAssets(kind?: 'font' | 'background'): Promise<Cu
   const rows = kind
     ? await db.getAllFromIndex('customAssets', 'by-kind', kind)
     : await db.getAll('customAssets');
-  return rows.sort((a, b) => b.addedAt - a.addedAt);
+  return rows
+    .filter((row) => !row.deleted)
+    .map((row) => hydrateCustomAssetRecord(row)!)
+    .sort((a, b) => b.addedAt - a.addedAt);
 }
 
-export async function deleteCustomAsset(id: string): Promise<void> {
+export async function listAllCustomAssetRecords(): Promise<CustomAssetRecord[]> {
   const db = await getFolioDB();
-  await db.delete('customAssets', id);
+  const rows = await db.getAll('customAssets');
+  return rows.map((row) => hydrateCustomAssetRecord(row)!);
+}
+
+export async function deleteCustomAsset(
+  id: string,
+  options?: { purge?: boolean }
+): Promise<void> {
+  const db = await getFolioDB();
+  if (options?.purge) {
+    await db.delete('customAssets', id);
+    return;
+  }
+  const existing = await db.get('customAssets', id);
+  if (!existing) return;
+  const now = Date.now();
+  const tombstone: CustomAssetRecord = {
+    ...existing,
+    deleted: true,
+    size: 0,
+    updatedAt: Math.max(now, (existing.updatedAt ?? existing.addedAt ?? 0) + 1),
+    blob: new Blob([], { type: existing.mimeType }),
+    data: new ArrayBuffer(0),
+  };
+  await db.put('customAssets', tombstone);
 }
 
 /**

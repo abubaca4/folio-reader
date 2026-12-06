@@ -93,6 +93,10 @@ export interface CustomAssetRecord {
   blob: Blob;
   data?: ArrayBuffer;
   addedAt: number;
+  size?: number;
+  sha256?: string;
+  updatedAt?: number;
+  deleted?: boolean;
 }
 
 export type TapZoneAction =

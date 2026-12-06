@@ -8,6 +8,7 @@ import {
   CacheManager,
   CHARS_PER_PAGE_STEP,
   clampCharsPerPage,
+  CUSTOM_ASSET_SYNC_MAX_BYTES,
   DEFAULT_DEVICE_SETTINGS,
   DEFAULT_TAP_ZONES,
   deleteCustomAsset,
@@ -16,12 +17,15 @@ import {
   listCustomAssets,
   MAX_CHARS_PER_PAGE,
   MIN_CHARS_PER_PAGE,
+  notifyCustomAssetsChanged,
   type StorageBreakdown,
+  subscribeCustomAssetsChanged,
+  unregisterFontAssetFromBrowser,
   useDeviceSettings,
   useReaderSettings,
 } from '@/storage';
 import { formatBytes } from '@/utils/formatBytes';
-import { getCloudSyncEngine } from '@/sync';
+import { getCloudSyncEngine, subscribeSyncUpdated } from '@/sync';
 import {
   BUILTIN_FONT_OPTIONS,
   DEFAULT_BODY_FONT,
@@ -257,6 +261,7 @@ export function SettingsView() {
   const [customFonts, setCustomFonts] = useState<CustomAssetRecord[]>([]);
   const [customBgs, setCustomBgs] = useState<CustomAssetRecord[]>([]);
   const [assetError, setAssetError] = useState<string | null>(null);
+  const [assetSyncNotice, setAssetSyncNotice] = useState<string | null>(null);
   const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown>({
     bookCount: 0,
     pinnedBookCount: 0,
@@ -413,6 +418,16 @@ export function SettingsView() {
 
   useEffect(() => {
     void refreshCustomAssets();
+    const unsubAssets = subscribeCustomAssetsChanged(() => {
+      void refreshCustomAssets();
+    });
+    const unsubSync = subscribeSyncUpdated(() => {
+      void refreshCustomAssets();
+    });
+    return () => {
+      unsubAssets();
+      unsubSync();
+    };
   }, [refreshCustomAssets]);
 
   const activeEditedProfile: ThemeProfile =
@@ -447,9 +462,25 @@ export function SettingsView() {
   const handleImportFont = async (files: FileList | null) => {
     if (!files?.length) return;
     setAssetError(null);
+    setAssetSyncNotice(null);
     try {
+      const oversizedNames: string[] = [];
+      let uploadedCount = 0;
       for (const file of Array.from(files)) {
-        await importCustomFontFile(file);
+        const rec = await importCustomFontFile(file);
+        if ((rec.size ?? file.size) > CUSTOM_ASSET_SYNC_MAX_BYTES) {
+          oversizedNames.push(file.name);
+        } else {
+          uploadedCount += 1;
+        }
+      }
+      if (oversizedNames.length > 0) {
+        setAssetSyncNotice(
+          t('settings.assetTooLargeNotSynced', { name: oversizedNames.join(', ') })
+        );
+      }
+      if (uploadedCount > 0) {
+        await getCloudSyncEngine()?.markAssetsDirty();
       }
       await refreshCustomAssets();
     } catch (err) {
@@ -462,9 +493,25 @@ export function SettingsView() {
   const handleImportBg = async (files: FileList | null) => {
     if (!files?.length) return;
     setAssetError(null);
+    setAssetSyncNotice(null);
     try {
+      const oversizedNames: string[] = [];
+      let uploadedCount = 0;
       for (const file of Array.from(files)) {
-        await importCustomBackgroundFile(file);
+        const rec = await importCustomBackgroundFile(file);
+        if ((rec.size ?? file.size) > CUSTOM_ASSET_SYNC_MAX_BYTES) {
+          oversizedNames.push(file.name);
+        } else {
+          uploadedCount += 1;
+        }
+      }
+      if (oversizedNames.length > 0) {
+        setAssetSyncNotice(
+          t('settings.assetTooLargeNotSynced', { name: oversizedNames.join(', ') })
+        );
+      }
+      if (uploadedCount > 0) {
+        await getCloudSyncEngine()?.markAssetsDirty();
       }
       await refreshCustomAssets();
     } catch (err) {
@@ -475,7 +522,11 @@ export function SettingsView() {
   };
 
   const handleDeleteAsset = async (asset: CustomAssetRecord) => {
+    if (asset.kind === 'font') {
+      unregisterFontAssetFromBrowser(asset.id);
+    }
     await deleteCustomAsset(asset.id);
+    notifyCustomAssetsChanged();
     if (asset.kind === 'background') {
       updateSettings((prev) => ({
         ...prev,
@@ -488,6 +539,9 @@ export function SettingsView() {
             ? { ...prev.darkProfile, backgroundAssetId: undefined }
             : prev.darkProfile,
       }));
+    }
+    if ((asset.size ?? asset.blob?.size ?? 0) <= CUSTOM_ASSET_SYNC_MAX_BYTES) {
+      await getCloudSyncEngine()?.markAssetsDirty();
     }
     await refreshCustomAssets();
   };
@@ -1312,6 +1366,18 @@ export function SettingsView() {
         </div>
 
         {assetError && <div class="error-banner">{assetError}</div>}
+        {assetSyncNotice && (
+          <div class="status-banner" role="status" data-testid="asset-sync-notice">
+            {assetSyncNotice}
+          </div>
+        )}
+        {getCloudSyncEngine()?.getStatus().lastAssetWarning && (
+          <div class="status-banner" role="status" data-testid="asset-sync-warning">
+            {t('settings.assetSyncWarning', {
+              message: getCloudSyncEngine()?.getStatus().lastAssetWarning ?? '',
+            })}
+          </div>
+        )}
 
         <div class="settings-section-grid" style={{ marginTop: '12px' }}>
           <div>
@@ -1322,7 +1388,17 @@ export function SettingsView() {
               <ul class="custom-asset-list">
                 {customFonts.map((cf) => (
                   <li key={cf.id} class="custom-asset-row">
-                    <span>{cf.name}</span>
+                    <span>
+                      {cf.name}
+                      {(cf.size ?? cf.blob?.size ?? 0) > CUSTOM_ASSET_SYNC_MAX_BYTES && (
+                        <>
+                          {' '}
+                          <span class="badge" data-testid={`asset-local-only-${cf.id}`}>
+                            {t('settings.assetLocalOnlyBadge')}
+                          </span>
+                        </>
+                      )}
+                    </span>
                     <button
                       type="button"
                       class="nav-btn"
@@ -1344,7 +1420,17 @@ export function SettingsView() {
               <ul class="custom-asset-list">
                 {customBgs.map((bg) => (
                   <li key={bg.id} class="custom-asset-row">
-                    <span>{bg.name}</span>
+                    <span>
+                      {bg.name}
+                      {(bg.size ?? bg.blob?.size ?? 0) > CUSTOM_ASSET_SYNC_MAX_BYTES && (
+                        <>
+                          {' '}
+                          <span class="badge" data-testid={`asset-local-only-${bg.id}`}>
+                            {t('settings.assetLocalOnlyBadge')}
+                          </span>
+                        </>
+                      )}
+                    </span>
                     <div class="search-nav-btns">
                       <button
                         type="button"

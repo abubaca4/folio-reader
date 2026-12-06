@@ -46,6 +46,7 @@ import type {
   SyncQueueItem,
 } from '@/types/book';
 import type { SyncedReaderSettings } from '@/types/reader';
+import { type AssetSyncResult, syncCustomAssetsWithProvider } from './assetSync';
 import {
   computeSampledContentHash,
   matchBookIdentity,
@@ -67,6 +68,7 @@ export const DEFAULT_SYNC_INTERVAL_MS = 60_000;
 export const QUEUE_TYPE_BOOK_STATE = 'book-state';
 export const QUEUE_TYPE_SETTINGS = 'settings';
 export const QUEUE_TYPE_PROGRESS_INDEX = 'progress-index';
+export const QUEUE_TYPE_CUSTOM_ASSETS = 'custom-assets';
 
 export type DeletionTombstones = Record<string, number>;
 
@@ -95,6 +97,7 @@ export interface SyncCycleResult {
   syncedBooks: number;
   pulledBooks: number;
   conflicts: number;
+  assetWarning?: string;
   error?: string;
   errorCode?: CloudErrorCode;
   errorProvider?: string;
@@ -123,6 +126,7 @@ export interface SyncEngineStatus {
   lastSyncAt: number | null;
   pendingCount: number;
   lastOutcome: SyncOutcome;
+  lastAssetWarning?: string;
   lastError?: string;
   lastErrorCode?: CloudErrorCode;
   lastErrorProvider?: string;
@@ -479,6 +483,15 @@ export class CloudSyncEngine {
   async markProgressIndexDirty(): Promise<void> {
     await enqueueSyncItem({
       type: QUEUE_TYPE_PROGRESS_INDEX,
+      createdAt: this.now(),
+    });
+    const queue = await listSyncQueue();
+    this.updateStatus({ pendingCount: queue.length });
+  }
+
+  async markAssetsDirty(): Promise<void> {
+    await enqueueSyncItem({
+      type: QUEUE_TYPE_CUSTOM_ASSETS,
       createdAt: this.now(),
     });
     const queue = await listSyncQueue();
@@ -1169,6 +1182,9 @@ export class CloudSyncEngine {
           'pull-only',
           preloadedProbe?.remoteSettings
         );
+        const assetRes = await syncCustomAssetsWithProvider(targetProvider, 'pull-cloud');
+        const assetWarning =
+          assetRes.warnings.length > 0 ? assetRes.warnings.slice(0, 2).join('; ') : undefined;
         await clearSyncQueue();
 
         const finishedAt = this.now();
@@ -1187,6 +1203,7 @@ export class CloudSyncEngine {
           lastSyncAt: finishedAt,
           pendingCount: 0,
           lastOutcome: 'synced',
+          lastAssetWarning: assetWarning,
           lastError: undefined,
           lastErrorCode: undefined,
           lastErrorProvider: undefined,
@@ -1204,6 +1221,7 @@ export class CloudSyncEngine {
           syncedBooks: 0,
           pulledBooks: remoteBundle.entries.length,
           conflicts: 0,
+          ...(assetWarning ? { assetWarning } : {}),
         };
       }
 
@@ -1290,6 +1308,9 @@ export class CloudSyncEngine {
         'merge',
         preloadedProbe?.remoteSettings
       );
+      const assetRes = await syncCustomAssetsWithProvider(targetProvider, 'merge');
+      const assetWarning =
+        assetRes.warnings.length > 0 ? assetRes.warnings.slice(0, 2).join('; ') : undefined;
       await clearSyncQueue();
 
       let pulledBooks = 0;
@@ -1313,6 +1334,7 @@ export class CloudSyncEngine {
         lastSyncAt: finishedAt,
         pendingCount: 0,
         lastOutcome: 'synced',
+        lastAssetWarning: assetWarning,
         lastError: undefined,
         lastErrorCode: undefined,
         lastErrorProvider: undefined,
@@ -1330,6 +1352,7 @@ export class CloudSyncEngine {
         syncedBooks: sortedIndex.length,
         pulledBooks,
         conflicts: 0,
+        ...(assetWarning ? { assetWarning } : {}),
       };
     } catch (err) {
       return this.handleSyncCycleError(err);
@@ -1474,6 +1497,9 @@ export class CloudSyncEngine {
       const sortedIndex = sortProgressIndexEntries(Array.from(indexMap.values()));
       await this.writeRemoteProgressIndex(provider, sortedIndex, nextTombstones);
       const settingsTs = await this.syncSettingsWithProvider(provider, true, 'push-only');
+      const assetRes = await syncCustomAssetsWithProvider(provider, 'push-local');
+      const assetWarning =
+        assetRes.warnings.length > 0 ? assetRes.warnings.slice(0, 2).join('; ') : undefined;
       await clearSyncQueue();
 
       const finishedAt = this.now();
@@ -1492,6 +1518,7 @@ export class CloudSyncEngine {
         lastSyncAt: finishedAt,
         pendingCount: 0,
         lastOutcome: 'synced',
+        lastAssetWarning: assetWarning,
         lastError: undefined,
         lastErrorCode: undefined,
         lastErrorProvider: undefined,
@@ -1509,6 +1536,7 @@ export class CloudSyncEngine {
         syncedBooks: sortedIndex.length,
         pulledBooks: 0,
         conflicts: 0,
+        ...(assetWarning ? { assetWarning } : {}),
       };
     } catch (err) {
       return this.handleSyncCycleError(err);
@@ -1634,6 +1662,8 @@ export class CloudSyncEngine {
           settingsDirty = true;
         } else if (item.type === QUEUE_TYPE_PROGRESS_INDEX || item.type === 'recent') {
           indexDirty = true;
+        } else if (item.type === QUEUE_TYPE_CUSTOM_ASSETS) {
+          // Handled inside syncCustomAssetsWithProvider below.
         } else if (item.id !== undefined) {
           completedItemIds.push(item.id);
         }
@@ -1956,6 +1986,22 @@ export class CloudSyncEngine {
         }
       }
 
+      const assetRes: AssetSyncResult = await syncCustomAssetsWithProvider(provider, 'merge');
+      if (assetRes.failedCount === 0) {
+        for (const q of queue) {
+          if (q.type === QUEUE_TYPE_CUSTOM_ASSETS && q.id !== undefined) {
+            completedItemIds.push(q.id);
+          }
+        }
+      }
+      const assetWarning =
+        assetRes.warnings.length > 0 ? assetRes.warnings.slice(0, 2).join('; ') : undefined;
+      const assetsChanged =
+        assetRes.uploaded > 0 ||
+        assetRes.downloaded > 0 ||
+        assetRes.deletedLocally > 0 ||
+        assetRes.deletedRemotely > 0;
+
       await deleteSyncQueueItems(completedItemIds);
       const remainingQueue = await listSyncQueue();
       const finishedAt = this.now();
@@ -1974,12 +2020,20 @@ export class CloudSyncEngine {
         lastSyncAt: finishedAt,
         pendingCount: remainingQueue.length,
         lastOutcome: 'synced',
+        lastAssetWarning: assetWarning,
         lastError: undefined,
         lastErrorCode: undefined,
         lastErrorProvider: undefined,
       });
 
-      if (forcePull || syncedBooks > 0 || pulledBookIds.size > 0 || indexChanged || deletedLocally) {
+      if (
+        forcePull ||
+        syncedBooks > 0 ||
+        pulledBookIds.size > 0 ||
+        indexChanged ||
+        deletedLocally ||
+        assetsChanged
+      ) {
         this.emitSyncUpdated({
           reason: 'sync-cycle',
           pulledBooks: pulledBookIds.size,
@@ -1993,6 +2047,7 @@ export class CloudSyncEngine {
         syncedBooks,
         pulledBooks: pulledBookIds.size,
         conflicts,
+        ...(assetWarning ? { assetWarning } : {}),
       };
     } catch (err) {
       return this.handleSyncCycleError(err);

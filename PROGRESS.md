@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — Persistent Lossy Cover Thumbnails & Explorer List / Small Icons Polish
-- **Active Task**: Adding persistent `coverThumbnails` IndexedDB store (`image/webp` q=0.78 / `image/jpeg` q=0.80 max `160×240`, independent of book-file LRU eviction), showing thumbnails in `LibraryView` (including evicted history items) and `CloudBrowserView`, refining List (dense 1-col full-filename rows) vs. Small Icons (compact icon-above-label card grid), and responsive default view (`details` desktop / `list` mobile)
+- **Current Phase**: Phase 4.3a+ — Custom Font & Background Asset Cloud Synchronization
+- **Active Task**: Synchronizing user-uploaded custom fonts and background textures via `assets-manifest.json` + binary `assets/<id>` in the active `SyncProvider` (10 MB cap, SHA-256 delta sync, deletion tombstones, non-blocking error isolation, and immediate live `FontFace`/background application)
 
 ## Active Work Plan (File-Level)
 
-Goal: Show instant, persistent lossy cover thumbnails across both Recent History (even when book bytes are evicted) and Cloud Browser rows/cards, clearly separate List vs. Small Icons layouts, and default to Details on desktop / List on mobile.
+Goal: Keep custom fonts and background textures seamlessly in sync across devices using delta transfers under `assets/<id>`, never bloating `settings.json` and never breaking progress/settings sync on individual asset failures.
 
-- [x] `src/storage/db.ts`, `src/storage/cacheManager.ts`, `src/storage/index.ts`, `src/sync/syncEngine.ts`, `src/sync/localHistory.ts` — bump `DB_VERSION = 5` adding `coverThumbnails` store keyed by canonical `bookId`, preserve thumbnails on `evictBook` / `removeBookFromCache`, delete thumbnails on permanent `removeFromHistory` & `clearAppServiceData`, and generate thumbnails during `upsertLocalProgressIndexForBook`
-- [x] `src/storage/coverThumbnails.ts`, `src/sync/bookIdentity.ts` — implement `computeThumbnailDimensions`, `OffscreenCanvas`/`<canvas>` lossy `image/webp` (`0.78`) → `image/jpeg` (`0.80`) downscaling (max `160×240`, never PNG, no upscaling), `ensureCoverThumbnailForBook`, and optional `fileSize` tie-breaking in `matchRemoteEntryProgress`
-- [x] `src/components/LibraryView.tsx`, `src/components/library/CloudBrowserView.tsx`, `src/styles/app.css` — render `coverThumbnails` in `LibraryView` (for both cached and uncached history items) and matched `CloudBrowserView` items across all 7 view modes; make `list` a dense 1-column full-filename list, make `small` a compact icon-above-label card grid, and default unset view mode to `'details'` (`>= 768px`) / `'list'` (`< 768px`)
-- [x] `src/storage/storage.test.ts`, `src/components/LibraryView.test.ts`, `AGENTS.md`, `docs/ROADMAP.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add Vitest coverage for thumbnail generation/aspect/WebP+JPEG encoding, eviction persistence & app-reset/history deletion, CloudBrowserView cover matching & responsive defaults, document future Tauri local-folder lazy thumbnail extraction, bump MINOR (`0.29.0`), and verify `npm test` + `npm run build`
+- [x] `src/types/reader.ts`, `src/storage/db.ts`, `src/storage/customAssets.ts`, `src/storage/index.ts` — extend `CustomAssetRecord` with `size`, `sha256`, `updatedAt`, and `deleted` tombstone fields; compute SHA-256 on import via `getPlatform().compute.sha256Hex`; preserve tombstones in `deleteCustomAsset` while filtering active listings; add `unregisterFontAssetFromBrowser` & `subscribeCustomAssetsChanged`
+- [x] `src/sync/assetSync.ts`, `src/sync/syncEngine.ts`, `src/sync/index.ts` — implement pure `mergeAssetManifests` (`assets-manifest.json`) & `syncCustomAssetsWithProvider` (`assets/<id>` upload/download/delete delta sync with `MAX_SYNC_ASSET_BYTES = 10 MB` cap and non-fatal per-asset error isolation); integrate into normal sync, initial pull, and `switchSyncBackend` (`merge`, `upload-local`, `use-local`, `use-cloud`)
+- [x] `src/App.tsx`, `src/components/SettingsView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` — apply newly synced fonts & background textures immediately without reload; show localized `> 10 MB` local-only note & inline badge in SettingsView and concise sync warnings when any single asset fails
+- [x] `src/sync/syncEngine.test.ts`, `src/storage/webdav/WebDavProvider.test.ts`, `src/storage/dropbox/DropboxProvider.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add Vitest coverage for manifest merge, delta upload/download/skip, tombstones, >10 MB skip, backend switch asset migration, and WebDAV/Dropbox `assets/<id>` paths; update docs, bump MINOR (`0.30.0`), and verify `npm test` + `npm run build`
 
 ## Phase Checklist
 
@@ -47,8 +47,8 @@ Goal: Show instant, persistent lossy cover thumbnails across both Recent History
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.29.0` persistent lossy WebP/JPEG cover thumbnails & CloudBrowserView List / Small Icons + responsive defaults (on top of `1d5e02b`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 12 files, 121 tests passed in 6.27s), `npm run build` (0 warnings; `folio-reader@0.29.0`, lazy `dist/assets/CloudBrowserView-B4tOaNJ0.js` `18.84 kB`, lazy `dist/assets/LibraryView-CYb1bXGE.js` `29.39 kB`, main entry `dist/assets/index-CfcZ-ppF.js` `179.39 kB` / `50.62 kB` gzip, `parser.worker-CkMn7U9y.js` `9.70 kB`, 142 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `693.07 KiB`)
+- **Last Commit**: pending commit of `0.30.0` custom font & background texture cloud delta sync (`assets-manifest.json` + `assets/<id>`) (on top of `18dc980`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 12 files, 123 tests passed in 6.27s), `npm run build` (0 warnings; `folio-reader@0.30.0`, lazy `dist/assets/CloudBrowserView-BJFnTDSC.js` `18.84 kB`, lazy `dist/assets/SettingsView-DaNl1aQj.js` `25.79 kB`, main entry `dist/assets/index-BPXOKa8U.js` `189.36 kB` / `53.38 kB` gzip, `parser.worker-CkMn7U9y.js` `9.70 kB`, 143 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `703.97 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

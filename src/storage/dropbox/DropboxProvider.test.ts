@@ -744,4 +744,58 @@ describe('DropboxProvider', () => {
       ['Dune Messiah.epub', 'SciFi/Dune Messiah.epub', false],
     ]);
   });
+
+  it('stores, reads, and deletes custom asset binaries under /.cloudreader/assets/<id> inside App Folder', async () => {
+    const tokenStorage = createMockStorage({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'valid-token',
+        expiresAt: 9_999_999_999,
+      }),
+    });
+
+    const files = new Map<string, Uint8Array>();
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      if (url.endsWith('/files/upload')) {
+        const arg = JSON.parse(headers.get('Dropbox-API-Arg') || '{}') as { path: string };
+        files.set(arg.path, new Uint8Array(init?.body as Uint8Array));
+        return jsonResponse({ name: arg.path.split('/').pop(), path_display: arg.path });
+      }
+      if (url.endsWith('/files/download')) {
+        const arg = JSON.parse(headers.get('Dropbox-API-Arg') || '{}') as { path: string };
+        const hit = files.get(arg.path);
+        if (!hit) {
+          return jsonResponse({ error_summary: 'path/not_found/..' }, 409);
+        }
+        return new Response(hit.slice(), { status: 200 });
+      }
+      if (url.endsWith('/files/delete_v2')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+        const existed = files.delete(body.path);
+        return existed
+          ? jsonResponse({ metadata: { name: 'deleted' } })
+          : jsonResponse({ error_summary: 'path_lookup/not_found/..' }, 409);
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const provider = new DropboxProvider({
+      appKey: 'app-key',
+      fetchFn: fetchMock,
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+    });
+
+    const bgBytes = new Uint8Array([137, 80, 78, 71, 13, 10]);
+    await provider.writeSyncFile('assets/bg-paper.png', bgBytes, 'image/png');
+    expect(files.has('/.cloudreader/assets/bg-paper.png')).toBe(true);
+    expect(await provider.readSyncFile('assets/bg-paper.png')).toEqual(bgBytes);
+
+    await provider.deleteSyncFile('assets/bg-paper.png');
+    expect(await provider.readSyncFile('assets/bg-paper.png')).toBeNull();
+    // Deleting missing file ignores 409 path_lookup/not_found
+    await expect(provider.deleteSyncFile('assets/bg-paper.png')).resolves.toBeUndefined();
+  });
 });

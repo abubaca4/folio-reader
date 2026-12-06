@@ -575,5 +575,41 @@ describe('WebDavProvider & WebDAV Integration', () => {
     ).resolves.toBeUndefined();
     expect(mkcolCount).toBe(2);
     expect(putCount).toBe(2);
+
+    // 5. Binary custom assets under assets/<id> create /.cloudreader/assets/ via MKCOL and support GET/DELETE
+    const mkcolUrls: string[] = [];
+    const storedAssetPayloads = new Map<string, Uint8Array>();
+    const assetProvider = new WebDavProvider({
+      baseUrl: 'https://nas.example.com/dav',
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'MKCOL') {
+          mkcolUrls.push(url);
+          return new Response('', { status: 201 });
+        }
+        if (method === 'PUT') {
+          storedAssetPayloads.set(url, new Uint8Array(init?.body as Uint8Array));
+          return new Response('', { status: 201 });
+        }
+        if (method === 'GET') {
+          const hit = storedAssetPayloads.get(url);
+          return hit ? new Response(hit.slice(), { status: 200 }) : new Response('', { status: 404 });
+        }
+        if (method === 'DELETE') {
+          const existed = storedAssetPayloads.delete(url);
+          return new Response('', { status: existed ? 204 : 404 });
+        }
+        return new Response('', { status: 500 });
+      },
+    });
+    const fontBytes = new Uint8Array([0, 1, 0, 0, 9, 8, 7]);
+    await assetProvider.writeSyncFile('assets/font-MyFont.woff2', fontBytes, 'font/woff2');
+    expect(mkcolUrls).toContain('https://nas.example.com/dav/.cloudreader/');
+    expect(mkcolUrls).toContain('https://nas.example.com/dav/.cloudreader/assets/');
+    const fetchedAsset = await assetProvider.readSyncFile('assets/font-MyFont.woff2');
+    expect(fetchedAsset).toEqual(fontBytes);
+    await assetProvider.deleteSyncFile('assets/font-MyFont.woff2');
+    expect(await assetProvider.readSyncFile('assets/font-MyFont.woff2')).toBeNull();
   });
 });

@@ -36,10 +36,11 @@ import {
   getConnectionStore,
   listBooks,
   registerAllStoredCustomFonts,
+  subscribeCustomAssetsChanged,
   useReaderSettings,
 } from './storage';
 import { applyReaderVisualTokens, resolveEffectiveThemeMode } from './styles/themePresets';
-import { configureCloudSyncEngine } from './sync';
+import { configureCloudSyncEngine, subscribeSyncUpdated } from './sync';
 import type { ThemeMode } from './types/reader';
 
 const LazyLibraryView = lazyView(
@@ -123,6 +124,7 @@ export function App({
   const [isDocumentScroll, setIsDocumentScroll] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [hasCachedBook, setHasCachedBook] = useState(false);
+  const [customAssetsRev, setCustomAssetsRev] = useState(0);
   const [libraryMenuSeq, setLibraryMenuSeq] = useState(0);
   const [isGlobalDragging, setIsGlobalDragging] = useState(false);
   const [globalDropBusyLabel, setGlobalDropBusyLabel] = useState<string | null>(null);
@@ -172,6 +174,19 @@ export function App({
 
   useEffect(() => {
     void registerAllStoredCustomFonts();
+  }, [customAssetsRev]);
+
+  useEffect(() => {
+    const unsubAssets = subscribeCustomAssetsChanged(() => {
+      setCustomAssetsRev((v) => v + 1);
+    });
+    const unsubSync = subscribeSyncUpdated(() => {
+      setCustomAssetsRev((v) => v + 1);
+    });
+    return () => {
+      unsubAssets();
+      unsubSync();
+    };
   }, []);
 
   useEffect(() => {
@@ -478,7 +493,7 @@ export function App({
         URL.revokeObjectURL(createdBgUrl);
       }
     };
-  }, [settings, resolvedTheme, activeProfile.backgroundAssetId]);
+  }, [settings, resolvedTheme, activeProfile.backgroundAssetId, customAssetsRev]);
 
   const isReaderRoute = route.name === 'reader';
   // Top app bar is shown only on Library & Settings; Reader uses the unified bottom bar & drawer.

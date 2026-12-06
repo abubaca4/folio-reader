@@ -157,8 +157,8 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 | File Path | Format | Purpose & Update Policy | 
 | ----- | ----- | ----- | 
 | `progress-index.json.gz` | Gzipped JSON | Single unified reading history + full state archive of **all previously opened books** sorted newest-first by `t` (unlimited length, including optional unsupported-format progress stubs; UI renders incrementally in batches of 40 via `IntersectionObserver`), plus optional `tombstones?: Record<string, number>` mapping `bookId -> deletedAt` (UTC ms) for multi-device "Remove from history" propagation. Each entry stores `{ bookId, contentHash, pathSuffix, fileName, sourceUri?, sourceId?, providerHashes?, format?, title?, author?, p, t, anchor?, bookmarks?, perBookOverrides? }` (with canonical `sourceUri` `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>`, optional `providerHashes` like Dropbox `content_hash`, structural `ReadingAnchor`, bookmarks, and per-book overrides). Serves Recent Books, cloud folder `%` preview, and full position restoration in **1 request**. | 
-| `settings.json` | JSON | Synced reader preferences only (themes, typography, tap zones, `charsPerPage`, language override — NEVER Device-Local Settings). | 
-| `fonts/` & `backgrounds/` | Binary files | Optional user-uploaded `.ttf`/`.otf`/`.woff2` fonts and `.jpg`/`.png`/`.webp` background textures loadable directly inside the app. | 
+| `settings.json` | JSON | Synced reader preferences only (themes, typography, tap zones, `charsPerPage`, language override — NEVER Device-Local Settings or raw binary assets). | 
+| `assets-manifest.json` & `assets/<id>` | JSON + Binary files | Delta-synchronized custom fonts (`.ttf`/`.otf`/`.woff2`) and background textures (`.jpg`/`.png`/`.webp`) up to **10 MB** per asset (`{ id, kind, name, mimeType, size, sha256, updatedAt, deleted? }` in `assets-manifest.json`, raw binary under `assets/<id>`). Merged by newer `updatedAt` with SHA-256 skip for unchanged binaries, `deleted: true` tombstone propagation, and isolated per-asset error handling so individual failures never break progress/settings sync. | 
 
 * **3-Tier Book Identity & Progress Matching (`src/sync/bookIdentity.ts`)**:
   Because the same book can be opened from different sources (e.g., local file on PC, Dropbox on phone, WebDAV on tablet) or replaced with a newer edition containing added chapters, match a book to an existing `bookId` in `progress-index.json.gz` using this strict priority order:
@@ -450,11 +450,11 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Built-In Presets**: Day (white/warm paper), Sepia, Night (dark gray), and **AMOLED Pure Black (`#000000` background)**.
 
-* **Custom Cloud Assets**:
+* **Custom Cloud Assets & Delta Sync**:
 
-  * Users can select `.ttf`/`.otf`/`.woff2` font files from any connected source/cloud drive; register them via `FontFace` API and cache them locally in IndexedDB/OPFS.
+  * Users can select `.ttf`/`.otf`/`.woff2` font files and `.jpg`/`.png`/`.webp` background textures; cache locally in IndexedDB `customAssets` (tracking `id`, `size`, `sha256`, `updatedAt`, and `deleted` tombstones) and register fonts via `FontFace` API / backgrounds via Object URLs.
 
-  * Users can select background texture images from any connected source/cloud drive; cache as `Blob` and apply to Light and/or Dark theme profiles.
+  * Synchronized across devices via `assets-manifest.json` + binary payloads under `assets/<id>` (`SyncProvider`) with a **10 MB per-asset sync cap** (larger files stay local-only with a non-blocking localized note), immediate live application after download without reload, tombstone deletion propagation, and backend migration support.
 
 * **Typography & Layout Settings** (all wired to CSS custom properties):
 
