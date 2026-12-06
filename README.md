@@ -68,6 +68,43 @@ Open the **Settings** tab in your Dropbox app:
 - **Runtime override**:
   Users can also enter or override the public Dropbox **App key** (and optional books subfolder inside the App Folder) directly inside the app's cloud source settings without rebuilding `dist/`.
 
+## WebDAV / Self-Hosted NAS Setup (nginx CORS Example)
+
+Folio Reader connects directly from your browser to WebDAV servers (Nextcloud, Synology NAS, dufs, rclone, nginx + `ngx_http_dav_module`) as both a **Book Source** and a **Sync Backend** (`/.cloudreader/`).
+
+When Folio Reader is hosted on GitHub Pages or another origin, your WebDAV server must allow cross-origin requests and preflight (`OPTIONS`) checks. Example `nginx` site snippet:
+
+```nginx
+location /webdav/ {
+    # Allow Folio Reader origin (replace with your GitHub Pages or self-hosted origin)
+    set $cors_origin "";
+    if ($http_origin ~* "^https://([a-z0-9-]+\.github\.io|localhost(:[0-9]+)?)$") {
+        set $cors_origin $http_origin;
+    }
+
+    add_header Access-Control-Allow-Origin $cors_origin always;
+    add_header Access-Control-Allow-Methods "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, MKCOL" always;
+    add_header Access-Control-Allow-Headers "Authorization, Content-Type, Depth, If-Modified-Since, Range" always;
+    add_header Access-Control-Expose-Headers "ETag, Content-Length, Content-Range, Last-Modified" always;
+    add_header Access-Control-Allow-Credentials "true" always;
+
+    if ($request_method = OPTIONS) {
+        add_header Access-Control-Allow-Origin $cors_origin always;
+        add_header Access-Control-Allow-Methods "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, MKCOL" always;
+        add_header Access-Control-Allow-Headers "Authorization, Content-Type, Depth, If-Modified-Since, Range" always;
+        add_header Access-Control-Max-Age 86400;
+        return 204;
+    }
+
+    dav_methods PUT DELETE MKCOL COPY MOVE;
+    dav_ext_methods PROPFIND OPTIONS;
+    create_full_put_path on;
+    client_max_body_size 512M;
+    auth_basic "Folio Reader WebDAV";
+    auth_basic_user_file /etc/nginx/.htpasswd;
+}
+```
+
 ## Deploying to GitHub Pages
 
 This repository includes [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml), which automatically runs `npm run typecheck`, `npm test`, `npm run build`, and publishes `dist/` on pushes to `main`/`master` that modify app files (or when triggered manually via **workflow_dispatch**). Docs-only and script-only changes (`*.md`, `docs/**`, `scripts/**`) do not trigger deployments.

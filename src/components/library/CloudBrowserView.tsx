@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import {
   BackHistoryIcon,
   DownloadIcon,
+  DropboxIcon,
   FolderIcon,
   PinIcon,
   RefreshIcon,
+  WebDavServerIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { formatCloudError } from '@/storage';
@@ -227,7 +229,14 @@ export function CloudBrowserView({
             <BackHistoryIcon className="ui-icon" />
           </button>
           <div style={{ minWidth: 0 }}>
-            <h1 style={{ margin: 0, fontSize: '1.15rem' }}>{sourceProvider.displayName}</h1>
+            <h1 style={{ margin: 0, fontSize: '1.15rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {sourceProvider.providerType === 'dropbox' ? (
+                <DropboxIcon className="ui-icon" />
+              ) : sourceProvider.providerType === 'webdav' ? (
+                <WebDavServerIcon className="ui-icon" />
+              ) : null}
+              <span>{sourceProvider.displayName}</span>
+            </h1>
             <div class="muted" style={{ fontSize: '0.78rem' }}>
               {catalog ? t('library.catalogFromCache') : t('library.catalogLiveFallback')}
             </div>

@@ -303,3 +303,15 @@ export function LocalFileIcon({ className }: IconProps) {
     </Svg>
   );
 }
+
+export function WebDavServerIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="3" y="4" width="18" height="6" rx="1.5" />
+      <rect x="3" y="14" width="18" height="6" rx="1.5" />
+      <circle cx="7" cy="7" r="1" fill="currentColor" stroke="none" />
+      <circle cx="7" cy="17" r="1" fill="currentColor" stroke="none" />
+      <path d="M11 7h6M11 17h6" />
+    </Svg>
+  );
+}

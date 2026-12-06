@@ -8,6 +8,7 @@ import {
   MenuIcon,
   MoreVerticalIcon,
   PinIcon,
+  WebDavServerIcon,
 } from '@/components/icons';
 import { lazyView } from '@/components/lazyView';
 import { BookContextMenu } from '@/components/library/BookContextMenu';
@@ -126,6 +127,9 @@ function isLocalOriginItem(
 function renderSourceIcon(providerType: string | undefined) {
   if (providerType === 'dropbox') {
     return <DropboxIcon className="cloud-source-icon" />;
+  }
+  if (providerType === 'webdav') {
+    return <WebDavServerIcon className="cloud-source-icon" />;
   }
   if (providerType && providerType !== 'local') {
     return <CloudIcon className="cloud-source-icon" />;
@@ -623,8 +627,12 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       for (const p of candidates) {
         if (p.providerType !== parsedUri.providerType) continue;
         const conn = connectionsById.get(p.sourceId);
+        const providerLabel = p.getAccountLabel?.()?.toLowerCase();
+        const connLabel =
+          conn?.providerType === 'dropbox' ? conn.accountLabel?.toLowerCase() : undefined;
         const acctMatch =
-          conn?.accountLabel?.toLowerCase() === targetLabel ||
+          providerLabel === targetLabel ||
+          connLabel === targetLabel ||
           p.displayName.toLowerCase().includes(targetLabel);
         if (acctMatch && (await p.isAuthenticated().catch(() => false))) {
           return p;

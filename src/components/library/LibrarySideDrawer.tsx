@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
   CloudIcon,
+  DropboxIcon,
   FilePlusIcon,
   FolderIcon,
   RefreshIcon,
   SettingsIcon,
+  WebDavServerIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
@@ -153,7 +155,13 @@ export function LibrarySideDrawer({
                     onOpenCloudSource(src.sourceId);
                   }}
                 >
-                  <FolderIcon className="ui-icon" />
+                  {src.providerType === 'dropbox' ? (
+                    <DropboxIcon className="ui-icon" />
+                  ) : src.providerType === 'webdav' ? (
+                    <WebDavServerIcon className="ui-icon" />
+                  ) : (
+                    <FolderIcon className="ui-icon" />
+                  )}
                   <span>{src.displayName}</span>
                 </button>
               ))}

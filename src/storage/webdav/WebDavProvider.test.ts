@@ -1,0 +1,460 @@
+import 'fake-indexeddb/auto';
+import { Window } from 'happy-dom';
+import { h, render } from 'preact';
+import { describe, expect, it, vi } from 'vitest';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import type { HeavyComputeAdapter } from '@/platform/types';
+import { CloudConnectionsModal } from '@/components/library/CloudConnectionsModal';
+import {
+  clearFolioDBDataForTests,
+  clearPersistedSyncCache,
+  clearSyncQueue,
+  ConnectionStore,
+  type DropboxKeyValueStorage,
+  putBookMetadata,
+  putBookState,
+  resetConnectionStoreForTests,
+  resetFolioDBForTests,
+  setConnectionStoreForTests,
+} from '@/storage';
+import { CloudStorageError } from '@/storage/errors';
+import { CloudSyncEngine, computeSampledContentHash } from '@/sync';
+import type { BookMetadata } from '@/types/book';
+import { WebDavProvider } from './WebDavProvider';
+
+if (typeof DOMParser === 'undefined') {
+  const domWindow = new Window();
+  globalThis.DOMParser = domWindow.DOMParser as unknown as typeof DOMParser;
+}
+
+const nodeCompute: HeavyComputeAdapter = {
+  async sha256Hex(data) {
+    const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+    const crypto = await import('node:crypto');
+    return crypto.createHash('sha256').update(bytes).digest('hex');
+  },
+  async gzipCompress(data) {
+    return new Uint8Array(gzipSync(data));
+  },
+  async gzipDecompress(data) {
+    return new Uint8Array(gunzipSync(data));
+  },
+};
+
+function createMemoryStorage(): DropboxKeyValueStorage {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => {
+      map.set(k, v);
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+  };
+}
+
+describe('WebDavProvider & WebDAV Integration', () => {
+  it('parses namespace-varied PROPFIND XML, decodes Cyrillic UTF-8 hrefs, skips queried folder, and preserves case', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      expect(init?.method).toBe('PROPFIND');
+      const headers = new Headers(init?.headers);
+      expect(headers.get('Depth')).toBe('1');
+      // Verify UTF-8 Basic auth encoding for non-ASCII password
+      expect(headers.get('Authorization')).toMatch(/^Basic /);
+      const decodedCreds = Buffer.from(
+        headers.get('Authorization')!.slice('Basic '.length),
+        'base64'
+      ).toString('utf8');
+      expect(decodedCreds).toBe('алиса:пароль_123');
+      expect(url).toBe('https://nas.local:8443/webdav/Library/SciFi/');
+
+      const xml = `<?xml version="1.0" encoding="utf-8"?>
+<multistatus xmlns="DAV:" xmlns:lp1="DAV:" xmlns:dav="DAV:">
+  <response>
+    <href>/webdav/Library/SciFi/</href>
+    <propstat>
+      <prop>
+        <resourcetype><collection/></resourcetype>
+        <getlastmodified>Wed, 01 Oct 2026 10:00:00 GMT</getlastmodified>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+  <dav:response>
+    <dav:href>https://nas.local:8443/webdav/Library/SciFi/%D0%A4%D0%B0%D0%BD%D1%82%D0%B0%D1%81%D1%82%D0%B8%D0%BA%D0%B0/</dav:href>
+    <dav:propstat>
+      <dav:prop>
+        <dav:resourcetype><dav:collection/></dav:resourcetype>
+        <lp1:getetag>"folder-1"</lp1:getetag>
+      </dav:prop>
+      <dav:status>HTTP/1.1 200 OK</dav:status>
+    </dav:propstat>
+  </dav:response>
+  <D:response xmlns:D="DAV:">
+    <D:href>/webdav/Library/SciFi/%D0%A2%D1%80%D1%83%D0%B4%D0%BD%D0%BE%20%D0%B1%D1%8B%D1%82%D1%8C%20%D0%B1%D0%BE%D0%B3%D0%BE%D0%BC.fb2</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:resourcetype/>
+        <lp1:getcontentlength>98765</lp1:getcontentlength>
+        <D:getlastmodified>Thu, 02 Oct 2026 14:30:00 GMT</D:getlastmodified>
+        <D:getetag>W/"etag-book-1"</D:getetag>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop><D:missingprop/></D:prop>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+    </D:propstat>
+  </D:response>
+</multistatus>`;
+      return new Response(xml, { status: 207, headers: { 'Content-Type': 'application/xml' } });
+    });
+
+    const provider = new WebDavProvider({
+      sourceId: 'webdav:nas1',
+      displayName: 'Home NAS',
+      baseUrl: 'https://nas.local:8443/webdav/',
+      booksRootPath: '/Library/',
+      auth: { type: 'basic', username: 'алиса', password: 'пароль_123' },
+      fetchFn: fetchMock,
+    });
+
+    const entries = await provider.listDirectory('SciFi');
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({
+      id: '/webdav/Library/SciFi/Фантастика',
+      name: 'Фантастика',
+      relativePath: 'SciFi/Фантастика',
+      isFolder: true,
+      size: 0,
+      mtime: 0,
+      eTag: 'folder-1',
+    });
+    expect(entries[1]).toEqual({
+      id: '/webdav/Library/SciFi/Трудно быть богом.fb2',
+      name: 'Трудно быть богом.fb2',
+      relativePath: 'SciFi/Трудно быть богом.fb2',
+      isFolder: false,
+      size: 98765,
+      mtime: Date.parse('Thu, 02 Oct 2026 14:30:00 GMT'),
+      eTag: 'etag-book-1',
+    });
+    expect(provider.formatSourceUri('SciFi/Трудно быть богом.fb2')).toBe(
+      'алиса@webdav:/SciFi/Трудно быть богом.fb2'
+    );
+  });
+
+  it('supports getFileMeta (PROPFIND + HEAD fallback) and streaming GET downloadFileStream', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (init?.method === 'PROPFIND' && url.endsWith('/Book%20Case.epub')) {
+        return new Response('Method Not Allowed', { status: 405 });
+      }
+      if (init?.method === 'HEAD' && url.endsWith('/Book%20Case.epub')) {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            'Content-Length': '123456',
+            'Last-Modified': 'Fri, 03 Oct 2026 08:00:00 GMT',
+            ETag: '"head-etag-9"',
+          },
+        });
+      }
+      if (init?.method === 'PROPFIND' && url.endsWith('/Missing.epub')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      if (init?.method === 'GET' && url.endsWith('/Book%20Case.epub')) {
+        return new Response(new Uint8Array([10, 20, 30, 40, 50]), { status: 200 });
+      }
+      throw new Error(`Unexpected call: ${init?.method} ${url}`);
+    });
+
+    const provider = new WebDavProvider({
+      baseUrl: 'http://localhost:8080/dav',
+      fetchFn: fetchMock,
+    });
+
+    const meta = await provider.getFileMeta('Book Case.epub');
+    expect(meta).toEqual({
+      id: '/dav/Book Case.epub',
+      name: 'Book Case.epub',
+      relativePath: 'Book Case.epub',
+      isFolder: false,
+      size: 123456,
+      mtime: Date.parse('Fri, 03 Oct 2026 08:00:00 GMT'),
+      eTag: 'head-etag-9',
+    });
+    expect(await provider.getFileMeta('Missing.epub')).toBeNull();
+
+    const stream = await provider.downloadFileStream('Book Case.epub');
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) chunks.push(value);
+    }
+    expect(chunks.reduce((sum, c) => sum + c.byteLength, 0)).toBe(5);
+  });
+
+  it('creates sync collections via MKCOL (handling 405 already-exists), PUTs/GETs/DELETEs, and maps HTTP & network errors', async () => {
+    const collections = new Set<string>();
+    const files = new Map<string, Uint8Array>();
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const pathname = new URL(String(input)).pathname;
+      const method = init?.method ?? 'GET';
+
+      if (method === 'MKCOL') {
+        if (collections.has(pathname)) {
+          return new Response('Already exists', { status: 405 });
+        }
+        collections.add(pathname);
+        return new Response(null, { status: 201 });
+      }
+      if (method === 'PUT') {
+        files.set(pathname, new Uint8Array(init?.body as Uint8Array));
+        return new Response(null, { status: 201 });
+      }
+      if (method === 'GET') {
+        const hit = files.get(pathname);
+        if (!hit) return new Response('Not found', { status: 404 });
+        return new Response(new Uint8Array(hit), { status: 200 });
+      }
+      if (method === 'DELETE') {
+        if (!files.has(pathname)) return new Response('Not found', { status: 404 });
+        files.delete(pathname);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected ${method} ${pathname}`);
+    });
+
+    // Pre-populate /.cloudreader/ so MKCOL returns 405 Method Not Allowed (must succeed cleanly)
+    collections.add('/dav/.cloudreader/');
+
+    const provider = new WebDavProvider({
+      baseUrl: 'https://nas.example.com/dav',
+      fetchFn: fetchMock,
+    });
+
+    expect(await provider.readSyncFile('progress-index.json.gz')).toBeNull();
+    const payload = new TextEncoder().encode('hello-webdav');
+    await provider.writeSyncFile('fonts/custom.woff2', payload, 'font/woff2');
+    expect(collections.has('/dav/.cloudreader/fonts/')).toBe(true);
+    expect(await provider.readSyncFile('fonts/custom.woff2')).toEqual(payload);
+    await provider.deleteSyncFile('fonts/custom.woff2');
+    expect(await provider.readSyncFile('fonts/custom.woff2')).toBeNull();
+    // Idempotent delete
+    await expect(provider.deleteSyncFile('fonts/custom.woff2')).resolves.toBeUndefined();
+
+    // Error mapping matrix
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const statusCases: Array<[number, CloudStorageError['code']]> = [
+        [401, 'AUTH_EXPIRED'],
+        [403, 'MISSING_PERMISSIONS'],
+        [404, 'NOT_FOUND'],
+        [409, 'CONFLICT'],
+        [412, 'CONFLICT'],
+        [507, 'INSUFFICIENT_SPACE'],
+        [429, 'RATE_LIMITED'],
+        [503, 'SERVER_ERROR'],
+      ];
+      for (const [status, code] of statusCases) {
+        const pErr = new WebDavProvider({
+          baseUrl: 'https://nas.example.com/dav',
+          fetchFn: async () => new Response('err', { status }),
+        });
+        let caught: unknown;
+        try {
+          await pErr.listDirectory('');
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(CloudStorageError);
+        expect((caught as CloudStorageError).code).toBe(code);
+      }
+
+      const netErrProvider = new WebDavProvider({
+        baseUrl: 'https://nas.example.com/dav',
+        fetchFn: async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      });
+      await expect(netErrProvider.testConnection()).rejects.toMatchObject({
+        code: 'NETWORK_ERROR',
+      });
+    } finally {
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('completes full CloudSyncEngine roundtrip over WebDavProvider and supports CloudConnectionsModal add/test/save', async () => {
+    await clearFolioDBDataForTests();
+    resetFolioDBForTests();
+    resetConnectionStoreForTests();
+    await clearPersistedSyncCache();
+    await clearSyncQueue();
+
+    const collections = new Set<string>();
+    const davFiles = new Map<string, Uint8Array>();
+
+    const mockServerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+      const path = url.pathname;
+
+      if (method === 'PROPFIND') {
+        return new Response(
+          '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>',
+          { status: 207 }
+        );
+      }
+      if (method === 'MKCOL') {
+        if (collections.has(path)) return new Response(null, { status: 405 });
+        collections.add(path);
+        return new Response(null, { status: 201 });
+      }
+      if (method === 'PUT') {
+        davFiles.set(path, new Uint8Array(init?.body as Uint8Array));
+        return new Response(null, { status: 201 });
+      }
+      if (method === 'GET') {
+        const hit = davFiles.get(path);
+        return hit ? new Response(new Uint8Array(hit), { status: 200 }) : new Response(null, { status: 404 });
+      }
+      if (method === 'DELETE') {
+        if (!davFiles.has(path)) return new Response(null, { status: 404 });
+        davFiles.delete(path);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 500 });
+    };
+
+    const store = new ConnectionStore({
+      storage: createMemoryStorage(),
+      sessionStorage: createMemoryStorage(),
+      providerFactoryOptions: { fetchFn: mockServerFetch },
+    });
+    setConnectionStoreForTests(store);
+
+    // 1. UI: CloudConnectionsModal lets user add & test WebDAV server cleanly alongside Dropbox
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      render(h(CloudConnectionsModal, { open: true, onClose: () => {} }), host);
+      await new Promise((r) => setTimeout(r, 20));
+
+      (host.querySelector('[data-testid="toggle-add-webdav-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 20));
+
+      const nameIn = host.querySelector('[data-testid="webdav-name-input"]') as HTMLInputElement;
+      const urlIn = host.querySelector('[data-testid="webdav-url-input"]') as HTMLInputElement;
+      const rootIn = host.querySelector('[data-testid="webdav-root-input"]') as HTMLInputElement;
+      nameIn.value = 'Synology NAS';
+      nameIn.dispatchEvent(new Event('input', { bubbles: true }));
+      urlIn.value = 'https://nas.local/dav';
+      urlIn.dispatchEvent(new Event('input', { bubbles: true }));
+      rootIn.value = 'Books';
+      rootIn.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+
+      (host.querySelector('[data-testid="webdav-test-btn"]') as HTMLButtonElement).click();
+      const deadline = Date.now() + 2000;
+      while (!host.querySelector('[data-testid="webdav-test-success"]') && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(host.querySelector('[data-testid="webdav-test-error"]')).toBeNull();
+      expect(host.querySelector('[data-testid="webdav-test-success"]')).not.toBeNull();
+
+      (host.querySelector('[data-testid="webdav-save-btn"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(host.querySelector('[data-testid="conn-card-webdav:default"]')).not.toBeNull();
+    } finally {
+      render(null, host);
+      host.remove();
+    }
+
+    // 2. SyncEngine roundtrip using LazyWebDavProvider from ConnectionStore
+    store.setActiveSyncSourceId('webdav:default');
+    const syncProvider = store.getActiveSyncProvider()!;
+    expect(syncProvider.providerType).toBe('webdav');
+
+    const contentBlob = new Blob(['webdav book binary payload']);
+    const contentHash = await computeSampledContentHash(contentBlob);
+    const metaA: BookMetadata = {
+      pathHash: 'wd-book-a',
+      relativePath: 'cloud/webdav:default/Fiction/Dune.epub',
+      fileName: 'Dune.epub',
+      format: 'epub',
+      title: 'Dune',
+      authors: ['Frank Herbert'],
+      genres: [],
+      chapterCount: 3,
+      totalChars: 6000,
+      fileSize: contentBlob.size,
+      isPinned: false,
+      lastOpenedAt: 50_000,
+      addedAt: 40_000,
+      sourceId: 'webdav:default',
+      sourceUri: 'nas.local@webdav:/Fiction/Dune.epub',
+      contentHash,
+      toc: [],
+    };
+    await putBookMetadata(metaA);
+    await putBookState({
+      pathHash: metaA.pathHash,
+      updatedAt: 55_000,
+      percent: 42.5,
+      anchor: {
+        chapterId: 'ch-1',
+        chapterIndex: 1,
+        blockIndex: 3,
+        charOffset: 10,
+        contextBefore: 'before ',
+        contextAfter: 'after',
+        globalPercent: 42.5,
+        updatedAt: 55_000,
+      },
+      bookmarks: [],
+    });
+
+    const engineA = new CloudSyncEngine({
+      getSyncProvider: () => store.getActiveSyncProvider(),
+      compute: nodeCompute,
+      isOnline: () => true,
+      now: () => 60_000,
+    });
+    await engineA.markBookStateDirty(metaA.pathHash);
+    const pushRes = await engineA.syncNow({ forcePull: true });
+    expect(pushRes.outcome).toBe('synced');
+    expect(davFiles.has('/dav/.cloudreader/progress-index.json.gz')).toBe(true);
+
+    // Wipe Device B DB and pull cleanly via same WebDavProvider
+    await clearFolioDBDataForTests();
+    await clearPersistedSyncCache();
+    await clearSyncQueue();
+    resetFolioDBForTests();
+
+    const engineB = new CloudSyncEngine({
+      getSyncProvider: () => store.getActiveSyncProvider(),
+      compute: nodeCompute,
+      isOnline: () => true,
+      now: () => 70_000,
+    });
+    const pullRes = await engineB.syncNow({ forcePull: true });
+    expect(pullRes.outcome).toBe('synced');
+    expect(pullRes.pulledBooks).toBe(1);
+
+    const cachedIdx = await engineB.getCachedOrLoadProgressIndex();
+    expect(cachedIdx).toHaveLength(1);
+    expect(cachedIdx[0]!.sourceUri).toBe('nas.local@webdav:/Fiction/Dune.epub');
+    expect(cachedIdx[0]!.p).toBe(42.5);
+    expect(cachedIdx[0]!.anchor?.chapterId).toBe('ch-1');
+  });
+});

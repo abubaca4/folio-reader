@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.2 — Typed Cloud Error Layer, Dropbox v2 Error Mapping & Multi-Line Toast Fix
-- **Active Task**: Adding `CloudStorageError` (`src/storage/errors.ts`), mapping all Dropbox API v2 HTTP/tag/network errors cleanly, adding `en`/`ru` localized `formatCloudError(err, t)` across sync & library/reader UI, and fixing mobile multi-line toast clipping
+- **Current Phase**: Phase 4.3a — WebDAV / NAS Cloud Provider (`BookSourceProvider` + `SyncProvider`)
+- **Active Task**: Implementing lazy-loaded `WebDavProvider` (PROPFIND XML parsing, GET streaming, MKCOL + PUT + DELETE sync, typed error mapping), activating WebDAV connections UI + icon in `CloudConnectionsModal` / `LibraryView`, adding `nginx` CORS docs to `README.md`, and adding unit tests
 
 ## Active Work Plan (File-Level)
 
-Goal: Never expose raw Dropbox JSON `error_summary` strings or clip multi-line toast notifications on mobile; surface concise, localized messages backed by typed error codes and console diagnostics.
+Goal: Enable multi-server WebDAV / NAS book browsing, streaming download, and progress/settings sync alongside Dropbox and local files with zero startup bundle overhead.
 
-- [x] `src/storage/errors.ts`, `src/storage/index.ts`, `src/storage/dropbox/DropboxProvider.ts` — create `CloudStorageError` (`CloudErrorCode`), map all official Dropbox HTTP/tag/`TypeError` failures, log raw detail via `console.warn`/`console.error`
-- [x] `src/i18n/en.ts`, `src/i18n/ru.ts`, `src/storage/errors.ts`, `src/sync/syncEngine.ts`, `src/components/LibraryView.tsx`, `src/components/library/CloudBrowserView.tsx`, `src/components/library/CloudConnectionsModal.tsx`, `src/components/reader/ReaderView.tsx` — add `en`/`ru` error strings and shared `formatCloudError(err, t)` helper across all sync/cloud catch blocks
-- [x] `src/styles/app.css` — update `.reader-toast` from pill `border-radius: 999px` to `border-radius: 14px; padding: 12px 16px; max-width: min(420px, calc(100vw - 32px)); text-align: left; line-height: 1.4;`
-- [x] `src/storage/dropbox/DropboxProvider.test.ts`, `package.json`, `package-lock.json`, `PROGRESS.md` — add unit tests for all Dropbox v2 error mappings & `en`/`ru` `formatCloudError`, bump `PATCH` (`0.23.3`), run `npm run typecheck`, `npm test`, `npm run build`, and commit
+- [x] `src/storage/webdav/WebDavProvider.ts`, `src/storage/webdav/types.ts`, `vite.config.ts` — implement `WebDavProvider` (`BookSourceProvider` + `SyncProvider`) with namespace-agnostic `PROPFIND`, UTF-8 Basic/Bearer auth, `MKCOL`+`PUT` sync, streaming `GET`, typed `CloudStorageError` mapping, and `cloud-webdav` manual chunk
+- [x] `src/storage/connectionStore.ts`, `src/storage/index.ts`, `src/components/icons.tsx`, `src/components/library/CloudConnectionsModal.tsx`, `src/components/LibraryView.tsx`, `src/components/library/LibrarySideDrawer.tsx`, `src/components/library/CloudBrowserView.tsx` — add lazy proxy + `upsertWebDavConnection` / `testWebDavConnection`, activate WebDAV add/edit form + Test Connection in `CloudConnectionsModal`, and add WebDAV server icon
+- [x] `src/i18n/en.ts`, `src/i18n/ru.ts`, `README.md`, `AGENTS.md` — add full WebDAV i18n strings (including CORS hint) and ready-to-copy `nginx` CORS configuration block
+- [x] `src/storage/webdav/WebDavProvider.test.ts`, `package.json`, `package-lock.json`, `PROGRESS.md` — add unit tests (`PROPFIND` prefixes + Cyrillic `href`, `MKCOL`+`PUT`, streaming `GET`, error codes, `syncEngine` roundtrip), bump `MINOR` (`0.24.0`), verify `typecheck` + `test` + `build`, and commit
 
 ## Phase Checklist
 
@@ -37,7 +37,9 @@ Goal: Never expose raw Dropbox JSON `error_summary` strings or clip multi-line t
 - [x] **4.1 Interfaces, 3-Tier Book Identity & Dropbox Adapter**: Mobile Settings edge-scroll fix, decoupled `BookSourceProvider` & `SyncProvider` interfaces (`src/storage/providers.ts`), `providerHash` & canonical `sourceUri` (`<accountOrLabel>@<providerType>:/<relativePath>`), sampled `contentHash` & 3-tier `matchBookIdentity` (`src/sync/bookIdentity.ts`), client-side PKCE `DropboxProvider` for App Folder + `/.cloudreader/` (`src/storage/dropbox/DropboxProvider.ts`), unit tests, and Dropbox setup docs in `README.md`
 - [x] **4.2a Cloud Sync Engine, OAuth Callback & Connection Store**: Persistent multi-source `ConnectionStore` (`src/storage/connectionStore.ts`), startup Dropbox PKCE callback (`?code=...&state=...` -> `history.replaceState`), `CloudSyncEngine` (single unified `progress-index.json.gz` with inline `anchor`/`bookmarks`/overrides + history + `%` + tombstones + `sourceUri`, synced-only `settings.json`, offline IndexedDB queue, 60s/`visibilitychange`/`pagehide`/close/status-tap sync, 3-way conflict resolution, background remote update detection, manual `catalog-<sourceId>.json.gz`), unit tests, and `App.tsx`/`ReaderView.tsx` wiring
 - [x] **4.2b Multi-Source Library UI Redesign & Dropbox Connect Flow**: Recent-First Library Home Screen, slim Top Book Cache bar with clear confirmation, tap-to-open rows with green `Cached` badge vs. cloud source indicator, Pin icon, long-press/right-click/`⋮` Context Menu (`Book Properties`, `Remove from cache`, `Remove from history`), Library Side Drawer in bottom-bar Menu slot (`Open from file`, `Open from cloud`, Cloud Connections with `"Books + Sync"` / `"Sync only"` capability badges, ZIP encoding), and `CloudBrowserView` (`catalog-<sourceId>.json.gz` + live fallback, Refresh Catalog button, download-free `%` preview, cache/pin offline)
-- [ ] **4.3 Phase 4b Follow-Up Providers**: **Google Drive (`drive.appdata`)** dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** `BookSourceProvider` + `SyncProvider` (with `nginx` CORS docs in `README.md`)
+- [/] **4.3 Phase 4b Follow-Up Providers**:
+  - [x] **4.3a WebDAV (NAS/Nextcloud)**: Lazy `WebDavProvider` (`BookSourceProvider` + `SyncProvider`), `CloudConnectionsModal` add/edit/test UI, WebDAV server icon, `nginx` CORS docs in `README.md`, and unit/roundtrip tests
+  - [ ] **4.3b Google Drive (`drive.appdata`)**: Dedicated `SyncProvider` + Settings/Connections integration
 
 ### Phase 5 — Lazy WASM Archives (`.7z`/`.rar`) & Stress Testing
 - [ ] **5.1 Lazy WASM Archives**: Dynamic `.7z`/`.rar` extractor loaded strictly on demand, single vs. virtual-folder handling
@@ -45,8 +47,8 @@ Goal: Never expose raw Dropbox JSON `error_summary` strings or clip multi-line t
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.23.3` Dropbox v2 typed error mapping & multi-line toast fix (on top of `ce97153`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 10 files, 101 tests passed in 6.45s), `npm run build` (0 warnings; `folio-reader@0.23.3`, main entry `dist/assets/index-2aaYgvCE.js` `147.23 kB` / `42.89 kB` gzip, `parser.worker-r7bdX8r2.js` `9.46 kB`, 139 modules, `PWA v2.0.0` `dist/sw.js` precaching 38 entries / `616.98 KiB`)
+- **Last Commit**: pending commit of `0.24.0` Phase 4.3a WebDAV / NAS provider (on top of `b11272a`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 11 files, 105 tests passed in 6.16s), `npm run build` (0 warnings; `folio-reader@0.24.0`, lazy `dist/assets/cloud-webdav-DVKWqX7E.js` `9.69 kB` / `3.61 kB` gzip, main entry `dist/assets/index-C7-3R_xh.js` `153.40 kB` / `44.35 kB` gzip, `parser.worker-r7bdX8r2.js` `9.46 kB`, 140 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `637.30 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).
@@ -54,4 +56,4 @@ Goal: Never expose raw Dropbox JSON `error_summary` strings or clip multi-line t
 ## Known Issues & Exact Next Step
 
 - **Known Issues**: None.
-- **Exact Next Step**: Begin **Phase 4.3** — implement **Google Drive (`drive.appdata`)** dedicated `SyncProvider` and **WebDAV (NAS/Nextcloud)** `BookSourceProvider` + `SyncProvider` (including `nginx` CORS docs in `README.md`), and wire them cleanly into `ConnectionStore` & Library Side Drawer.
+- **Exact Next Step**: Begin **Phase 4.3b** — implement **Google Drive (`drive.appdata`)** dedicated lazy `SyncProvider` and wire it cleanly into `ConnectionStore` & `CloudConnectionsModal`.

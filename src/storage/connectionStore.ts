@@ -6,7 +6,11 @@ import {
   DropboxProvider,
   type DropboxProviderOptions,
 } from './dropbox/DropboxProvider';
-import type { BookSourceProvider, SyncProvider } from './providers';
+import type { BookSourceProvider, CloudFileEntry, SyncProvider } from './providers';
+import type { WebDavProvider } from './webdav/WebDavProvider';
+import type { WebDavAuthConfig, WebDavConnectionConfig } from './webdav/types';
+
+export type { WebDavAuthConfig, WebDavConnectionConfig };
 
 const CONNECTIONS_STORAGE_KEY = 'folio-reader-connections-v1';
 const PENDING_OAUTH_STORAGE_KEY = 'folio-reader:oauth:pending';
@@ -23,7 +27,7 @@ export interface DropboxConnectionConfig {
   lastConnectedAt?: number;
 }
 
-export type CloudConnectionConfig = DropboxConnectionConfig;
+export type CloudConnectionConfig = DropboxConnectionConfig | WebDavConnectionConfig;
 
 export interface ConnectionRegistryState {
   connections: CloudConnectionConfig[];
@@ -86,6 +90,130 @@ function resolveBrowserStorage(kind: 'local' | 'session'): DropboxKeyValueStorag
   return createMemoryStorage();
 }
 
+function sanitizeWebDavAuth(raw: unknown): WebDavAuthConfig {
+  if (!raw || typeof raw !== 'object') return { type: 'none' };
+  const obj = raw as Record<string, unknown>;
+  if (obj.type === 'basic') {
+    return {
+      type: 'basic',
+      username: typeof obj.username === 'string' ? obj.username : '',
+      password: typeof obj.password === 'string' ? obj.password : '',
+    };
+  }
+  if (obj.type === 'bearer') {
+    return {
+      type: 'bearer',
+      token: typeof obj.token === 'string' ? obj.token : '',
+    };
+  }
+  return { type: 'none' };
+}
+
+function getWebDavAccountLabel(config: WebDavConnectionConfig): string {
+  if (config.auth.type === 'basic' && config.auth.username.trim()) {
+    return config.auth.username.trim().replace(/[/@:\s]+/g, '_');
+  }
+  try {
+    const parsed = new URL(config.baseUrl);
+    return (parsed.hostname || 'webdav').replace(/[/@:\s]+/g, '_');
+  } catch {
+    return 'webdav';
+  }
+}
+
+class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
+  readonly sourceId: string;
+  readonly providerType = 'webdav' as const;
+  readonly displayName: string;
+
+  private readonly config: WebDavConnectionConfig;
+  private readonly fetchFn?: typeof fetch;
+  private implPromise: Promise<WebDavProvider> | null = null;
+
+  constructor(config: WebDavConnectionConfig, fetchFn?: typeof fetch) {
+    this.config = config;
+    this.sourceId = config.sourceId;
+    this.displayName = config.displayName;
+    this.fetchFn = fetchFn;
+  }
+
+  private async load(): Promise<WebDavProvider> {
+    if (!this.implPromise) {
+      this.implPromise = import('./webdav/WebDavProvider').then(
+        ({ WebDavProvider }) =>
+          new WebDavProvider({
+            sourceId: this.config.sourceId,
+            displayName: this.config.displayName,
+            baseUrl: this.config.baseUrl,
+            booksRootPath: this.config.booksRootPath,
+            syncFolder: this.config.syncFolder,
+            auth: this.config.auth,
+            fetchFn: this.fetchFn,
+          })
+      );
+    }
+    return this.implPromise;
+  }
+
+  getAccountLabel(): string {
+    return getWebDavAccountLabel(this.config);
+  }
+
+  async isAuthenticated(): Promise<boolean> {
+    return Boolean(this.config.baseUrl.trim());
+  }
+
+  async authenticate(): Promise<void> {
+    const impl = await this.load();
+    await impl.authenticate();
+  }
+
+  async logout(): Promise<void> {
+    if (this.implPromise) {
+      const impl = await this.implPromise;
+      await impl.logout();
+      this.implPromise = null;
+    }
+  }
+
+  async listDirectory(relativePath: string): Promise<CloudFileEntry[]> {
+    const impl = await this.load();
+    return impl.listDirectory(relativePath);
+  }
+
+  async getFileMeta(relativePath: string): Promise<CloudFileEntry | null> {
+    const impl = await this.load();
+    return impl.getFileMeta(relativePath);
+  }
+
+  async downloadFileStream(
+    relativePath: string,
+    signal?: AbortSignal
+  ): Promise<ReadableStream<Uint8Array>> {
+    const impl = await this.load();
+    return impl.downloadFileStream(relativePath, signal);
+  }
+
+  async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
+    const impl = await this.load();
+    return impl.readSyncFile(relativePath);
+  }
+
+  async writeSyncFile(
+    relativePath: string,
+    data: Uint8Array,
+    contentType?: string
+  ): Promise<void> {
+    const impl = await this.load();
+    await impl.writeSyncFile(relativePath, data, contentType);
+  }
+
+  async deleteSyncFile(relativePath: string): Promise<void> {
+    const impl = await this.load();
+    await impl.deleteSyncFile(relativePath);
+  }
+}
+
 function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
   if (!raw || typeof raw !== 'object') {
     return { connections: [], activeSyncSourceId: null };
@@ -95,29 +223,51 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
   if (Array.isArray(obj.connections)) {
     for (const item of obj.connections) {
       if (!item || typeof item !== 'object') continue;
-      if (item.providerType !== 'dropbox') continue;
       const sourceId = typeof item.sourceId === 'string' && item.sourceId.trim() ? item.sourceId.trim() : '';
       if (!sourceId) continue;
-      connections.push({
-        sourceId,
-        providerType: 'dropbox',
-        displayName:
-          typeof item.displayName === 'string' && item.displayName.trim()
-            ? item.displayName.trim()
-            : 'Dropbox',
-        appKey: typeof item.appKey === 'string' ? item.appKey.trim() : DEFAULT_DROPBOX_APP_KEY,
-        booksSubfolder: typeof item.booksSubfolder === 'string' ? item.booksSubfolder : '',
-        syncFolder:
-          typeof item.syncFolder === 'string' && item.syncFolder.trim()
-            ? item.syncFolder.trim()
-            : '.cloudreader',
-        accountLabel:
-          typeof item.accountLabel === 'string' && item.accountLabel.trim()
-            ? item.accountLabel.trim()
-            : undefined,
-        enabled: item.enabled !== false,
-        lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
-      });
+
+      if (item.providerType === 'dropbox') {
+        connections.push({
+          sourceId,
+          providerType: 'dropbox',
+          displayName:
+            typeof item.displayName === 'string' && item.displayName.trim()
+              ? item.displayName.trim()
+              : 'Dropbox',
+          appKey: typeof item.appKey === 'string' ? item.appKey.trim() : DEFAULT_DROPBOX_APP_KEY,
+          booksSubfolder: typeof item.booksSubfolder === 'string' ? item.booksSubfolder : '',
+          syncFolder:
+            typeof item.syncFolder === 'string' && item.syncFolder.trim()
+              ? item.syncFolder.trim()
+              : '.cloudreader',
+          accountLabel:
+            typeof item.accountLabel === 'string' && item.accountLabel.trim()
+              ? item.accountLabel.trim()
+              : undefined,
+          enabled: item.enabled !== false,
+          lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
+        });
+      } else if (item.providerType === 'webdav') {
+        const rawBaseUrl = typeof item.baseUrl === 'string' ? item.baseUrl.trim().replace(/\/+$/, '') : '';
+        if (!rawBaseUrl) continue;
+        connections.push({
+          sourceId,
+          providerType: 'webdav',
+          displayName:
+            typeof item.displayName === 'string' && item.displayName.trim()
+              ? item.displayName.trim()
+              : 'WebDAV',
+          baseUrl: rawBaseUrl,
+          booksRootPath: typeof item.booksRootPath === 'string' ? item.booksRootPath : '',
+          syncFolder:
+            typeof item.syncFolder === 'string' && item.syncFolder.trim()
+              ? item.syncFolder.trim()
+              : '.cloudreader',
+          auth: sanitizeWebDavAuth(item.auth),
+          enabled: item.enabled !== false,
+          lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
+        });
+      }
     }
   }
   const activeSyncSourceId =
@@ -146,7 +296,7 @@ export class ConnectionStore {
   private readonly storage: DropboxKeyValueStorage;
   private readonly sessionStorage: DropboxKeyValueStorage;
   private readonly providerFactoryOptions: ConnectionStoreOptions['providerFactoryOptions'];
-  private readonly providerCache = new Map<string, DropboxProvider>();
+  private readonly providerCache = new Map<string, DropboxProvider | LazyWebDavProvider>();
   private readonly listeners = new Set<(state: ConnectionRegistryState) => void>();
   private readonly hydrationPromise: Promise<ConnectionRegistryState>;
 
@@ -229,7 +379,8 @@ export class ConnectionStore {
     const state = this.getState();
     const sourceId = input.sourceId?.trim() || 'dropbox:default';
     const existingIdx = state.connections.findIndex((c) => c.sourceId === sourceId);
-    const existing = existingIdx >= 0 ? state.connections[existingIdx] : undefined;
+    const existingRaw = existingIdx >= 0 ? state.connections[existingIdx] : undefined;
+    const existing = existingRaw?.providerType === 'dropbox' ? existingRaw : undefined;
 
     const nextConfig: DropboxConnectionConfig = {
       sourceId,
@@ -256,8 +407,66 @@ export class ConnectionStore {
     return nextConfig;
   }
 
+  upsertWebDavConnection(
+    input: Partial<Omit<WebDavConnectionConfig, 'providerType'>> & {
+      baseUrl: string;
+      sourceId?: string;
+    }
+  ): WebDavConnectionConfig {
+    const cleanedUrl = input.baseUrl.trim().replace(/\/+$/, '');
+    const parsedUrl = new URL(cleanedUrl);
+    const state = this.getState();
+    const existingWebdavCount = state.connections.filter((c) => c.providerType === 'webdav').length;
+    const sourceId =
+      input.sourceId?.trim() ||
+      (existingWebdavCount === 0 ? 'webdav:default' : `webdav:${Date.now().toString(36)}`);
+    const existingIdx = state.connections.findIndex((c) => c.sourceId === sourceId);
+    const existingRaw = existingIdx >= 0 ? state.connections[existingIdx] : undefined;
+    const existing = existingRaw?.providerType === 'webdav' ? existingRaw : undefined;
+
+    const nextConfig: WebDavConnectionConfig = {
+      sourceId,
+      providerType: 'webdav',
+      displayName: input.displayName?.trim() || existing?.displayName || parsedUrl.host || 'WebDAV',
+      baseUrl: cleanedUrl,
+      booksRootPath: input.booksRootPath ?? existing?.booksRootPath ?? '',
+      syncFolder: input.syncFolder?.trim() || existing?.syncFolder || '.cloudreader',
+      auth: input.auth ?? existing?.auth ?? { type: 'none' },
+      enabled: input.enabled ?? existing?.enabled ?? true,
+      lastConnectedAt: input.lastConnectedAt ?? existing?.lastConnectedAt,
+    };
+
+    const nextConnections = [...state.connections];
+    if (existingIdx >= 0) {
+      nextConnections[existingIdx] = nextConfig;
+    } else {
+      nextConnections.push(nextConfig);
+    }
+
+    this.providerCache.delete(sourceId);
+    this.saveState({ ...state, connections: nextConnections });
+    return nextConfig;
+  }
+
+  async testWebDavConnection(input: {
+    baseUrl: string;
+    booksRootPath?: string;
+    syncFolder?: string;
+    auth?: WebDavAuthConfig;
+  }): Promise<void> {
+    const { WebDavProvider } = await import('./webdav/WebDavProvider');
+    const temp = new WebDavProvider({
+      baseUrl: input.baseUrl,
+      booksRootPath: input.booksRootPath,
+      syncFolder: input.syncFolder,
+      auth: input.auth,
+      fetchFn: this.providerFactoryOptions?.fetchFn,
+    });
+    await temp.testConnection();
+  }
+
   async removeConnection(sourceId: string): Promise<void> {
-    const provider = this.getDropboxProviderInstance(sourceId);
+    const provider = this.getProviderInstance(sourceId);
     if (provider) {
       await provider.logout();
       this.providerCache.delete(sourceId);
@@ -268,12 +477,22 @@ export class ConnectionStore {
     this.saveState({ connections: nextConnections, activeSyncSourceId: nextSyncId });
   }
 
-  private getDropboxProviderInstance(sourceId: string): DropboxProvider | undefined {
+  private getProviderInstance(sourceId: string): (DropboxProvider | LazyWebDavProvider) | undefined {
     const config = this.getConnection(sourceId);
     if (!config || !config.enabled) return undefined;
 
+    if (config.providerType === 'webdav') {
+      const cached = this.providerCache.get(sourceId);
+      if (cached instanceof LazyWebDavProvider) {
+        return cached;
+      }
+      const proxy = new LazyWebDavProvider(config, this.providerFactoryOptions?.fetchFn);
+      this.providerCache.set(sourceId, proxy);
+      return proxy;
+    }
+
     const existing = this.providerCache.get(sourceId);
-    if (existing) {
+    if (existing instanceof DropboxProvider) {
       existing.setAppKey(config.appKey);
       existing.setBooksSubfolder(config.booksSubfolder);
       return existing;
@@ -292,12 +511,15 @@ export class ConnectionStore {
         const idx = latest.connections.findIndex((c) => c.sourceId === config.sourceId);
         if (idx >= 0 && tokens) {
           const updated = [...latest.connections];
-          updated[idx] = {
-            ...updated[idx]!,
-            accountLabel: tokens.accountLabel ?? updated[idx]!.accountLabel,
-            lastConnectedAt: (this.providerFactoryOptions?.now ?? Date.now)(),
-          };
-          this.saveState({ ...latest, connections: updated });
+          const prev = updated[idx]!;
+          if (prev.providerType === 'dropbox') {
+            updated[idx] = {
+              ...prev,
+              accountLabel: tokens.accountLabel ?? prev.accountLabel,
+              lastConnectedAt: (this.providerFactoryOptions?.now ?? Date.now)(),
+            };
+            this.saveState({ ...latest, connections: updated });
+          }
         }
       },
     });
@@ -305,24 +527,29 @@ export class ConnectionStore {
     return provider;
   }
 
+  private getDropboxProviderInstance(sourceId: string): DropboxProvider | undefined {
+    const instance = this.getProviderInstance(sourceId);
+    return instance instanceof DropboxProvider ? instance : undefined;
+  }
+
   getBookSourceProviders(): BookSourceProvider[] {
     const out: BookSourceProvider[] = [];
     for (const conn of this.getState().connections) {
       if (!conn.enabled) continue;
-      const p = this.getDropboxProviderInstance(conn.sourceId);
+      const p = this.getProviderInstance(conn.sourceId);
       if (p) out.push(p);
     }
     return out;
   }
 
   getBookSourceProvider(sourceId: string): BookSourceProvider | undefined {
-    return this.getDropboxProviderInstance(sourceId);
+    return this.getProviderInstance(sourceId);
   }
 
   getActiveSyncProvider(): SyncProvider | null {
     const state = this.getState();
     if (!state.activeSyncSourceId) return null;
-    return this.getDropboxProviderInstance(state.activeSyncSourceId) ?? null;
+    return this.getProviderInstance(state.activeSyncSourceId) ?? null;
   }
 
   /**
@@ -446,9 +673,10 @@ export class ConnectionStore {
       const latest = this.getState();
       const idx = latest.connections.findIndex((c) => c.sourceId === targetSourceId);
       const nextConnections = [...latest.connections];
-      if (idx >= 0) {
+      const existingConn = idx >= 0 ? nextConnections[idx] : undefined;
+      if (existingConn && existingConn.providerType === 'dropbox') {
         nextConnections[idx] = {
-          ...nextConnections[idx]!,
+          ...existingConn,
           enabled: true,
           accountLabel: tokens.accountLabel ?? provider.getAccountLabel(),
           lastConnectedAt: (this.providerFactoryOptions?.now ?? Date.now)(),

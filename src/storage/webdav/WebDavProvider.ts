@@ -1,0 +1,616 @@
+import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
+import {
+  type BookSourceProvider,
+  type CloudFileEntry,
+  formatSourceUri,
+  normalizeRelativePosixPath,
+  type SyncProvider,
+} from '@/storage/providers';
+import type { WebDavAuthConfig, WebDavProviderOptions } from './types';
+
+export type { WebDavAuthConfig, WebDavProviderOptions };
+
+const DEFAULT_SYNC_DIR = '.cloudreader';
+const PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8" ?>
+<d:propfind xmlns:d="DAV:">
+  <d:prop>
+    <d:resourcetype/>
+    <d:getcontentlength/>
+    <d:getlastmodified/>
+    <d:getetag/>
+  </d:prop>
+</d:propfind>`;
+
+export class WebDavApiError extends CloudStorageError {
+  constructor(
+    message: string,
+    status: number,
+    code: CloudErrorCode = 'UNKNOWN',
+    rawDetail?: string
+  ) {
+    super({
+      code,
+      providerType: 'webdav',
+      status,
+      rawDetail,
+      message,
+    });
+    this.name = 'WebDavApiError';
+  }
+}
+
+export function mapWebDavErrorCode(status: number): CloudErrorCode {
+  if (status === 401) return 'AUTH_EXPIRED';
+  if (status === 403) return 'MISSING_PERMISSIONS';
+  if (status === 404) return 'NOT_FOUND';
+  if (status === 409 || status === 412) return 'CONFLICT';
+  if (status === 413) return 'PAYLOAD_TOO_LARGE';
+  if (status === 429) return 'RATE_LIMITED';
+  if (status === 507) return 'INSUFFICIENT_SPACE';
+  if (status >= 500 && status <= 599) return 'SERVER_ERROR';
+  if (status === 0) return 'NETWORK_ERROR';
+  return 'UNKNOWN';
+}
+
+export function encodeUtf8Base64(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
+function decodeUriSegmentSafe(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function decodePathname(rawPathname: string): string {
+  const trimmed = rawPathname.replace(/\/+$/, '');
+  if (!trimmed) return '';
+  return trimmed
+    .split('/')
+    .map((seg) => decodeUriSegmentSafe(seg))
+    .join('/');
+}
+
+function encodeRelativeSegments(relPosixPath: string): string {
+  const norm = normalizeRelativePosixPath(relPosixPath);
+  if (!norm) return '';
+  return norm
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+function xmlLocalName(el: Element): string {
+  const raw = el.localName || el.tagName || '';
+  const colonIdx = raw.indexOf(':');
+  return (colonIdx >= 0 ? raw.slice(colonIdx + 1) : raw).toLowerCase();
+}
+
+function findDirectChildByLocalName(parent: Element, targetLocalName: string): Element | null {
+  for (let i = 0; i < parent.childNodes.length; i++) {
+    const node = parent.childNodes[i];
+    if (node && node.nodeType === 1 && xmlLocalName(node as Element) === targetLocalName) {
+      return node as Element;
+    }
+  }
+  return null;
+}
+
+function findDirectChildrenByLocalName(parent: Element, targetLocalName: string): Element[] {
+  const out: Element[] = [];
+  for (let i = 0; i < parent.childNodes.length; i++) {
+    const node = parent.childNodes[i];
+    if (node && node.nodeType === 1 && xmlLocalName(node as Element) === targetLocalName) {
+      out.push(node as Element);
+    }
+  }
+  return out;
+}
+
+function findDescendantByLocalName(root: Element, targetLocalName: string): Element | null {
+  for (let i = 0; i < root.childNodes.length; i++) {
+    const node = root.childNodes[i];
+    if (!node || node.nodeType !== 1) continue;
+    const el = node as Element;
+    if (xmlLocalName(el) === targetLocalName) return el;
+    const nested = findDescendantByLocalName(el, targetLocalName);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function normalizeEtag(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().replace(/^W\//i, '').replace(/^"|"$/g, '').trim();
+  return trimmed || undefined;
+}
+
+function parseTimestampMs(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const ms = Date.parse(raw.trim());
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function parseSizeBytes(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function parsePropfindXmlResponses(params: {
+  xmlText: string;
+  requestUrl: string;
+  booksRootDecodedPath: string;
+  queriedDecodedPath: string;
+  skipQueriedSelf: boolean;
+}): CloudFileEntry[] {
+  if (typeof DOMParser === 'undefined') {
+    throw new WebDavApiError('DOMParser is unavailable for WebDAV PROPFIND parsing', 0, 'UNKNOWN');
+  }
+  const doc = new DOMParser().parseFromString(params.xmlText, 'text/xml');
+  const allElements = doc.getElementsByTagName('*');
+  const responses: Element[] = [];
+  for (let i = 0; i < allElements.length; i++) {
+    const el = allElements[i];
+    if (el && xmlLocalName(el) === 'response') {
+      responses.push(el);
+    }
+  }
+
+  const out: CloudFileEntry[] = [];
+  const rootPrefix = params.booksRootDecodedPath ? `${params.booksRootDecodedPath}/` : '/';
+
+  for (const respEl of responses) {
+    const hrefEl = findDirectChildByLocalName(respEl, 'href') ?? findDescendantByLocalName(respEl, 'href');
+    const rawHref = hrefEl?.textContent?.trim();
+    if (!rawHref) continue;
+
+    let hrefPathname = '';
+    try {
+      const resolved = new URL(rawHref, params.requestUrl);
+      hrefPathname = decodePathname(resolved.pathname);
+    } catch {
+      hrefPathname = decodePathname(rawHref);
+    }
+
+    if (params.skipQueriedSelf && hrefPathname === params.queriedDecodedPath) {
+      continue;
+    }
+
+    let relativePath = '';
+    if (hrefPathname.startsWith(rootPrefix)) {
+      relativePath = hrefPathname.slice(rootPrefix.length);
+    } else if (
+      rootPrefix !== '/' &&
+      hrefPathname.toLowerCase().startsWith(rootPrefix.toLowerCase())
+    ) {
+      relativePath = hrefPathname.slice(rootPrefix.length);
+    } else if (!params.booksRootDecodedPath && hrefPathname.startsWith('/')) {
+      relativePath = hrefPathname.slice(1);
+    } else if (hrefPathname === params.booksRootDecodedPath) {
+      relativePath = '';
+    } else {
+      continue;
+    }
+
+    relativePath = normalizeRelativePosixPath(relativePath);
+    if (!relativePath && params.skipQueriedSelf) {
+      continue;
+    }
+
+    let isFolder = false;
+    let size = 0;
+    let mtime = 0;
+    let eTag: string | undefined;
+
+    const propstats = findDirectChildrenByLocalName(respEl, 'propstat');
+    const validProps: Element[] = [];
+    if (propstats.length > 0) {
+      for (const ps of propstats) {
+        const statusEl = findDirectChildByLocalName(ps, 'status');
+        const statusText = statusEl?.textContent?.trim() ?? '';
+        if (statusText && !/\s2\d\d\b/.test(statusText)) {
+          continue;
+        }
+        const propEl = findDirectChildByLocalName(ps, 'prop');
+        if (propEl) validProps.push(propEl);
+      }
+    } else {
+      const propEl = findDescendantByLocalName(respEl, 'prop');
+      if (propEl) validProps.push(propEl);
+    }
+
+    for (const propEl of validProps) {
+      const resTypeEl = findDirectChildByLocalName(propEl, 'resourcetype');
+      if (resTypeEl) {
+        if (findDirectChildByLocalName(resTypeEl, 'collection')) {
+          isFolder = true;
+        }
+      }
+      const contentTypeEl = findDirectChildByLocalName(propEl, 'getcontenttype');
+      if (contentTypeEl?.textContent?.toLowerCase().includes('unix-directory')) {
+        isFolder = true;
+      }
+      const lenEl = findDirectChildByLocalName(propEl, 'getcontentlength');
+      if (lenEl?.textContent) {
+        size = parseSizeBytes(lenEl.textContent);
+      }
+      const modEl = findDirectChildByLocalName(propEl, 'getlastmodified');
+      if (modEl?.textContent) {
+        const parsedMs = parseTimestampMs(modEl.textContent);
+        if (parsedMs > 0) mtime = parsedMs;
+      }
+      const etagEl = findDirectChildByLocalName(propEl, 'getetag');
+      if (etagEl?.textContent) {
+        eTag = normalizeEtag(etagEl.textContent);
+      }
+    }
+
+    const name = relativePath.split('/').pop() || relativePath || '/';
+    out.push({
+      id: hrefPathname || relativePath,
+      name,
+      relativePath,
+      isFolder,
+      size: isFolder ? 0 : size,
+      mtime,
+      eTag,
+    });
+  }
+
+  return out;
+}
+
+function readStreamFallbackFromResponse(response: Response): ReadableStream<Uint8Array> {
+  if (response.body) {
+    return response.body;
+  }
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        const buf = new Uint8Array(await response.arrayBuffer());
+        if (buf.byteLength > 0) {
+          controller.enqueue(buf);
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+  });
+}
+
+function sanitizeUriLabel(raw: string): string {
+  return raw.trim().replace(/[/@:\s]+/g, '_');
+}
+
+export class WebDavProvider implements BookSourceProvider, SyncProvider {
+  readonly sourceId: string;
+  readonly providerType = 'webdav' as const;
+  readonly displayName: string;
+
+  private readonly normalizedBaseUrl: string;
+  private readonly basePathnameDecoded: string;
+  private readonly booksRootPath: string;
+  private readonly syncFolder: string;
+  private readonly auth: WebDavAuthConfig;
+  private readonly fetchFn: typeof fetch;
+  private readonly ensuredFolders = new Set<string>();
+
+  constructor(options: WebDavProviderOptions) {
+    const cleanedBase = options.baseUrl.trim().replace(/\/+$/, '');
+    const parsed = new URL(cleanedBase);
+    this.normalizedBaseUrl = cleanedBase;
+    this.basePathnameDecoded = decodePathname(parsed.pathname);
+    this.sourceId = options.sourceId?.trim() || 'webdav:default';
+    this.displayName = options.displayName?.trim() || parsed.host || 'WebDAV';
+    this.booksRootPath = normalizeRelativePosixPath(options.booksRootPath ?? '');
+    this.syncFolder = normalizeRelativePosixPath(options.syncFolder ?? DEFAULT_SYNC_DIR) || DEFAULT_SYNC_DIR;
+    this.auth = options.auth ?? { type: 'none' };
+    this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
+  }
+
+  getAccountLabel(): string {
+    if (this.auth.type === 'basic' && this.auth.username.trim()) {
+      return sanitizeUriLabel(this.auth.username);
+    }
+    const parsed = new URL(this.normalizedBaseUrl);
+    return sanitizeUriLabel(parsed.hostname || 'webdav');
+  }
+
+  formatSourceUri(relativePath: string): string {
+    return formatSourceUri({
+      accountLabel: this.getAccountLabel(),
+      providerType: 'webdav',
+      relativePath,
+    });
+  }
+
+  private getAuthHeaders(): Record<string, string> {
+    if (this.auth.type === 'basic') {
+      const encoded = encodeUtf8Base64(`${this.auth.username}:${this.auth.password}`);
+      return { Authorization: `Basic ${encoded}` };
+    }
+    if (this.auth.type === 'bearer' && this.auth.token.trim()) {
+      return { Authorization: `Bearer ${this.auth.token.trim()}` };
+    }
+    return {};
+  }
+
+  private buildBooksUrl(relativePath: string, asCollection = false): string {
+    const combined = [this.booksRootPath, normalizeRelativePosixPath(relativePath)]
+      .filter(Boolean)
+      .join('/');
+    const encoded = encodeRelativeSegments(combined);
+    const url = encoded ? `${this.normalizedBaseUrl}/${encoded}` : this.normalizedBaseUrl;
+    return asCollection ? `${url}/` : url;
+  }
+
+  private buildSyncUrl(relativePath: string, asCollection = false): string {
+    const normRel = normalizeRelativePosixPath(relativePath);
+    if (!normRel && !asCollection) {
+      throw new WebDavApiError('Sync relativePath must be non-empty', 400, 'INVALID_PATH');
+    }
+    const combined = normRel ? `${this.syncFolder}/${normRel}` : this.syncFolder;
+    const encoded = encodeRelativeSegments(combined);
+    const url = `${this.normalizedBaseUrl}/${encoded}`;
+    return asCollection ? `${url}/` : url;
+  }
+
+  private getBooksRootDecodedPath(): string {
+    if (!this.booksRootPath) return this.basePathnameDecoded;
+    return `${this.basePathnameDecoded}/${this.booksRootPath}`;
+  }
+
+  private async performFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    try {
+      return await this.fetchFn(input, init);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      const raw = err instanceof Error ? err.message : String(err);
+      console.warn('[WebDavProvider] Network/CORS request failed:', raw);
+      throw new WebDavApiError('WebDAV network request failed', 0, 'NETWORK_ERROR', raw);
+    }
+  }
+
+  private async buildHttpError(response: Response, context: string): Promise<WebDavApiError> {
+    let rawDetail = `HTTP ${response.status}`;
+    try {
+      const text = await response.text();
+      if (text) {
+        rawDetail = `${response.status}: ${text.slice(0, 300)}`;
+      }
+    } catch {
+      // Ignore body read failures.
+    }
+    const code = mapWebDavErrorCode(response.status);
+    console.error(`[WebDavProvider] ${context}:`, { status: response.status, code, rawDetail });
+    return new WebDavApiError(`WebDAV ${context} failed (${response.status})`, response.status, code, rawDetail);
+  }
+
+  async isAuthenticated(): Promise<boolean> {
+    return Boolean(this.normalizedBaseUrl);
+  }
+
+  async authenticate(): Promise<void> {
+    await this.testConnection();
+  }
+
+  async logout(): Promise<void> {
+    this.ensuredFolders.clear();
+  }
+
+  /**
+   * Verifies server reachability, authentication, and CORS by sending a `PROPFIND Depth: 0`.
+   */
+  async testConnection(): Promise<void> {
+    const url = this.buildBooksUrl('', true);
+    const response = await this.performFetch(url, {
+      method: 'PROPFIND',
+      headers: {
+        ...this.getAuthHeaders(),
+        Depth: '0',
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      body: PROPFIND_BODY,
+    });
+    if (!response.ok && response.status !== 207) {
+      throw await this.buildHttpError(response, 'testConnection');
+    }
+  }
+
+  // -------------------- BookSourceProvider --------------------
+
+  async listDirectory(relativePath: string): Promise<CloudFileEntry[]> {
+    const url = this.buildBooksUrl(relativePath, true);
+    const response = await this.performFetch(url, {
+      method: 'PROPFIND',
+      headers: {
+        ...this.getAuthHeaders(),
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      body: PROPFIND_BODY,
+    });
+
+    if (!response.ok && response.status !== 207) {
+      throw await this.buildHttpError(response, 'listDirectory');
+    }
+
+    const xmlText = await response.text();
+    const queriedDecoded = decodePathname(new URL(url).pathname);
+    return parsePropfindXmlResponses({
+      xmlText,
+      requestUrl: url,
+      booksRootDecodedPath: this.getBooksRootDecodedPath(),
+      queriedDecodedPath: queriedDecoded,
+      skipQueriedSelf: true,
+    });
+  }
+
+  async getFileMeta(relativePath: string): Promise<CloudFileEntry | null> {
+    const cleanRel = normalizeRelativePosixPath(relativePath);
+    if (!cleanRel) return null;
+    const url = this.buildBooksUrl(cleanRel, false);
+
+    const response = await this.performFetch(url, {
+      method: 'PROPFIND',
+      headers: {
+        ...this.getAuthHeaders(),
+        Depth: '0',
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      body: PROPFIND_BODY,
+    });
+
+    if (response.status === 404) {
+      return null;
+    }
+
+    if (response.status === 405 || response.status === 501) {
+      const headResp = await this.performFetch(url, {
+        method: 'HEAD',
+        headers: this.getAuthHeaders(),
+      });
+      if (headResp.status === 404) return null;
+      if (!headResp.ok) {
+        throw await this.buildHttpError(headResp, 'getFileMeta(HEAD)');
+      }
+      const len = parseSizeBytes(headResp.headers.get('Content-Length'));
+      const mtime = parseTimestampMs(headResp.headers.get('Last-Modified'));
+      const eTag = normalizeEtag(headResp.headers.get('ETag'));
+      return {
+        id: decodePathname(new URL(url).pathname) || cleanRel,
+        name: cleanRel.split('/').pop() || cleanRel,
+        relativePath: cleanRel,
+        isFolder: false,
+        size: len,
+        mtime,
+        eTag,
+      };
+    }
+
+    if (!response.ok && response.status !== 207) {
+      throw await this.buildHttpError(response, 'getFileMeta');
+    }
+
+    const xmlText = await response.text();
+    const parsed = parsePropfindXmlResponses({
+      xmlText,
+      requestUrl: url,
+      booksRootDecodedPath: this.getBooksRootDecodedPath(),
+      queriedDecodedPath: decodePathname(new URL(url).pathname),
+      skipQueriedSelf: false,
+    });
+    return parsed[0] ?? null;
+  }
+
+  async downloadFileStream(
+    relativePath: string,
+    signal?: AbortSignal
+  ): Promise<ReadableStream<Uint8Array>> {
+    const url = this.buildBooksUrl(relativePath, false);
+    const response = await this.performFetch(url, {
+      method: 'GET',
+      headers: this.getAuthHeaders(),
+      signal,
+    });
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'downloadFileStream');
+    }
+    return readStreamFallbackFromResponse(response);
+  }
+
+  // -------------------- SyncProvider --------------------
+
+  private async ensureFolderCollection(syncSubfolderPath: string): Promise<void> {
+    const normSub = normalizeRelativePosixPath(syncSubfolderPath);
+    if (this.ensuredFolders.has(normSub)) return;
+
+    const url = this.buildSyncUrl(normSub, true);
+    const response = await this.performFetch(url, {
+      method: 'MKCOL',
+      headers: this.getAuthHeaders(),
+    });
+
+    // RFC 4918: 201 Created = created; 405 Method Not Allowed (or 301) = collection already exists.
+    if (response.ok || response.status === 405 || response.status === 301) {
+      this.ensuredFolders.add(normSub);
+      return;
+    }
+
+    throw await this.buildHttpError(response, `MKCOL ${normSub || this.syncFolder}`);
+  }
+
+  private async ensureSyncParentFolders(relativePath: string): Promise<void> {
+    await this.ensureFolderCollection('');
+    const norm = normalizeRelativePosixPath(relativePath);
+    const parts = norm.split('/').filter(Boolean);
+    for (let i = 0; i < parts.length - 1; i++) {
+      const sub = parts.slice(0, i + 1).join('/');
+      await this.ensureFolderCollection(sub);
+    }
+  }
+
+  async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
+    const url = this.buildSyncUrl(relativePath, false);
+    const response = await this.performFetch(url, {
+      method: 'GET',
+      headers: this.getAuthHeaders(),
+    });
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'readSyncFile');
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async writeSyncFile(
+    relativePath: string,
+    data: Uint8Array,
+    contentType = 'application/octet-stream'
+  ): Promise<void> {
+    await this.ensureSyncParentFolders(relativePath);
+    const url = this.buildSyncUrl(relativePath, false);
+    const bodyCopy = new Uint8Array(data.byteLength);
+    bodyCopy.set(data);
+
+    const response = await this.performFetch(url, {
+      method: 'PUT',
+      headers: {
+        ...this.getAuthHeaders(),
+        'Content-Type': contentType,
+      },
+      body: bodyCopy,
+    });
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'writeSyncFile');
+    }
+  }
+
+  async deleteSyncFile(relativePath: string): Promise<void> {
+    const url = this.buildSyncUrl(relativePath, false);
+    const response = await this.performFetch(url, {
+      method: 'DELETE',
+      headers: this.getAuthHeaders(),
+    });
+    if (response.status === 404) {
+      return;
+    }
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'deleteSyncFile');
+    }
+  }
+}

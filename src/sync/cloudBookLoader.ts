@@ -15,7 +15,6 @@ import {
   formatSourceUri,
   stripLocalCloudCachePrefix,
 } from '@/storage/providers';
-import { DropboxProvider } from '@/storage/dropbox/DropboxProvider';
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { computeSampledContentHash, matchBookIdentity } from './bookIdentity';
@@ -53,8 +52,7 @@ function buildCloudRelativePath(sourceId: string, remotePath: string): string {
 }
 
 function resolveSourceUri(provider: BookSourceProvider, remotePath: string): string {
-  const accountLabel =
-    provider instanceof DropboxProvider ? provider.getAccountLabel() : undefined;
+  const accountLabel = provider.getAccountLabel?.();
   return formatSourceUri({
     accountLabel,
     providerType: provider.providerType,

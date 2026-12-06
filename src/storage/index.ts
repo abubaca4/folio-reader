@@ -7,3 +7,4 @@ export * from './errors';
 export * from './opfsStore';
 export * from './providers';
 export * from './settingsStore';
+export type { WebDavAuthConfig, WebDavConnectionConfig, WebDavProviderOptions } from './webdav/types';

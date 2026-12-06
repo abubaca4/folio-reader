@@ -183,6 +183,7 @@ export default defineConfig(({ mode }) => {
             if (id.includes('node_modules/preact')) return 'vendor-preact';
             if (id.includes('node_modules/idb')) return 'vendor-idb';
             if (id.includes('/src/storage/dropbox/')) return 'cloud-dropbox';
+            if (id.includes('/src/storage/webdav/')) return 'cloud-webdav';
             return undefined;
           },
         },

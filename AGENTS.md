@@ -143,7 +143,7 @@ export interface SyncProvider {
 
 * **Planned Subsequent Providers** (keep interfaces cleanly compatible; implement after Dropbox is verified):
 
-  * **WebDAV (Self-Hosted NAS / Nextcloud)** — `BookSourceProvider` + `SyncProvider` (`PROPFIND`, `GET` streaming, `PUT`, `MKCOL`, `DELETE`, `HEAD` + `nginx` CORS docs).
+  * **WebDAV (Self-Hosted NAS / Nextcloud)** — `BookSourceProvider` + `SyncProvider` (`src/storage/webdav/WebDavProvider.ts`, lazy-loaded into `cloud-webdav-*.js` on demand; `PROPFIND`, `GET` streaming, `PUT`, `MKCOL`, `DELETE`, `HEAD` + `nginx` CORS docs in `README.md`).
 
   * **Google Drive (`drive.appdata`)** — dedicated `SyncProvider` (non-restricted hidden app data folder, free for unlimited public users without CASA verification, ideal for syncing progress across local/multi-source books).
 

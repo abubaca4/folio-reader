@@ -22,6 +22,7 @@ export interface BookSourceProvider {
   readonly providerType: ProviderType;
   readonly displayName: string;
 
+  getAccountLabel?(): string | undefined;
   isAuthenticated(): Promise<boolean>;
   authenticate(): Promise<void>;
   logout(): Promise<void>;
