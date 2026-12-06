@@ -228,12 +228,13 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await putBookState({ pathHash: 'local-dune', updatedAt: 8000, percent: 64.2 });
 
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="storage-quota"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="book-row-local-dune"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_cloud_only"]')).not.toBeNull();
+    });
 
     // Slim cache bar + Recent Books header + both local cached and cloud-only rows present
-    expect(host.querySelector('[data-testid="storage-quota"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="book-row-local-dune"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="book-row-cloud:bk_cloud_only"]')).not.toBeNull();
     expect(
       host.querySelector('[data-testid="book-row-local-dune"] [data-testid="book-status-cached"]')
     ).not.toBeNull();
@@ -265,41 +266,52 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     // Pin icon button toggles pinned state cleanly without navigating
     const pinBtn = host.querySelector('[data-testid="pin-btn-local-dune"]') as HTMLButtonElement;
     pinBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
-    expect((await getBookMetadata('local-dune'))?.isPinned).toBe(true);
+    await vi.waitFor(async () => {
+      expect((await getBookMetadata('local-dune'))?.isPinned).toBe(true);
+    });
     expect(window.location.hash).toBe('#/library');
 
     // Context menu -> Remove from cache deletes cached metadata but preserves BookStateRecord
     (host.querySelector('[data-testid="context-btn-local-dune"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(host.querySelector('[data-testid="book-context-menu"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-context-menu"]')).not.toBeNull();
+    });
 
     (host.querySelector('[data-testid="ctx-remove-cache"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(await getBookMetadata('local-dune')).toBeUndefined();
-    expect(await getBookState('local-dune')).toBeDefined();
+    await vi.waitFor(async () => {
+      expect(await getBookMetadata('local-dune')).toBeUndefined();
+      expect(await getBookState('local-dune')).toBeDefined();
+    });
 
     // Tap-to-open directly navigates to Reader for a cached book
     await putBookMetadata(makeBook({ pathHash: 'tap-open-book', title: 'Solaris', lastOpenedAt: 9500 }));
     render(null, host);
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-tap-open-book"]')).not.toBeNull();
+    });
     (host.querySelector('[data-testid="book-row-tap-open-book"]') as HTMLElement).click();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(window.location.hash).toBe('#/reader/tap-open-book');
+    await vi.waitFor(() => {
+      expect(window.location.hash).toBe('#/reader/tap-open-book');
+    });
 
     // Re-open Library and verify Remove from history removes cache AND BookStateRecord
     window.location.hash = '#/library';
     await putBookState({ pathHash: 'tap-open-book', updatedAt: 9500, percent: 15 });
     render(null, host);
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="context-btn-tap-open-book"]')).not.toBeNull();
+    });
     (host.querySelector('[data-testid="context-btn-tap-open-book"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull();
+    });
     (host.querySelector('[data-testid="ctx-remove-history"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(await getBookMetadata('tap-open-book')).toBeUndefined();
-    expect(await getBookState('tap-open-book')).toBeUndefined();
+    await vi.waitFor(async () => {
+      expect(await getBookMetadata('tap-open-book')).toBeUndefined();
+      expect(await getBookState('tap-open-book')).toBeUndefined();
+    });
   });
 
   it('opens Library Side Drawer with Open from file/cloud, ZIP codepage, and capability badges', async () => {
@@ -312,10 +324,14 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
 
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="library-menu-btn"]')).not.toBeNull();
+    });
 
     (host.querySelector('[data-testid="library-menu-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="library-side-drawer"]')).not.toBeNull();
+    });
 
     const drawer = host.querySelector('[data-testid="library-side-drawer"]');
     expect(drawer).not.toBeNull();
@@ -328,7 +344,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     // Clicking Cloud Connections opens scalable modal with Active Sync, connected card, and "+ Add connection" flow
     connBtn.click();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-connections-modal"]')).not.toBeNull();
+    });
     const modal = host.querySelector('[data-testid="cloud-connections-modal"]');
     expect(modal).not.toBeNull();
     expect(modal?.textContent).toContain('Books + Sync');
@@ -464,36 +482,41 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     );
 
     // 1. Immediately renders stale cache alongside non-blocking "Updating..." indicator
-    await new Promise((r) => setTimeout(r, 30));
-    expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="cloud-file-StaleCached.epub"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-file-StaleCached.epub"]')).not.toBeNull();
+    });
 
     // 2. Live response updates UI and IndexedDB cache cleanly
     releaseRootFetch();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).toBeNull();
+    await vi.waitFor(async () => {
+      expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).toBeNull();
+      expect(host.querySelector('[data-testid="cloud-file-Alpha.fb2"]')).not.toBeNull();
+      expect(
+        (await getCachedDirectoryListing('webdav:nas', ''))?.entries.map((e) => e.name)
+      ).toContain('Alpha.fb2');
+    });
     expect(host.querySelector('[data-testid="cloud-file-StaleCached.epub"]')).toBeNull();
-    expect(host.querySelector('[data-testid="cloud-file-Alpha.fb2"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="cloud-file-Zeta.epub"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="cloud-file-cover.jpg"]')).toBeNull();
-    expect(
-      (await getCachedDirectoryListing('webdav:nas', ''))?.entries.map((e) => e.name)
-    ).toContain('Alpha.fb2');
 
     // 3. Fallback search across current folder + locally cached subfolders (including Hyperion with relativePath & %)
     const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
     searchInput.value = 'hyper';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 240));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-file-Hyperion.epub"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-progress-Hyperion.epub"]')?.textContent).toBe('48.2%');
+    });
     const hyperRow = host.querySelector('[data-testid="cloud-file-Hyperion.epub"]') as HTMLElement;
-    expect(hyperRow).not.toBeNull();
     expect(hyperRow.textContent).toContain('SciFi/Hyperion.epub');
-    expect(host.querySelector('[data-testid="cloud-progress-Hyperion.epub"]')?.textContent).toBe('48.2%');
 
     // Clear search
     (host.querySelector('[data-testid="cloud-search-clear-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(searchInput.value).toBe('');
+    await vi.waitFor(() => {
+      expect(searchInput.value).toBe('');
+      expect(host.querySelector('[data-testid="cloud-file-Alpha.fb2"]')).not.toBeNull();
+    });
 
     // 4. Explorer View Mode switching + persistence (all 7 Explorer view modes + legacy 'icons' migration)
     const origLocalStorage = window.localStorage;
@@ -514,11 +537,12 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     for (const mode of ['xlarge', 'large', 'medium', 'small', 'list', 'details', 'tiles'] as const) {
       viewSelect.value = mode;
       viewSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
-      expect(
-        host.querySelector('[data-testid="cloud-entries-list"]')?.getAttribute('data-view-mode')
-      ).toBe(mode);
-      expect(readSavedCloudViewMode()).toBe(mode);
+      await vi.waitFor(() => {
+        expect(
+          host.querySelector('[data-testid="cloud-entries-list"]')?.getAttribute('data-view-mode')
+        ).toBe(mode);
+        expect(readSavedCloudViewMode()).toBe(mode);
+      });
     }
 
     // Clearer "Refresh folder" button label & tooltip
@@ -529,8 +553,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     // Details mode renders table headers + rows
     viewSelect.value = 'details';
     viewSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(host.querySelector('table.cloud-details-table')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('table.cloud-details-table')).not.toBeNull();
+    });
 
     // 5. Sorting keeps folders before files across Name / Size / Modified Date & dir toggle
     const readOrder = () =>
@@ -552,65 +577,73 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     // Sort by Size DESC -> folders still first, then Alpha.fb2 (120k) before Zeta.epub (30k)
     sortField.value = 'size';
     sortField.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(readOrder()).toEqual([
-      'cloud-folder-Archive',
-      'cloud-folder-SciFi',
-      'cloud-file-Alpha.fb2',
-      'cloud-file-Zeta.epub',
-    ]);
-    expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'desc', foldersFirst: true });
+    await vi.waitFor(() => {
+      expect(readOrder()).toEqual([
+        'cloud-folder-Archive',
+        'cloud-folder-SciFi',
+        'cloud-file-Alpha.fb2',
+        'cloud-file-Zeta.epub',
+      ]);
+      expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'desc', foldersFirst: true });
+    });
 
     // Toggle to Size ASC -> folders still first, then Zeta.epub (30k) before Alpha.fb2 (120k)
     sortDirBtn.click();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(readOrder()).toEqual([
-      'cloud-folder-Archive',
-      'cloud-folder-SciFi',
-      'cloud-file-Zeta.epub',
-      'cloud-file-Alpha.fb2',
-    ]);
-    expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'asc', foldersFirst: true });
+    await vi.waitFor(() => {
+      expect(readOrder()).toEqual([
+        'cloud-folder-Archive',
+        'cloud-folder-SciFi',
+        'cloud-file-Zeta.epub',
+        'cloud-file-Alpha.fb2',
+      ]);
+      expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'asc', foldersFirst: true });
+    });
 
     // Unchecking Folders first mixes folders and files together by Name ASC and persists
     sortField.value = 'name';
     sortField.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
     const foldersFirstCb = host.querySelector('[data-testid="cloud-folders-first-checkbox"]') as HTMLInputElement;
-    expect(foldersFirstCb.checked).toBe(true);
+    await vi.waitFor(() => {
+      expect(foldersFirstCb.checked).toBe(true);
+    });
     foldersFirstCb.checked = false;
     foldersFirstCb.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(readOrder()).toEqual([
-      'cloud-file-Alpha.fb2',
-      'cloud-folder-Archive',
-      'cloud-folder-SciFi',
-      'cloud-file-Zeta.epub',
-    ]);
-    expect(readSavedCloudSort()).toEqual({ field: 'name', dir: 'asc', foldersFirst: false });
+    await vi.waitFor(() => {
+      expect(readOrder()).toEqual([
+        'cloud-file-Alpha.fb2',
+        'cloud-folder-Archive',
+        'cloud-folder-SciFi',
+        'cloud-file-Zeta.epub',
+      ]);
+      expect(readSavedCloudSort()).toEqual({ field: 'name', dir: 'asc', foldersFirst: false });
+    });
 
     // Restore foldersFirst = true for remaining checks
     foldersFirstCb.checked = true;
     foldersFirstCb.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => {
+      expect(readSavedCloudSort()).toEqual({ field: 'name', dir: 'asc', foldersFirst: true });
+    });
 
     // Sort by Modified Date DESC -> folders (SciFi 1000, Archive 2000 -> Archive first), then files Zeta (8000) before Alpha (2000)
     sortField.value = 'mtime';
     sortField.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(readOrder()).toEqual([
-      'cloud-folder-Archive',
-      'cloud-folder-SciFi',
-      'cloud-file-Zeta.epub',
-      'cloud-file-Alpha.fb2',
-    ]);
+    await vi.waitFor(() => {
+      expect(readOrder()).toEqual([
+        'cloud-folder-Archive',
+        'cloud-folder-SciFi',
+        'cloud-file-Zeta.epub',
+        'cloud-file-Alpha.fb2',
+      ]);
+    });
 
     // 6. Opening folder that returns 404 NOT_FOUND immediately evicts both 'SciFi' and nested child 'SciFi/OldSub'
     (host.querySelector('[data-testid="cloud-folder-SciFi"]') as HTMLElement).click();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-browser-error"]')).not.toBeNull();
-    expect(await getCachedDirectoryListing('webdav:nas', 'SciFi')).toBeNull();
-    expect(await getCachedDirectoryListing('webdav:nas', 'SciFi/OldSub')).toBeNull();
+    await vi.waitFor(async () => {
+      expect(host.querySelector('[data-testid="cloud-browser-error"]')).not.toBeNull();
+      expect(await getCachedDirectoryListing('webdav:nas', 'SciFi')).toBeNull();
+      expect(await getCachedDirectoryListing('webdav:nas', 'SciFi/OldSub')).toBeNull();
+    });
     expect(await getCachedDirectoryListing('webdav:nas', '')).not.toBeNull();
   });
 
@@ -642,6 +675,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       { id: 'c1', name: 'CachedSub.fb2', relativePath: 'Nested/CachedSub.fb2', isFolder: false, size: 100, mtime: 10 },
     ]);
 
+    let initialListed = false;
     const provider: BookSourceProvider = {
       sourceId: 'dropbox:acct1',
       providerType: 'dropbox',
@@ -652,6 +686,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       async authenticate() {},
       async logout() {},
       async listDirectory() {
+        initialListed = true;
         return [];
       },
       searchFiles: searchSpy,
@@ -675,7 +710,11 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => {
+      expect(initialListed).toBe(true);
+      expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).toBeNull();
+      expect(host.querySelector('[data-testid="cloud-search-input"]')).not.toBeNull();
+    });
 
     const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
     searchInput.value = 'galax';
@@ -683,9 +722,10 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     // Debounced (~300ms): not yet called immediately
     expect(searchSpy).not.toHaveBeenCalled();
-    await new Promise((r) => setTimeout(r, 340));
-    expect(searchSpy).toHaveBeenCalledWith('galax', '');
-    expect(host.querySelector('[data-testid="cloud-file-Match-galax.epub"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledWith('galax', '');
+      expect(host.querySelector('[data-testid="cloud-file-Match-galax.epub"]')).not.toBeNull();
+    });
 
     // Removing the connection purges all locally cached directory listings for that accountId
     await store.removeConnection('dropbox:acct1');
@@ -788,44 +828,49 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-folder-SciFi"]')).not.toBeNull();
+    });
 
-    // Trigger search on provider without searchFiles: after 300ms debounce, crawls SciFi + Deep
+    // Trigger search on provider without searchFiles: after debounce, crawls SciFi + Deep
     const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
     searchInput.value = 'dune';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 340));
-
-    // SciFi finished immediately & streamed live; Deep is still awaiting deepGate -> progress banner + Stop button visible
-    expect(host.querySelector('[data-testid="cloud-file-Dune.epub"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="cloud-search-progress"]')).not.toBeNull();
-    const stopBtn = host.querySelector('[data-testid="cloud-search-stop-btn"]') as HTMLButtonElement;
-    expect(stopBtn).not.toBeNull();
+    await vi.waitFor(() => {
+      // SciFi finished immediately & streamed live; Deep is still awaiting deepGate -> progress banner + Stop button visible
+      expect(host.querySelector('[data-testid="cloud-file-Dune.epub"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-search-progress"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-search-stop-btn"]')).not.toBeNull();
+    });
 
     // Release Deep and verify both results appear & dirCache persisted for both subfolders
     releaseDeep();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-file-Dune Messiah.fb2"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="cloud-search-progress"]')).toBeNull();
-    const cachedSciFi = await getCachedDirectoryListing('webdav:bfs-test', 'SciFi');
-    expect(cachedSciFi?.folderMtime).toBe(1000);
-    expect(cachedSciFi?.entries.map((e) => e.name)).toContain('Dune.epub');
+    await vi.waitFor(async () => {
+      expect(host.querySelector('[data-testid="cloud-file-Dune Messiah.fb2"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-search-progress"]')).toBeNull();
+      const cachedSciFi = await getCachedDirectoryListing('webdav:bfs-test', 'SciFi');
+      expect(cachedSciFi?.folderMtime).toBe(1000);
+      expect(cachedSciFi?.entries.map((e) => e.name)).toContain('Dune.epub');
+    });
 
     // Second search within 5-min TTL with unchanged mtime skips SciFi & Deep network requests completely
     listedPaths.length = 0;
     searchInput.value = 'messiah';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 340));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-file-Dune.epub"]')).toBeNull();
+      expect(host.querySelector('[data-testid="cloud-file-Dune Messiah.fb2"]')).not.toBeNull();
+    });
     expect(listedPaths).toEqual([]);
-    expect(host.querySelector('[data-testid="cloud-file-Dune Messiah.fb2"]')).not.toBeNull();
 
     // Clicking Refresh folder while searching forces TTL bypass & re-crawls subfolders (catching new parent mtime too)
     sciFiMtime = 9999;
     expect(SEARCH_CACHE_TTL_MS).toBe(5 * 60 * 1000);
     (host.querySelector('[data-testid="cloud-refresh-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 60));
-    expect(listedPaths).toContain('SciFi');
-    expect(listedPaths).toContain('Deep');
+    await vi.waitFor(() => {
+      expect(listedPaths).toContain('SciFi');
+      expect(listedPaths).toContain('Deep');
+    });
 
     // Clicking Stop button aborts an active multi-subfolder crawl cleanly while keeping matches already found
     const nestedListed: string[] = [];
@@ -884,22 +929,29 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-folder-Fast"]')).not.toBeNull();
+    });
 
     const abortSearchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
     abortSearchInput.value = 'star';
     abortSearchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 340));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-file-Starship.fb2"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-search-stop-btn"]')).not.toBeNull();
+    });
 
-    expect(host.querySelector('[data-testid="cloud-file-Starship.fb2"]')).not.toBeNull();
     (host.querySelector('[data-testid="cloud-search-stop-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(host.querySelector('[data-testid="cloud-search-progress"]')).toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-search-progress"]')).toBeNull();
+    });
 
     releaseSlowSub();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(nestedListed).toContain('Slow');
+      expect(host.querySelector('[data-testid="cloud-file-Starship.fb2"]')).not.toBeNull();
+    });
     expect(nestedListed).not.toContain('Slow/NeverReached');
-    expect(host.querySelector('[data-testid="cloud-file-Starship.fb2"]')).not.toBeNull();
   });
 
   it('persists coverThumbnails for evicted books in LibraryView, renders matched thumbs in CloudBrowserView, separates List vs Small Icons, and applies responsive defaults', async () => {
@@ -948,12 +1000,15 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     try {
       render(h(LibraryView, {}), host);
-      await new Promise((r) => setTimeout(r, 60));
+      await vi.waitFor(() => {
+        expect(
+          host.querySelector(`[data-testid="book-row-cloud:${evictedBookId}"] img.book-cover-img`)
+        ).not.toBeNull();
+      });
 
       const evictedThumbImg = host.querySelector(
         `[data-testid="book-row-cloud:${evictedBookId}"] img.book-cover-img`
       ) as HTMLImageElement | null;
-      expect(evictedThumbImg).not.toBeNull();
       expect(evictedThumbImg?.src).toContain('blob:mock-cover-');
 
       // 3. CloudBrowserView matches cloud entries to cached coverThumbnails across view modes
@@ -1001,37 +1056,48 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         }),
         host
       );
-      await new Promise((r) => setTimeout(r, 60));
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="cloud-view-mode-select"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-file-Foundation.fb2"]')).not.toBeNull();
+      });
 
       const viewSelect = host.querySelector('[data-testid="cloud-view-mode-select"]') as HTMLSelectElement;
 
       // List mode: single-column dense list with full-filename row and cover thumbnail
       viewSelect.value = 'list';
       viewSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 40));
+      await vi.waitFor(() => {
+        const listContainer = host.querySelector('[data-testid="cloud-entries-list"]') as HTMLElement;
+        expect(listContainer?.getAttribute('data-view-mode')).toBe('list');
+        expect(host.querySelector('[data-testid="cloud-thumb-Foundation.fb2"]')).not.toBeNull();
+      });
       const listContainer = host.querySelector('[data-testid="cloud-entries-list"]') as HTMLElement;
-      expect(listContainer.getAttribute('data-view-mode')).toBe('list');
       expect(listContainer.classList.contains('cloud-entries-list')).toBe(true);
       expect(host.querySelector('[data-testid="cloud-file-Foundation.fb2"]')?.classList.contains('cloud-entry-icon-card')).toBe(false);
-      expect(host.querySelector('[data-testid="cloud-thumb-Foundation.fb2"]')).not.toBeNull();
 
       // Small Icons mode: icon-above-label card grid matching Medium/Large/XLarge family
       viewSelect.value = 'small';
       viewSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 40));
-      const smallCard = host.querySelector('[data-testid="cloud-file-Foundation.fb2"]') as HTMLElement;
-      expect(smallCard.classList.contains('cloud-entry-icon-card')).toBe(true);
-      expect(smallCard.classList.contains('cloud-entry-small')).toBe(true);
-      expect(host.querySelector('[data-testid="cloud-thumb-Foundation.fb2"]')).not.toBeNull();
+      await vi.waitFor(() => {
+        const smallCard = host.querySelector('[data-testid="cloud-file-Foundation.fb2"]') as HTMLElement;
+        expect(smallCard?.classList.contains('cloud-entry-icon-card')).toBe(true);
+        expect(smallCard?.classList.contains('cloud-entry-small')).toBe(true);
+        expect(host.querySelector('[data-testid="cloud-thumb-Foundation.fb2"]')).not.toBeNull();
+      });
 
       // 4. Permanent "Remove from history" deletes persisted cover thumbnail too
       render(h(LibraryView, {}), host);
-      await new Promise((r) => setTimeout(r, 60));
+      await vi.waitFor(() => {
+        expect(host.querySelector(`[data-testid="context-btn-cloud:${evictedBookId}"]`)).not.toBeNull();
+      });
       (host.querySelector(`[data-testid="context-btn-cloud:${evictedBookId}"]`) as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull();
+      });
       (host.querySelector('[data-testid="ctx-remove-history"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 60));
-      expect(await getCoverThumbnail(evictedBookId)).toBeUndefined();
+      await vi.waitFor(async () => {
+        expect(await getCoverThumbnail(evictedBookId)).toBeUndefined();
+      });
     } finally {
       URL.createObjectURL = origCreateUrl;
       URL.revokeObjectURL = origRevokeUrl;
@@ -1170,36 +1236,39 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       });
 
       render(h(LibraryView, {}), host);
-      await new Promise((r) => setTimeout(r, 30));
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="library-menu-btn"]')).not.toBeNull();
+      });
 
       // Open drawer and click Sync Now
       (host.querySelector('[data-testid="library-menu-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="drawer-sync-now"]')).not.toBeNull();
+      });
       const syncBtn = host.querySelector('[data-testid="drawer-sync-now"]') as HTMLButtonElement;
-      expect(syncBtn).not.toBeNull();
       syncBtn.click();
-      await new Promise((r) => setTimeout(r, 20));
-
-      // Active loading / spinning state while sync is running
-      expect(syncBtn.disabled).toBe(true);
-      expect(syncBtn.textContent).toContain('Syncing');
-      expect(syncBtn.querySelector('svg')?.className).toContain('icon-spin');
+      await vi.waitFor(() => {
+        // Active loading / spinning state while sync is running
+        expect(syncBtn.disabled).toBe(true);
+        expect(syncBtn.textContent).toContain('Syncing');
+        expect(syncBtn.querySelector('svg')?.className).toContain('icon-spin');
+      });
 
       releaseIndexRead();
-      await new Promise((r) => setTimeout(r, 60));
-
-      expect(syncBtn.disabled).toBe(false);
-      expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain(
-        'Synced: uploaded 0, updated 1'
-      );
+      await vi.waitFor(() => {
+        expect(syncBtn.disabled).toBe(false);
+        expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain(
+          'Synced: uploaded 0, updated 1'
+        );
+        expect(host.querySelector('[data-testid="book-row-cloud:bk_hobbit"]')).not.toBeNull();
+      });
 
       // Remote Recent item is now visible in Library and tapping it downloads clean case-preserving path!
       const hobbitRow = host.querySelector('[data-testid="book-row-cloud:bk_hobbit"]') as HTMLElement;
-      expect(hobbitRow).not.toBeNull();
       hobbitRow.click();
-      await new Promise((r) => setTimeout(r, 80));
-
-      expect(dropboxDownloadPaths).toEqual(['/Fantasy/The Hobbit.fb2']);
+      await vi.waitFor(() => {
+        expect(dropboxDownloadPaths).toEqual(['/Fantasy/The Hobbit.fb2']);
+      });
       expect(dropboxDownloadPaths[0]).not.toContain('cloud/dropbox:');
     } finally {
       listProvidersSpy.mockRestore();
@@ -1285,21 +1354,24 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     // Navigating to Library automatically pulls Recent items without manual Sync click.
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.waitFor(() => {
+      expect(readCalls).toBeGreaterThan(0);
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_local_cross"]')).not.toBeNull();
+    });
 
     const callsAfterFirstMount = readCalls;
-    expect(callsAfterFirstMount).toBeGreaterThan(0);
 
     // Remounting immediately within throttle window (20s) does NOT spam background sync calls.
     render(null, host);
     fakeClock = 55_000;
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_local_cross"]')).not.toBeNull();
+    });
     expect(readCalls).toBe(callsAfterFirstMount);
 
     // Local-origin uncached row displays distinct local icon (never cloud icon).
     const solarisRow = host.querySelector('[data-testid="book-row-cloud:bk_local_cross"]') as HTMLElement;
-    expect(solarisRow).not.toBeNull();
     expect(solarisRow.querySelector('[data-testid="book-status-local"]')).not.toBeNull();
     expect(solarisRow.querySelector('[data-testid="book-status-cloud"]')).toBeNull();
 
@@ -1307,10 +1379,11 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const fileInput = host.querySelector('[data-testid="file-input"]') as HTMLInputElement;
     const clickSpy = vi.spyOn(fileInput, 'click');
     solarisRow.click();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+    });
     expect(host.querySelector('[data-testid="parse-error"]')).toBeNull();
     expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).toBeNull();
-    expect(clickSpy).toHaveBeenCalledTimes(1);
 
     const pickedFile = new File([localFb2], 'Solaris.fb2', { type: 'application/xml' });
     Object.defineProperty(fileInput, 'files', {
@@ -1318,9 +1391,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       value: [pickedFile],
     });
     fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 120));
-
-    expect(window.location.hash.startsWith('#/reader/')).toBe(true);
+    await vi.waitFor(() => {
+      expect(window.location.hash.startsWith('#/reader/')).toBe(true);
+    });
     const importedHash = window.location.hash.replace('#/reader/', '');
     const restoredState = await getBookState(importedHash);
     expect(restoredState?.syncBookId).toBe('bk_local_cross');
@@ -1389,10 +1462,10 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     // Render LibraryView BEFORE any sync engine or network provider is even configured.
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 50));
-
-    expect(host.querySelector('[data-testid="book-row-local-reload-1"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_reload"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-local-reload-1"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_reload"]')).not.toBeNull();
+    });
 
     // 3. Simulate reload with an async-hydrating ConnectionStore + child mounting BEFORE App configures engine.
     render(null, host);
@@ -1446,11 +1519,15 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         kvMap.delete(k);
       },
     };
+    let releaseHydrate!: () => void;
+    const hydrateGate = new Promise<void>((r) => {
+      releaseHydrate = r;
+    });
     const hydratingStore = new ConnectionStore({
       storage: kvStorage,
       sessionStorage: kvStorage,
       hydrate: async () => {
-        await new Promise((r) => setTimeout(r, 25));
+        await hydrateGate;
         hydratingStore.upsertDropboxConnection({
           sourceId: 'dropbox:main',
           displayName: 'Personal Dropbox',
@@ -1466,7 +1543,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     // Mount LibraryView FIRST (simulating Preact child mount before parent App effect)
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 15));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_reload"]')).not.toBeNull();
+    });
 
     // Parent App configures engine after LibraryView mounted, hooking sync provider from hydratingStore
     const reloadedEngine = configureCloudSyncEngine({
@@ -1482,12 +1561,13 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
 
     // Wait for async hydration + auto-sync + reactive LibraryView refresh without manual Sync click!
-    await new Promise((r) => setTimeout(r, 90));
+    releaseHydrate();
+    await vi.waitFor(() => {
+      expect(syncUpdatedEvents.length).toBeGreaterThan(0);
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_hydrated"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_reload"]')).not.toBeNull();
+    });
     unsubUpdated();
-
-    expect(syncUpdatedEvents.length).toBeGreaterThan(0);
-    expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_hydrated"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="book-row-cloud:bk_remote_reload"]')).not.toBeNull();
   });
 
   it('renders 650+ Recent books incrementally in batches of 40 via IntersectionObserver with lazy cover attributes', async () => {
@@ -1525,33 +1605,19 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       writable: true,
     });
 
-    const waitForCondition = async (predicate: () => boolean, timeoutMs = 2000) => {
-      const deadline = Date.now() + timeoutMs;
-      while (!predicate() && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 10));
-      }
-    };
-
     try {
       render(h(LibraryView, {}), host);
-      await waitForCondition(
-        () =>
-          host.querySelectorAll('[data-testid="cached-books-list"] > li').length === 40 &&
-          host.querySelector('[data-testid="library-scroll-sentinel"]') !== null &&
-          observerCallback !== null
-      );
-
-      const initialRows = host.querySelectorAll('[data-testid="cached-books-list"] > li');
-      expect(initialRows.length).toBe(40);
-      expect(host.querySelector('[data-testid="library-scroll-sentinel"]')).not.toBeNull();
-      expect(observerCallback).not.toBeNull();
+      await vi.waitFor(() => {
+        expect(host.querySelectorAll('[data-testid="cached-books-list"] > li').length).toBe(40);
+        expect(host.querySelector('[data-testid="library-scroll-sentinel"]')).not.toBeNull();
+        expect(observerCallback).not.toBeNull();
+      });
 
       // Intersecting bottom sentinel renders next batch of 40 (80 total)
       observerCallback!([{ isIntersecting: true }]);
-      await waitForCondition(
-        () => host.querySelectorAll('[data-testid="cached-books-list"] > li').length === 80
-      );
-      expect(host.querySelectorAll('[data-testid="cached-books-list"] > li').length).toBe(80);
+      await vi.waitFor(() => {
+        expect(host.querySelectorAll('[data-testid="cached-books-list"] > li').length).toBe(80);
+      });
       expect(host.querySelector('[data-testid="library-scroll-sentinel"]')).not.toBeNull();
     } finally {
       if (origGlobalIO) {
@@ -1585,19 +1651,21 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     ]);
 
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_stub_docx"]')).not.toBeNull();
+    });
 
     const stubRow = host.querySelector('[data-testid="book-row-cloud:bk_stub_docx"]') as HTMLElement;
-    expect(stubRow).not.toBeNull();
     expect(stubRow.querySelector('.book-cover-placeholder')?.textContent?.trim()).toBe('DOCX');
     expect(stubRow.textContent).toContain('38.4%');
 
     stubRow.click();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain('.docx');
+    });
 
     expect(host.querySelector('[data-testid="parse-error"]')).toBeNull();
     expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).toBeNull();
-    expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain('.docx');
   });
 
   it('formats multi-year history dates unambiguously as zero-padded YY-MM-DD in rows and helper', async () => {
@@ -1626,11 +1694,11 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     ]);
 
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 50));
-
-    const row = host.querySelector('[data-testid="book-row-cloud:bk_date_2022"]') as HTMLElement;
-    expect(row).not.toBeNull();
-    expect(row.textContent).toContain('22-05-11');
+    await vi.waitFor(() => {
+      const row = host.querySelector('[data-testid="book-row-cloud:bk_date_2022"]');
+      expect(row).not.toBeNull();
+      expect(row?.textContent).toContain('22-05-11');
+    });
   });
 
   it('preserves reading history, %, and anchor in Library Recent list after clearUnpinnedBookCache() even with no cloud sync connected', async () => {
@@ -1702,12 +1770,12 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(idxAfterClear[0]!.anchor?.chapterId).toBe('sec-2');
 
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 60));
-
-    const keptRow = host.querySelector(`[data-testid="book-row-cloud:${idxAfterClear[0]!.bookId}"]`) as HTMLElement;
-    expect(keptRow).not.toBeNull();
-    expect(keptRow.textContent).toContain('Foundation');
-    expect(keptRow.textContent).toContain('61.8%');
+    await vi.waitFor(() => {
+      const keptRow = host.querySelector(`[data-testid="book-row-cloud:${idxAfterClear[0]!.bookId}"]`);
+      expect(keptRow).not.toBeNull();
+      expect(keptRow?.textContent).toContain('Foundation');
+      expect(keptRow?.textContent).toContain('61.8%');
+    });
   });
 
   it('CloudConnectionsModal handles state-aware switch transitions (empty local auto-pull, 2-option empty remote, 3-option populated remote, probe failure abort, disable & remove)', async () => {
@@ -1809,13 +1877,6 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       now: () => 50_000,
     });
 
-    const waitFor = async (pred: () => boolean, ms = 1500) => {
-      const deadline = Date.now() + ms;
-      while (!pred() && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 15));
-      }
-    };
-
     const toasted: string[] = [];
     render(
       h(CloudConnectionsModal, {
@@ -1825,7 +1886,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="drawer-sync-backend-select"]')).not.toBeNull();
+    });
 
     // Must NOT have a standalone Push history & settings button
     expect(host.querySelector('[data-testid="push-history-settings-btn"]')).toBeNull();
@@ -1840,36 +1903,48 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     );
     select.value = 'webdav:nas';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => store.getActiveSyncSourceId() === 'webdav:nas');
+    await vi.waitFor(() => {
+      expect(store.getActiveSyncSourceId()).toBe('webdav:nas');
+    });
     expect(host.querySelector('[data-testid="sync-switch-dialog"]')).toBeNull();
     expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual(['bk_from_nas']);
 
     // 2. Non-empty local -> empty Dropbox: shows 2-option + Cancel dialog
     select.value = 'dropbox:default';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => host.querySelector('[data-testid="sync-switch-upload-local-btn"]') !== null);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="sync-switch-upload-local-btn"]')).not.toBeNull();
+    });
     expect(host.querySelector('[data-testid="sync-switch-start-empty-btn"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="sync-switch-merge-btn"]')).toBeNull();
 
     // Cancel reverts dropdown cleanly
     (host.querySelector('[data-testid="sync-switch-cancel-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="sync-switch-dialog"]')).toBeNull();
+      expect(select.value).toBe('webdav:nas');
+    });
     expect(store.getActiveSyncSourceId()).toBe('webdav:nas');
-    expect(select.value).toBe('webdav:nas');
 
     // Confirm "Upload local history & settings to cloud"
     select.value = 'dropbox:default';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => host.querySelector('[data-testid="sync-switch-upload-local-btn"]') !== null);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="sync-switch-upload-local-btn"]')).not.toBeNull();
+    });
     (host.querySelector('[data-testid="sync-switch-upload-local-btn"]') as HTMLButtonElement).click();
-    await waitFor(() => store.getActiveSyncSourceId() === 'dropbox:default');
+    await vi.waitFor(() => {
+      expect(store.getActiveSyncSourceId()).toBe('dropbox:default');
+    });
     expect(dropboxRemoteFiles.has('/.cloudreader/progress-index.json.gz')).toBe(true);
 
     // 3. Probe failure on WebDAV (401) aborts switch, keeps Dropbox active, shows CloudStorageError toast
     webdavProbeStatus = 401;
     select.value = 'webdav:nas';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => toasted.some((m) => m.includes('session expired')));
+    await vi.waitFor(() => {
+      expect(toasted.some((m) => m.includes('session expired'))).toBe(true);
+    });
     expect(store.getActiveSyncSourceId()).toBe('dropbox:default');
     expect(select.value).toBe('dropbox:default');
     expect(host.querySelector('[data-testid="sync-switch-dialog"]')).toBeNull();
@@ -1890,13 +1965,17 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     ]);
     select.value = 'webdav:nas';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => host.querySelector('[data-testid="sync-switch-merge-btn"]') !== null);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="sync-switch-merge-btn"]')).not.toBeNull();
+    });
     expect(host.querySelector('[data-testid="sync-switch-use-local-btn"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="sync-switch-use-cloud-btn"]')).not.toBeNull();
 
     // Choose Merge -> preserves both books & uploads
     (host.querySelector('[data-testid="sync-switch-merge-btn"]') as HTMLButtonElement).click();
-    await waitFor(() => store.getActiveSyncSourceId() === 'webdav:nas');
+    await vi.waitFor(() => {
+      expect(store.getActiveSyncSourceId()).toBe('webdav:nas');
+    });
     expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toEqual([
       'bk_local_extra',
       'bk_from_nas',
@@ -1905,19 +1984,27 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     // 5. Switch to Local-only -> preserves local progressIndex & shows toast
     select.value = '';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => store.getActiveSyncSourceId() === null);
+    await vi.waitFor(() => {
+      expect(store.getActiveSyncSourceId()).toBeNull();
+    });
     expect(toasted.some((m) => m.includes('kept locally'))).toBe(true);
     expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toContain('bk_from_nas');
 
     // 6. Re-enable WebDAV and remove active sync account -> falls back to Local-only cleanly preserving history
     select.value = 'webdav:nas';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitFor(() => host.querySelector('[data-testid="sync-switch-merge-btn"]') !== null);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="sync-switch-merge-btn"]')).not.toBeNull();
+    });
     (host.querySelector('[data-testid="sync-switch-merge-btn"]') as HTMLButtonElement).click();
-    await waitFor(() => store.getActiveSyncSourceId() === 'webdav:nas');
+    await vi.waitFor(() => {
+      expect(store.getActiveSyncSourceId()).toBe('webdav:nas');
+    });
 
     (host.querySelector('[data-testid="remove-conn-webdav:nas"]') as HTMLButtonElement).click();
-    await waitFor(() => store.getActiveSyncSourceId() === null);
+    await vi.waitFor(() => {
+      expect(store.getActiveSyncSourceId()).toBeNull();
+    });
     expect((await getPersistedProgressIndex()).map((e) => e.bookId)).toContain('bk_from_nas');
   });
 
@@ -1993,36 +2080,39 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     ]);
 
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_removed_cloud"]')).not.toBeNull();
+    });
 
     // Clicking uncached entry from removed account ALSO shows Open from device / Open from cloud dialog
     (host.querySelector('[data-testid="book-row-cloud:bk_removed_cloud"]') as HTMLElement).click();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).not.toBeNull();
+    });
     const removedModal = host.querySelector('[data-testid="uncached-book-prompt-modal"]');
-    expect(removedModal).not.toBeNull();
     expect(removedModal?.textContent).toContain('Hyperion');
     expect(host.querySelector('[data-testid="uncached-open-device-btn"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="uncached-open-cloud-btn"]')).not.toBeNull();
 
     // Dismiss and click local/AlReader uncached item
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).toBeNull();
+    });
 
     (host.querySelector('[data-testid="book-row-cloud:bk_unlinked_local"]') as HTMLElement).click();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).not.toBeNull();
+    });
     const promptModal = host.querySelector('[data-testid="uncached-book-prompt-modal"]');
-    expect(promptModal).not.toBeNull();
     expect(promptModal?.textContent).toContain('Dune (AlReader)');
 
     // Clicking "Open from cloud" opens CloudBrowserView with subtle "Looking for:" hint banner
     (host.querySelector('[data-testid="uncached-open-cloud-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 60));
-    const browser = host.querySelector('[data-testid="cloud-browser-view"]');
-    expect(browser).not.toBeNull();
-    const hint = host.querySelector('[data-testid="cloud-lookup-hint"]');
-    expect(hint).not.toBeNull();
-    expect(hint?.textContent).toContain('Dune (AlReader)');
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-browser-view"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-lookup-hint"]')?.textContent).toContain('Dune (AlReader)');
+    });
   });
 
   it('CloudConnectionsModal enables extended metadata catalog toggle and shows traffic confirmation warning before scanning', async () => {
@@ -2104,37 +2194,39 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="catalog-toggle-webdav:nas-cat"]')).not.toBeNull();
+    });
 
     // Toggle opt-in catalog checkbox ON
     const toggle = host.querySelector(
       '[data-testid="catalog-toggle-webdav:nas-cat"]'
     ) as HTMLInputElement;
-    expect(toggle).not.toBeNull();
     expect(toggle.checked).toBe(false);
     toggle.checked = true;
     toggle.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(store.getConnection('webdav:nas-cat')?.metadataCatalogEnabled).toBe(true);
+    await vi.waitFor(() => {
+      expect(store.getConnection('webdav:nas-cat')?.metadataCatalogEnabled).toBe(true);
+      expect(host.querySelector('[data-testid="scan-catalog-btn-webdav:nas-cat"]')).not.toBeNull();
+    });
 
     // Click Scan / Update metadata catalog -> shows traffic confirmation dialog
     const scanBtn = host.querySelector(
       '[data-testid="scan-catalog-btn-webdav:nas-cat"]'
     ) as HTMLButtonElement;
-    expect(scanBtn).not.toBeNull();
     scanBtn.click();
-    await new Promise((r) => setTimeout(r, 60));
-
-    const dialog = host.querySelector('[data-testid="confirm-dialog"]');
-    expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain('1'); // 1 new/modified & 1 unchanged skipped
+    await vi.waitFor(() => {
+      const dialog = host.querySelector('[data-testid="confirm-dialog"]');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.textContent).toContain('1'); // 1 new/modified & 1 unchanged skipped
+    });
 
     // Confirm scan -> finishes and indexes earthsea.fb2
     (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 120));
-
-    expect(host.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
-    expect(notifications.some((m) => m.includes('1') && m.includes('2'))).toBe(true);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
+      expect(notifications.some((m) => m.includes('1') && m.includes('2'))).toBe(true);
+    });
   });
 
   it('CloudBrowserView separates filename vs "By metadata" search mode and slices results incrementally at 60 items', async () => {
@@ -2240,27 +2332,32 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-search-input"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-folder-Archive"]')).not.toBeNull();
+    });
 
     const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
     const metaToggle = host.querySelector('[data-testid="cloud-search-metadata-toggle"]') as HTMLInputElement;
-    expect(searchInput).not.toBeNull();
     expect(metaToggle).not.toBeNull();
     expect(metaToggle.checked).toBe(false);
 
     // 1. Default unchecked mode: strict entry.name search (instant 0ms dispatch) must NOT return author-only match "Herbert"
     searchInput.value = 'Herbert';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-folder-Archive"]')).toBeNull();
+    });
     expect(host.querySelector('[data-testid="cloud-file-book01.fb2"]')).toBeNull();
 
     // 2. Enable "By metadata" -> strict catalog metadata search finds Frank Herbert's Dune
     metaToggle.checked = true;
     metaToggle.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-meta-book01.fb2"]')).not.toBeNull();
+    });
 
     const book01Meta = host.querySelector('[data-testid="cloud-meta-book01.fb2"]');
-    expect(book01Meta).not.toBeNull();
     expect(book01Meta?.textContent).toContain('Dune');
     expect(book01Meta?.textContent).toContain('Frank Herbert');
     expect(book01Meta?.textContent).toContain('Dune Chronicles #1');
@@ -2271,10 +2368,11 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     // Search by Series ("Cantos") - instant 0ms worker dispatch!
     searchInput.value = 'Cantos';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-meta-book02.epub"]')).not.toBeNull();
+    });
 
     const book02Meta = host.querySelector('[data-testid="cloud-meta-book02.epub"]');
-    expect(book02Meta).not.toBeNull();
     expect(book02Meta?.textContent).toContain('The Fall of Hyperion');
     expect(book02Meta?.textContent).toContain('Dan Simmons');
     expect(book02Meta?.textContent).toContain('Hyperion Cantos #2');
@@ -2282,11 +2380,10 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     // 3. Large result set (>60 matches) renders incremental initial slice of 60 rows + load-more sentinel
     searchInput.value = 'Bulk Author';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 240));
-    const renderedBulkRows = host.querySelectorAll('[data-testid^="cloud-file-file_"]');
-    expect(renderedBulkRows.length).toBe(60);
-    const sentinel = host.querySelector('[data-testid="cloud-load-more-sentinel"]');
-    expect(sentinel?.textContent).toContain('60 / 125');
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll('[data-testid^="cloud-file-file_"]').length).toBe(60);
+      expect(host.querySelector('[data-testid="cloud-load-more-sentinel"]')?.textContent).toContain('60 / 125');
+    });
   });
 
   it('CloudConnectionsModal persists WebDAV read-only setting and CloudBrowserView hides write controls when read-only', async () => {
@@ -2307,14 +2404,20 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="add-connection-btn"]')).not.toBeNull();
+    });
 
     (host.querySelector('[data-testid="add-connection-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 15));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="add-provider-type-select"]')).not.toBeNull();
+    });
     const select = host.querySelector('[data-testid="add-provider-type-select"]') as HTMLSelectElement;
     select.value = 'webdav';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 15));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="webdav-url-input"]')).not.toBeNull();
+    });
 
     (host.querySelector('[data-testid="webdav-url-input"]') as HTMLInputElement).value =
       'http://localhost:8089/ro';
@@ -2325,10 +2428,14 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(roCheckbox.checked).toBe(false);
     roCheckbox.checked = true;
     roCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.waitFor(() => {
+      expect(roCheckbox.checked).toBe(true);
+    });
 
     (host.querySelector('[data-testid="webdav-save-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => {
+      expect(store.getConnection('webdav:default')).toBeDefined();
+    });
 
     const saved = store.getConnection('webdav:default');
     expect(saved?.providerType).toBe('webdav');
@@ -2366,7 +2473,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-file-ReadOnly.epub"]')).not.toBeNull();
+    });
 
     expect(host.querySelector('[data-testid="cloud-upload-btn"]')).toBeNull();
     expect(host.querySelector('[data-testid="cloud-new-folder-btn"]')).toBeNull();
@@ -2460,66 +2569,86 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-new-folder-btn"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-folder-OldFolder"]')).not.toBeNull();
+    });
 
     // 1. Create folder validation rejects ".." / "/" and creates valid folder
     (host.querySelector('[data-testid="cloud-new-folder-btn"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 15));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-new-folder-input"]')).not.toBeNull();
+    });
     const nfInput = host.querySelector('[data-testid="cloud-new-folder-input"]') as HTMLInputElement;
     nfInput.value = 'Bad/Folder';
     nfInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.resolve();
+    await Promise.resolve();
     (host.querySelector('[data-testid="cloud-new-folder-submit"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 15));
-    expect(host.querySelector('[data-testid="cloud-new-folder-modal"]')?.textContent).toContain('/');
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-new-folder-modal"] .error-banner')?.textContent).toContain('/');
+    });
 
     nfInput.value = 'AddedDir';
     nfInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-new-folder-modal"] .error-banner')).toBeNull();
+    });
     (host.querySelector('[data-testid="cloud-new-folder-submit"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-folder-AddedDir"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-folder-AddedDir"]')).not.toBeNull();
+    });
 
     // 1b. Upload file via hidden multi-file picker
     const uploadInput = host.querySelector('[data-testid="cloud-upload-file-input"]') as HTMLInputElement;
     const uploadFile = new File([new Uint8Array([1, 2, 3])], 'Uploaded.fb2', { type: 'text/xml' });
     Object.defineProperty(uploadInput, 'files', { value: [uploadFile], configurable: true });
     uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-file-Uploaded.fb2"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-file-Uploaded.fb2"]')).not.toBeNull();
+    });
 
     // 2. Rename OldFolder -> RenamedFolder via context menu, evicting descendant caches & rewriting catalog path
     (host.querySelector('[data-testid="cloud-entry-menu-btn-OldFolder"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 15));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-menu-rename-OldFolder"]')).not.toBeNull();
+    });
     (host.querySelector('[data-testid="cloud-menu-rename-OldFolder"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 15));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-rename-input"]')).not.toBeNull();
+    });
     const renameInput = host.querySelector('[data-testid="cloud-rename-input"]') as HTMLInputElement;
     renameInput.value = 'RenamedFolder';
     renameInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.resolve();
+    await Promise.resolve();
     (host.querySelector('[data-testid="cloud-rename-submit"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 40));
-
-    expect(host.querySelector('[data-testid="cloud-folder-RenamedFolder"]')).not.toBeNull();
-    expect(await getCachedDirectoryListing('webdav:rw', 'OldFolder')).toBeNull();
-    expect(await getCachedDirectoryListing('webdav:rw', 'OldFolder/Sub')).toBeNull();
-    const renamedCat = await getLocalMetadataCatalog('webdav:rw');
-    expect(renamedCat?.entries.some((e) => e.path === 'RenamedFolder/Child.fb2')).toBe(true);
+    await vi.waitFor(async () => {
+      expect(host.querySelector('[data-testid="cloud-folder-RenamedFolder"]')).not.toBeNull();
+      expect(await getCachedDirectoryListing('webdav:rw', 'OldFolder')).toBeNull();
+      expect(await getCachedDirectoryListing('webdav:rw', 'OldFolder/Sub')).toBeNull();
+      const renamedCat = await getLocalMetadataCatalog('webdav:rw');
+      expect(renamedCat?.entries.some((e) => e.path === 'RenamedFolder/Child.fb2')).toBe(true);
+    });
 
     // 3. Delete RenamedFolder with folder warning confirmation -> prunes catalog entries cleanly
     (host.querySelector('[data-testid="cloud-entry-menu-btn-RenamedFolder"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 15));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-menu-delete-RenamedFolder"]')).not.toBeNull();
+    });
     (host.querySelector('[data-testid="cloud-menu-delete-RenamedFolder"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 15));
-    const delDialog = host.querySelector('[data-testid="confirm-dialog"]');
-    expect(delDialog?.textContent).toContain('RenamedFolder');
-    expect(delDialog?.textContent).toContain('contents');
+    await vi.waitFor(() => {
+      const delDialog = host.querySelector('[data-testid="confirm-dialog"]');
+      expect(delDialog).not.toBeNull();
+      expect(delDialog?.textContent).toContain('RenamedFolder');
+      expect(delDialog?.textContent).toContain('contents');
+    });
     (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 40));
-
-    expect(host.querySelector('[data-testid="cloud-folder-RenamedFolder"]')).toBeNull();
-    const afterDelCat = await getLocalMetadataCatalog('webdav:rw');
-    expect(afterDelCat?.entries.map((e) => e.path)).toEqual(['Book.epub']);
+    await vi.waitFor(async () => {
+      expect(host.querySelector('[data-testid="cloud-folder-RenamedFolder"]')).toBeNull();
+      const afterDelCat = await getLocalMetadataCatalog('webdav:rw');
+      expect(afterDelCat?.entries.map((e) => e.path)).toEqual(['Book.epub']);
+    });
   });
 
   it('LibraryView renders horizontal Quick Sources strip above Recent books and CloudBrowserView steps up parent folders on ← & popstate', async () => {
@@ -2569,11 +2698,11 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     window.location.hash = '#/library';
     render(h(LibraryView, {}), host);
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="quick-sources-strip"]')).not.toBeNull();
+    });
 
     // Quick Sources Strip appears above Recent books with cloud chip + Open from device
-    const strip = host.querySelector('[data-testid="quick-sources-strip"]');
-    expect(strip).not.toBeNull();
     const nasChip = host.querySelector('[data-testid="quick-source-webdav:nas"]') as HTMLButtonElement;
     const localChip = host.querySelector('[data-testid="quick-source-local"]') as HTMLButtonElement;
     expect(nasChip?.textContent).toContain('Home nas');
@@ -2581,37 +2710,45 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     // Click cloud chip -> opens CloudBrowserView at root
     nasChip.click();
-    await new Promise((r) => setTimeout(r, 60));
-    expect(host.querySelector('[data-testid="cloud-browser-view"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-browser-view"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-folder-Author"]')).not.toBeNull();
+    });
     const backBtn = host.querySelector('[data-testid="cloud-back-btn"]') as HTMLButtonElement;
     expect(backBtn.getAttribute('aria-label')).toBe('Back to Recent books');
 
     // Navigate Root -> Author -> Series
     (host.querySelector('[data-testid="cloud-folder-Author"]') as HTMLElement).click();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(backBtn.getAttribute('aria-label')).toBe('Up to parent folder');
+    await vi.waitFor(() => {
+      expect(backBtn.getAttribute('aria-label')).toBe('Up to parent folder');
+      expect(host.querySelector('[data-testid="cloud-folder-Series"]')).not.toBeNull();
+    });
     (host.querySelector('[data-testid="cloud-folder-Series"]') as HTMLElement).click();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-file-Tome.fb2"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-file-Tome.fb2"]')).not.toBeNull();
+    });
 
     // First ← click navigates UP from Author/Series -> Author (does NOT exit CloudBrowserView!)
     backBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-browser-view"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="cloud-folder-Series"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-browser-view"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-folder-Series"]')).not.toBeNull();
+    });
 
     // Simulate mobile browser Back swipe (`popstate`) into Root
     window.history.pushState(null, '', '#/cloud/webdav%3Anas');
     window.dispatchEvent(new PopStateEvent('popstate'));
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-folder-Author"]')).not.toBeNull();
-    expect(backBtn.getAttribute('aria-label')).toBe('Back to Recent books');
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-folder-Author"]')).not.toBeNull();
+      expect(backBtn.getAttribute('aria-label')).toBe('Back to Recent books');
+    });
 
     // Final ← click at root returns to Recent books (LibraryView)
     backBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
-    expect(host.querySelector('[data-testid="cloud-browser-view"]')).toBeNull();
-    expect(host.querySelector('[data-testid="recent-books-section"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="cloud-browser-view"]')).toBeNull();
+      expect(host.querySelector('[data-testid="recent-books-section"]')).not.toBeNull();
+    });
   });
 
   it('CloudBrowserView displays "Updated" badge when remote eTag/size/mtime changed and refreshes cached book on upload overwrite', async () => {
@@ -2702,27 +2839,27 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await new Promise((r) => setTimeout(r, 60));
-
-    // Shows "Updated" badge while cached book has older eTag
-    const updatedBadge = host.querySelector('[data-testid="cloud-updated-Serial.fb2"]');
-    expect(updatedBadge).not.toBeNull();
-    expect(updatedBadge?.textContent).toBe('Updated');
+    await vi.waitFor(() => {
+      // Shows "Updated" badge while cached book has older eTag
+      const updatedBadge = host.querySelector('[data-testid="cloud-updated-Serial.fb2"]');
+      expect(updatedBadge).not.toBeNull();
+      expect(updatedBadge?.textContent).toBe('Updated');
+    });
 
     // Overwrite via uploadFile -> immediately refreshes cached book & recalculates % and fileSize
     const uploadInput = host.querySelector('[data-testid="cloud-upload-file-input"]') as HTMLInputElement;
     const v2File = new File([v2Bytes], 'Serial.fb2', { type: 'text/xml', lastModified: 12_000 });
     Object.defineProperty(uploadInput, 'files', { value: [v2File], configurable: true });
     uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 120));
-
-    expect(libRefreshes).toBeGreaterThanOrEqual(1);
-    const refreshedMeta = await getBookMetadata(v1Hash);
-    expect(refreshedMeta?.remoteEtag).toBe('etag-uploaded-v2');
-    expect(refreshedMeta?.fileSize).toBe(v2Bytes.byteLength);
-    expect(refreshedMeta?.chapterCount).toBe(2);
-    const refreshedState = await getBookState(v1Hash);
-    expect(refreshedState?.percent).toBeLessThan(35);
-    expect(refreshedState?.percent).toBeGreaterThan(15);
+    await vi.waitFor(async () => {
+      expect(libRefreshes).toBeGreaterThanOrEqual(1);
+      const refreshedMeta = await getBookMetadata(v1Hash);
+      expect(refreshedMeta?.remoteEtag).toBe('etag-uploaded-v2');
+      expect(refreshedMeta?.fileSize).toBe(v2Bytes.byteLength);
+      expect(refreshedMeta?.chapterCount).toBe(2);
+      const refreshedState = await getBookState(v1Hash);
+      expect(refreshedState?.percent).toBeLessThan(35);
+      expect(refreshedState?.percent).toBeGreaterThan(15);
+    });
   });
 });
