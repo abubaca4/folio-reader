@@ -334,6 +334,41 @@
   font-size: 0.85rem;
 }
 
+.quick-sources-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.quick-sources-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.quick-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.83rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quick-source-chip:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
 .slim-cache-bar-info {
   display: flex;
   align-items: center;
@@ -412,7 +447,8 @@
 
 .badge-pinned,
 .badge-cached,
-.badge-cached-green {
+.badge-cached-green,
+.badge-updated {
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 0.74rem;
@@ -424,6 +460,11 @@
 .badge-cached-green {
   color: var(--color-success);
   border-color: var(--color-success);
+}
+
+.badge-updated {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
 }
 
 .badge-cloud-source {

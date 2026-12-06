@@ -39,8 +39,10 @@ async function preserveExistingMetadataAndCleanChapters(
     providerHash: existing.providerHash,
     syncBookId: existing.syncBookId,
     remoteEtag: existing.remoteEtag,
+    remoteRev: existing.remoteRev,
     remoteSize: existing.remoteSize,
     remoteMtime: existing.remoteMtime,
+    remoteLastModified: existing.remoteLastModified,
   };
   await putBookMetadata(merged);
   return merged;

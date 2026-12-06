@@ -443,6 +443,12 @@ export const en = {
   'library.folderCreated': 'Created folder "{name}".',
   'library.entryRenamed': 'Renamed to "{name}".',
   'library.entryDeleted': 'Deleted "{name}".',
+  'library.upToParentFolder': 'Up to parent folder',
+  'library.backToRecentBooks': 'Back to Recent books',
+  'library.quickSourcesAria': 'Quick book sources',
+  'library.quickSourceDevice': 'Open from device',
+  'library.cloudUpdatedBadge': 'Updated',
+  'library.cloudBookRefreshed': 'Updated "{name}" from cloud.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -42,6 +42,7 @@ import {
   saveLocalMetadataCatalog,
   upsertLocalProgressIndexForBook,
 } from '@/sync';
+import { computePathHash } from '@/utils/pathHash';
 import type { BookMetadata } from '@/types/book';
 import {
   CloudBrowserView,
@@ -2519,5 +2520,209 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(host.querySelector('[data-testid="cloud-folder-RenamedFolder"]')).toBeNull();
     const afterDelCat = await getLocalMetadataCatalog('webdav:rw');
     expect(afterDelCat?.entries.map((e) => e.path)).toEqual(['Book.epub']);
+  });
+
+  it('LibraryView renders horizontal Quick Sources strip above Recent books and CloudBrowserView steps up parent folders on ← & popstate', async () => {
+    const kv = new Map<string, string>();
+    const store = new ConnectionStore({
+      storage: {
+        getItem: (k) => kv.get(k) ?? null,
+        setItem: (k, v) => kv.set(k, v),
+        removeItem: (k) => kv.delete(k),
+      },
+    });
+    store.upsertWebDavConnection({
+      sourceId: 'webdav:nas',
+      displayName: 'Home nas',
+      baseUrl: 'http://localhost:8095/dav',
+      booksRootPath: '',
+    });
+    setConnectionStoreForTests(store);
+
+    const mockProvider: BookSourceProvider = {
+      sourceId: 'webdav:nas',
+      providerType: 'webdav',
+      displayName: 'Home nas',
+      canWrite: true,
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async (relPath) => {
+        if (relPath === '') {
+          return [{ id: 'a', name: 'Author', relativePath: 'Author', isFolder: true, size: 0, mtime: 100 }];
+        }
+        if (relPath === 'Author') {
+          return [{ id: 's', name: 'Series', relativePath: 'Author/Series', isFolder: true, size: 0, mtime: 100 }];
+        }
+        if (relPath === 'Author/Series') {
+          return [{ id: 'b', name: 'Tome.fb2', relativePath: 'Author/Series/Tome.fb2', isFolder: false, size: 512, mtime: 100 }];
+        }
+        return [];
+      },
+      getFileMeta: async () => null,
+      downloadFileStream: async () => new ReadableStream(),
+    };
+    const origGet = store.getBookSourceProvider.bind(store);
+    vi.spyOn(store, 'getBookSourceProvider').mockImplementation((id) =>
+      id === 'webdav:nas' ? mockProvider : origGet(id)
+    );
+
+    window.location.hash = '#/library';
+    render(h(LibraryView, {}), host);
+    await new Promise((r) => setTimeout(r, 40));
+
+    // Quick Sources Strip appears above Recent books with cloud chip + Open from device
+    const strip = host.querySelector('[data-testid="quick-sources-strip"]');
+    expect(strip).not.toBeNull();
+    const nasChip = host.querySelector('[data-testid="quick-source-webdav:nas"]') as HTMLButtonElement;
+    const localChip = host.querySelector('[data-testid="quick-source-local"]') as HTMLButtonElement;
+    expect(nasChip?.textContent).toContain('Home nas');
+    expect(localChip?.textContent).toContain('Open from device');
+
+    // Click cloud chip -> opens CloudBrowserView at root
+    nasChip.click();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(host.querySelector('[data-testid="cloud-browser-view"]')).not.toBeNull();
+    const backBtn = host.querySelector('[data-testid="cloud-back-btn"]') as HTMLButtonElement;
+    expect(backBtn.getAttribute('aria-label')).toBe('Back to Recent books');
+
+    // Navigate Root -> Author -> Series
+    (host.querySelector('[data-testid="cloud-folder-Author"]') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(backBtn.getAttribute('aria-label')).toBe('Up to parent folder');
+    (host.querySelector('[data-testid="cloud-folder-Series"]') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-file-Tome.fb2"]')).not.toBeNull();
+
+    // First ← click navigates UP from Author/Series -> Author (does NOT exit CloudBrowserView!)
+    backBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-browser-view"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cloud-folder-Series"]')).not.toBeNull();
+
+    // Simulate mobile browser Back swipe (`popstate`) into Root
+    window.history.pushState(null, '', '#/cloud/webdav%3Anas');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-folder-Author"]')).not.toBeNull();
+    expect(backBtn.getAttribute('aria-label')).toBe('Back to Recent books');
+
+    // Final ← click at root returns to Recent books (LibraryView)
+    backBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-browser-view"]')).toBeNull();
+    expect(host.querySelector('[data-testid="recent-books-section"]')).not.toBeNull();
+  });
+
+  it('CloudBrowserView displays "Updated" badge when remote eTag/size/mtime changed and refreshes cached book on upload overwrite', async () => {
+    const sampleV1 = `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><author><first-name>A</first-name><last-name>B</last-name></author><book-title>Serial</book-title></title-info></description><body><section><title><p>Ch1</p></title><p>${'X'.repeat(800)}</p></section></body></FictionBook>`;
+    const sampleV2 = `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><author><first-name>A</first-name><last-name>B</last-name></author><book-title>Serial</book-title></title-info></description><body><section><title><p>Ch1</p></title><p>${'X'.repeat(800)}</p></section><section><title><p>Ch2</p></title><p>${'Y'.repeat(800)}</p></section></body></FictionBook>`;
+    const v2Bytes = new TextEncoder().encode(sampleV2);
+    setPlatformFileStore(createMemoryFileStore());
+    const v1Hash = await computePathHash('cloud/webdav:upd/Serial.fb2');
+
+    await putBookMetadata(
+      makeBook({
+        pathHash: v1Hash,
+        relativePath: 'cloud/webdav:upd/Serial.fb2',
+        fileName: 'Serial.fb2',
+        title: 'Serial',
+        sourceId: 'webdav:upd',
+        opfsKey: `raw_${v1Hash}_Serial.fb2`,
+        fileSize: sampleV1.length,
+        totalChars: 800,
+        chapterCount: 1,
+        chapterWeights: [800],
+        chapterIds: ['ch0'],
+        remoteEtag: 'etag-old',
+        remoteSize: sampleV1.length,
+        remoteMtime: 1000,
+      })
+    );
+    await putBookState({
+      pathHash: v1Hash,
+      updatedAt: 5000,
+      percent: 50,
+      anchor: {
+        chapterId: 'ch0',
+        chapterIndex: 0,
+        blockIndex: 1,
+        charOffset: 50,
+        contextBefore: 'XX',
+        contextAfter: 'XX',
+        globalPercent: 50,
+        updatedAt: 5000,
+      },
+    });
+
+    let remoteMeta: CloudFileEntry = {
+      id: 'Serial.fb2',
+      name: 'Serial.fb2',
+      relativePath: 'Serial.fb2',
+      isFolder: false,
+      size: v2Bytes.byteLength,
+      mtime: 9000,
+      eTag: 'etag-external-new',
+    };
+    const provider: BookSourceProvider = {
+      sourceId: 'webdav:upd',
+      providerType: 'webdav',
+      displayName: 'Update NAS',
+      canWrite: true,
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async () => [remoteMeta],
+      getFileMeta: async () => remoteMeta,
+      downloadFileStream: async () => new ReadableStream(),
+      uploadFile: async (_parent, file) => {
+        remoteMeta = {
+          ...remoteMeta,
+          size: file.size,
+          mtime: 12_000,
+          eTag: 'etag-uploaded-v2',
+        };
+      },
+    };
+
+    const cachedBooks = [await getBookMetadata(v1Hash)].filter(Boolean) as BookMetadata[];
+    let libRefreshes = 0;
+    render(
+      h(CloudBrowserView, {
+        sourceProvider: provider,
+        cachedBooks,
+        progressIndex: [],
+        busy: false,
+        onBack: () => {},
+        onLibraryRefresh: () => {
+          libRefreshes += 1;
+        },
+        onOpenCloudBook: () => {},
+        onCacheOrPinCloudBook: () => {},
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Shows "Updated" badge while cached book has older eTag
+    const updatedBadge = host.querySelector('[data-testid="cloud-updated-Serial.fb2"]');
+    expect(updatedBadge).not.toBeNull();
+    expect(updatedBadge?.textContent).toBe('Updated');
+
+    // Overwrite via uploadFile -> immediately refreshes cached book & recalculates % and fileSize
+    const uploadInput = host.querySelector('[data-testid="cloud-upload-file-input"]') as HTMLInputElement;
+    const v2File = new File([v2Bytes], 'Serial.fb2', { type: 'text/xml', lastModified: 12_000 });
+    Object.defineProperty(uploadInput, 'files', { value: [v2File], configurable: true });
+    uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(libRefreshes).toBeGreaterThanOrEqual(1);
+    const refreshedMeta = await getBookMetadata(v1Hash);
+    expect(refreshedMeta?.remoteEtag).toBe('etag-uploaded-v2');
+    expect(refreshedMeta?.fileSize).toBe(v2Bytes.byteLength);
+    expect(refreshedMeta?.chapterCount).toBe(2);
+    const refreshedState = await getBookState(v1Hash);
+    expect(refreshedState?.percent).toBeLessThan(35);
+    expect(refreshedState?.percent).toBeGreaterThan(15);
   });
 });

@@ -1,12 +1,49 @@
 export type AppRoute =
-  | { name: 'library' }
+  | { name: 'library'; cloudSourceId?: string; cloudPath?: string }
   | { name: 'reader'; pathHash?: string }
   | { name: 'settings' };
+
+export function parseCloudHashRoute(
+  hash: string
+): { sourceId: string; path: string } | null {
+  const cleaned = hash.replace(/^#\/?/, '').trim();
+  if (!cleaned.startsWith('cloud/')) {
+    return null;
+  }
+  const qIdx = cleaned.indexOf('?');
+  const routePart = qIdx >= 0 ? cleaned.slice(0, qIdx) : cleaned;
+  const queryPart = qIdx >= 0 ? cleaned.slice(qIdx + 1) : '';
+  const rawSourceId = routePart.slice('cloud/'.length);
+  let sourceId = '';
+  try {
+    sourceId = decodeURIComponent(rawSourceId).trim();
+  } catch {
+    sourceId = rawSourceId.trim();
+  }
+  if (!sourceId) return null;
+  const params = new URLSearchParams(queryPart);
+  const rawPath = (params.get('path') ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return { sourceId, path: rawPath };
+}
+
+export function formatCloudHashRoute(sourceId: string, cloudPath = ''): string {
+  const normPath = cloudPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const base = `#/cloud/${encodeURIComponent(sourceId)}`;
+  return normPath ? `${base}?path=${encodeURIComponent(normPath)}` : base;
+}
 
 export function parseHashRoute(hash: string): AppRoute {
   const cleaned = hash.replace(/^#\/?/, '').trim();
   if (!cleaned || cleaned === 'library') {
     return { name: 'library' };
+  }
+  const cloud = parseCloudHashRoute(hash);
+  if (cloud) {
+    return {
+      name: 'library',
+      cloudSourceId: cloud.sourceId,
+      cloudPath: cloud.path,
+    };
   }
   if (cleaned === 'settings') {
     return { name: 'settings' };
@@ -24,7 +61,9 @@ export function parseHashRoute(hash: string): AppRoute {
 export function formatHashRoute(route: AppRoute): string {
   switch (route.name) {
     case 'library':
-      return '#/library';
+      return route.cloudSourceId
+        ? formatCloudHashRoute(route.cloudSourceId, route.cloudPath ?? '')
+        : '#/library';
     case 'settings':
       return '#/settings';
     case 'reader':

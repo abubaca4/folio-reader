@@ -14,6 +14,7 @@ import {
   WebDavServerIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
+import { formatCloudHashRoute, parseCloudHashRoute } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CloudStorageError,
@@ -21,9 +22,11 @@ import {
   evictDirectoryCachePrefix,
   formatCloudError,
   getAllCoverThumbnails,
+  getBookMetadata,
   getCachedDirectoryListing,
   getConnectionStore,
   isSupportedCloudBookFileName,
+  joinRelativePosixPath,
   listCachedDirectoriesForAccount,
   listPartialDownloadsForAccount,
   normalizeCachedDirectoryPath,
@@ -36,18 +39,22 @@ import {
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
+  getCloudSyncEngine,
   getLocalMetadataCatalog,
+  hasRemoteBookVersionChanged,
   matchBookIdentity,
   matchRemoteEntryProgress,
   type MetadataCatalogEntry,
   type MetadataCatalogFile,
   type ProgressIndexEntry,
+  refreshCachedCloudBookFromFile,
   subscribeMetadataCatalogUpdated,
   syncRemoteMetadataCatalogIfNeeded,
   updateLocalMetadataCatalogOnDeleteOrRename,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
+import { computePathHash } from '@/utils/pathHash';
 import { CloudSearchWorkerClient } from './cloudSearchClient';
 import { MetadataCatalogScanControl } from './MetadataCatalogScanControl';
 
@@ -73,11 +80,13 @@ export interface CloudBrowserViewProps {
   cachedBooks: BookMetadata[];
   progressIndex: readonly ProgressIndexEntry[];
   busy: boolean;
+  initialPath?: string;
   partialRefreshNonce?: number;
   lookupHint?: string | null;
   onBack: () => void;
   onOpenCloudBook: (entry: CloudFileEntry) => void;
   onCacheOrPinCloudBook: (entry: CloudFileEntry, cachedMeta?: BookMetadata) => void;
+  onLibraryRefresh?: () => void;
 }
 
 const VIEW_MODE_STORAGE_KEY = 'folio-reader-cloud-view-mode-v1';
@@ -258,6 +267,12 @@ function getFileExtensionLabel(name: string): string {
   return 'FILE';
 }
 
+function getParentCloudPath(rawPath: string): string {
+  const norm = normalizeCachedDirectoryPath(rawPath);
+  const slashIdx = norm.lastIndexOf('/');
+  return slashIdx > 0 ? norm.slice(0, slashIdx) : '';
+}
+
 function formatCatalogMetaLine(entry: MetadataCatalogEntry): string {
   const parts: string[] = [];
   if (entry.title) parts.push(entry.title);
@@ -275,11 +290,13 @@ export function CloudBrowserView({
   cachedBooks,
   progressIndex,
   busy,
+  initialPath = '',
   partialRefreshNonce = 0,
   lookupHint,
   onBack,
   onOpenCloudBook,
   onCacheOrPinCloudBook,
+  onLibraryRefresh,
 }: CloudBrowserViewProps) {
   const { t } = useI18n();
   const [connState] = useCloudConnections();
@@ -404,11 +421,59 @@ export function CloudBrowserView({
   const loadDirectory = useCallback(
     async (
       rawPath: string,
-      options?: { explicitRefresh?: boolean; folderMeta?: { eTag?: string; mtime?: number } }
-    ) => {
+      options?: {
+        explicitRefresh?: boolean;
+        folderMeta?: { eTag?: string; mtime?: number };
+        historyMode?: 'push' | 'replace' | 'none';
+      }
+    ): Promise<CloudFileEntry[] | null> => {
       const normalized = normalizeCachedDirectoryPath(rawPath);
       const seq = ++loadSeqRef.current;
       const explicitRefresh = Boolean(options?.explicitRefresh);
+
+      if (
+        options?.historyMode === 'push' &&
+        typeof window !== 'undefined' &&
+        typeof window.history?.pushState === 'function'
+      ) {
+        const targetHash = formatCloudHashRoute(sourceProvider.sourceId, normalized);
+        if (window.location.hash !== targetHash) {
+          const prevState =
+            window.history.state && typeof window.history.state === 'object'
+              ? (window.history.state as Record<string, unknown>)
+              : {};
+          window.history.pushState(
+            {
+              ...prevState,
+              folioCloudSourceId: sourceProvider.sourceId,
+              folioCloudPath: normalized,
+            },
+            '',
+            targetHash
+          );
+        }
+      } else if (
+        options?.historyMode === 'replace' &&
+        typeof window !== 'undefined' &&
+        typeof window.history?.replaceState === 'function'
+      ) {
+        const targetHash = formatCloudHashRoute(sourceProvider.sourceId, normalized);
+        if (window.location.hash !== targetHash) {
+          const prevState =
+            window.history.state && typeof window.history.state === 'object'
+              ? (window.history.state as Record<string, unknown>)
+              : {};
+          window.history.replaceState(
+            {
+              ...prevState,
+              folioCloudSourceId: sourceProvider.sourceId,
+              folioCloudPath: normalized,
+            },
+            '',
+            targetHash
+          );
+        }
+      }
 
       setCurrentPath(normalized);
       setErrorMsg(null);
@@ -416,7 +481,7 @@ export function CloudBrowserView({
       let hadCached = false;
       try {
         const cached = await getCachedDirectoryListing(sourceProvider.sourceId, normalized);
-        if (loadSeqRef.current !== seq) return;
+        if (loadSeqRef.current !== seq) return null;
         if (cached) {
           hadCached = true;
           setEntries(filterSupportedEntries(cached.entries));
@@ -428,7 +493,7 @@ export function CloudBrowserView({
           setIsUpdating(false);
         }
       } catch {
-        if (loadSeqRef.current !== seq) return;
+        if (loadSeqRef.current !== seq) return null;
         setEntries(null);
         setLoading(true);
         setIsUpdating(false);
@@ -443,11 +508,12 @@ export function CloudBrowserView({
           filtered,
           options?.folderMeta
         ).catch(() => {});
-        if (loadSeqRef.current !== seq) return;
+        if (loadSeqRef.current !== seq) return null;
         setEntries(filtered);
         setErrorMsg(null);
+        return filtered;
       } catch (err) {
-        if (loadSeqRef.current !== seq) return;
+        if (loadSeqRef.current !== seq) return null;
         if (isNotFoundCloudError(err)) {
           await evictDirectoryCachePrefix(sourceProvider.sourceId, normalized).catch(() => {});
           setEntries([]);
@@ -458,6 +524,7 @@ export function CloudBrowserView({
             setErrorMsg(formatCloudError(err, tRef.current));
           }
         }
+        return null;
       } finally {
         if (loadSeqRef.current === seq) {
           setLoading(false);
@@ -493,8 +560,31 @@ export function CloudBrowserView({
     setSubfolderSearchProgress(null);
     setCatalogStatusMsg(null);
     setVisibleCount(CLOUD_LIST_RENDER_BATCH_SIZE);
-    void loadDirectory('');
-  }, [sourceProvider, loadDirectory]);
+
+    let startPath = initialPath;
+    if (typeof window !== 'undefined') {
+      const parsed = parseCloudHashRoute(window.location.hash);
+      if (parsed && parsed.sourceId === sourceProvider.sourceId) {
+        startPath = parsed.path;
+      }
+    }
+    void loadDirectory(startPath, { historyMode: 'none' });
+  }, [sourceProvider, initialPath, loadDirectory]);
+
+  // Keep subfolder in sync with mobile/OS browser Back gesture (`popstate`)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopstate = () => {
+      const parsed = parseCloudHashRoute(window.location.hash);
+      if (parsed && parsed.sourceId === sourceProvider.sourceId) {
+        void loadDirectory(parsed.path, { historyMode: 'none' });
+      }
+    };
+    window.addEventListener('popstate', onPopstate);
+    return () => {
+      window.removeEventListener('popstate', onPopstate);
+    };
+  }, [sourceProvider.sourceId, loadDirectory]);
 
   // Cross-device auto-apply + catalog load from IndexedDB (fetching remote only when missing/newer)
   useEffect(() => {
@@ -1073,6 +1163,7 @@ export function CloudBrowserView({
       setCrawlDiscoveredEntries([]);
       void loadDirectory(entry.relativePath, {
         folderMeta: { eTag: entry.eTag, mtime: entry.mtime },
+        historyMode: 'push',
       });
       return;
     }
@@ -1081,10 +1172,27 @@ export function CloudBrowserView({
     }
   };
 
+  const handleHeaderBackClick = () => {
+    if (currentPath !== '') {
+      const parentPath = getParentCloudPath(currentPath);
+      bfsAbortRef.current?.abort();
+      bfsAbortRef.current = null;
+      setSubfolderSearchProgress(null);
+      setSearchQuery('');
+      setDebouncedQuery('');
+      setRemoteSearchResults(null);
+      setCrawlDiscoveredEntries([]);
+      void loadDirectory(parentPath, { historyMode: 'push' });
+      return;
+    }
+    onBack();
+  };
+
   const getEntryMetaInfo = (entry: CloudFileEntry) => {
     if (entry.isFolder) {
       return {
         cachedMeta: undefined,
+        hasRemoteUpdate: false,
         catMeta: undefined as MetadataCatalogEntry | undefined,
         thumbUrl: undefined as string | undefined,
         resumePct: null as number | null,
@@ -1096,6 +1204,7 @@ export function CloudBrowserView({
     const normLower = normalizeCachedDirectoryPath(entry.relativePath).toLowerCase();
     const catMeta = catalogByLowerPath.get(normLower);
     const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
+    const hasRemoteUpdate = Boolean(cachedMeta && hasRemoteBookVersionChanged(cachedMeta, entry));
     const partialRec = !cachedMeta
       ? partialsByRemotePath.get(normalizeCachedDirectoryPath(entry.relativePath).toLowerCase())
       : undefined;
@@ -1134,6 +1243,7 @@ export function CloudBrowserView({
     const pct = progressMatch ? Math.round(progressMatch.entry.p * 10) / 10 : null;
     return {
       cachedMeta,
+      hasRemoteUpdate,
       catMeta,
       thumbUrl,
       resumePct,
@@ -1218,7 +1328,7 @@ export function CloudBrowserView({
     const controller = new AbortController();
     uploadAbortRef.current = controller;
     setErrorMsg(null);
-    let uploadedCount = 0;
+    const uploadedFiles: File[] = [];
 
     try {
       for (let i = 0; i < files.length; i++) {
@@ -1244,16 +1354,54 @@ export function CloudBrowserView({
           },
           controller.signal
         );
-        uploadedCount += 1;
+        uploadedFiles.push(file);
       }
-      if (uploadedCount > 0) {
-        setCatalogStatusMsg(t('library.uploadComplete', { count: uploadedCount }));
-        await loadDirectory(currentPath, { explicitRefresh: true });
+      if (uploadedFiles.length > 0) {
+        setCatalogStatusMsg(t('library.uploadComplete', { count: uploadedFiles.length }));
+        const refreshedEntries = await loadDirectory(currentPath, {
+          explicitRefresh: true,
+          historyMode: 'none',
+        });
+
+        let refreshedAnyCachedBook = false;
+        for (const uploadedFile of uploadedFiles) {
+          const validName = validateCloudEntryName(uploadedFile.name);
+          if (!validName) continue;
+          const relPath = joinRelativePosixPath(currentPath, validName);
+          const expectedLocalPath = `cloud/${sourceProvider.sourceId}/${relPath.replace(/^\/+/, '')}`;
+          const pathHash = await computePathHash(expectedLocalPath);
+          const existingCached =
+            cachedByRelativePath.get(relPath.toLowerCase()) ??
+            (await getBookMetadata(pathHash));
+          if (!existingCached) continue;
+
+          const liveEntry: CloudFileEntry = refreshedEntries?.find(
+            (item) => !item.isFolder && item.relativePath.toLowerCase() === relPath.toLowerCase()
+          ) ?? {
+            id: relPath,
+            name: validName,
+            relativePath: relPath,
+            isFolder: false,
+            size: uploadedFile.size,
+            mtime: uploadedFile.lastModified || Date.now(),
+          };
+          await refreshCachedCloudBookFromFile({
+            sourceProvider,
+            entry: liveEntry,
+            file: uploadedFile,
+            existingMeta: existingCached,
+            syncEngine: getCloudSyncEngine(),
+          }).catch(() => {});
+          refreshedAnyCachedBook = true;
+        }
+        if (refreshedAnyCachedBook) {
+          onLibraryRefresh?.();
+        }
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        if (uploadedCount > 0) {
-          await loadDirectory(currentPath, { explicitRefresh: true });
+        if (uploadedFiles.length > 0) {
+          await loadDirectory(currentPath, { explicitRefresh: true, historyMode: 'none' });
         }
       } else {
         setErrorMsg(formatCloudError(err, t));
@@ -1416,7 +1564,8 @@ export function CloudBrowserView({
     entry: CloudFileEntry,
     pct: number | null,
     cachedMeta?: BookMetadata,
-    resumePct: number | null = null
+    resumePct: number | null = null,
+    hasRemoteUpdate = false
   ) => (
     <>
       {pct !== null && (
@@ -1427,6 +1576,11 @@ export function CloudBrowserView({
       {cachedMeta && (
         <span class={cachedMeta.isPinned ? 'badge-pinned' : 'badge-cached-green'}>
           {cachedMeta.isPinned ? t('library.pinned') : t('library.cached')}
+        </span>
+      )}
+      {cachedMeta && hasRemoteUpdate && (
+        <span class="badge-updated" data-testid={`cloud-updated-${entry.name}`}>
+          {t('library.cloudUpdatedBadge')}
         </span>
       )}
       {!cachedMeta && resumePct !== null && (
@@ -1514,8 +1668,17 @@ export function CloudBrowserView({
             type="button"
             class="nav-btn"
             data-testid="cloud-back-btn"
-            aria-label={t('reader.backToLibrary')}
-            onClick={onBack}
+            title={
+              currentPath !== ''
+                ? t('library.upToParentFolder')
+                : t('library.backToRecentBooks')
+            }
+            aria-label={
+              currentPath !== ''
+                ? t('library.upToParentFolder')
+                : t('library.backToRecentBooks')
+            }
+            onClick={handleHeaderBackClick}
           >
             <BackHistoryIcon className="ui-icon" />
           </button>
@@ -1773,7 +1936,7 @@ export function CloudBrowserView({
           class={`cloud-crumb-btn ${currentPath === '' ? 'cloud-crumb-active' : ''}`}
           onClick={() => {
             setSearchQuery('');
-            void loadDirectory('');
+            void loadDirectory('', { historyMode: 'push' });
           }}
         >
           {t('library.catalogRoot')}
@@ -1789,7 +1952,7 @@ export function CloudBrowserView({
                 class={`cloud-crumb-btn ${isCurrent ? 'cloud-crumb-active' : ''}`}
                 onClick={() => {
                   setSearchQuery('');
-                  void loadDirectory(targetPath);
+                  void loadDirectory(targetPath, { historyMode: 'push' });
                 }}
               >
                 {seg}
@@ -1879,8 +2042,16 @@ export function CloudBrowserView({
             </thead>
             <tbody>
               {visibleEntries.map((entry) => {
-                const { cachedMeta, catMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
-                  getEntryMetaInfo(entry);
+                const {
+                  cachedMeta,
+                  hasRemoteUpdate,
+                  catMeta,
+                  thumbUrl,
+                  resumePct,
+                  pct,
+                  typeLabel,
+                  dateLabel,
+                } = getEntryMetaInfo(entry);
                 return (
                   <tr
                     key={entry.relativePath}
@@ -1907,7 +2078,13 @@ export function CloudBrowserView({
                             <div class="muted cloud-entry-subpath">{entry.relativePath}</div>
                           )}
                         </div>
-                        {renderProgressAndCacheInline(entry, pct, cachedMeta, resumePct)}
+                        {renderProgressAndCacheInline(
+                          entry,
+                          pct,
+                          cachedMeta,
+                          resumePct,
+                          hasRemoteUpdate
+                        )}
                       </div>
                     </td>
                     <td class="muted cloud-col-mtime">{dateLabel || '—'}</td>
@@ -1931,8 +2108,16 @@ export function CloudBrowserView({
           data-view-mode={viewMode}
         >
           {visibleEntries.map((entry) => {
-            const { cachedMeta, catMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
-              getEntryMetaInfo(entry);
+            const {
+              cachedMeta,
+              hasRemoteUpdate,
+              catMeta,
+              thumbUrl,
+              resumePct,
+              pct,
+              typeLabel,
+              dateLabel,
+            } = getEntryMetaInfo(entry);
             const isIconTileMode =
               viewMode === 'xlarge' ||
               viewMode === 'large' ||
@@ -1987,7 +2172,13 @@ export function CloudBrowserView({
                       <>
                         <span>{typeLabel}</span>
                         <span>{formatBytes(entry.size)}</span>
-                        {renderProgressAndCacheInline(entry, pct, cachedMeta, resumePct)}
+                        {renderProgressAndCacheInline(
+                          entry,
+                          pct,
+                          cachedMeta,
+                          resumePct,
+                          hasRemoteUpdate
+                        )}
                       </>
                     ) : (
                       <>
@@ -1997,13 +2188,25 @@ export function CloudBrowserView({
                         {pct !== null && (
                           <>
                             {' • '}
-                            {renderProgressAndCacheInline(entry, pct, cachedMeta, resumePct)}
+                            {renderProgressAndCacheInline(
+                              entry,
+                              pct,
+                              cachedMeta,
+                              resumePct,
+                              hasRemoteUpdate
+                            )}
                           </>
                         )}
                         {pct === null && (cachedMeta || resumePct !== null) && (
                           <>
                             {' '}
-                            {renderProgressAndCacheInline(entry, null, cachedMeta, resumePct)}
+                            {renderProgressAndCacheInline(
+                              entry,
+                              null,
+                              cachedMeta,
+                              resumePct,
+                              hasRemoteUpdate
+                            )}
                           </>
                         )}
                       </>

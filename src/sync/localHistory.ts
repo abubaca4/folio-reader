@@ -1,4 +1,6 @@
 import { getPlatform } from '@/platform';
+import { resolveChapterIndexForAnchor } from '@/reader/anchor';
+import { buildChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
 import { ensureCoverThumbnailForBook } from '@/storage/coverThumbnails';
 import {
   getBookMetadata,
@@ -18,6 +20,55 @@ import {
 } from './bookIdentity';
 
 const progressIndexListeners = new Set<(entries: ProgressIndexEntry[]) => void>();
+
+export function recalculateBookStateAfterReplace(
+  prevMeta: BookMetadata,
+  updatedMeta: BookMetadata,
+  savedState: BookStateRecord | undefined,
+  nowMs = Date.now()
+): BookStateRecord | undefined {
+  if (!savedState) return undefined;
+  const prevMetrics = buildChapterMetrics(prevMeta);
+  const newMetrics = buildChapterMetrics(updatedMeta);
+
+  if (savedState.anchor) {
+    const resolvedCh = resolveChapterIndexForAnchor(updatedMeta, savedState.anchor);
+    const oldChIdx = Math.min(Math.max(0, savedState.anchor.chapterIndex), prevMetrics.chapterCount - 1);
+    const oldTargetChar =
+      (Math.max(0, Math.min(100, savedState.percent)) / 100) * prevMetrics.totalWeight;
+    const oldChStart = prevMetrics.cumulativeStarts[oldChIdx] ?? 0;
+    const approxOldOffsetInChapter = Math.max(0, oldTargetChar - oldChStart);
+    const newChWeight = newMetrics.weights[resolvedCh] ?? 1;
+    const clampedFrac = Math.max(
+      0,
+      Math.min(1, approxOldOffsetInChapter / Math.max(1, newChWeight))
+    );
+    const newPercent = computeGlobalPercent(newMetrics, resolvedCh, clampedFrac);
+    return {
+      ...savedState,
+      percent: newPercent,
+      updatedAt: Math.max(savedState.updatedAt, nowMs),
+      anchor: {
+        ...savedState.anchor,
+        chapterIndex: resolvedCh,
+        globalPercent: newPercent,
+        updatedAt: nowMs,
+      },
+    };
+  }
+
+  const prevWeight = Math.max(1, prevMetrics.totalWeight);
+  const newWeight = Math.max(1, newMetrics.totalWeight);
+  const scaled = Math.max(
+    0,
+    Math.min(100, Math.round((((savedState.percent / 100) * prevWeight) / newWeight) * 10000) / 100)
+  );
+  return {
+    ...savedState,
+    percent: scaled,
+    updatedAt: Math.max(savedState.updatedAt, nowMs),
+  };
+}
 
 export function subscribeLocalProgressIndexUpdates(
   listener: (entries: ProgressIndexEntry[]) => void

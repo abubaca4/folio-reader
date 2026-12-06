@@ -19,7 +19,10 @@ import {
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { computeSampledContentHash, matchBookIdentity } from './bookIdentity';
-import { upsertLocalProgressIndexForBook } from './localHistory';
+import {
+  recalculateBookStateAfterReplace,
+  upsertLocalProgressIndexForBook,
+} from './localHistory';
 import {
   downloadCloudFileResumable,
   type DownloadProgressInfo,
@@ -31,6 +34,8 @@ export interface OpenCloudBookOptions {
   entry: CloudFileEntry;
   zipCodepage?: ZipCodepage;
   pinAfterCache?: boolean;
+  /** When true (e.g. opening cached book from LibraryView while online), probe `getFileMeta`. */
+  checkRemoteUpdate?: boolean;
   syncEngine?: CloudSyncEngine | null;
   onProgress?: (progress: ParseProgress) => void;
   onDownloadProgress?: (info: DownloadProgressInfo) => void;
@@ -43,6 +48,7 @@ export type OpenCloudBookResult =
       metadata: BookMetadata;
       state?: BookStateRecord;
       fromCache: boolean;
+      updatedFromCloud?: boolean;
     }
   | {
       kind: 'archive-directory';
@@ -64,6 +70,114 @@ function resolveSourceUri(provider: BookSourceProvider, remotePath: string): str
     providerType: provider.providerType,
     relativePath: remotePath,
   });
+}
+
+/**
+ * Compares a locally cached book's stored remote version fingerprint against a fresh
+ * cloud entry (`etag`/`rev`, `size`, and `lastModified`/`mtime`).
+ */
+export function hasRemoteBookVersionChanged(
+  local: Pick<BookMetadata, 'remoteEtag' | 'remoteRev' | 'remoteSize' | 'remoteMtime' | 'remoteLastModified'>,
+  remote: Pick<CloudFileEntry, 'eTag' | 'size' | 'mtime'>
+): boolean {
+  const localTag = local.remoteEtag ?? local.remoteRev;
+  if (localTag && remote.eTag) {
+    if (localTag !== remote.eTag) return true;
+    return remote.size > 0 && local.remoteSize !== undefined && local.remoteSize !== remote.size;
+  }
+  const localTime = local.remoteMtime ?? local.remoteLastModified;
+  if (remote.size > 0 && local.remoteSize !== undefined && local.remoteSize !== remote.size) {
+    return true;
+  }
+  if (remote.mtime > 0 && localTime !== undefined && localTime !== remote.mtime) {
+    return true;
+  }
+  if (localTag !== undefined && remote.eTag !== undefined && localTag !== remote.eTag) {
+    return true;
+  }
+  return false;
+}
+
+function withRemoteVersionFields(
+  meta: BookMetadata,
+  provider: BookSourceProvider,
+  entry: Pick<CloudFileEntry, 'eTag' | 'size' | 'mtime' | 'providerHash'>,
+  extras?: { sourceUri?: string; contentHash?: string; syncBookId?: string; isPinned?: boolean }
+): BookMetadata {
+  return {
+    ...meta,
+    sourceId: provider.sourceId,
+    ...(extras?.sourceUri !== undefined ? { sourceUri: extras.sourceUri } : {}),
+    ...(extras?.contentHash !== undefined ? { contentHash: extras.contentHash } : {}),
+    ...(extras?.syncBookId !== undefined ? { syncBookId: extras.syncBookId } : {}),
+    ...(extras?.isPinned !== undefined ? { isPinned: extras.isPinned } : {}),
+    providerHash: entry.providerHash ?? meta.providerHash,
+    remoteEtag: entry.eTag,
+    ...(provider.providerType === 'dropbox' && entry.eTag ? { remoteRev: entry.eTag } : {}),
+    remoteSize: entry.size,
+    remoteMtime: entry.mtime,
+    remoteLastModified: entry.mtime,
+  };
+}
+
+/**
+ * Immediately refreshes a locally cached book after THIS client replaces its cloud file via
+ * `uploadFile`, writing the uploaded `File` into OPFS cleanly (no duplicate download), preserving
+ * the reading anchor, and recalculating `%` and `fileSize` in IndexedDB + `progressIndex`.
+ */
+export async function refreshCachedCloudBookFromFile(params: {
+  sourceProvider: BookSourceProvider;
+  entry: CloudFileEntry;
+  file: File;
+  existingMeta: BookMetadata;
+  zipCodepage?: ZipCodepage;
+  syncEngine?: CloudSyncEngine | null;
+}): Promise<{ metadata: BookMetadata; state?: BookStateRecord } | null> {
+  const { sourceProvider, entry, file, existingMeta, zipCodepage = 'auto', syncEngine } = params;
+  const platform = getPlatform();
+  const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
+  const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, cleanRemotePath);
+  const targetOpfsKey = existingMeta.opfsKey || `raw_${existingMeta.pathHash}_${entry.name}`;
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+  await platform.fileStore.writeFromStream(targetOpfsKey, stream);
+
+  const ingestRes = await importBookFromOpfsFile({
+    opfsKey: targetOpfsKey,
+    relativePath: localRelPath,
+    fileName: entry.name,
+    zipCodepage,
+  });
+  if (ingestRes.kind !== 'book') {
+    return null;
+  }
+
+  const blob = await platform.fileStore.getFile(targetOpfsKey);
+  const newContentHash = blob ? await computeSampledContentHash(blob) : existingMeta.contentHash;
+  const updatedMeta = withRemoteVersionFields(ingestRes.metadata, sourceProvider, entry, {
+    sourceUri: existingMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+    contentHash: newContentHash,
+    syncBookId: existingMeta.syncBookId,
+    isPinned: existingMeta.isPinned,
+  });
+  await putBookMetadata(updatedMeta);
+
+  const prevState = await getBookState(existingMeta.pathHash);
+  const updatedState = recalculateBookStateAfterReplace(existingMeta, updatedMeta, prevState);
+  if (updatedState) {
+    await putBookState(updatedState);
+  }
+  await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
+  if (syncEngine) {
+    await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
+  }
+  return { metadata: updatedMeta, state: updatedState };
 }
 
 /**
@@ -98,6 +212,88 @@ export async function openOrCacheCloudBook(
     }
     const latestMeta = (await getBookMetadata(expectedPathHash)) ?? existingMeta;
     const existingState = await getBookState(expectedPathHash);
+
+    let effectiveEntry = entry;
+    let shouldRefreshUpdated = hasRemoteBookVersionChanged(latestMeta, effectiveEntry);
+    if (!shouldRefreshUpdated && options.checkRemoteUpdate) {
+      const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (online && (await sourceProvider.isAuthenticated().catch(() => false))) {
+        try {
+          const liveMeta = await Promise.race([
+            sourceProvider.getFileMeta(cleanRemotePath),
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+          ]);
+          if (liveMeta && !liveMeta.isFolder) {
+            effectiveEntry = liveMeta;
+            shouldRefreshUpdated = hasRemoteBookVersionChanged(latestMeta, liveMeta);
+          }
+        } catch {
+          // Offline/network errors fall back seamlessly to the cached copy.
+        }
+      }
+    }
+
+    if (!shouldRefreshUpdated) {
+      return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
+    }
+
+    // Remote file changed: download & re-parse while preserving reading anchor & recalculating %/fileSize
+    try {
+      onProgress?.({ stage: 'reading', percent: 2 });
+      const finalOpfsKey = latestMeta.opfsKey || `raw_${expectedPathHash}_${effectiveEntry.name}`;
+      const dl = await downloadCloudFileResumable({
+        sourceProvider,
+        entry: { ...effectiveEntry, relativePath: cleanRemotePath },
+        finalOpfsKey,
+        fileStore: platform.fileStore,
+        signal,
+        onProgress: (info) => {
+          onDownloadProgress?.(info);
+          const scaled = Math.min(20, Math.round(info.percent * 0.2));
+          onProgress?.({ stage: 'reading', percent: scaled });
+        },
+      });
+      const reparsed = await importBookFromOpfsFile({
+        opfsKey: dl.opfsKey,
+        relativePath: localRelPath,
+        fileName: effectiveEntry.name,
+        zipCodepage,
+        onProgress,
+      });
+      if (reparsed.kind === 'book') {
+        const blob = await platform.fileStore.getFile(dl.opfsKey);
+        const newContentHash = blob ? await computeSampledContentHash(blob) : latestMeta.contentHash;
+        const updatedMeta = withRemoteVersionFields(reparsed.metadata, sourceProvider, effectiveEntry, {
+          sourceUri: latestMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+          contentHash: newContentHash,
+          syncBookId: latestMeta.syncBookId,
+          isPinned: latestMeta.isPinned,
+        });
+        await putBookMetadata(updatedMeta);
+
+        const updatedState = recalculateBookStateAfterReplace(latestMeta, updatedMeta, existingState);
+        if (updatedState) {
+          await putBookState(updatedState);
+        }
+        await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
+        if (syncEngine) {
+          await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
+        }
+        return {
+          kind: 'book',
+          metadata: updatedMeta,
+          state: updatedState,
+          fromCache: false,
+          updatedFromCloud: true,
+        };
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      // Fall back seamlessly to cached copy if download fails offline
+      return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
+    }
     return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
   }
 
@@ -172,17 +368,11 @@ export async function openOrCacheCloudBook(
     }
   }
 
-  meta = {
-    ...meta,
-    sourceId: sourceProvider.sourceId,
+  meta = withRemoteVersionFields(meta, sourceProvider, entry, {
     sourceUri,
     contentHash: contentHash || meta.contentHash,
-    providerHash: entry.providerHash,
-    remoteEtag: entry.eTag,
-    remoteSize: entry.size,
-    remoteMtime: entry.mtime,
     syncBookId: matchedBookId ?? meta.syncBookId,
-  };
+  });
   if (pinAfterCache) {
     meta.isPinned = true;
     await cache.ensurePersistentStorage();

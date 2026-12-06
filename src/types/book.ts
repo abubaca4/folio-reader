@@ -37,8 +37,10 @@ export interface BookMetadata {
   providerHash?: string;
   syncBookId?: string;
   remoteEtag?: string;
+  remoteRev?: string;
   remoteSize?: number;
   remoteMtime?: number;
+  remoteLastModified?: number;
   opfsKey?: string;
   archiveInnerPath?: string;
   zipCodepage?: ZipCodepage;

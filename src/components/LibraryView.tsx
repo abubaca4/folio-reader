@@ -25,7 +25,7 @@ import {
   saveZipCodepage,
 } from '@/parsers/localImportHelper';
 import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/parserClient';
-import { navigateTo } from '@/router/hashRouter';
+import { formatCloudHashRoute, navigateTo, parseCloudHashRoute } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
@@ -43,11 +43,13 @@ import {
   resolveCanonicalBookThumbnailId,
   type StorageBreakdown,
   stripLocalCloudCachePrefix,
+  useCloudConnections,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
   DownloadInterruptedError,
   getCloudSyncEngine,
+  hasRemoteBookVersionChanged,
   matchBookIdentity,
   normalizePathSuffix,
   openOrCacheCloudBook,
@@ -333,6 +335,7 @@ export interface LibraryViewProps {
 
 export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: LibraryViewProps) {
   const { t } = useI18n();
+  const [connState] = useCloudConnections();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressPointRef = useRef<{ x: number; y: number } | null>(null);
@@ -363,7 +366,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
-  const [activeCloudSourceId, setActiveCloudSourceId] = useState<string | null>(null);
+  const [activeCloudSourceId, setActiveCloudSourceId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const parsed = parseCloudHashRoute(window.location.hash);
+    return parsed?.sourceId ?? null;
+  });
   const [cloudLookupHint, setCloudLookupHint] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [contextItem, setContextItem] = useState<UnifiedHistoryItem | null>(null);
@@ -394,6 +401,56 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     archiveName: string;
     entries: ZipBookEntry[];
   } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncCloudFromHash = () => {
+      const parsed = parseCloudHashRoute(window.location.hash);
+      if (parsed) {
+        setActiveCloudSourceId(parsed.sourceId);
+      } else {
+        setActiveCloudSourceId(null);
+      }
+    };
+    window.addEventListener('popstate', syncCloudFromHash);
+    window.addEventListener('hashchange', syncCloudFromHash);
+    return () => {
+      window.removeEventListener('popstate', syncCloudFromHash);
+      window.removeEventListener('hashchange', syncCloudFromHash);
+    };
+  }, []);
+
+  const openCloudBrowserForSource = useCallback((sourceId: string, cloudPath = '') => {
+    if (typeof window !== 'undefined' && typeof window.history?.pushState === 'function') {
+      const targetHash = formatCloudHashRoute(sourceId, cloudPath);
+      if (window.location.hash !== targetHash) {
+        const prevState =
+          window.history.state && typeof window.history.state === 'object'
+            ? (window.history.state as Record<string, unknown>)
+            : {};
+        window.history.pushState(
+          { ...prevState, folioCloudSourceId: sourceId, folioCloudPath: cloudPath },
+          '',
+          targetHash
+        );
+      }
+    }
+    setActiveCloudSourceId(sourceId);
+  }, []);
+
+  const closeCloudBrowser = useCallback(() => {
+    setActiveCloudSourceId(null);
+    setCloudLookupHint(null);
+    if (typeof window !== 'undefined' && typeof window.history?.pushState === 'function') {
+      if (parseCloudHashRoute(window.location.hash)) {
+        const prevState =
+          window.history.state && typeof window.history.state === 'object'
+            ? (window.history.state as Record<string, unknown>)
+            : {};
+        window.history.pushState({ ...prevState, folioCloudSourceId: null }, '', '#/library');
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (openMenuSeq !== prevMenuSeqRef.current) {
@@ -858,6 +915,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         return;
       }
       await refreshLibrary();
+      if (res.kind === 'book' && res.updatedFromCloud) {
+        showToast(t('library.cloudBookRefreshed', { name: res.metadata.title || entry.name }));
+      }
       if (!options?.cacheOnly) {
         setCloudLookupHint(null);
         navigateTo({ name: 'reader', pathHash: res.metadata.pathHash });
@@ -913,7 +973,30 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
 
   const handleOpenHistoryItem = async (item: UnifiedHistoryItem) => {
     if (item.localBook) {
-      navigateTo({ name: 'reader', pathHash: item.localBook.pathHash });
+      const cached = item.localBook;
+      const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (online && cached.sourceId && cached.opfsKey) {
+        try {
+          const provider = await resolveProviderForCloudItem(cached);
+          if (provider) {
+            const cleanPath = stripLocalCloudCachePrefix(cached.relativePath);
+            const outerPath = cleanPath.includes('::')
+              ? cleanPath.slice(0, cleanPath.indexOf('::'))
+              : cleanPath;
+            const liveMeta = await Promise.race([
+              provider.getFileMeta(outerPath),
+              new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+            ]);
+            if (liveMeta && !liveMeta.isFolder && hasRemoteBookVersionChanged(cached, liveMeta)) {
+              await openCloudEntry(provider, liveMeta);
+              return;
+            }
+          }
+        } catch {
+          // Offline or metadata probe failure falls back seamlessly to cached copy
+        }
+      }
+      navigateTo({ name: 'reader', pathHash: cached.pathHash });
       return;
     }
     if (!isSupportedReaderFormat(item.format)) {
@@ -1143,10 +1226,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           busy={busyLabel !== null}
           partialRefreshNonce={partialRefreshNonce}
           lookupHint={cloudLookupHint}
-          onBack={() => {
-            setActiveCloudSourceId(null);
-            setCloudLookupHint(null);
-          }}
+          onBack={closeCloudBrowser}
+          onLibraryRefresh={() => void refreshLibrary()}
           onOpenCloudBook={(entry) => void openCloudEntry(activeCloudProvider, entry)}
           onCacheOrPinCloudBook={(entry, cachedMeta) => {
             if (cachedMeta) {
@@ -1160,7 +1241,49 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           }}
         />
       ) : (
-        <section class="card" data-testid="recent-books-section">
+        <>
+          <div
+            class="quick-sources-strip"
+            role="navigation"
+            aria-label={t('library.quickSourcesAria')}
+            data-testid="quick-sources-strip"
+          >
+            {connState.connections
+              .filter((c) => c.enabled)
+              .map((conn) => (
+                <button
+                  key={conn.sourceId}
+                  type="button"
+                  class="quick-source-chip"
+                  data-testid={`quick-source-${conn.sourceId}`}
+                  onClick={() => {
+                    setCloudLookupHint(null);
+                    openCloudBrowserForSource(conn.sourceId);
+                  }}
+                >
+                  {conn.providerType === 'webdav' ? (
+                    <WebDavServerIcon className="ui-icon" />
+                  ) : (
+                    <DropboxIcon className="ui-icon" />
+                  )}
+                  <span>{conn.displayName}</span>
+                </button>
+              ))}
+            <button
+              type="button"
+              class="quick-source-chip"
+              data-testid="quick-source-local"
+              onClick={() => {
+                pendingLocalMatchRef.current = null;
+                fileInputRef.current?.click();
+              }}
+            >
+              <LocalFileIcon className="ui-icon" />
+              <span>{t('library.quickSourceDevice')}</span>
+            </button>
+          </div>
+
+          <section class="card" data-testid="recent-books-section">
           <div class="library-header-row">
             <h1 style={{ margin: 0, fontSize: '1.25rem' }}>{t('library.recentTitle')}</h1>
           </div>
@@ -1355,6 +1478,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
             </>
           )}
         </section>
+        </>
       )}
 
       {showClearConfirm && (
@@ -1491,7 +1615,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         }}
         onOpenCloudSource={(sourceId) => {
           setCloudLookupHint(null);
-          setActiveCloudSourceId(sourceId);
+          openCloudBrowserForSource(sourceId);
         }}
         onOpenCloudConnections={() => setConnectionsOpen(true)}
         onImportDevBook={(entry) => void importDevTestBook(entry)}
@@ -1528,7 +1652,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
             const hint = formatBookLookupHint(uncachedPromptState.item);
             setUncachedPromptState(null);
             setCloudLookupHint(hint);
-            setActiveCloudSourceId(sourceId);
+            openCloudBrowserForSource(sourceId);
           }}
           onCancel={() => {
             setUncachedPromptState(null);

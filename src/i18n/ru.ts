@@ -446,4 +446,10 @@ export const ru: Record<TranslationKey, string> = {
   'library.folderCreated': 'Создана папка «{name}».',
   'library.entryRenamed': 'Переименовано в «{name}».',
   'library.entryDeleted': 'Удалено: «{name}».',
+  'library.upToParentFolder': 'В родительскую папку',
+  'library.backToRecentBooks': 'К недавним книгам',
+  'library.quickSourcesAria': 'Источники книг',
+  'library.quickSourceDevice': 'С устройства',
+  'library.cloudUpdatedBadge': 'Обновлён',
+  'library.cloudBookRefreshed': 'Книга «{name}» обновлена из облака.',
 };

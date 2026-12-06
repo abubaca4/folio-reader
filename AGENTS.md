@@ -222,15 +222,17 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 * **Detecting Updated Book Files in Cloud**:
 
-  * Store `{ sourceId, relativePath, remoteEtag, remoteSize, remoteMtime }` alongside every cloud-cached book entry in IndexedDB.
+  * Pass `cache: 'no-store'` on WebDAV `PROPFIND`, `HEAD`, and `GET` reads (when `init?.cache` is unset) so browser HTTP caches never mask replaced files on the server.
 
-  * When opening a cloud-cached book:
+  * Store `{ sourceId, relativePath, remoteEtag, remoteRev, remoteSize, remoteMtime, remoteLastModified }` alongside every cloud-cached book entry in IndexedDB (`BookMetadata`).
 
-    1. Open immediately from local cache (< 200 ms, offline-first).
+  * When opening a cloud-cached book (from `LibraryView` Recent or `CloudBrowserView`):
 
-    2. If online and the book's source is authenticated, run a non-blocking background `getFileMeta(relativePath)` check (or compare against the source's latest catalog).
+    1. Open immediately from local cache (< 200 ms, offline-first) when offline or unauthenticated. When online, run a quick bounded metadata probe (`getFileMeta(relativePath)` with short timeout, falling back cleanly to the cached copy offline/on network error) and compare `eTag`/`rev`/`size`/`mtime`/`lastModified`.
 
-    3. If `eTag`, `size`, or `mtime` changed, download the updated file in the background to OPFS, re-parse in the Web Worker, update `contentHash`, **re-resolve the saved structural reading anchor** into the new version, update local cache metadata, and seamlessly refresh (with a subtle toast notification).
+    2. If `eTag`, `rev`, `size`, or `mtime` changed, download the updated file to OPFS, re-parse in the Web Worker, **re-resolve the saved structural `ReadingAnchor`** & reading `%` (`recalculateBookStateAfterReplace`) into the updated `fileSize`/`chapterWeights`, update `contentHash`/`progressIndex`, and show a localized refresh toast.
+
+  * When overwriting a cached cloud book via `CloudBrowserView` `uploadFile`, immediately re-ingest & recalculate its cached metadata, `fileSize`, reading anchor, and `%` from the uploaded `File`.
 
 ## 4. Book Formats, Archives & Large-File Pipeline
 
@@ -430,7 +432,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Library / File Browser (Recent-First + Library Side Drawer)**:
 
-  * **Main Screen (Recent History)**: Defaults directly to the **Recent Books** list with reading `%` and last-read date (matched from `progress-index.json.gz`). Supports drag-and-drop of local files on desktop.
+  * **Main Screen (Recent History & Quick Sources Strip)**: Defaults directly to the **Recent Books** list with reading `%` and last-read date (matched from `progress-index.json.gz`), headed by a compact, horizontally scrollable **Quick Sources Strip** (`Open from <Source>` pill chips per enabled `BookSourceProvider` plus `"Open from device"` at the end). Supports drag-and-drop of local files on desktop.
 
   * **Compact Top Cache Bar**: A slim single-line bar at the top showing current **Book Cache** size (book payloads only, excluding service data) + a **Clear** button (clears unpinned book cache after confirmation).
 
@@ -445,7 +447,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * **Library Side Drawer** (same slide-out drawer pattern as Reader):
     * **Open from file** (local file picker in Web PWA; in future Tauri local mode, opens the built-in directory browser for the configured local library folder).
-    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens `CloudBrowserView` directly; if 2+ are connected → shows source picker first, then `CloudBrowserView` with SWR local per-path IndexedDB caching, writable file management (`Upload` + drag-and-drop, `New folder`, per-item `⋮` `Rename` / `Delete` confirmation with local directory cache & catalog eviction/pruning when `canWrite === true`), non-blocking **Web Worker search & sort** (`0ms` local/metadata worker dispatch, `250ms` remote searchFiles/BFS debounce, monotonic `requestId` cancellation, `60`-item `IntersectionObserver` incremental rendering), strict separation between default `entry.name` search and opt-in **"By metadata"** catalog search across `title`/`authors`/`series`, matched `coverThumbnails` cover art, responsive default view mode `details` on desktop `>= 768px` / `list` on mobile `< 768px`, all 7 Explorer view modes `xlarge`/`large`/`medium`/`small` + single-column `list` + `details` + `tiles`, Latin-first natural sorting, and persisted `foldersFirst` toggle).
+    * **Open from cloud** (if 1 cloud `BookSourceProvider` is connected → opens `CloudBrowserView` directly; if 2+ are connected → shows source picker first, or open a specific source directly from the Quick Sources Strip; syncs subfolder path with browser history via `#/cloud/<sourceId>?path=...` + `popstate` so the top-left `←` button and mobile OS Back gesture step up one parent folder when nested and return to Recent books only at root, with dynamic *"Up to parent folder"* / *"Back to Recent books"* labels; shows `"Updated"` badge when remote `eTag`/`rev`/`size`/`mtime` differs from the local cached copy; SWR local per-path IndexedDB caching, writable file management (`Upload` + drag-and-drop with immediate cached book refresh on overwrite, `New folder`, per-item `⋮` `Rename` / `Delete` confirmation with local directory cache & catalog eviction/pruning when `canWrite === true`), non-blocking **Web Worker search & sort** (`0ms` local/metadata worker dispatch, `250ms` remote searchFiles/BFS debounce, monotonic `requestId` cancellation, `60`-item `IntersectionObserver` incremental rendering), strict separation between default `entry.name` search and opt-in **"By metadata"** catalog search across `title`/`authors`/`series`, matched `coverThumbnails` cover art, responsive default view mode `details` on desktop `>= 768px` / `list` on mobile `< 768px`, all 7 Explorer view modes `xlarge`/`large`/`medium`/`small` + single-column `list` + `details` + `tiles`, Latin-first natural sorting, and persisted `foldersFirst` toggle).
     * **Cloud Connections Management**: add/remove/edit cloud providers via `+ Add connection` (auto-applying `cloud-config.json` when books subfolder is left empty), enable opt-in **Extended metadata catalog & search** + manual scan button with traffic confirmation dialog and cancelable progress, switch the active **Sync Backend** (`SyncProvider`) through the state-aware probe + migration/overwrite dialog (or non-destructive Local-only fallback), and clearly label capabilities: **"Books + Sync"** (e.g., Dropbox, WebDAV) vs. **"Sync only"** (e.g., Google Drive `appDataFolder`).
     * **ZIP Filename Encoding** setting (`Auto` / `UTF-8` / `CP866` / `Windows-1251`) lives inside this drawer.
 

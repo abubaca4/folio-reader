@@ -737,5 +737,30 @@ describe('WebDavProvider & WebDAV Integration', () => {
     await expect(readOnlyProvider.createFolder('', 'Folder')).rejects.toMatchObject({
       code: 'MISSING_PERMISSIONS',
     });
+
+    // 6. PROPFIND, HEAD, and GET requests always pass cache: 'no-store' to avoid stale HTTP caching
+    const observedCacheModes: Array<{ method: string; cache?: RequestCache }> = [];
+    const noCacheProvider = new WebDavProvider({
+      baseUrl: 'https://nas.example.com/dav',
+      fetchFn: async (_input, init) => {
+        const method = (init?.method ?? 'GET').toUpperCase();
+        observedCacheModes.push({ method, cache: init?.cache });
+        if (method === 'PROPFIND') {
+          return new Response(
+            `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,
+            { status: 207 }
+          );
+        }
+        return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+      },
+    });
+    await noCacheProvider.listDirectory('');
+    await noCacheProvider.getSyncFileMeta('progress-index.json.gz');
+    await noCacheProvider.downloadFileStream('Book.fb2');
+    expect(observedCacheModes.map((m) => [m.method, m.cache])).toEqual([
+      ['PROPFIND', 'no-store'],
+      ['HEAD', 'no-store'],
+      ['GET', 'no-store'],
+    ]);
   });
 });

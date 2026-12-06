@@ -5,7 +5,6 @@ import {
 } from '@/i18n';
 import { getPlatform } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
-import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import {
   clearPersistedSyncCache,
   clearSyncQueue,
@@ -58,7 +57,9 @@ import {
   buildLocalProgressIndexEntry,
   extractCleanRemotePath,
   getProviderTypeFromSourceId,
+  recalculateBookStateAfterReplace,
   sortProgressIndexEntries,
+  upsertLocalProgressIndexForBook,
 } from './localHistory';
 
 export const PROGRESS_INDEX_PATH = 'progress-index.json.gz';
@@ -2134,27 +2135,20 @@ export class CloudSyncEngine {
       contentHash: newContentHash,
       providerHash: remoteMeta.providerHash,
       remoteEtag: remoteMeta.eTag,
+      ...(book.sourceId?.startsWith('dropbox') && remoteMeta.eTag ? { remoteRev: remoteMeta.eTag } : {}),
       remoteSize: remoteMeta.size,
       remoteMtime: remoteMeta.mtime,
+      remoteLastModified: remoteMeta.mtime,
     };
     await putBookMetadata(updatedMeta);
 
     const savedState = await getBookState(updatedMeta.pathHash);
-    let updatedState = savedState;
-    if (savedState?.anchor) {
-      const resolvedChapter = resolveChapterIndexForAnchor(updatedMeta, savedState.anchor);
-      if (resolvedChapter !== savedState.anchor.chapterIndex) {
-        updatedState = {
-          ...savedState,
-          anchor: {
-            ...savedState.anchor,
-            chapterIndex: resolvedChapter,
-          },
-        };
-        await putBookState(updatedState);
-      }
+    const updatedState = recalculateBookStateAfterReplace(book, updatedMeta, savedState);
+    if (updatedState) {
+      await putBookState(updatedState);
     }
 
+    await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
     await this.markBookStateDirty(updatedMeta.pathHash);
     this.emitRemoteBookUpdated(updatedMeta, updatedState);
     return { status: 'updated', metadata: updatedMeta, state: updatedState };

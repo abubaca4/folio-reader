@@ -411,7 +411,14 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
       );
     }
     try {
-      return await this.fetchFn(input, init);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const shouldBypassHttpCache =
+        init?.cache === undefined &&
+        (method === 'PROPFIND' || method === 'HEAD' || method === 'GET');
+      return await this.fetchFn(
+        input,
+        shouldBypassHttpCache ? { ...init, cache: 'no-store' } : init
+      );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         throw err;
