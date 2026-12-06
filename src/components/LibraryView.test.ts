@@ -298,13 +298,14 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(connBtn).not.toBeNull();
     expect(drawer?.querySelector('[data-testid="provider-capabilities-list"]')).toBeNull();
 
-    // Clicking Cloud Connections opens dedicated responsive modal with capability badges
+    // Clicking Cloud Connections opens scalable modal with Active Sync, connected card, and "+ Add connection" flow
     connBtn.click();
     await new Promise((r) => setTimeout(r, 30));
     const modal = host.querySelector('[data-testid="cloud-connections-modal"]');
     expect(modal).not.toBeNull();
     expect(modal?.textContent).toContain('Books + Sync');
-    expect(modal?.textContent).toContain('Sync only');
+    expect(modal?.querySelector('[data-testid="add-connection-btn"]')).not.toBeNull();
+    expect(modal?.querySelector('[data-testid="provider-capabilities-list"]')).toBeNull();
   });
 
   it('browses cached catalog-<sourceId>.json.gz in CloudBrowserView with download-free % and manual Refresh Catalog', async () => {

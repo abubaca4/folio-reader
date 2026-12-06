@@ -11,6 +11,7 @@ import {
   clearSyncQueue,
   ConnectionStore,
   type DropboxKeyValueStorage,
+  isBlockedMixedContentWebDavUrl,
   putBookMetadata,
   putBookState,
   resetConnectionStoreForTests,
@@ -349,12 +350,32 @@ describe('WebDavProvider & WebDAV Integration', () => {
       render(h(CloudConnectionsModal, { open: true, onClose: () => {} }), host);
       await new Promise((r) => setTimeout(r, 20));
 
-      (host.querySelector('[data-testid="toggle-add-webdav-btn"]') as HTMLButtonElement).click();
+      (host.querySelector('[data-testid="add-connection-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 20));
 
+      // Default Add Connection dropdown shows Dropbox + description
+      const providerSelect = host.querySelector(
+        '[data-testid="add-provider-type-select"]'
+      ) as HTMLSelectElement;
+      expect(providerSelect).not.toBeNull();
+      expect(providerSelect.value).toBe('dropbox');
+      expect(host.querySelector('[data-testid="provider-type-description"]')?.textContent).toContain(
+        'OAuth'
+      );
+      expect(host.querySelector('[data-testid="add-dropbox-form"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="add-webdav-form"]')).toBeNull();
+
+      // Switch provider dropdown to WebDAV -> renders WebDAV form with empty subfolder default
+      providerSelect.value = 'webdav';
+      providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(host.querySelector('[data-testid="add-dropbox-form"]')).toBeNull();
       const nameIn = host.querySelector('[data-testid="webdav-name-input"]') as HTMLInputElement;
       const urlIn = host.querySelector('[data-testid="webdav-url-input"]') as HTMLInputElement;
       const rootIn = host.querySelector('[data-testid="webdav-root-input"]') as HTMLInputElement;
+      expect(rootIn.value).toBe('');
+      expect(rootIn.placeholder).toBe('Books');
       nameIn.value = 'Synology NAS';
       nameIn.dispatchEvent(new Event('input', { bubbles: true }));
       urlIn.value = 'https://nas.local/dav';
@@ -456,5 +477,103 @@ describe('WebDavProvider & WebDAV Integration', () => {
     expect(cachedIdx[0]!.sourceUri).toBe('nas.local@webdav:/Fiction/Dune.epub');
     expect(cachedIdx[0]!.p).toBe(42.5);
     expect(cachedIdx[0]!.anchor?.chapterId).toBe('ch-1');
+  });
+
+  it('enforces trailing slashes, HTTPS mixed-content checks, two-step testConnection MKCOL, and PUT 409 retry', async () => {
+    // 1. Mixed-content check blocks non-local http:// from https:// pages while allowing localhost
+    expect(isBlockedMixedContentWebDavUrl('http://nas.local/dav', 'https:')).toBe(true);
+    expect(isBlockedMixedContentWebDavUrl('https://nas.local/dav', 'https:')).toBe(false);
+    expect(isBlockedMixedContentWebDavUrl('http://localhost:8080/dav', 'https:')).toBe(false);
+    expect(isBlockedMixedContentWebDavUrl('http://127.0.0.1:8080/dav', 'https:')).toBe(false);
+    expect(isBlockedMixedContentWebDavUrl('http://nas.local/dav', 'http:')).toBe(false);
+
+    // 2. Two-step testConnection(): base 207, missing nested subfolder 404 -> segment MKCOL -> 201
+    const trace: string[] = [];
+    const autoMkcolProvider = new WebDavProvider({
+      baseUrl: 'https://nas.example.com/dav',
+      booksRootPath: 'Library/Fiction',
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        trace.push(`${method} ${url}`);
+        if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/') {
+          return new Response('', { status: 207 });
+        }
+        if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/Library/Fiction/') {
+          return new Response('', { status: 404 });
+        }
+        if (method === 'MKCOL' && url === 'https://nas.example.com/dav/Library/') {
+          return new Response('', { status: 405 }); // parent already exists
+        }
+        if (method === 'MKCOL' && url === 'https://nas.example.com/dav/Library/Fiction/') {
+          return new Response('', { status: 201 });
+        }
+        throw new Error(`Unexpected ${method} ${url}`);
+      },
+    });
+    await expect(autoMkcolProvider.testConnection()).resolves.toBeUndefined();
+    expect(trace).toEqual([
+      'PROPFIND https://nas.example.com/dav/',
+      'PROPFIND https://nas.example.com/dav/Library/Fiction/',
+      'MKCOL https://nas.example.com/dav/Library/',
+      'MKCOL https://nas.example.com/dav/Library/Fiction/',
+    ]);
+
+    // 3. Read-only subfolder where MKCOL returns 403 -> SUBFOLDER_CREATE_FAILED
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const readOnlyProvider = new WebDavProvider({
+        baseUrl: 'https://nas.example.com/dav',
+        booksRootPath: 'MissingBooks',
+        fetchFn: async (input, init) => {
+          const url = String(input);
+          const method = init?.method ?? 'GET';
+          if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/') {
+            return new Response('', { status: 207 });
+          }
+          if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/MissingBooks/') {
+            return new Response('', { status: 404 });
+          }
+          if (method === 'MKCOL' && url === 'https://nas.example.com/dav/MissingBooks/') {
+            return new Response('Forbidden', { status: 403 });
+          }
+          return new Response('', { status: 500 });
+        },
+      });
+      await expect(readOnlyProvider.testConnection()).rejects.toMatchObject({
+        code: 'SUBFOLDER_CREATE_FAILED',
+      });
+    } finally {
+      errSpy.mockRestore();
+    }
+
+    // 4. writeSyncFile retries MKCOL + PUT when initial PUT hits 409 Conflict
+    let putCount = 0;
+    let mkcolCount = 0;
+    const retryProvider = new WebDavProvider({
+      baseUrl: 'https://nas.example.com/dav',
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'MKCOL') {
+          expect(url.endsWith('/')).toBe(true);
+          mkcolCount += 1;
+          return new Response('', { status: 201 });
+        }
+        if (method === 'PUT') {
+          putCount += 1;
+          if (putCount === 1) {
+            return new Response('Missing parent collection', { status: 409 });
+          }
+          return new Response('', { status: 201 });
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+    await expect(
+      retryProvider.writeSyncFile('settings.json', new TextEncoder().encode('{}'))
+    ).resolves.toBeUndefined();
+    expect(mkcolCount).toBe(2);
+    expect(putCount).toBe(2);
   });
 });

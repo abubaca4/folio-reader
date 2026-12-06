@@ -100,6 +100,8 @@ location /webdav/ {
     dav_ext_methods PROPFIND OPTIONS;
     create_full_put_path on;
     client_max_body_size 512M;
+    proxy_redirect http:// https://;
+    absolute_redirect off;
     auth_basic "Folio Reader WebDAV";
     auth_basic_user_file /etc/nginx/.htpasswd;
 }

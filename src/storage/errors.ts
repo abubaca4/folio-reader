@@ -14,6 +14,8 @@ export type CloudErrorCode =
   | 'PAYLOAD_TOO_LARGE'
   | 'SERVER_ERROR'
   | 'NETWORK_ERROR'
+  | 'MIXED_CONTENT'
+  | 'SUBFOLDER_CREATE_FAILED'
   | 'UNKNOWN';
 
 export class CloudStorageError extends Error {
@@ -52,6 +54,8 @@ const ERROR_CODE_TO_I18N_KEY: Record<CloudErrorCode, TranslationKey> = {
   PAYLOAD_TOO_LARGE: 'cloudError.PAYLOAD_TOO_LARGE',
   SERVER_ERROR: 'cloudError.SERVER_ERROR',
   NETWORK_ERROR: 'cloudError.NETWORK_ERROR',
+  MIXED_CONTENT: 'cloudError.MIXED_CONTENT',
+  SUBFOLDER_CREATE_FAILED: 'cloudError.SUBFOLDER_CREATE_FAILED',
   UNKNOWN: 'cloudError.UNKNOWN',
 };
 

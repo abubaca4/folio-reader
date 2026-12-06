@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
-import { DropboxIcon, WebDavServerIcon } from '@/components/icons';
+import { BackHistoryIcon, DropboxIcon, WebDavServerIcon } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CloudStorageError,
   DEFAULT_DROPBOX_APP_KEY,
   formatCloudError,
+  isBlockedMixedContentWebDavUrl,
   useCloudConnections,
   type WebDavAuthConfig,
   type WebDavConnectionConfig,
@@ -16,6 +17,9 @@ export interface CloudConnectionsModalProps {
   open: boolean;
   onClose: () => void;
 }
+
+type ModalViewMode = 'list' | 'add' | 'edit-webdav';
+type AddableProviderType = 'dropbox' | 'webdav';
 
 function getWebDavHostLabel(baseUrl: string): string {
   try {
@@ -29,12 +33,14 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
   const { t } = useI18n();
   const [connState, connStore] = useCloudConnections();
   const [authStatusMap, setAuthStatusMap] = useState<Record<string, boolean>>({});
-  const [showAddDropbox, setShowAddDropbox] = useState(false);
+  const [viewMode, setViewMode] = useState<ModalViewMode>('list');
+  const [selectedProviderType, setSelectedProviderType] =
+    useState<AddableProviderType>('dropbox');
+
   const [draftAppKey, setDraftAppKey] = useState(DEFAULT_DROPBOX_APP_KEY);
   const [draftSubfolder, setDraftSubfolder] = useState('');
   const [connectError, setConnectError] = useState<string | null>(null);
 
-  const [showWebDavForm, setShowWebDavForm] = useState(false);
   const [editingWebDavId, setEditingWebDavId] = useState<string | null>(null);
   const [wdName, setWdName] = useState('');
   const [wdUrl, setWdUrl] = useState('');
@@ -45,10 +51,19 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
   const [wdTestSuccess, setWdTestSuccess] = useState<string | null>(null);
   const [wdError, setWdError] = useState<string | null>(null);
 
-  useOverlayBackHandler(open, onClose);
+  useOverlayBackHandler(open, () => {
+    if (viewMode !== 'list') {
+      setViewMode('list');
+      setEditingWebDavId(null);
+    } else {
+      onClose();
+    }
+  });
 
   useEffect(() => {
     if (!open) {
+      setViewMode('list');
+      setEditingWebDavId(null);
       setConnectError(null);
       setWdError(null);
       setWdTestSuccess(null);
@@ -58,12 +73,17 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        if (viewMode !== 'list') {
+          setViewMode('list');
+          setEditingWebDavId(null);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose]);
+  }, [open, onClose, viewMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -114,8 +134,7 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
     }
   };
 
-  const openNewWebDavForm = () => {
-    setShowAddDropbox(false);
+  const resetWebDavDraft = () => {
     setEditingWebDavId(null);
     setWdName('');
     setWdUrl('');
@@ -124,11 +143,16 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
     setWdPassword('');
     setWdError(null);
     setWdTestSuccess(null);
-    setShowWebDavForm((v) => (editingWebDavId ? true : !v));
+  };
+
+  const openAddConnectionView = () => {
+    setConnectError(null);
+    resetWebDavDraft();
+    setSelectedProviderType('dropbox');
+    setViewMode('add');
   };
 
   const openEditWebDavForm = (conn: WebDavConnectionConfig) => {
-    setShowAddDropbox(false);
     setEditingWebDavId(conn.sourceId);
     setWdName(conn.displayName);
     setWdUrl(conn.baseUrl);
@@ -137,7 +161,7 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
     setWdPassword(conn.auth.type === 'basic' ? conn.auth.password : '');
     setWdError(null);
     setWdTestSuccess(null);
-    setShowWebDavForm(true);
+    setViewMode('edit-webdav');
   };
 
   const buildValidatedWebDavPayload = (): {
@@ -151,6 +175,10 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
       const parsed = new URL(cleanedUrl);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
         setWdError(t('library.webdavInvalidUrl'));
+        return null;
+      }
+      if (isBlockedMixedContentWebDavUrl(cleanedUrl)) {
+        setWdError(t('library.webdavMixedContent'));
         return null;
       }
       const auth: WebDavAuthConfig =
@@ -207,9 +235,12 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
       auth: payload.auth,
       enabled: true,
     });
-    setShowWebDavForm(false);
+    setViewMode('list');
     setEditingWebDavId(null);
   };
+
+  const showWebDavSection =
+    viewMode === 'edit-webdav' || (viewMode === 'add' && selectedProviderType === 'webdav');
 
   return (
     <div
@@ -231,363 +262,407 @@ export function CloudConnectionsModal({ open, onClose }: CloudConnectionsModalPr
         </div>
 
         <div class="modal-scroll-body" data-testid="drawer-cloud-connections">
-          <div class="cloud-conn-toolbar">
-            <label class="settings-field cloud-conn-toolbar-field">
-              <span class="muted" style={{ fontSize: '0.82rem' }}>
-                {t('library.syncBackendLabel')}
-              </span>
-              <select
-                class="select-control"
-                data-testid="drawer-sync-backend-select"
-                value={connState.activeSyncSourceId ?? ''}
-                onChange={(e) => {
-                  const val = (e.target as HTMLSelectElement).value;
-                  connStore.setActiveSyncSourceId(val || null);
-                  if (val) {
-                    void getCloudSyncEngine()?.syncNow({ forcePull: true, fullPush: true });
-                  }
-                }}
-              >
-                <option value="">{t('library.syncBackendNone')}</option>
-                {connState.connections.map((conn) => (
-                  <option key={conn.sourceId} value={conn.sourceId}>
-                    {conn.displayName} (
-                    {conn.providerType === 'dropbox'
-                      ? (conn.accountLabel ?? conn.sourceId)
-                      : getWebDavHostLabel(conn.baseUrl)}
-                    )
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-              <button
-                type="button"
-                class="primary-btn cloud-conn-add-btn"
-                data-testid="toggle-add-dropbox-btn"
-                onClick={() => {
-                  setShowWebDavForm(false);
-                  setShowAddDropbox((v) => !v);
-                }}
-              >
-                + {t('library.addDropbox')}
-              </button>
-              <button
-                type="button"
-                class="nav-btn cloud-conn-add-btn"
-                data-testid="toggle-add-webdav-btn"
-                onClick={openNewWebDavForm}
-              >
-                + {t('library.addWebdav')}
-              </button>
-            </div>
-          </div>
-
-          {connState.connections.length === 0 ? (
-            <p class="muted" style={{ fontSize: '0.86rem', margin: '0 0 10px' }}>
-              {t('library.noCloudSources')}
-            </p>
-          ) : (
-            <ul class="cloud-connections-list">
-              {connState.connections.map((conn) => {
-                const isAuthed = authStatusMap[conn.sourceId] ?? false;
-                const isActiveSync = connState.activeSyncSourceId === conn.sourceId;
-                const isWebDav = conn.providerType === 'webdav';
-                return (
-                  <li
-                    key={conn.sourceId}
-                    class="cloud-conn-card"
-                    data-testid={`conn-card-${conn.sourceId}`}
+          {viewMode === 'list' ? (
+            <>
+              <div class="cloud-conn-toolbar">
+                <label class="settings-field cloud-conn-toolbar-field">
+                  <span class="muted" style={{ fontSize: '0.82rem' }}>
+                    {t('library.syncBackendLabel')}
+                  </span>
+                  <select
+                    class="select-control"
+                    data-testid="drawer-sync-backend-select"
+                    value={connState.activeSyncSourceId ?? ''}
+                    onChange={(e) => {
+                      const val = (e.target as HTMLSelectElement).value;
+                      connStore.setActiveSyncSourceId(val || null);
+                      if (val) {
+                        void getCloudSyncEngine()?.syncNow({ forcePull: true, fullPush: true });
+                      }
+                    }}
                   >
-                    <div class="cloud-conn-header">
-                      <span class="cloud-conn-name">
-                        {isWebDav ? (
-                          <WebDavServerIcon className="ui-icon" />
-                        ) : (
-                          <DropboxIcon className="ui-icon" />
-                        )}
-                        <span>{conn.displayName}</span>
-                      </span>
-                      <span class="provider-capability-badge">
-                        {t('library.capabilityBooksSync')}
-                      </span>
-                    </div>
-                    <div class="muted" style={{ fontSize: '0.8rem' }}>
-                      {isWebDav ? (
-                        <>
-                          {getWebDavHostLabel(conn.baseUrl)}
-                          {conn.auth.type === 'basic' && conn.auth.username
-                            ? ` • ${conn.auth.username}`
-                            : ''}
-                          {conn.booksRootPath ? ` • /${conn.booksRootPath}` : ''}
-                        </>
-                      ) : (
-                        <>
-                          {isAuthed ? t('library.connected') : t('library.connect')}
-                          {conn.accountLabel ? ` • ${conn.accountLabel}` : ''}
-                          {conn.booksSubfolder ? ` • /${conn.booksSubfolder}` : ''}
-                        </>
-                      )}
-                    </div>
-                    <div class="cloud-conn-actions">
-                      {isWebDav ? (
-                        <button
-                          type="button"
-                          class="nav-btn"
-                          data-testid={`edit-webdav-${conn.sourceId}`}
-                          style={{ fontSize: '0.8rem', padding: '4px 10px' }}
-                          onClick={() => openEditWebDavForm(conn)}
-                        >
-                          {t('library.edit')}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          class="nav-btn"
-                          style={{ fontSize: '0.8rem', padding: '4px 10px' }}
-                          onClick={() =>
-                            void startDropboxOAuth({
-                              sourceId: conn.sourceId,
-                              appKey: conn.appKey,
-                              booksSubfolder: conn.booksSubfolder,
-                            })
-                          }
-                        >
-                          {isAuthed ? t('library.reconnect') : t('library.connect')}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        class={`nav-btn ${isActiveSync ? 'nav-btn-active' : ''}`}
-                        style={{ fontSize: '0.8rem', padding: '4px 10px' }}
-                        onClick={() =>
-                          connStore.setActiveSyncSourceId(isActiveSync ? null : conn.sourceId)
-                        }
-                      >
-                        {isActiveSync ? t('library.syncingHere') : t('library.useForSync')}
-                      </button>
-                      <button
-                        type="button"
-                        class="nav-btn"
-                        style={{ fontSize: '0.8rem', padding: '4px 10px' }}
-                        onClick={() => void connStore.removeConnection(conn.sourceId)}
-                      >
-                        {t('library.disconnect')}
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                    <option value="">{t('library.syncBackendNone')}</option>
+                    {connState.connections.map((conn) => (
+                      <option key={conn.sourceId} value={conn.sourceId}>
+                        {conn.displayName} (
+                        {conn.providerType === 'dropbox'
+                          ? (conn.accountLabel ?? conn.sourceId)
+                          : getWebDavHostLabel(conn.baseUrl)}
+                        )
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-          {showAddDropbox && (
-            <div class="cloud-conn-card" style={{ marginTop: '10px' }} data-testid="add-dropbox-form">
-              <label class="settings-field">
-                <span>{t('library.dropboxAppKey')}</span>
-                <input
-                  type="text"
-                  class="text-input"
-                  data-testid="dropbox-app-key-input"
-                  value={draftAppKey}
-                  placeholder="xxxxxxxxxxxxxxx"
-                  onInput={(e) => setDraftAppKey((e.currentTarget as HTMLInputElement).value)}
-                />
-                <span class="muted" style={{ fontSize: '0.76rem' }}>
-                  {t('library.dropboxAppKeyHint')}
-                </span>
-              </label>
-              <label class="settings-field" style={{ marginTop: '6px' }}>
-                <span>{t('library.dropboxSubfolder')}</span>
-                <input
-                  type="text"
-                  class="text-input"
-                  data-testid="dropbox-subfolder-input"
-                  value={draftSubfolder}
-                  placeholder="Books"
-                  onInput={(e) => setDraftSubfolder((e.currentTarget as HTMLInputElement).value)}
-                />
-              </label>
-              {connectError && (
-                <div class="error-banner" style={{ fontSize: '0.8rem', padding: '6px 8px' }}>
-                  {connectError}
-                </div>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
                 <button
                   type="button"
-                  class="nav-btn"
-                  onClick={() => setShowAddDropbox(false)}
+                  class="primary-btn cloud-conn-add-btn"
+                  data-testid="add-connection-btn"
+                  onClick={openAddConnectionView}
                 >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  type="button"
-                  class="primary-btn"
-                  data-testid="dropbox-connect-submit"
-                  onClick={() => {
-                    const existingCount = connState.connections.length;
-                    const newSourceId =
-                      existingCount === 0
-                        ? 'dropbox:default'
-                        : `dropbox:acct_${Date.now().toString(36)}`;
-                    void startDropboxOAuth({
-                      sourceId: newSourceId,
-                      appKey: draftAppKey,
-                      booksSubfolder: draftSubfolder,
-                    });
-                  }}
-                >
-                  {t('library.connect')}
+                  + {t('library.addConnection')}
                 </button>
               </div>
-            </div>
-          )}
 
-          {showWebDavForm && (
-            <div class="cloud-conn-card" style={{ marginTop: '10px' }} data-testid="add-webdav-form">
-              <strong style={{ display: 'block', marginBottom: '6px' }}>
-                {editingWebDavId ? t('library.editWebdav') : t('library.addWebdav')}
-              </strong>
-              <label class="settings-field">
-                <span>{t('library.webdavName')}</span>
-                <input
-                  type="text"
-                  class="text-input"
-                  data-testid="webdav-name-input"
-                  value={wdName}
-                  placeholder="Home NAS"
-                  onInput={(e) => setWdName((e.currentTarget as HTMLInputElement).value)}
-                />
-              </label>
-              <label class="settings-field" style={{ marginTop: '6px' }}>
-                <span>{t('library.webdavUrl')}</span>
-                <input
-                  type="url"
-                  class="text-input"
-                  data-testid="webdav-url-input"
-                  value={wdUrl}
-                  placeholder="https://nas.example.com/dav"
-                  onInput={(e) => setWdUrl((e.currentTarget as HTMLInputElement).value)}
-                />
-              </label>
-              <label class="settings-field" style={{ marginTop: '6px' }}>
-                <span>{t('library.webdavRootPath')}</span>
-                <input
-                  type="text"
-                  class="text-input"
-                  data-testid="webdav-root-input"
-                  value={wdRootPath}
-                  placeholder="books"
-                  onInput={(e) => setWdRootPath((e.currentTarget as HTMLInputElement).value)}
-                />
-              </label>
-              <label class="settings-field" style={{ marginTop: '6px' }}>
-                <span>{t('library.webdavUsername')}</span>
-                <input
-                  type="text"
-                  class="text-input"
-                  data-testid="webdav-user-input"
-                  value={wdUsername}
-                  autocomplete="username"
-                  onInput={(e) => setWdUsername((e.currentTarget as HTMLInputElement).value)}
-                />
-              </label>
-              <label class="settings-field" style={{ marginTop: '6px' }}>
-                <span>{t('library.webdavPassword')}</span>
-                <input
-                  type="password"
-                  class="text-input"
-                  data-testid="webdav-pass-input"
-                  value={wdPassword}
-                  autocomplete="current-password"
-                  onInput={(e) => setWdPassword((e.currentTarget as HTMLInputElement).value)}
-                />
-              </label>
-              {wdError && (
-                <div
-                  class="error-banner"
-                  data-testid="webdav-test-error"
-                  style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '8px' }}
-                >
-                  {wdError}
-                </div>
+              {connState.connections.length === 0 ? (
+                <p class="muted" style={{ fontSize: '0.86rem', margin: '0 0 10px' }}>
+                  {t('library.noCloudSources')}
+                </p>
+              ) : (
+                <ul class="cloud-connections-list">
+                  {connState.connections.map((conn) => {
+                    const isAuthed = authStatusMap[conn.sourceId] ?? false;
+                    const isActiveSync = connState.activeSyncSourceId === conn.sourceId;
+                    const isWebDav = conn.providerType === 'webdav';
+                    return (
+                      <li
+                        key={conn.sourceId}
+                        class="cloud-conn-card"
+                        data-testid={`conn-card-${conn.sourceId}`}
+                      >
+                        <div class="cloud-conn-header">
+                          <span class="cloud-conn-name">
+                            {isWebDav ? (
+                              <WebDavServerIcon className="ui-icon" />
+                            ) : (
+                              <DropboxIcon className="ui-icon" />
+                            )}
+                            <span>{conn.displayName}</span>
+                          </span>
+                          <span class="provider-capability-badge">
+                            {t('library.capabilityBooksSync')}
+                          </span>
+                        </div>
+                        <div class="muted" style={{ fontSize: '0.8rem' }}>
+                          {isWebDav ? (
+                            <>
+                              {getWebDavHostLabel(conn.baseUrl)}
+                              {conn.auth.type === 'basic' && conn.auth.username
+                                ? ` • ${conn.auth.username}`
+                                : ''}
+                              {conn.booksRootPath ? ` • /${conn.booksRootPath}` : ''}
+                            </>
+                          ) : (
+                            <>
+                              {isAuthed ? t('library.connected') : t('library.connect')}
+                              {conn.accountLabel ? ` • ${conn.accountLabel}` : ''}
+                              {conn.booksSubfolder ? ` • /${conn.booksSubfolder}` : ''}
+                            </>
+                          )}
+                        </div>
+                        <div class="cloud-conn-actions">
+                          {isWebDav ? (
+                            <button
+                              type="button"
+                              class="nav-btn"
+                              data-testid={`edit-webdav-${conn.sourceId}`}
+                              style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                              onClick={() => openEditWebDavForm(conn)}
+                            >
+                              {t('library.edit')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              class="nav-btn"
+                              style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                              onClick={() =>
+                                void startDropboxOAuth({
+                                  sourceId: conn.sourceId,
+                                  appKey: conn.appKey,
+                                  booksSubfolder: conn.booksSubfolder,
+                                })
+                              }
+                            >
+                              {isAuthed ? t('library.reconnect') : t('library.connect')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            class={`nav-btn ${isActiveSync ? 'nav-btn-active' : ''}`}
+                            style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                            onClick={() =>
+                              connStore.setActiveSyncSourceId(isActiveSync ? null : conn.sourceId)
+                            }
+                          >
+                            {isActiveSync ? t('library.syncingHere') : t('library.useForSync')}
+                          </button>
+                          <button
+                            type="button"
+                            class="nav-btn"
+                            style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                            onClick={() => void connStore.removeConnection(conn.sourceId)}
+                          >
+                            {t('library.disconnect')}
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
-              {wdTestSuccess && (
-                <div
-                  class="card"
-                  role="status"
-                  data-testid="webdav-test-success"
-                  style={{
-                    fontSize: '0.8rem',
-                    padding: '6px 8px',
-                    marginTop: '8px',
-                    borderColor: 'var(--color-accent)',
-                    color: 'var(--color-accent)',
-                  }}
-                >
-                  {wdTestSuccess}
-                </div>
-              )}
+            </>
+          ) : (
+            <div data-testid="add-connection-panel">
               <div
                 style={{
                   display: 'flex',
-                  flexWrap: 'wrap',
-                  justifyContent: 'space-between',
+                  alignItems: 'center',
                   gap: '8px',
-                  marginTop: '8px',
+                  marginBottom: '10px',
                 }}
               >
                 <button
                   type="button"
                   class="nav-btn"
-                  data-testid="webdav-test-btn"
-                  disabled={wdTesting}
-                  onClick={() => void handleTestWebDav()}
+                  data-testid="conn-back-btn"
+                  onClick={() => {
+                    setViewMode('list');
+                    setEditingWebDavId(null);
+                  }}
                 >
-                  {wdTesting ? t('library.webdavTesting') : t('library.webdavTestBtn')}
+                  <BackHistoryIcon className="ui-icon" /> <span>{t('library.back')}</span>
                 </button>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    onClick={() => {
-                      setShowWebDavForm(false);
-                      setEditingWebDavId(null);
+                <strong>
+                  {viewMode === 'edit-webdav'
+                    ? t('library.editWebdav')
+                    : t('library.addConnection')}
+                </strong>
+              </div>
+
+              {viewMode === 'add' && (
+                <div class="cloud-conn-card" style={{ marginBottom: '10px' }}>
+                  <label class="settings-field">
+                    <span>{t('library.providerTypeLabel')}</span>
+                    <select
+                      class="select-control"
+                      data-testid="add-provider-type-select"
+                      value={selectedProviderType}
+                      onChange={(e) => {
+                        setSelectedProviderType(
+                          (e.target as HTMLSelectElement).value as AddableProviderType
+                        );
+                        setConnectError(null);
+                        setWdError(null);
+                        setWdTestSuccess(null);
+                      }}
+                    >
+                      <option value="dropbox">{t('library.providerDropbox')}</option>
+                      <option value="webdav">{t('library.providerWebdav')}</option>
+                    </select>
+                  </label>
+                  <div
+                    class="muted"
+                    data-testid="provider-type-description"
+                    style={{ fontSize: '0.8rem', marginTop: '6px' }}
+                  >
+                    {selectedProviderType === 'dropbox'
+                      ? t('library.providerDescDropbox')
+                      : t('library.providerDescWebdav')}
+                  </div>
+                </div>
+              )}
+
+              {viewMode === 'add' && selectedProviderType === 'dropbox' && (
+                <div class="cloud-conn-card" data-testid="add-dropbox-form">
+                  <label class="settings-field">
+                    <span>{t('library.dropboxAppKey')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="dropbox-app-key-input"
+                      value={draftAppKey}
+                      placeholder="xxxxxxxxxxxxxxx"
+                      onInput={(e) => setDraftAppKey((e.currentTarget as HTMLInputElement).value)}
+                    />
+                    <span class="muted" style={{ fontSize: '0.76rem' }}>
+                      {t('library.dropboxAppKeyHint')}
+                    </span>
+                  </label>
+                  <label class="settings-field" style={{ marginTop: '6px' }}>
+                    <span>{t('library.dropboxSubfolder')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="dropbox-subfolder-input"
+                      value={draftSubfolder}
+                      placeholder="Books"
+                      onInput={(e) =>
+                        setDraftSubfolder((e.currentTarget as HTMLInputElement).value)
+                      }
+                    />
+                  </label>
+                  {connectError && (
+                    <div
+                      class="error-banner"
+                      style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '8px' }}
+                    >
+                      {connectError}
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'flex-end',
+                      gap: '8px',
+                      marginTop: '10px',
                     }}
                   >
-                    {t('common.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    class="primary-btn"
-                    data-testid="webdav-save-btn"
-                    onClick={handleSaveWebDav}
-                  >
-                    {t('library.save')}
-                  </button>
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      onClick={() => setViewMode('list')}
+                    >
+                      {t('common.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      class="primary-btn"
+                      data-testid="dropbox-connect-submit"
+                      onClick={() => {
+                        const existingCount = connState.connections.length;
+                        const newSourceId =
+                          existingCount === 0
+                            ? 'dropbox:default'
+                            : `dropbox:acct_${Date.now().toString(36)}`;
+                        void startDropboxOAuth({
+                          sourceId: newSourceId,
+                          appKey: draftAppKey,
+                          booksSubfolder: draftSubfolder,
+                        });
+                      }}
+                    >
+                      {t('library.connect')}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {showWebDavSection && (
+                <div class="cloud-conn-card" data-testid="add-webdav-form">
+                  <label class="settings-field">
+                    <span>{t('library.webdavName')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="webdav-name-input"
+                      value={wdName}
+                      placeholder="Home NAS"
+                      onInput={(e) => setWdName((e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </label>
+                  <label class="settings-field" style={{ marginTop: '6px' }}>
+                    <span>{t('library.webdavUrl')}</span>
+                    <input
+                      type="url"
+                      class="text-input"
+                      data-testid="webdav-url-input"
+                      value={wdUrl}
+                      placeholder="https://nas.example.com/dav"
+                      onInput={(e) => setWdUrl((e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </label>
+                  <label class="settings-field" style={{ marginTop: '6px' }}>
+                    <span>{t('library.webdavRootPath')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="webdav-root-input"
+                      value={wdRootPath}
+                      placeholder="Books"
+                      onInput={(e) => setWdRootPath((e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </label>
+                  <label class="settings-field" style={{ marginTop: '6px' }}>
+                    <span>{t('library.webdavUsername')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="webdav-user-input"
+                      value={wdUsername}
+                      autocomplete="username"
+                      onInput={(e) => setWdUsername((e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </label>
+                  <label class="settings-field" style={{ marginTop: '6px' }}>
+                    <span>{t('library.webdavPassword')}</span>
+                    <input
+                      type="password"
+                      class="text-input"
+                      data-testid="webdav-pass-input"
+                      value={wdPassword}
+                      autocomplete="current-password"
+                      onInput={(e) => setWdPassword((e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </label>
+                  {wdError && (
+                    <div
+                      class="error-banner"
+                      data-testid="webdav-test-error"
+                      style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '8px' }}
+                    >
+                      {wdError}
+                    </div>
+                  )}
+                  {wdTestSuccess && (
+                    <div
+                      class="card"
+                      role="status"
+                      data-testid="webdav-test-success"
+                      style={{
+                        fontSize: '0.8rem',
+                        padding: '6px 8px',
+                        marginTop: '8px',
+                        borderColor: 'var(--color-accent)',
+                        color: 'var(--color-accent)',
+                      }}
+                    >
+                      {wdTestSuccess}
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      marginTop: '10px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      data-testid="webdav-test-btn"
+                      disabled={wdTesting}
+                      onClick={() => void handleTestWebDav()}
+                    >
+                      {wdTesting ? t('library.webdavTesting') : t('library.webdavTestBtn')}
+                    </button>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        class="nav-btn"
+                        onClick={() => {
+                          setViewMode('list');
+                          setEditingWebDavId(null);
+                        }}
+                      >
+                        {t('common.cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        class="primary-btn"
+                        data-testid="webdav-save-btn"
+                        onClick={handleSaveWebDav}
+                      >
+                        {t('library.save')}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
-
-          <div class="provider-capabilities-list" data-testid="provider-capabilities-list">
-            <div class="provider-cap-row">
-              <span>{t('library.providerDropbox')}</span>
-              <span class="provider-capability-badge">{t('library.capabilityBooksSync')}</span>
-            </div>
-            <div class="provider-cap-row">
-              <span>{t('library.providerWebdav')}</span>
-              <span class="provider-capability-badge">{t('library.capabilityBooksSync')}</span>
-            </div>
-            <div class="provider-cap-row muted">
-              <span>{t('library.providerGdrive')}</span>
-              <span class="provider-capability-badge provider-capability-sync-only">
-                {t('library.capabilitySyncOnly')}
-              </span>
-            </div>
-          </div>
         </div>
       </div>
     </div>

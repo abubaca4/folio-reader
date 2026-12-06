@@ -31,3 +31,24 @@ export interface WebDavConnectionConfig {
   enabled: boolean;
   lastConnectedAt?: number;
 }
+
+/**
+ * Browsers block `http://` WebDAV requests from an `https://` origin (mixed content),
+ * except for loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
+ */
+export function isBlockedMixedContentWebDavUrl(
+  webDavUrl: string,
+  pageProtocol?: string
+): boolean {
+  const effectiveProtocol =
+    pageProtocol ?? (typeof window !== 'undefined' ? window.location.protocol : undefined);
+  if (effectiveProtocol !== 'https:') return false;
+  try {
+    const parsed = new URL(webDavUrl.trim());
+    if (parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]';
+  } catch {
+    return false;
+  }
+}

@@ -7,4 +7,9 @@ export * from './errors';
 export * from './opfsStore';
 export * from './providers';
 export * from './settingsStore';
-export type { WebDavAuthConfig, WebDavConnectionConfig, WebDavProviderOptions } from './webdav/types';
+export {
+  isBlockedMixedContentWebDavUrl,
+  type WebDavAuthConfig,
+  type WebDavConnectionConfig,
+  type WebDavProviderOptions,
+} from './webdav/types';

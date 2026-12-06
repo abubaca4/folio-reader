@@ -70,6 +70,11 @@ export const en = {
   'library.providerGdrive': 'Google Drive AppData (Coming soon)',
   'library.addDropbox': 'Add Dropbox Account',
   'library.addWebdav': 'Add WebDAV / NAS',
+  'library.addConnection': 'Add connection',
+  'library.back': 'Back',
+  'library.providerTypeLabel': 'Provider Type',
+  'library.providerDescDropbox': 'Books + Sync · 2 GB free, OAuth sign-in',
+  'library.providerDescWebdav': 'Books + Sync · Self-hosted NAS, Nextcloud, Yandex Disk',
   'library.editWebdav': 'Edit WebDAV Server',
   'library.webdavName': 'Display Name',
   'library.webdavUrl': 'WebDAV Server URL',
@@ -81,6 +86,8 @@ export const en = {
   'library.webdavTestOk': 'Connection successful! WebDAV server is reachable.',
   'library.webdavCorsHint': 'Check URL, credentials, and WebDAV server CORS headers (PROPFIND, MKCOL, PUT, DELETE, Depth, Authorization).',
   'library.webdavInvalidUrl': 'Enter a valid HTTP/HTTPS WebDAV URL (for example https://nas.example.com/dav).',
+  'library.webdavMixedContent':
+    'Blocked insecure HTTP WebDAV URL from an HTTPS page. Use https:// (or localhost for local development).',
   'library.edit': 'Edit',
   'library.save': 'Save',
   'library.dropboxAppKey': 'Dropbox App Key',
@@ -326,6 +333,10 @@ export const en = {
   'cloudError.SERVER_ERROR':
     '{provider} server is temporarily unavailable. Please try again later.',
   'cloudError.NETWORK_ERROR': 'Network error. Check your internet connection and try again.',
+  'cloudError.MIXED_CONTENT':
+    'Browsers block insecure HTTP WebDAV connections from HTTPS pages. Use an https:// URL.',
+  'cloudError.SUBFOLDER_CREATE_FAILED':
+    'Server is reachable, but the configured subfolder does not exist and could not be created. Leave the subfolder empty or create it on the server.',
   'cloudError.UNKNOWN': '{provider} sync failed. Please try again later.',
 } as const;
 

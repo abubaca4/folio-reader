@@ -72,6 +72,11 @@ export const ru: Record<TranslationKey, string> = {
   'library.providerGdrive': 'Google Drive AppData (Скоро)',
   'library.addDropbox': 'Добавить аккаунт Dropbox',
   'library.addWebdav': 'Добавить WebDAV / NAS',
+  'library.addConnection': 'Добавить подключение',
+  'library.back': 'Назад',
+  'library.providerTypeLabel': 'Тип хранилища',
+  'library.providerDescDropbox': 'Книги + Синхр. · 2 ГБ бесплатно, вход через OAuth',
+  'library.providerDescWebdav': 'Книги + Синхр. · Домашний NAS, Nextcloud, Яндекс.Диск',
   'library.editWebdav': 'Редактировать WebDAV',
   'library.webdavName': 'Название',
   'library.webdavUrl': 'URL сервера WebDAV',
@@ -83,6 +88,8 @@ export const ru: Record<TranslationKey, string> = {
   'library.webdavTestOk': 'Подключение успешно! Сервер WebDAV доступен.',
   'library.webdavCorsHint': 'Проверьте URL, логин/пароль и CORS-заголовки сервера WebDAV (PROPFIND, MKCOL, PUT, DELETE, Depth, Authorization).',
   'library.webdavInvalidUrl': 'Введите корректный HTTP/HTTPS URL WebDAV (например, https://nas.example.com/dav).',
+  'library.webdavMixedContent':
+    'Браузер блокирует небезопасный HTTP WebDAV-адрес со страницы HTTPS. Используйте https:// (или localhost для локальной отладки).',
   'library.edit': 'Изменить',
   'library.save': 'Сохранить',
   'library.dropboxAppKey': 'App Key Dropbox',
@@ -327,5 +334,9 @@ export const ru: Record<TranslationKey, string> = {
   'cloudError.SERVER_ERROR': 'Сервер {provider} временно недоступен. Попробуйте позже.',
   'cloudError.NETWORK_ERROR':
     'Ошибка сети. Проверьте подключение к интернету и повторите попытку.',
+  'cloudError.MIXED_CONTENT':
+    'Браузер блокирует небезопасный HTTP WebDAV со страницы HTTPS. Используйте адрес https://.',
+  'cloudError.SUBFOLDER_CREATE_FAILED':
+    'Сервер доступен, но указанная подпапка не существует и не может быть создана. Оставьте поле пустым или создайте папку на сервере.',
   'cloudError.UNKNOWN': 'Ошибка при работе с {provider}. Попробуйте повторить позже.',
 };

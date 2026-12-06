@@ -6,7 +6,11 @@ import {
   normalizeRelativePosixPath,
   type SyncProvider,
 } from '@/storage/providers';
-import type { WebDavAuthConfig, WebDavProviderOptions } from './types';
+import {
+  isBlockedMixedContentWebDavUrl,
+  type WebDavAuthConfig,
+  type WebDavProviderOptions,
+} from './types';
 
 export type { WebDavAuthConfig, WebDavProviderOptions };
 
@@ -370,7 +374,24 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     return `${this.basePathnameDecoded}/${this.booksRootPath}`;
   }
 
+  private buildBaseRootCollectionUrl(): string {
+    return `${this.normalizedBaseUrl}/`;
+  }
+
+  private buildSubpathCollectionUrl(subPath: string): string {
+    const encoded = encodeRelativeSegments(subPath);
+    return encoded ? `${this.normalizedBaseUrl}/${encoded}/` : `${this.normalizedBaseUrl}/`;
+  }
+
   private async performFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    if (isBlockedMixedContentWebDavUrl(this.normalizedBaseUrl)) {
+      throw new WebDavApiError(
+        'Blocked insecure HTTP WebDAV URL from HTTPS origin',
+        0,
+        'MIXED_CONTENT',
+        this.normalizedBaseUrl
+      );
+    }
     try {
       return await this.fetchFn(input, init);
     } catch (err) {
@@ -411,11 +432,13 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
   }
 
   /**
-   * Verifies server reachability, authentication, and CORS by sending a `PROPFIND Depth: 0`.
+   * Two-step connection verification:
+   * 1. Probes base WebDAV URL (`PROPFIND Depth: 0` with trailing `/`).
+   * 2. If `booksRootPath` is set and returns `404`, attempts segment-by-segment `MKCOL`
+   *    (reporting a clear `SUBFOLDER_CREATE_FAILED` error on read-only `403`/`405` failures).
    */
   async testConnection(): Promise<void> {
-    const url = this.buildBooksUrl('', true);
-    const response = await this.performFetch(url, {
+    const propfindInit = (): RequestInit => ({
       method: 'PROPFIND',
       headers: {
         ...this.getAuthHeaders(),
@@ -424,8 +447,63 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
       },
       body: PROPFIND_BODY,
     });
-    if (!response.ok && response.status !== 207) {
-      throw await this.buildHttpError(response, 'testConnection');
+
+    const baseResp = await this.performFetch(this.buildBaseRootCollectionUrl(), propfindInit());
+    if (!baseResp.ok && baseResp.status !== 207) {
+      throw await this.buildHttpError(baseResp, 'testConnection(base)');
+    }
+
+    if (!this.booksRootPath) {
+      return;
+    }
+
+    const subfolderUrl = this.buildSubpathCollectionUrl(this.booksRootPath);
+    const subResp = await this.performFetch(subfolderUrl, propfindInit());
+    if (subResp.ok || subResp.status === 207) {
+      return;
+    }
+    if (subResp.status !== 404) {
+      throw await this.buildHttpError(subResp, 'testConnection(subfolder)');
+    }
+
+    const segments = this.booksRootPath.split('/').filter(Boolean);
+    let saw405 = false;
+    for (let i = 0; i < segments.length; i++) {
+      const prefix = segments.slice(0, i + 1).join('/');
+      const mkUrl = this.buildSubpathCollectionUrl(prefix);
+      const mkResp = await this.performFetch(mkUrl, {
+        method: 'MKCOL',
+        headers: this.getAuthHeaders(),
+      });
+      if (mkResp.ok || mkResp.status === 201 || mkResp.status === 204) {
+        saw405 = false;
+        continue;
+      }
+      if (mkResp.status === 405) {
+        saw405 = true;
+        continue;
+      }
+      if (mkResp.status === 403 || mkResp.status === 409) {
+        throw new WebDavApiError(
+          `Unable to create WebDAV subfolder "${this.booksRootPath}" (${mkResp.status})`,
+          mkResp.status,
+          'SUBFOLDER_CREATE_FAILED',
+          `MKCOL ${mkResp.status}`
+        );
+      }
+      throw await this.buildHttpError(mkResp, `testConnection(MKCOL ${prefix})`);
+    }
+
+    if (saw405) {
+      const verifyResp = await this.performFetch(subfolderUrl, propfindInit());
+      if (!verifyResp.ok && verifyResp.status !== 207) {
+        throw new WebDavApiError(
+          `Unable to create WebDAV subfolder "${this.booksRootPath}" (405)`,
+          405,
+          'SUBFOLDER_CREATE_FAILED',
+          `MKCOL 405 + verify ${verifyResp.status}`
+        );
+      }
     }
   }
 
@@ -584,17 +662,25 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
   ): Promise<void> {
     await this.ensureSyncParentFolders(relativePath);
     const url = this.buildSyncUrl(relativePath, false);
-    const bodyCopy = new Uint8Array(data.byteLength);
-    bodyCopy.set(data);
+    const sendPut = () => {
+      const bodyCopy = new Uint8Array(data.byteLength);
+      bodyCopy.set(data);
+      return this.performFetch(url, {
+        method: 'PUT',
+        headers: {
+          ...this.getAuthHeaders(),
+          'Content-Type': contentType,
+        },
+        body: bodyCopy,
+      });
+    };
 
-    const response = await this.performFetch(url, {
-      method: 'PUT',
-      headers: {
-        ...this.getAuthHeaders(),
-        'Content-Type': contentType,
-      },
-      body: bodyCopy,
-    });
+    let response = await sendPut();
+    if (response.status === 409) {
+      this.ensuredFolders.clear();
+      await this.ensureSyncParentFolders(relativePath);
+      response = await sendPut();
+    }
     if (!response.ok) {
       throw await this.buildHttpError(response, 'writeSyncFile');
     }

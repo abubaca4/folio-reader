@@ -2,17 +2,16 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a — WebDAV / NAS Cloud Provider (`BookSourceProvider` + `SyncProvider`)
-- **Active Task**: Implementing lazy-loaded `WebDavProvider` (PROPFIND XML parsing, GET streaming, MKCOL + PUT + DELETE sync, typed error mapping), activating WebDAV connections UI + icon in `CloudConnectionsModal` / `LibraryView`, adding `nginx` CORS docs to `README.md`, and adding unit tests
+- **Current Phase**: Phase 4.3a — Scalable Cloud Connections UI & WebDAV URL / MKCOL Hardening
+- **Active Task**: Refactoring `CloudConnectionsModal` to a scalable `+ Add connection` + provider-selector flow and fixing WebDAV root-empty defaults, trailing-slash collection URLs, HTTPS mixed-content checks, two-step `testConnection()` + `MKCOL`, and sync `PUT` `409` retry
 
 ## Active Work Plan (File-Level)
 
-Goal: Enable multi-server WebDAV / NAS book browsing, streaming download, and progress/settings sync alongside Dropbox and local files with zero startup bundle overhead.
+Goal: Keep Cloud Connections clean as more providers arrive and ensure out-of-the-box WebDAV compatibility behind reverse proxies and HTTPS origins.
 
-- [x] `src/storage/webdav/WebDavProvider.ts`, `src/storage/webdav/types.ts`, `vite.config.ts` — implement `WebDavProvider` (`BookSourceProvider` + `SyncProvider`) with namespace-agnostic `PROPFIND`, UTF-8 Basic/Bearer auth, `MKCOL`+`PUT` sync, streaming `GET`, typed `CloudStorageError` mapping, and `cloud-webdav` manual chunk
-- [x] `src/storage/connectionStore.ts`, `src/storage/index.ts`, `src/components/icons.tsx`, `src/components/library/CloudConnectionsModal.tsx`, `src/components/LibraryView.tsx`, `src/components/library/LibrarySideDrawer.tsx`, `src/components/library/CloudBrowserView.tsx` — add lazy proxy + `upsertWebDavConnection` / `testWebDavConnection`, activate WebDAV add/edit form + Test Connection in `CloudConnectionsModal`, and add WebDAV server icon
-- [x] `src/i18n/en.ts`, `src/i18n/ru.ts`, `README.md`, `AGENTS.md` — add full WebDAV i18n strings (including CORS hint) and ready-to-copy `nginx` CORS configuration block
-- [x] `src/storage/webdav/WebDavProvider.test.ts`, `package.json`, `package-lock.json`, `PROGRESS.md` — add unit tests (`PROPFIND` prefixes + Cyrillic `href`, `MKCOL`+`PUT`, streaming `GET`, error codes, `syncEngine` roundtrip), bump `MINOR` (`0.24.0`), verify `typecheck` + `test` + `build`, and commit
+- [x] `src/storage/errors.ts`, `src/storage/webdav/types.ts`, `src/storage/webdav/WebDavProvider.ts` — add `MIXED_CONTENT` & `SUBFOLDER_CREATE_FAILED` errors, mixed-content guard, guaranteed trailing `/` on `PROPFIND`/`MKCOL` collections, two-step `testConnection()` with segment `MKCOL`, and `409` retry in `writeSyncFile`
+- [x] `src/components/library/CloudConnectionsModal.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` — refactor modal to main view (`+ Add connection` + Active Sync + connected cards) and Add/Edit sub-view with provider `<select>` dropdown + capability descriptions + empty-default WebDAV subfolder (`placeholder="Books"`)
+- [x] `README.md`, `src/storage/webdav/WebDavProvider.test.ts`, `src/components/LibraryView.test.ts`, `package.json`, `package-lock.json` — add `proxy_redirect http:// https://; absolute_redirect off;` to nginx CORS snippet, add tests for modal flow + WebDAV HTTPS/slash/MKCOL/409 behaviors, bump PATCH (`0.24.1`), verify & commit
 
 ## Phase Checklist
 
@@ -47,8 +46,8 @@ Goal: Enable multi-server WebDAV / NAS book browsing, streaming download, and pr
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.24.0` Phase 4.3a WebDAV / NAS provider (on top of `b11272a`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 11 files, 105 tests passed in 6.16s), `npm run build` (0 warnings; `folio-reader@0.24.0`, lazy `dist/assets/cloud-webdav-DVKWqX7E.js` `9.69 kB` / `3.61 kB` gzip, main entry `dist/assets/index-C7-3R_xh.js` `153.40 kB` / `44.35 kB` gzip, `parser.worker-r7bdX8r2.js` `9.46 kB`, 140 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `637.30 KiB`)
+- **Last Commit**: pending commit of `0.24.1` scalable CloudConnectionsModal & WebDAV URL/MKCOL hardening (on top of `51e65ee`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 11 files, 106 tests passed in 6.30s), `npm run build` (0 warnings; `folio-reader@0.24.1`, lazy `dist/assets/cloud-webdav-CC8Gs7Bn.js` `11.50 kB`, main entry `dist/assets/index-C6OpfgVR.js` `155.19 kB` / `44.89 kB` gzip, `parser.worker-r7bdX8r2.js` `9.46 kB`, 141 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `641.32 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).
