@@ -33,6 +33,51 @@ export function isSupportedCloudBookFileName(name: string): boolean {
   return SUPPORTED_CLOUD_BOOK_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
+export interface RangeDownloadOptions {
+  startByte?: number;
+  endByte?: number;
+  signal?: AbortSignal;
+}
+
+export interface RangeDownloadResponse {
+  stream: ReadableStream<Uint8Array>;
+  status: number;
+  contentRangeStart?: number;
+  contentRangeEnd?: number;
+  totalSize?: number;
+  eTag?: string;
+  rev?: string;
+  lastModified?: number;
+}
+
+export function formatHttpRangeHeader(options?: RangeDownloadOptions): string | undefined {
+  if (!options || options.startByte === undefined) return undefined;
+  const start = Math.max(0, Math.floor(options.startByte));
+  if (options.endByte !== undefined && Number.isFinite(options.endByte)) {
+    const end = Math.max(start, Math.floor(options.endByte));
+    return `bytes=${start}-${end}`;
+  }
+  return `bytes=${start}-`;
+}
+
+export function parseContentRangeHeader(rawHeader: string | null): {
+  start?: number;
+  end?: number;
+  totalSize?: number;
+} {
+  if (!rawHeader) return {};
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(rawHeader.trim());
+  if (!match) return {};
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const totalSize = match[3] && match[3] !== '*' ? Number(match[3]) : undefined;
+  return {
+    start: Number.isFinite(start) ? start : undefined,
+    end: Number.isFinite(end) ? end : undefined,
+    totalSize: totalSize !== undefined && Number.isFinite(totalSize) ? totalSize : undefined,
+  };
+}
+
 export interface BookSourceProvider {
   readonly sourceId: string;
   readonly providerType: ProviderType;
@@ -47,6 +92,10 @@ export interface BookSourceProvider {
   searchFiles?(query: string, basePath?: string): Promise<CloudFileEntry[]>;
   getFileMeta(relativePath: string): Promise<CloudFileEntry | null>;
   downloadFileStream(relativePath: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
+  downloadFileRange?(
+    relativePath: string,
+    options?: RangeDownloadOptions
+  ): Promise<RangeDownloadResponse>;
 }
 
 export interface SyncProvider {

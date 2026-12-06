@@ -166,6 +166,11 @@ export const ru: Record<TranslationKey, string> = {
   'library.typeFolder': 'Папка',
   'library.catalogRoot': 'Корень',
   'library.downloadAndOpen': 'Загрузка {name}...',
+  'library.downloadingProgress': 'Загрузка {name}: {percent}% ({downloaded} / {total})',
+  'library.resumingDownloadProgress': 'Возобновление {name}: {percent}% ({downloaded} / {total})',
+  'library.downloadInterrupted': 'Загрузка прервана на {percent}% ({downloaded} / {total}). Нажмите снова при наличии сети для возобновления.',
+  'library.resumeBadge': 'Докачать {percent}%',
+  'library.cancelDownload': 'Отмена',
   'library.cacheOffline': 'Кэшировать офлайн',
   'library.bookProperties': 'Свойства книги',
   'library.removeFromCache': 'Удалить из кэша',
@@ -397,5 +402,7 @@ export const ru: Record<TranslationKey, string> = {
     'Браузер блокирует небезопасный HTTP WebDAV со страницы HTTPS. Используйте адрес https://.',
   'cloudError.SUBFOLDER_CREATE_FAILED':
     'Сервер доступен, но указанная подпапка не существует и не может быть создана. Оставьте поле пустым или создайте папку на сервере.',
+  'cloudError.RANGE_NOT_SATISFIABLE':
+    'Диапазон загрузки устарел из-за изменения файла на сервере; перезапуск загрузки.',
   'cloudError.UNKNOWN': 'Ошибка при работе с {provider}. Попробуйте повторить позже.',
 };

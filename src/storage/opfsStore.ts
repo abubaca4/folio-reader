@@ -42,6 +42,28 @@ export class OPFSFileStore implements LocalFileStore {
     return this.dirPromise;
   }
 
+  private async resolveDirAndFile(
+    key: string,
+    create: boolean
+  ): Promise<{ dir: FileSystemDirectoryHandle; fileName: string }> {
+    const rootDir = await this.getDirectory();
+    const parts = key.split('/').filter(Boolean);
+    if (parts.length > 1) {
+      let current = rootDir;
+      for (let i = 0; i < parts.length - 1; i++) {
+        current = await current.getDirectoryHandle(sanitizeOpfsKey(parts[i]!), { create });
+      }
+      return {
+        dir: current,
+        fileName: sanitizeOpfsKey(parts[parts.length - 1]!),
+      };
+    }
+    return {
+      dir: rootDir,
+      fileName: sanitizeOpfsKey(key),
+    };
+  }
+
   async writeFromStream(
     key: string,
     stream: ReadableStream<Uint8Array>,
@@ -54,8 +76,7 @@ export class OPFSFileStore implements LocalFileStore {
       throw new Error('OPFS is not supported and no fallback store is configured');
     }
 
-    const dir = await this.getDirectory();
-    const fileName = sanitizeOpfsKey(key);
+    const { dir, fileName } = await this.resolveDirAndFile(key, true);
     const handle = await dir.getFileHandle(fileName, { create: true });
 
     if (typeof handle.createWritable !== 'function') {
@@ -95,6 +116,75 @@ export class OPFSFileStore implements LocalFileStore {
     }
   }
 
+  async writeChunkAtOffset(
+    key: string,
+    offset: number,
+    data: Uint8Array | ReadableStream<Uint8Array>,
+    options?: { truncate?: boolean; onChunkBytes?: (deltaBytes: number) => void }
+  ): Promise<number> {
+    if (!isOpfsSupported()) {
+      if (this.fallback?.writeChunkAtOffset) {
+        return this.fallback.writeChunkAtOffset(key, offset, data, options);
+      }
+      throw new Error('OPFS is not supported and no fallback store is configured');
+    }
+
+    const { dir, fileName } = await this.resolveDirAndFile(key, true);
+    const handle = await dir.getFileHandle(fileName, { create: true });
+    if (typeof handle.createWritable !== 'function') {
+      if (this.fallback?.writeChunkAtOffset) {
+        return this.fallback.writeChunkAtOffset(key, offset, data, options);
+      }
+      throw new Error('FileSystemFileHandle.createWritable is unavailable');
+    }
+
+    const safeOffset = options?.truncate ? 0 : Math.max(0, offset);
+    const writable = await handle.createWritable(
+      safeOffset > 0 ? { keepExistingData: true } : undefined
+    );
+    let written = 0;
+    try {
+      if (safeOffset > 0) {
+        await writable.seek(safeOffset);
+      }
+      if (data instanceof Uint8Array) {
+        if (data.byteLength > 0) {
+          const copy = new Uint8Array(data.byteLength);
+          copy.set(data);
+          await writable.write(copy.buffer);
+          written += data.byteLength;
+          options?.onChunkBytes?.(data.byteLength);
+        }
+      } else {
+        const reader = data.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              const copy = new Uint8Array(value.byteLength);
+              copy.set(value);
+              await writable.write(copy.buffer);
+              written += value.byteLength;
+              options?.onChunkBytes?.(value.byteLength);
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      }
+      await writable.close();
+      return written;
+    } catch (err) {
+      try {
+        await writable.abort();
+      } catch {
+        // Ignore abort errors.
+      }
+      throw err;
+    }
+  }
+
   async writeBytes(key: string, data: Uint8Array): Promise<void> {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -110,8 +200,8 @@ export class OPFSFileStore implements LocalFileStore {
       return this.fallback ? this.fallback.getFile(key) : null;
     }
     try {
-      const dir = await this.getDirectory();
-      const handle = await dir.getFileHandle(sanitizeOpfsKey(key));
+      const { dir, fileName } = await this.resolveDirAndFile(key, false);
+      const handle = await dir.getFileHandle(fileName);
       return await handle.getFile();
     } catch (err) {
       if (isNotFoundError(err)) {
@@ -139,8 +229,8 @@ export class OPFSFileStore implements LocalFileStore {
       return;
     }
     try {
-      const dir = await this.getDirectory();
-      await dir.removeEntry(sanitizeOpfsKey(key));
+      const { dir, fileName } = await this.resolveDirAndFile(key, false);
+      await dir.removeEntry(fileName);
     } catch (err) {
       if (!isNotFoundError(err)) {
         throw err;
@@ -162,6 +252,15 @@ export class OPFSFileStore implements LocalFileStore {
       for await (const [name, handle] of iterable) {
         if (handle.kind === 'file') {
           keys.push(name);
+        } else if (handle.kind === 'directory' && name === 'downloads') {
+          const subDir = handle as unknown as AsyncIterable<[string, FileSystemHandle]>;
+          if (typeof subDir[Symbol.asyncIterator] === 'function') {
+            for await (const [subName, subHandle] of subDir) {
+              if (subHandle.kind === 'file') {
+                keys.push(`downloads/${subName}`);
+              }
+            }
+          }
         }
       }
     }

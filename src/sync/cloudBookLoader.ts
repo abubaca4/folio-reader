@@ -1,5 +1,5 @@
 import type { ParseProgress } from '@/parsers';
-import { importBookStream } from '@/parsers/parserClient';
+import { importBookFromOpfsFile } from '@/parsers/parserClient';
 import { getPlatform } from '@/platform';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import {
@@ -20,6 +20,10 @@ import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { computeSampledContentHash, matchBookIdentity } from './bookIdentity';
 import { upsertLocalProgressIndexForBook } from './localHistory';
+import {
+  downloadCloudFileResumable,
+  type DownloadProgressInfo,
+} from './resumableDownload';
 import type { CloudSyncEngine } from './syncEngine';
 
 export interface OpenCloudBookOptions {
@@ -29,6 +33,7 @@ export interface OpenCloudBookOptions {
   pinAfterCache?: boolean;
   syncEngine?: CloudSyncEngine | null;
   onProgress?: (progress: ParseProgress) => void;
+  onDownloadProgress?: (info: DownloadProgressInfo) => void;
   signal?: AbortSignal;
 }
 
@@ -62,17 +67,26 @@ function resolveSourceUri(provider: BookSourceProvider, remotePath: string): str
 }
 
 /**
- * Streams a remote book from a `BookSourceProvider` into OPFS, parses it in the Worker,
- * computes sampled `contentHash`, matches/restores any remote `ReadingAnchor`, bookmarks, and
- * state directly from `progress-index.json.gz`, and optionally pins it offline.
- * If already cached locally, returns immediately without re-downloading.
+ * Streams a remote book from a `BookSourceProvider` into OPFS via chunked HTTP `Range`
+ * + `.part` resumable downloads, parses it in the Worker, computes sampled `contentHash`,
+ * matches/restores remote `ReadingAnchor`, bookmarks, and state directly from `progress-index.json.gz`,
+ * and optionally pins it offline. If already cached locally, returns immediately without re-downloading.
  */
 export async function openOrCacheCloudBook(
   options: OpenCloudBookOptions
 ): Promise<OpenCloudBookResult> {
-  const { sourceProvider, entry, zipCodepage = 'auto', pinAfterCache, syncEngine, onProgress, signal } =
-    options;
-  const cache = new CacheManager();
+  const {
+    sourceProvider,
+    entry,
+    zipCodepage = 'auto',
+    pinAfterCache,
+    syncEngine,
+    onProgress,
+    onDownloadProgress,
+    signal,
+  } = options;
+  const platform = getPlatform();
+  const cache = new CacheManager(platform.fileStore);
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
   const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, cleanRemotePath);
   const expectedPathHash = await computePathHash(localRelPath);
@@ -88,12 +102,24 @@ export async function openOrCacheCloudBook(
   }
 
   onProgress?.({ stage: 'reading', percent: 2 });
-  const stream = await sourceProvider.downloadFileStream(cleanRemotePath, signal);
-  const ingestRes = await importBookStream({
+  const finalOpfsKey = `raw_${expectedPathHash}_${entry.name}`;
+  const downloadRes = await downloadCloudFileResumable({
+    sourceProvider,
+    entry: { ...entry, relativePath: cleanRemotePath },
+    finalOpfsKey,
+    fileStore: platform.fileStore,
+    signal,
+    onProgress: (info) => {
+      onDownloadProgress?.(info);
+      const scaled = Math.min(20, Math.round(info.percent * 0.2));
+      onProgress?.({ stage: 'reading', percent: scaled });
+    },
+  });
+
+  const ingestRes = await importBookFromOpfsFile({
+    opfsKey: downloadRes.opfsKey,
     relativePath: localRelPath,
     fileName: entry.name,
-    stream,
-    totalSizeHint: entry.size,
     zipCodepage,
     onProgress,
   });

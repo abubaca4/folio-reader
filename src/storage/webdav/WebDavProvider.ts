@@ -2,8 +2,12 @@ import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
   type CloudFileEntry,
+  formatHttpRangeHeader,
   formatSourceUri,
   normalizeRelativePosixPath,
+  parseContentRangeHeader,
+  type RangeDownloadOptions,
+  type RangeDownloadResponse,
   type SyncProvider,
 } from '@/storage/providers';
 import {
@@ -597,16 +601,59 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     relativePath: string,
     signal?: AbortSignal
   ): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.downloadFileRange(relativePath, { signal });
+    return res.stream;
+  }
+
+  /**
+   * Downloads a file or HTTP byte range (`206 Partial Content`, falling back gracefully to `200 OK`
+   * when servers ignore `Range` and throwing `RANGE_NOT_SATISFIABLE` on HTTP `416`).
+   * Ensure WebDAV nginx CORS exposes `Accept-Ranges, ETag, Content-Length, Content-Range, Last-Modified`
+   * and allows `Range` in `Access-Control-Allow-Headers`.
+   */
+  async downloadFileRange(
+    relativePath: string,
+    options?: RangeDownloadOptions
+  ): Promise<RangeDownloadResponse> {
     const url = this.buildBooksUrl(relativePath, false);
+    const rangeHeader = formatHttpRangeHeader(options);
+    const headers: Record<string, string> = {
+      ...this.getAuthHeaders(),
+      ...(rangeHeader ? { Range: rangeHeader } : {}),
+    };
     const response = await this.performFetch(url, {
       method: 'GET',
-      headers: this.getAuthHeaders(),
-      signal,
+      headers,
+      signal: options?.signal,
     });
-    if (!response.ok) {
-      throw await this.buildHttpError(response, 'downloadFileStream');
+    if (response.status === 416) {
+      throw new WebDavApiError('Range not satisfiable', 416, 'RANGE_NOT_SATISFIABLE');
     }
-    return readStreamFallbackFromResponse(response);
+    if (!response.ok && response.status !== 206) {
+      throw await this.buildHttpError(response, 'downloadFileRange');
+    }
+    const contentRange = parseContentRangeHeader(response.headers.get('Content-Range'));
+    const lenHdr = response.headers.get('Content-Length');
+    const contentLen = lenHdr ? Number(lenHdr) : NaN;
+    const totalSize =
+      contentRange.totalSize ??
+      (response.status === 200 && Number.isFinite(contentLen) && contentLen >= 0
+        ? contentLen
+        : undefined);
+    const eTag = response.headers.get('ETag')?.trim() || undefined;
+    const lmHdr = response.headers.get('Last-Modified');
+    const parsedLm = lmHdr ? Date.parse(lmHdr) : NaN;
+    const lastModified = Number.isFinite(parsedLm) && parsedLm > 0 ? parsedLm : undefined;
+
+    return {
+      stream: readStreamFallbackFromResponse(response),
+      status: response.status,
+      contentRangeStart: contentRange.start,
+      contentRangeEnd: contentRange.end,
+      totalSize,
+      eTag,
+      lastModified,
+    };
   }
 
   // -------------------- SyncProvider --------------------

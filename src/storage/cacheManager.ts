@@ -4,15 +4,19 @@ import type { LocalFileStore } from '@/platform/types';
 import type { BookMetadata } from '@/types/book';
 import type { CacheLimitPreset } from '@/types/reader';
 import {
+  clearAllPartialDownloads,
   clearAppServiceData,
   deleteBookContentData,
   deleteBookState,
   deleteCoverThumbnail,
+  deletePartialDownload,
   estimateAppServiceData,
   estimateParsedBooksContentBytes,
   getBookMetadata,
   getBookState,
+  listAllPartialDownloads,
   listBooks,
+  PARTIAL_DOWNLOAD_MAX_AGE_MS,
   putBookMetadata,
 } from './db';
 import { normalizePathSuffix } from '@/sync/bookIdentity';
@@ -189,7 +193,39 @@ export class CacheManager {
       freedBytes += await this.evictBook(book.pathHash);
       evictedPathHashes.push(book.pathHash);
     }
+    await this.clearAllPartialDownloadsWithFiles().catch(() => {});
     return { evictedPathHashes, evictedPinned: false, freedBytes };
+  }
+
+  /**
+   * Purges expired (older than 7 days) `.part` files and `partialDownloads` checkpoints.
+   */
+  async purgeExpiredPartialDownloads(
+    maxAgeMs = PARTIAL_DOWNLOAD_MAX_AGE_MS,
+    now = Date.now()
+  ): Promise<number> {
+    const all = await listAllPartialDownloads();
+    let removed = 0;
+    for (const rec of all) {
+      if (now - rec.updatedAt > maxAgeMs) {
+        if (rec.partOpfsKey) {
+          await this.fileStore.deleteFile(rec.partOpfsKey).catch(() => {});
+        }
+        await deletePartialDownload(rec.key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  async clearAllPartialDownloadsWithFiles(): Promise<void> {
+    const all = await listAllPartialDownloads();
+    for (const rec of all) {
+      if (rec.partOpfsKey) {
+        await this.fileStore.deleteFile(rec.partOpfsKey).catch(() => {});
+      }
+    }
+    await clearAllPartialDownloads();
   }
 
   /**
@@ -256,6 +292,12 @@ export class CacheManager {
    * Clears local reading states, custom fonts/backgrounds, and settings without deleting cached books.
    */
   async clearAppAndServiceData(): Promise<void> {
+    const partials = await listAllPartialDownloads().catch(() => []);
+    for (const rec of partials) {
+      if (rec.partOpfsKey) {
+        await this.fileStore.deleteFile(rec.partOpfsKey).catch(() => {});
+      }
+    }
     await clearAppServiceData();
     resetAllSettingsToDefaults();
     setLanguagePreference('auto');

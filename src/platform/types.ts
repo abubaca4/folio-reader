@@ -13,6 +13,12 @@ export interface LocalFileStore {
     stream: ReadableStream<Uint8Array>,
     onProgress?: (bytesWritten: number) => void
   ): Promise<number>;
+  writeChunkAtOffset?(
+    key: string,
+    offset: number,
+    data: Uint8Array | ReadableStream<Uint8Array>,
+    options?: { truncate?: boolean; onChunkBytes?: (deltaBytes: number) => void }
+  ): Promise<number>;
   writeBytes(key: string, data: Uint8Array): Promise<void>;
   getFile(key: string): Promise<Blob | null>;
   exists(key: string): Promise<boolean>;

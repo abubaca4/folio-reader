@@ -85,7 +85,7 @@ location /webdav/ {
     add_header Access-Control-Allow-Origin $cors_origin always;
     add_header Access-Control-Allow-Methods "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, MKCOL" always;
     add_header Access-Control-Allow-Headers "Authorization, Content-Type, Depth, If-Modified-Since, Range" always;
-    add_header Access-Control-Expose-Headers "ETag, Content-Length, Content-Range, Last-Modified" always;
+    add_header Access-Control-Expose-Headers "Accept-Ranges, ETag, Content-Length, Content-Range, Last-Modified" always;
     add_header Access-Control-Allow-Credentials "true" always;
 
     if ($request_method = OPTIONS) {

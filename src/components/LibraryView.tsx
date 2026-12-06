@@ -46,6 +46,7 @@ import {
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
+  DownloadInterruptedError,
   getCloudSyncEngine,
   matchBookIdentity,
   normalizePathSuffix,
@@ -380,6 +381,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const [devBooks, setDevBooks] = useState<DevTestBookItem[]>([]);
   const [zipCodepage, setZipCodepage] = useState<ZipCodepage>(() => loadSavedZipCodepage());
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [isDownloadingCloud, setIsDownloadingCloud] = useState(false);
+  const [partialRefreshNonce, setPartialRefreshNonce] = useState(0);
+  const downloadAbortRef = useRef<AbortController | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSyncingDrawer, setIsSyncingDrawer] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -815,6 +819,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     options?: { cacheOnly?: boolean; pinAfterCache?: boolean }
   ) => {
     setErrorMsg(null);
+    downloadAbortRef.current?.abort();
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    setIsDownloadingCloud(true);
     try {
       setBusyLabel(t('library.downloadAndOpen', { name: entry.name }));
       const res = await openOrCacheCloudBook({
@@ -823,8 +831,21 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         zipCodepage,
         pinAfterCache: options?.pinAfterCache,
         syncEngine: getCloudSyncEngine(),
+        signal: controller.signal,
+        onDownloadProgress: (dl) => {
+          setBusyLabel(
+            t(dl.resuming ? 'library.resumingDownloadProgress' : 'library.downloadingProgress', {
+              name: entry.name,
+              percent: dl.percent,
+              downloaded: formatBytes(dl.downloadedBytes),
+              total: dl.totalBytes > 0 ? formatBytes(dl.totalBytes) : '?',
+            })
+          );
+        },
         onProgress: (prog) => {
-          setBusyLabel(t('library.parsingProgress', { name: entry.name, percent: prog.percent }));
+          if (prog.percent >= 20 || prog.stage !== 'reading') {
+            setBusyLabel(t('library.parsingProgress', { name: entry.name, percent: prog.percent }));
+          }
         },
       });
       if (res.kind === 'archive-directory') {
@@ -842,8 +863,19 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         navigateTo({ name: 'reader', pathHash: res.metadata.pathHash });
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       console.error('[LibraryView] Cloud open failed:', err);
-      if (err instanceof CloudStorageError || err instanceof TypeError) {
+      if (err instanceof DownloadInterruptedError) {
+        setErrorMsg(
+          t('library.downloadInterrupted', {
+            percent: err.percent,
+            downloaded: formatBytes(err.downloadedBytes),
+            total: err.totalSize > 0 ? formatBytes(err.totalSize) : '?',
+          })
+        );
+      } else if (err instanceof CloudStorageError || err instanceof TypeError) {
         setErrorMsg(formatCloudError(err, t));
       } else {
         setErrorMsg(
@@ -853,7 +885,12 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         );
       }
     } finally {
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+      setIsDownloadingCloud(false);
       setBusyLabel(null);
+      setPartialRefreshNonce((n) => n + 1);
     }
   };
 
@@ -1036,8 +1073,28 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       </div>
 
       {busyLabel && (
-        <div class="status-banner" role="status" data-testid="parse-progress">
-          {busyLabel}
+        <div
+          class="status-banner"
+          role="status"
+          data-testid="parse-progress"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+          }}
+        >
+          <span>{busyLabel}</span>
+          {isDownloadingCloud && (
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid="cloud-download-cancel-btn"
+              onClick={() => downloadAbortRef.current?.abort()}
+            >
+              {t('library.cancelDownload')}
+            </button>
+          )}
         </div>
       )}
 
@@ -1084,6 +1141,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           cachedBooks={books}
           progressIndex={progressIndex}
           busy={busyLabel !== null}
+          partialRefreshNonce={partialRefreshNonce}
           lookupHint={cloudLookupHint}
           onBack={() => {
             setActiveCloudSourceId(null);

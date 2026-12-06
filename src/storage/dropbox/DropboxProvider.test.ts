@@ -797,5 +797,41 @@ describe('DropboxProvider', () => {
     expect(await provider.readSyncFile('assets/bg-paper.png')).toBeNull();
     // Deleting missing file ignores 409 path_lookup/not_found
     await expect(provider.deleteSyncFile('assets/bg-paper.png')).resolves.toBeUndefined();
+
+    // downloadFileRange sends Range header on /2/files/download and reads rev/size/server_modified from Dropbox-API-Result
+    let seenRange: string | null = null;
+    const rangeDbx = new DropboxProvider({
+      appKey: 'app-key',
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+      fetchFn: async (_input, init) => {
+        seenRange = new Headers(init?.headers).get('Range');
+        if (seenRange === 'bytes=900-999') {
+          return new Response('Range error', { status: 416 });
+        }
+        return new Response(new Uint8Array([5, 6, 7, 8]), {
+          status: 206,
+          headers: {
+            'Content-Range': 'bytes 0-3/12',
+            'Dropbox-API-Result': JSON.stringify({
+              name: 'Book.epub',
+              rev: '015frev99',
+              size: 12,
+              server_modified: '2026-11-05T10:00:00Z',
+            }),
+          },
+        });
+      },
+    });
+    const dbxRange = await rangeDbx.downloadFileRange('Book.epub', { startByte: 0, endByte: 3 });
+    expect(seenRange).toBe('bytes=0-3');
+    expect(dbxRange.status).toBe(206);
+    expect(dbxRange.rev).toBe('015frev99');
+    expect(dbxRange.totalSize).toBe(12);
+    expect(dbxRange.lastModified).toBe(Date.parse('2026-11-05T10:00:00Z'));
+    await expect(
+      rangeDbx.downloadFileRange('Book.epub', { startByte: 900, endByte: 999 })
+    ).rejects.toMatchObject({ code: 'RANGE_NOT_SATISFIABLE', status: 416 });
   });
 });

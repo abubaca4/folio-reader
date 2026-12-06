@@ -611,5 +611,36 @@ describe('WebDavProvider & WebDAV Integration', () => {
     expect(fetchedAsset).toEqual(fontBytes);
     await assetProvider.deleteSyncFile('assets/font-MyFont.woff2');
     expect(await assetProvider.readSyncFile('assets/font-MyFont.woff2')).toBeNull();
+
+    // 6. downloadFileRange sends Range header, parses 206 Content-Range/ETag/Last-Modified, handles 200 fallback and 416
+    const rangeProvider = new WebDavProvider({
+      baseUrl: 'https://nas.example.com/dav',
+      fetchFn: async (_input, init) => {
+        const hdrs = new Headers(init?.headers);
+        const range = hdrs.get('Range');
+        if (range === 'bytes=0-3') {
+          return new Response(new Uint8Array([10, 20, 30, 40]), {
+            status: 206,
+            headers: {
+              'Content-Range': 'bytes 0-3/10',
+              ETag: '"v1"',
+              'Last-Modified': 'Fri, 03 Oct 2026 08:00:00 GMT',
+            },
+          });
+        }
+        if (range === 'bytes=99-105') {
+          return new Response('Range Not Satisfiable', { status: 416 });
+        }
+        return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+      },
+    });
+    const r206 = await rangeProvider.downloadFileRange('Book.epub', { startByte: 0, endByte: 3 });
+    expect(r206.status).toBe(206);
+    expect(r206.totalSize).toBe(10);
+    expect(r206.eTag).toBe('"v1"');
+    expect(r206.lastModified).toBe(Date.parse('Fri, 03 Oct 2026 08:00:00 GMT'));
+    await expect(
+      rangeProvider.downloadFileRange('Book.epub', { startByte: 99, endByte: 105 })
+    ).rejects.toMatchObject({ code: 'RANGE_NOT_SATISFIABLE', status: 416 });
   });
 });

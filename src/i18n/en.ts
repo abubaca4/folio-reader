@@ -162,6 +162,11 @@ export const en = {
   'library.typeFolder': 'Folder',
   'library.catalogRoot': 'Root',
   'library.downloadAndOpen': 'Downloading {name}...',
+  'library.downloadingProgress': 'Downloading {name}: {percent}% ({downloaded} / {total})',
+  'library.resumingDownloadProgress': 'Resuming {name}: {percent}% ({downloaded} / {total})',
+  'library.downloadInterrupted': 'Download interrupted at {percent}% ({downloaded} / {total}). Tap again when online to resume.',
+  'library.resumeBadge': 'Resume {percent}%',
+  'library.cancelDownload': 'Cancel',
   'library.cacheOffline': 'Cache offline',
   'library.bookProperties': 'Book Properties',
   'library.removeFromCache': 'Remove from cache',
@@ -394,6 +399,8 @@ export const en = {
     'Browsers block insecure HTTP WebDAV connections from HTTPS pages. Use an https:// URL.',
   'cloudError.SUBFOLDER_CREATE_FAILED':
     'Server is reachable, but the configured subfolder does not exist and could not be created. Leave the subfolder empty or create it on the server.',
+  'cloudError.RANGE_NOT_SATISFIABLE':
+    'Download range expired because the remote file changed; restarting download.',
   'cloudError.UNKNOWN': '{provider} sync failed. Please try again later.',
 } as const;
 

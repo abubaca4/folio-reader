@@ -16,6 +16,7 @@ export type CloudErrorCode =
   | 'NETWORK_ERROR'
   | 'MIXED_CONTENT'
   | 'SUBFOLDER_CREATE_FAILED'
+  | 'RANGE_NOT_SATISFIABLE'
   | 'UNKNOWN';
 
 export class CloudStorageError extends Error {
@@ -56,6 +57,7 @@ const ERROR_CODE_TO_I18N_KEY: Record<CloudErrorCode, TranslationKey> = {
   NETWORK_ERROR: 'cloudError.NETWORK_ERROR',
   MIXED_CONTENT: 'cloudError.MIXED_CONTENT',
   SUBFOLDER_CREATE_FAILED: 'cloudError.SUBFOLDER_CREATE_FAILED',
+  RANGE_NOT_SATISFIABLE: 'cloudError.RANGE_NOT_SATISFIABLE',
   UNKNOWN: 'cloudError.UNKNOWN',
 };
 

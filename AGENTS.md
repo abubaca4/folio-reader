@@ -251,7 +251,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 To guarantee fast reading on Cortex-A53 and prevent truncation/OOM on huge books:
 
-* **Download Streaming**: Stream cloud downloads via `ReadableStream` directly to an OPFS file handle (`FileSystemWritableFileStream`). Never buffer a 275 MB file in a single `ArrayBuffer`.
+* **Download Streaming & Chunked Resumable Downloads**: Stream cloud downloads directly to OPFS (`FileSystemWritableFileStream`) — never buffering large files in JS heap. Files `> 2 MB` download via `downloadCloudFileResumable` (`src/sync/resumableDownload.ts`) in `2 MB` HTTP `Range` chunks into `downloads/<safeKey>.part` with IndexedDB `partialDownloads` checkpoints (`etag`, `rev`, `lastModified`, `totalSize`), `206` vs `200` fallback, `416` / version-change restart from byte `0`, 3 exponential-backoff retries (`1s`, `2s`, `4s`), preserved `.part` interruption state + CloudBrowserView resume badge, and 7-day automatic purge.
 
 * **Large FB2 (8+ MB pure text) Streaming Pipeline**:
 

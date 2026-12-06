@@ -2,17 +2,18 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — Custom Font & Background Asset Cloud Synchronization
-- **Active Task**: Synchronizing user-uploaded custom fonts and background textures via `assets-manifest.json` + binary `assets/<id>` in the active `SyncProvider` (10 MB cap, SHA-256 delta sync, deletion tombstones, non-blocking error isolation, and immediate live `FontFace`/background application)
+- **Current Phase**: Phase 4.3a+ — Chunked Resumable Cloud Downloads (`Range` + OPFS `.part`)
+- **Active Task**: Adding resilient HTTP `Range` + OPFS `.part` chunked downloads (`2 MB` chunks, IndexedDB `partialDownloads` checkpoints, `etag`/`rev`/`lastModified` validation, `200` fallback & `416` recovery, exponential backoff retries, 7-day auto-purge, cancelable UI progress + CloudBrowserView resume badges)
 
 ## Active Work Plan (File-Level)
 
-Goal: Keep custom fonts and background textures seamlessly in sync across devices using delta transfers under `assets/<id>`, never bloating `settings.json` and never breaking progress/settings sync on individual asset failures.
+Goal: Make large cloud book downloads resilient against mobile network drops and restarts without buffering large files in RAM or corrupting partial files when remote files change.
 
-- [x] `src/types/reader.ts`, `src/storage/db.ts`, `src/storage/customAssets.ts`, `src/storage/index.ts` — extend `CustomAssetRecord` with `size`, `sha256`, `updatedAt`, and `deleted` tombstone fields; compute SHA-256 on import via `getPlatform().compute.sha256Hex`; preserve tombstones in `deleteCustomAsset` while filtering active listings; add `unregisterFontAssetFromBrowser` & `subscribeCustomAssetsChanged`
-- [x] `src/sync/assetSync.ts`, `src/sync/syncEngine.ts`, `src/sync/index.ts` — implement pure `mergeAssetManifests` (`assets-manifest.json`) & `syncCustomAssetsWithProvider` (`assets/<id>` upload/download/delete delta sync with `MAX_SYNC_ASSET_BYTES = 10 MB` cap and non-fatal per-asset error isolation); integrate into normal sync, initial pull, and `switchSyncBackend` (`merge`, `upload-local`, `use-local`, `use-cloud`)
-- [x] `src/App.tsx`, `src/components/SettingsView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` — apply newly synced fonts & background textures immediately without reload; show localized `> 10 MB` local-only note & inline badge in SettingsView and concise sync warnings when any single asset fails
-- [x] `src/sync/syncEngine.test.ts`, `src/storage/webdav/WebDavProvider.test.ts`, `src/storage/dropbox/DropboxProvider.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add Vitest coverage for manifest merge, delta upload/download/skip, tombstones, >10 MB skip, backend switch asset migration, and WebDAV/Dropbox `assets/<id>` paths; update docs, bump MINOR (`0.30.0`), and verify `npm test` + `npm run build`
+- [x] `src/storage/errors.ts`, `src/storage/db.ts`, `src/storage/opfsStore.ts`, `src/platform/types.ts`, `src/storage/cacheManager.ts` — add `RANGE_NOT_SATISFIABLE` error code, bump `DB_VERSION = 6` with `partialDownloads` store + 7-day purge & cache-clear cleanup, and add offset-seek OPFS `.part` writes (`downloads/<safeKey>.part`) across OPFS + IDB fallback
+- [x] `src/storage/providers.ts`, `src/storage/webdav/WebDavProvider.ts`, `src/storage/dropbox/DropboxProvider.ts` — add `downloadFileRange` (`Range` header, `206` vs `200` fallback, `416`, `Content-Range`, `ETag`, `Last-Modified`, and `Dropbox-API-Result` `rev`/`size`/`server_modified`)
+- [x] `src/parsers/parserClient.ts`, `src/sync/resumableDownload.ts`, `src/sync/cloudBookLoader.ts`, `src/sync/index.ts` — implement chunked `2 MB` resumable download engine with integrity validation, `3` transient retries (`1s`/`2s`/`4s`), preserved `.part` interruption errors, and `importBookFromOpfsFile` streaming handoff
+- [x] `src/components/LibraryView.tsx`, `src/components/library/CloudBrowserView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts`, `README.md` — show live download `%` + bytes + Resume indicator + Cancel button, show CloudBrowserView resume `%` badge for saved `.part` entries, and update nginx CORS docs with `Accept-Ranges` + `Range`
+- [x] `src/sync/resumableDownload.test.ts`, `src/storage/webdav/WebDavProvider.test.ts`, `src/storage/dropbox/DropboxProvider.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add Vitest coverage for 206 multi-chunk downloads, network-drop resume, changed `etag`/`mtime`/416 restart, 200 fallback, and 7-day purge; bump MINOR (`0.31.0`) and verify `npm test` + `npm run build`
 
 ## Phase Checklist
 
@@ -47,8 +48,8 @@ Goal: Keep custom fonts and background textures seamlessly in sync across device
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.30.0` custom font & background texture cloud delta sync (`assets-manifest.json` + `assets/<id>`) (on top of `18dc980`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 12 files, 123 tests passed in 6.27s), `npm run build` (0 warnings; `folio-reader@0.30.0`, lazy `dist/assets/CloudBrowserView-BJFnTDSC.js` `18.84 kB`, lazy `dist/assets/SettingsView-DaNl1aQj.js` `25.79 kB`, main entry `dist/assets/index-BPXOKa8U.js` `189.36 kB` / `53.38 kB` gzip, `parser.worker-CkMn7U9y.js` `9.70 kB`, 143 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `703.97 KiB`)
+- **Last Commit**: pending commit of `0.31.0` chunked resumable HTTP `Range` + OPFS `.part` downloads (on top of `2765094`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 13 files, 127 tests passed in 6.33s), `npm run build` (0 warnings; `folio-reader@0.31.0`, lazy `dist/assets/CloudBrowserView-Cz6agBLA.js` `19.46 kB`, lazy `dist/assets/LibraryView-CuJqeFbd.js` `36.52 kB`, main entry `dist/assets/index-CVGQ1YKr.js` `195.02 kB` / `54.62 kB` gzip, `parser.worker-BHdbU3tj.js` `12.41 kB`, 144 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `721.80 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

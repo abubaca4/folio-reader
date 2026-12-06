@@ -2,9 +2,13 @@ import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
   type CloudFileEntry,
+  formatHttpRangeHeader,
   formatSourceUri,
   isSupportedCloudBookFileName,
   normalizeRelativePosixPath,
+  parseContentRangeHeader,
+  type RangeDownloadOptions,
+  type RangeDownloadResponse,
   type SyncProvider,
 } from '@/storage/providers';
 
@@ -1037,23 +1041,84 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     relativePath: string,
     signal?: AbortSignal
   ): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.downloadFileRange(relativePath, { signal });
+    return res.stream;
+  }
+
+  async downloadFileRange(
+    relativePath: string,
+    options?: RangeDownloadOptions
+  ): Promise<RangeDownloadResponse> {
     const apiPath = this.toBooksApiPath(relativePath);
+    const rangeHeader = formatHttpRangeHeader(options);
     const response = await this.authorizedFetch((token) =>
       this.performFetch(`${DROPBOX_CONTENT_BASE}/files/download`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Dropbox-API-Arg': encodeDropboxApiArg({ path: apiPath }),
+          ...(rangeHeader ? { Range: rangeHeader } : {}),
         },
-        signal,
+        signal: options?.signal,
       })
     );
 
-    if (!response.ok) {
-      const err = await this.buildApiError(response, `Dropbox download failed for ${relativePath}`);
-      this.throwLoggedError(err, 'downloadFileStream');
+    if (response.status === 416) {
+      throw new CloudStorageError({
+        code: 'RANGE_NOT_SATISFIABLE',
+        providerType: 'dropbox',
+        status: 416,
+        message: 'Dropbox download range not satisfiable (416)',
+      });
     }
-    return readStreamFallbackFromResponse(response);
+
+    if (!response.ok && response.status !== 206) {
+      const err = await this.buildApiError(response, `Dropbox download failed for ${relativePath}`);
+      this.throwLoggedError(err, 'downloadFileRange');
+    }
+
+    const contentRange = parseContentRangeHeader(response.headers.get('Content-Range'));
+    let rev: string | undefined;
+    let apiSize: number | undefined;
+    let lastModified: number | undefined;
+    const apiResultRaw = response.headers.get('Dropbox-API-Result');
+    if (apiResultRaw) {
+      try {
+        const meta = JSON.parse(apiResultRaw) as Partial<DropboxMetadataItem>;
+        rev = typeof meta.rev === 'string' && meta.rev.trim() ? meta.rev.trim() : undefined;
+        if (typeof meta.size === 'number' && Number.isFinite(meta.size) && meta.size >= 0) {
+          apiSize = meta.size;
+        }
+        if (meta.server_modified) {
+          const parsedMtime = Date.parse(meta.server_modified);
+          if (Number.isFinite(parsedMtime) && parsedMtime > 0) {
+            lastModified = parsedMtime;
+          }
+        }
+      } catch {
+        // Ignore malformed Dropbox-API-Result JSON header.
+      }
+    }
+
+    const lenHdr = response.headers.get('Content-Length');
+    const contentLen = lenHdr ? Number(lenHdr) : NaN;
+    const totalSize =
+      apiSize ??
+      contentRange.totalSize ??
+      (response.status === 200 && Number.isFinite(contentLen) && contentLen >= 0
+        ? contentLen
+        : undefined);
+
+    return {
+      stream: readStreamFallbackFromResponse(response),
+      status: response.status,
+      contentRangeStart: contentRange.start,
+      contentRangeEnd: contentRange.end,
+      totalSize,
+      eTag: rev,
+      rev,
+      lastModified,
+    };
   }
 
   // -------------------- SyncProvider --------------------

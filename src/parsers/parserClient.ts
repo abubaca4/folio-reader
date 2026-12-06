@@ -114,6 +114,43 @@ export async function importBookStream(options: {
 }
 
 /**
+ * Ingests an already-written OPFS binary file (such as a completed resumable download)
+ * directly in the Parser Web Worker and applies LRU cache limits.
+ */
+export async function importBookFromOpfsFile(options: {
+  opfsKey: string;
+  relativePath: string;
+  fileName: string;
+  zipCodepage?: ZipCodepage;
+  archiveEntryIndex?: number;
+  onProgress?: (progress: ParseProgress) => void;
+}): Promise<IngestResult> {
+  const cache = new CacheManager(getPlatform().fileStore);
+  void cache.ensurePersistentStorage();
+
+  const result = await cache.runWithQuotaRecovery(() =>
+    runWorkerIngest(
+      {
+        opfsKey: options.opfsKey,
+        relativePath: options.relativePath,
+        fileName: options.fileName,
+        zipCodepage: options.zipCodepage,
+        archiveEntryIndex: options.archiveEntryIndex,
+      },
+      (prog) => {
+        const scaled = 20 + Math.round(prog.percent * 0.8);
+        options.onProgress?.({ stage: prog.stage, percent: Math.min(100, scaled) });
+      }
+    )
+  );
+
+  if (result.kind === 'book') {
+    await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, result.metadata.pathHash);
+  }
+  return result;
+}
+
+/**
  * Imports a specific book from an already-cached multi-book archive in OPFS.
  */
 export async function importArchiveEntryFromOpfs(options: {

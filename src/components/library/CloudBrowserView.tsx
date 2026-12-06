@@ -20,7 +20,9 @@ import {
   getCachedDirectoryListing,
   isSupportedCloudBookFileName,
   listCachedDirectoriesForAccount,
+  listPartialDownloadsForAccount,
   normalizeCachedDirectoryPath,
+  type PartialDownloadRecord,
   putCachedDirectoryListing,
   resolveCanonicalBookThumbnailId,
   type CachedDirectoryRecord,
@@ -56,6 +58,7 @@ export interface CloudBrowserViewProps {
   cachedBooks: BookMetadata[];
   progressIndex: readonly ProgressIndexEntry[];
   busy: boolean;
+  partialRefreshNonce?: number;
   lookupHint?: string | null;
   onBack: () => void;
   onOpenCloudBook: (entry: CloudFileEntry) => void;
@@ -244,6 +247,7 @@ export function CloudBrowserView({
   cachedBooks,
   progressIndex,
   busy,
+  partialRefreshNonce = 0,
   lookupHint,
   onBack,
   onOpenCloudBook,
@@ -625,6 +629,28 @@ export function CloudBrowserView({
   const [thumbRecordsById, setThumbRecordsById] = useState<Map<string, CoverThumbnailRecord>>(
     () => new Map()
   );
+  const [partialsByRemotePath, setPartialsByRemotePath] = useState<
+    Map<string, PartialDownloadRecord>
+  >(() => new Map());
+
+  useEffect(() => {
+    let active = true;
+    void listPartialDownloadsForAccount(sourceProvider.sourceId)
+      .then((rows) => {
+        if (!active) return;
+        const next = new Map<string, PartialDownloadRecord>();
+        for (const row of rows) {
+          if (row.downloadedBytes > 0) {
+            next.set(normalizeCachedDirectoryPath(row.remotePath).toLowerCase(), row);
+          }
+        }
+        setPartialsByRemotePath(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [sourceProvider.sourceId, cachedBooks, partialRefreshNonce]);
 
   useEffect(() => {
     let active = true;
@@ -786,12 +812,21 @@ export function CloudBrowserView({
       return {
         cachedMeta: undefined,
         thumbUrl: undefined as string | undefined,
+        resumePct: null as number | null,
         pct: null as number | null,
         typeLabel: t('library.typeFolder'),
         dateLabel: formatShortDate(entry.mtime),
       };
     }
     const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
+    const partialRec = !cachedMeta
+      ? partialsByRemotePath.get(normalizeCachedDirectoryPath(entry.relativePath).toLowerCase())
+      : undefined;
+    const effectiveTotal = partialRec?.totalSize || entry.size || 0;
+    const resumePct =
+      partialRec && partialRec.downloadedBytes > 0 && effectiveTotal > 0
+        ? Math.min(99, Math.round((partialRec.downloadedBytes / effectiveTotal) * 100))
+        : null;
     const sizeBook =
       cachedMeta ??
       (entry.size > 0
@@ -823,6 +858,7 @@ export function CloudBrowserView({
     return {
       cachedMeta,
       thumbUrl,
+      resumePct,
       pct,
       typeLabel: getFileExtensionLabel(entry.name),
       dateLabel: formatShortDate(entry.mtime),
@@ -898,7 +934,8 @@ export function CloudBrowserView({
   const renderProgressAndCacheInline = (
     entry: CloudFileEntry,
     pct: number | null,
-    cachedMeta?: BookMetadata
+    cachedMeta?: BookMetadata,
+    resumePct: number | null = null
   ) => (
     <>
       {pct !== null && (
@@ -909,6 +946,11 @@ export function CloudBrowserView({
       {cachedMeta && (
         <span class={cachedMeta.isPinned ? 'badge-pinned' : 'badge-cached-green'}>
           {cachedMeta.isPinned ? t('library.pinned') : t('library.cached')}
+        </span>
+      )}
+      {!cachedMeta && resumePct !== null && (
+        <span class="badge" data-testid={`cloud-resume-${entry.name}`}>
+          {t('library.resumeBadge', { percent: resumePct })}
         </span>
       )}
     </>
@@ -1183,7 +1225,8 @@ export function CloudBrowserView({
             </thead>
             <tbody>
               {displayedEntries.map((entry) => {
-                const { cachedMeta, thumbUrl, pct, typeLabel, dateLabel } = getEntryMetaInfo(entry);
+                const { cachedMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
+                  getEntryMetaInfo(entry);
                 return (
                   <tr
                     key={entry.relativePath}
@@ -1202,7 +1245,7 @@ export function CloudBrowserView({
                             <div class="muted cloud-entry-subpath">{entry.relativePath}</div>
                           )}
                         </div>
-                        {renderProgressAndCacheInline(entry, pct, cachedMeta)}
+                        {renderProgressAndCacheInline(entry, pct, cachedMeta, resumePct)}
                       </div>
                     </td>
                     <td class="muted cloud-col-mtime">{dateLabel || '—'}</td>
@@ -1226,7 +1269,8 @@ export function CloudBrowserView({
           data-view-mode={viewMode}
         >
           {displayedEntries.map((entry) => {
-            const { cachedMeta, thumbUrl, pct, typeLabel, dateLabel } = getEntryMetaInfo(entry);
+            const { cachedMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
+              getEntryMetaInfo(entry);
             const isIconTileMode =
               viewMode === 'xlarge' ||
               viewMode === 'large' ||
@@ -1273,7 +1317,7 @@ export function CloudBrowserView({
                       <>
                         <span>{typeLabel}</span>
                         <span>{formatBytes(entry.size)}</span>
-                        {renderProgressAndCacheInline(entry, pct, cachedMeta)}
+                        {renderProgressAndCacheInline(entry, pct, cachedMeta, resumePct)}
                       </>
                     ) : (
                       <>
@@ -1283,13 +1327,13 @@ export function CloudBrowserView({
                         {pct !== null && (
                           <>
                             {' • '}
-                            {renderProgressAndCacheInline(entry, pct, cachedMeta)}
+                            {renderProgressAndCacheInline(entry, pct, cachedMeta, resumePct)}
                           </>
                         )}
-                        {pct === null && cachedMeta && (
+                        {pct === null && (cachedMeta || resumePct !== null) && (
                           <>
                             {' '}
-                            {renderProgressAndCacheInline(entry, null, cachedMeta)}
+                            {renderProgressAndCacheInline(entry, null, cachedMeta, resumePct)}
                           </>
                         )}
                       </>

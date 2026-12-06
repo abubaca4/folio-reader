@@ -45,6 +45,21 @@ export interface CoverThumbnailRecord {
   updatedAt: number;
 }
 
+export interface PartialDownloadRecord {
+  key: string;
+  accountId: string;
+  remotePath: string;
+  partOpfsKey: string;
+  totalSize: number;
+  downloadedBytes: number;
+  etag?: string;
+  rev?: string;
+  lastModified?: number;
+  updatedAt: number;
+}
+
+export const PARTIAL_DOWNLOAD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
 export interface FolioDBSchema extends DBSchema {
   books: {
     key: string;
@@ -109,10 +124,18 @@ export interface FolioDBSchema extends DBSchema {
     key: string;
     value: CoverThumbnailRecord;
   };
+  partialDownloads: {
+    key: string;
+    value: PartialDownloadRecord;
+    indexes: {
+      'by-accountId': string;
+      'by-updatedAt': number;
+    };
+  };
 }
 
 const DB_NAME = 'folio-reader-db';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 
 let dbPromise: Promise<IDBPDatabase<FolioDBSchema>> | null = null;
 let dbInstance: IDBPDatabase<FolioDBSchema> | null = null;
@@ -167,6 +190,11 @@ export function getFolioDB(): Promise<IDBPDatabase<FolioDBSchema>> {
         if (!db.objectStoreNames.contains('coverThumbnails')) {
           db.createObjectStore('coverThumbnails', { keyPath: 'bookId' });
         }
+        if (!db.objectStoreNames.contains('partialDownloads')) {
+          const pd = db.createObjectStore('partialDownloads', { keyPath: 'key' });
+          pd.createIndex('by-accountId', 'accountId');
+          pd.createIndex('by-updatedAt', 'updatedAt');
+        }
       },
     }).then((db) => {
       dbInstance = db;
@@ -198,6 +226,7 @@ export async function clearFolioDBDataForTests(): Promise<void> {
     db.clear('syncCache'),
     db.clear('dirCache'),
     db.clear('coverThumbnails'),
+    db.clear('partialDownloads'),
   ]);
 }
 
@@ -506,7 +535,7 @@ export async function estimateAppServiceData(): Promise<{
 export async function clearAppServiceData(): Promise<void> {
   const db = await getFolioDB();
   const tx = db.transaction(
-    ['states', 'syncQueue', 'customAssets', 'coverThumbnails'],
+    ['states', 'syncQueue', 'customAssets', 'coverThumbnails', 'partialDownloads'],
     'readwrite'
   );
   await Promise.all([
@@ -514,6 +543,7 @@ export async function clearAppServiceData(): Promise<void> {
     tx.objectStore('syncQueue').clear(),
     tx.objectStore('customAssets').clear(),
     tx.objectStore('coverThumbnails').clear(),
+    tx.objectStore('partialDownloads').clear(),
   ]);
   await tx.done;
 }
@@ -708,6 +738,68 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
       data: copy.buffer,
       updatedAt: Date.now(),
     });
+  }
+
+  async writeChunkAtOffset(
+    key: string,
+    offset: number,
+    data: Uint8Array | ReadableStream<Uint8Array>,
+    options?: { truncate?: boolean; onChunkBytes?: (deltaBytes: number) => void }
+  ): Promise<number> {
+    let incoming: Uint8Array;
+    if (data instanceof Uint8Array) {
+      incoming = data;
+      options?.onChunkBytes?.(data.byteLength);
+    } else {
+      const reader = data.getReader();
+      const parts: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            parts.push(new Uint8Array(value));
+            total += value.byteLength;
+            options?.onChunkBytes?.(value.byteLength);
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      incoming = new Uint8Array(total);
+      let pos = 0;
+      for (const p of parts) {
+        incoming.set(p, pos);
+        pos += p.byteLength;
+      }
+    }
+
+    const db = await getFolioDB();
+    const safeOffset = options?.truncate ? 0 : Math.max(0, offset);
+    const existingRow = safeOffset > 0 ? await db.get('rawFilesFallback', key) : undefined;
+    const prevBytes = existingRow ? new Uint8Array(existingRow.data) : new Uint8Array(0);
+    const nextLen = Math.max(
+      safeOffset > 0 ? prevBytes.byteLength : 0,
+      safeOffset + incoming.byteLength
+    );
+    const nextBuf = new Uint8Array(nextLen);
+    if (safeOffset > 0 && prevBytes.byteLength > 0) {
+      nextBuf.set(prevBytes.subarray(0, Math.min(prevBytes.byteLength, safeOffset)), 0);
+      if (prevBytes.byteLength > safeOffset + incoming.byteLength) {
+        nextBuf.set(
+          prevBytes.subarray(safeOffset + incoming.byteLength),
+          safeOffset + incoming.byteLength
+        );
+      }
+    }
+    nextBuf.set(incoming, safeOffset);
+    await db.put('rawFilesFallback', {
+      key,
+      data: nextBuf.buffer,
+      updatedAt: Date.now(),
+    });
+    return incoming.byteLength;
   }
 
   async getFile(key: string): Promise<Blob | null> {
@@ -1004,4 +1096,52 @@ export async function purgeAccountDirectoryCache(accountId: string): Promise<voi
     cursor = await cursor.continue();
   }
   await tx.done;
+}
+
+export function makePartialDownloadKey(accountId: string, remotePath: string): string {
+  return `${accountId}::${normalizeRelativePosixPath(remotePath)}`;
+}
+
+export function makePartialDownloadOpfsKey(accountId: string, remotePath: string): string {
+  const raw = `${accountId}__${normalizeRelativePosixPath(remotePath)}`;
+  const safe = raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100) || 'partial';
+  return `downloads/${safe}.part`;
+}
+
+export async function getPartialDownload(
+  accountId: string,
+  remotePath: string
+): Promise<PartialDownloadRecord | undefined> {
+  if (!accountId.trim()) return undefined;
+  const db = await getFolioDB();
+  return db.get('partialDownloads', makePartialDownloadKey(accountId, remotePath));
+}
+
+export async function putPartialDownload(record: PartialDownloadRecord): Promise<void> {
+  const db = await getFolioDB();
+  await db.put('partialDownloads', record);
+}
+
+export async function deletePartialDownload(key: string): Promise<void> {
+  if (!key.trim()) return;
+  const db = await getFolioDB();
+  await db.delete('partialDownloads', key);
+}
+
+export async function listPartialDownloadsForAccount(
+  accountId: string
+): Promise<PartialDownloadRecord[]> {
+  if (!accountId.trim()) return [];
+  const db = await getFolioDB();
+  return db.getAllFromIndex('partialDownloads', 'by-accountId', accountId);
+}
+
+export async function listAllPartialDownloads(): Promise<PartialDownloadRecord[]> {
+  const db = await getFolioDB();
+  return db.getAll('partialDownloads');
+}
+
+export async function clearAllPartialDownloads(): Promise<void> {
+  const db = await getFolioDB();
+  await db.clear('partialDownloads');
 }
