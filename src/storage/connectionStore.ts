@@ -481,6 +481,29 @@ export class ConnectionStore {
       lastConnectedAt: input.lastConnectedAt ?? existing?.lastConnectedAt,
     };
 
+    if (
+      existing &&
+      existing.displayName === nextConfig.displayName &&
+      existing.appKey === nextConfig.appKey &&
+      existing.booksSubfolder === nextConfig.booksSubfolder &&
+      existing.syncFolder === nextConfig.syncFolder &&
+      existing.accountLabel === nextConfig.accountLabel &&
+      existing.enabled === nextConfig.enabled &&
+      Boolean(existing.metadataCatalogEnabled) === Boolean(nextConfig.metadataCatalogEnabled) &&
+      existing.lastConnectedAt === nextConfig.lastConnectedAt
+    ) {
+      return existing;
+    }
+
+    const providerChanged =
+      !existing ||
+      existing.displayName !== nextConfig.displayName ||
+      existing.appKey !== nextConfig.appKey ||
+      existing.booksSubfolder !== nextConfig.booksSubfolder ||
+      existing.syncFolder !== nextConfig.syncFolder ||
+      existing.accountLabel !== nextConfig.accountLabel ||
+      existing.enabled !== nextConfig.enabled;
+
     const nextConnections = [...state.connections];
     if (existingIdx >= 0) {
       nextConnections[existingIdx] = nextConfig;
@@ -488,8 +511,10 @@ export class ConnectionStore {
       nextConnections.push(nextConfig);
     }
 
-    // Drop cached provider instance so updated appKey / subfolder / label take effect cleanly.
-    this.providerCache.delete(sourceId);
+    // Drop cached provider instance only when transport/credential/root fields changed.
+    if (providerChanged) {
+      this.providerCache.delete(sourceId);
+    }
     this.saveState({ ...state, connections: nextConnections });
     return nextConfig;
   }
@@ -526,6 +551,31 @@ export class ConnectionStore {
       lastConnectedAt: input.lastConnectedAt ?? existing?.lastConnectedAt,
     };
 
+    if (
+      existing &&
+      existing.displayName === nextConfig.displayName &&
+      existing.baseUrl === nextConfig.baseUrl &&
+      existing.booksRootPath === nextConfig.booksRootPath &&
+      existing.syncFolder === nextConfig.syncFolder &&
+      existing.enabled === nextConfig.enabled &&
+      Boolean(existing.readOnly) === Boolean(nextConfig.readOnly) &&
+      Boolean(existing.metadataCatalogEnabled) === Boolean(nextConfig.metadataCatalogEnabled) &&
+      existing.lastConnectedAt === nextConfig.lastConnectedAt &&
+      JSON.stringify(existing.auth) === JSON.stringify(nextConfig.auth)
+    ) {
+      return existing;
+    }
+
+    const providerChanged =
+      !existing ||
+      existing.displayName !== nextConfig.displayName ||
+      existing.baseUrl !== nextConfig.baseUrl ||
+      existing.booksRootPath !== nextConfig.booksRootPath ||
+      existing.syncFolder !== nextConfig.syncFolder ||
+      existing.enabled !== nextConfig.enabled ||
+      Boolean(existing.readOnly) !== Boolean(nextConfig.readOnly) ||
+      JSON.stringify(existing.auth) !== JSON.stringify(nextConfig.auth);
+
     const nextConnections = [...state.connections];
     if (existingIdx >= 0) {
       nextConnections[existingIdx] = nextConfig;
@@ -533,7 +583,9 @@ export class ConnectionStore {
       nextConnections.push(nextConfig);
     }
 
-    this.providerCache.delete(sourceId);
+    if (providerChanged) {
+      this.providerCache.delete(sourceId);
+    }
     this.saveState({ ...state, connections: nextConnections });
     return nextConfig;
   }
@@ -658,7 +710,11 @@ export class ConnectionStore {
   async applyRemoteCloudConfig(
     sourceId: string,
     options?: { allowAutoApplySubfolder?: boolean }
-  ): Promise<{ found: boolean; appliedSubfolder?: string }> {
+  ): Promise<{
+    found: boolean;
+    appliedSubfolder?: string;
+    remoteConfig?: ReturnType<typeof parseCloudConfigJson>;
+  }> {
     const conn = this.getConnection(sourceId);
     const provider = this.getBookSourceProvider(sourceId);
     if (!conn || !provider?.readCloudConfigFile) {
@@ -678,32 +734,43 @@ export class ConnectionStore {
           !conn.booksSubfolder.trim() &&
           Boolean(remoteCfg.booksSubfolder);
         const nextSub = shouldApplySub ? remoteCfg.booksSubfolder : conn.booksSubfolder;
+        const nextDisplayName = shouldApplySub ? `Dropbox (${nextSub})` : conn.displayName;
+        const nextCatalogEnabled = Boolean(remoteCfg.metadataCatalog.enabled);
         if (shouldApplySub) {
           appliedSubfolder = remoteCfg.booksSubfolder;
         }
-        this.upsertDropboxConnection({
-          sourceId: conn.sourceId,
-          booksSubfolder: nextSub,
-          displayName: shouldApplySub ? `Dropbox (${nextSub})` : conn.displayName,
-          metadataCatalogEnabled: remoteCfg.metadataCatalog.enabled,
-        });
+        if (
+          shouldApplySub ||
+          nextDisplayName !== conn.displayName ||
+          Boolean(conn.metadataCatalogEnabled) !== nextCatalogEnabled
+        ) {
+          this.upsertDropboxConnection({
+            sourceId: conn.sourceId,
+            booksSubfolder: nextSub,
+            displayName: nextDisplayName,
+            metadataCatalogEnabled: nextCatalogEnabled,
+          });
+        }
       } else if (conn.providerType === 'webdav') {
         const shouldApplySub =
           Boolean(options?.allowAutoApplySubfolder) &&
           !conn.booksRootPath.trim() &&
           Boolean(remoteCfg.booksSubfolder);
         const nextRoot = shouldApplySub ? remoteCfg.booksSubfolder : conn.booksRootPath;
+        const nextCatalogEnabled = Boolean(remoteCfg.metadataCatalog.enabled);
         if (shouldApplySub) {
           appliedSubfolder = remoteCfg.booksSubfolder;
         }
-        this.upsertWebDavConnection({
-          sourceId: conn.sourceId,
-          baseUrl: conn.baseUrl,
-          booksRootPath: nextRoot,
-          metadataCatalogEnabled: remoteCfg.metadataCatalog.enabled,
-        });
+        if (shouldApplySub || Boolean(conn.metadataCatalogEnabled) !== nextCatalogEnabled) {
+          this.upsertWebDavConnection({
+            sourceId: conn.sourceId,
+            baseUrl: conn.baseUrl,
+            booksRootPath: nextRoot,
+            metadataCatalogEnabled: nextCatalogEnabled,
+          });
+        }
       }
-      return { found: true, appliedSubfolder };
+      return { found: true, appliedSubfolder, remoteConfig: remoteCfg };
     } catch {
       return { found: false };
     }
@@ -711,7 +778,7 @@ export class ConnectionStore {
 
   /**
    * Persists `cloud-config.json` to the provider (never moving/renaming cloud folders
-   * and silently ignoring errors on read-only clouds).
+   * and silently skipping read-only shares).
    */
   async persistCloudConfigForConnection(
     sourceId: string,
@@ -719,7 +786,12 @@ export class ConnectionStore {
   ): Promise<boolean> {
     const conn = this.getConnection(sourceId);
     const provider = this.getBookSourceProvider(sourceId);
-    if (!conn || !provider?.writeCloudConfigFile) {
+    if (
+      !conn ||
+      (conn.providerType === 'webdav' && conn.readOnly) ||
+      provider?.canWrite === false ||
+      !provider?.writeCloudConfigFile
+    ) {
       return false;
     }
     try {

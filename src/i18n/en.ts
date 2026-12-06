@@ -418,6 +418,10 @@ export const en = {
   'library.metadataCatalogScanning': 'Scanning {done} / {total}: {file}',
   'library.metadataCatalogDone':
     'Catalog updated: {scanned} scanned, {skipped} unchanged ({total} total).',
+  'library.metadataCatalogSyncFallbackSaved':
+    'Source is read-only — catalog synced via active sync cloud ({scanned} scanned, {skipped} unchanged, {total} total).',
+  'library.metadataCatalogReadOnlyLocalSaved':
+    'Source is read-only and no sync cloud is active — catalog saved locally on this device only ({scanned} scanned, {skipped} unchanged, {total} total).',
   'library.metadataCatalogCancelled':
     'Scan cancelled — saved {scanned} scanned book(s) ({total} total in catalog).',
   'library.metadataCatalogUpToDate': 'Metadata catalog is already up to date ({total} books).',

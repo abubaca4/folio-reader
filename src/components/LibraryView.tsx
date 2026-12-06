@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
   CloudIcon,
@@ -1072,9 +1072,40 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   };
 
   const cache = new CacheManager();
-  const activeCloudProvider = activeCloudSourceId
-    ? getConnectionStore().getBookSourceProvider(activeCloudSourceId) ?? null
-    : null;
+  const activeCloudProvider = useMemo(
+    () =>
+      activeCloudSourceId
+        ? getConnectionStore().getBookSourceProvider(activeCloudSourceId) ?? null
+        : null,
+    [activeCloudSourceId, connState]
+  );
+
+  const handleLibraryRefresh = useCallback(() => {
+    void refreshLibrary();
+  }, [refreshLibrary]);
+
+  const handleOpenActiveCloudBook = useCallback(
+    (entry: CloudFileEntry) => {
+      if (activeCloudProvider) {
+        void openCloudEntry(activeCloudProvider, entry);
+      }
+    },
+    [activeCloudProvider]
+  );
+
+  const handleCacheOrPinActiveCloudBook = useCallback(
+    (entry: CloudFileEntry, cachedMeta?: BookMetadata) => {
+      if (cachedMeta) {
+        void new CacheManager().setPinned(cachedMeta.pathHash, !cachedMeta.isPinned).then(refreshLibrary);
+      } else if (activeCloudProvider) {
+        void openCloudEntry(activeCloudProvider, entry, {
+          cacheOnly: true,
+          pinAfterCache: true,
+        });
+      }
+    },
+    [activeCloudProvider, refreshLibrary]
+  );
 
   const visibleHistoryItems = historyItems.slice(0, visibleCount);
   const hasMoreHistoryItems = visibleCount < historyItems.length;
@@ -1230,18 +1261,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           partialRefreshNonce={partialRefreshNonce}
           lookupHint={cloudLookupHint}
           onBack={closeCloudBrowser}
-          onLibraryRefresh={() => void refreshLibrary()}
-          onOpenCloudBook={(entry) => void openCloudEntry(activeCloudProvider, entry)}
-          onCacheOrPinCloudBook={(entry, cachedMeta) => {
-            if (cachedMeta) {
-              void cache.setPinned(cachedMeta.pathHash, !cachedMeta.isPinned).then(refreshLibrary);
-            } else {
-              void openCloudEntry(activeCloudProvider, entry, {
-                cacheOnly: true,
-                pinAfterCache: true,
-              });
-            }
-          }}
+          onLibraryRefresh={handleLibraryRefresh}
+          onOpenCloudBook={handleOpenActiveCloudBook}
+          onCacheOrPinCloudBook={handleCacheOrPinActiveCloudBook}
         />
       ) : (
         <>

@@ -36,6 +36,7 @@ import { DropboxProvider } from '@/storage/dropbox/DropboxProvider';
 import {
   configureCloudSyncEngine,
   getLocalMetadataCatalog,
+  getMetadataCatalogPathForSource,
   PROGRESS_INDEX_PATH,
   type ProgressIndexEntry,
   resetCloudSyncEngineForTests,
@@ -53,6 +54,7 @@ import {
   sortCloudEntries,
 } from './library/CloudBrowserView';
 import { CloudConnectionsModal } from './library/CloudConnectionsModal';
+import { MetadataCatalogScanControl } from './library/MetadataCatalogScanControl';
 import { formatShortDate, LibraryView } from './LibraryView';
 
 function createMemoryKV(initial: Record<string, string> = {}): DropboxKeyValueStorage {
@@ -2863,6 +2865,283 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       const refreshedState = await getBookState(v1Hash);
       expect(refreshedState?.percent).toBeLessThan(35);
       expect(refreshedState?.percent).toBeGreaterThan(15);
+    });
+  });
+
+  it('CloudBrowserView executes readCloudConfigFile, getSyncFileMeta, readSyncFile, and listDirectory at most once across re-renders and store notifications', async () => {
+    const remoteConfigBytes = new TextEncoder().encode(
+      JSON.stringify({
+        schemaVersion: 1,
+        booksSubfolder: 'Books',
+        metadataCatalog: { enabled: true, lastIndexedAt: 5000, indexedCount: 1 },
+        updatedAt: 5000,
+      })
+    );
+    const catalogBytes = new Uint8Array(
+      gzipSync(
+        new TextEncoder().encode(
+          JSON.stringify({
+            schemaVersion: 1,
+            updatedAt: 5000,
+            entries: [
+              {
+                path: 'Dune.fb2',
+                size: 1024,
+                lastModified: 4000,
+                format: 'fb2',
+                title: 'Dune',
+                authors: ['Frank Herbert'],
+                indexedAt: 5000,
+              },
+            ],
+          })
+        )
+      )
+    );
+
+    let readCloudConfigCalls = 0;
+    let getSyncFileMetaCalls = 0;
+    let readSyncFileCalls = 0;
+    let listDirectoryCalls = 0;
+
+    const baseProviderConfig = {
+      sourceId: 'webdav:noloop',
+      displayName: 'LoopGuard NAS',
+      baseUrl: 'http://localhost:8099/dav',
+      booksRootPath: 'Books',
+      metadataCatalogEnabled: true,
+    };
+
+    const createWrappedProvider = (): BookSourceProvider & SyncProvider => {
+      let catPath = '';
+      const prov: BookSourceProvider & SyncProvider = {
+        sourceId: baseProviderConfig.sourceId,
+        providerType: 'webdav',
+        displayName: baseProviderConfig.displayName,
+        canWrite: true,
+        getCatalogSourceIdentity: () => ({
+          providerType: 'webdav',
+          accountIdOrUrl: baseProviderConfig.baseUrl,
+          booksSubfolder: baseProviderConfig.booksRootPath,
+        }),
+        isAuthenticated: async () => true,
+        authenticate: async () => {},
+        logout: async () => {},
+        listDirectory: async () => {
+          listDirectoryCalls += 1;
+          return [
+            {
+              id: 'dune',
+              name: 'Dune.fb2',
+              relativePath: 'Dune.fb2',
+              isFolder: false,
+              size: 1024,
+              mtime: 4000,
+            },
+          ];
+        },
+        getFileMeta: async () => null,
+        downloadFileStream: async () => new ReadableStream(),
+        readCloudConfigFile: async () => {
+          readCloudConfigCalls += 1;
+          return remoteConfigBytes;
+        },
+        getSyncFileMeta: async (p) => {
+          getSyncFileMetaCalls += 1;
+          if (p === catPath) {
+            return { eTag: 'cat-v1', mtime: 5000, size: catalogBytes.byteLength };
+          }
+          return null;
+        },
+        readSyncFile: async (p) => {
+          readSyncFileCalls += 1;
+          if (p === catPath) return catalogBytes;
+          return null;
+        },
+        writeSyncFile: async () => {},
+        deleteSyncFile: async () => {},
+      };
+      catPath = getMetadataCatalogPathForSource(prov);
+      return prov;
+    };
+
+    const store = new ConnectionStore({ storage: createMemoryKV() });
+    store.upsertWebDavConnection(baseProviderConfig);
+    setConnectionStoreForTests(store);
+
+    const stableProvider = createWrappedProvider();
+    let storeEmissions = 0;
+    const unsubStore = store.subscribe(() => {
+      storeEmissions += 1;
+    });
+    const getBookSpy = vi
+      .spyOn(store, 'getBookSourceProvider')
+      .mockReturnValue(stableProvider);
+    const getSyncSpy = vi
+      .spyOn(store, 'getSyncProvider')
+      .mockReturnValue(stableProvider);
+
+    try {
+      // 1. Applying identical remote cloud-config.json must not emit redundant state updates
+      const cfgResult = await store.applyRemoteCloudConfig('webdav:noloop');
+      expect(cfgResult.found).toBe(true);
+      expect(storeEmissions).toBe(0);
+      readCloudConfigCalls = 0;
+
+      // 2. Render CloudBrowserView and force multiple re-renders (even with cloned sourceProvider objects)
+      render(
+        h(CloudBrowserView, {
+          sourceProvider: stableProvider,
+          cachedBooks: [],
+          progressIndex: [],
+          busy: false,
+          onBack: () => {},
+          onOpenCloudBook: () => {},
+          onCacheOrPinCloudBook: () => {},
+        }),
+        host
+      );
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="cloud-file-Dune.fb2"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).toBeNull();
+        expect(readSyncFileCalls).toBe(1);
+      });
+
+      // Re-render multiple times with brand new object references for sourceProvider & callbacks
+      for (let i = 0; i < 4; i++) {
+        render(
+          h(CloudBrowserView, {
+            sourceProvider: createWrappedProvider(),
+            cachedBooks: [],
+            progressIndex: [],
+            busy: false,
+            onBack: () => {},
+            onOpenCloudBook: () => {},
+            onCacheOrPinCloudBook: () => {},
+          }),
+          host
+        );
+        await new Promise((r) => setTimeout(r, 15));
+      }
+
+      expect(readCloudConfigCalls).toBeLessThanOrEqual(1);
+      expect(getSyncFileMetaCalls).toBeLessThanOrEqual(1);
+      expect(readSyncFileCalls).toBeLessThanOrEqual(1);
+      expect(listDirectoryCalls).toBeLessThanOrEqual(1);
+      expect(storeEmissions).toBe(0);
+    } finally {
+      unsubStore();
+      getBookSpy.mockRestore();
+      getSyncSpy.mockRestore();
+    }
+  });
+
+  it('MetadataCatalogScanControl persists read-only source catalog to active SyncProvider or local-only IndexedDB with notice', async () => {
+    const sampleFb2 = new TextEncoder().encode(
+      `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><book-title>Shared Volume</book-title><author><first-name>Ada</first-name><last-name>Lovelace</last-name></author></title-info></description><body><section><p>Text</p></section></body></FictionBook>`
+    );
+    const roWrites: string[] = [];
+    const roProvider: BookSourceProvider & SyncProvider = {
+      sourceId: 'webdav:ro-ui',
+      providerType: 'webdav',
+      displayName: 'RO UI NAS',
+      canWrite: false,
+      getCatalogSourceIdentity: () => ({
+        providerType: 'webdav',
+        accountIdOrUrl: 'http://ro-ui.example/dav',
+        booksSubfolder: '',
+      }),
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async () => [
+        {
+          id: 'sv1',
+          name: 'Shared.fb2',
+          relativePath: 'Shared.fb2',
+          isFolder: false,
+          size: sampleFb2.byteLength,
+          mtime: 1000,
+        },
+      ],
+      getFileMeta: async () => null,
+      downloadFileStream: async () =>
+        new ReadableStream({
+          start(c) {
+            c.enqueue(sampleFb2);
+            c.close();
+          },
+        }),
+      readSyncFile: async () => null,
+      writeSyncFile: async (p) => {
+        roWrites.push(p);
+      },
+      deleteSyncFile: async () => {},
+    };
+
+    const activeSyncFiles = new Map<string, Uint8Array>();
+    const fallbackSync: SyncProvider = {
+      providerType: 'dropbox',
+      displayName: 'Personal Dropbox',
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      readSyncFile: async (p) => activeSyncFiles.get(p) ?? null,
+      writeSyncFile: async (p, d) => {
+        activeSyncFiles.set(p, new Uint8Array(d));
+      },
+      deleteSyncFile: async (p) => {
+        activeSyncFiles.delete(p);
+      },
+    };
+
+    // Case A: Active SyncProvider connected -> scans RO source and writes catalog to active SyncProvider
+    const statusMsgs: string[] = [];
+    render(
+      h(MetadataCatalogScanControl, {
+        sourceId: roProvider.sourceId,
+        sourceProvider: roProvider,
+        syncProvider: roProvider,
+        fallbackSyncProvider: fallbackSync,
+        onStatusMessage: (m) => statusMsgs.push(m),
+      }),
+      host
+    );
+
+    (host.querySelector('[data-testid="scan-catalog-btn-webdav:ro-ui"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="confirm-dialog-confirm"]')).not.toBeNull();
+    });
+    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(statusMsgs.some((m) => m.includes('active sync cloud'))).toBe(true);
+    });
+    expect(roWrites).toEqual([]);
+    expect(activeSyncFiles.has(getMetadataCatalogPathForSource(roProvider))).toBe(true);
+
+    // Case B: No active SyncProvider -> saves locally in IndexedDB and displays clear read-only notice
+    await clearFolioDBDataForTests();
+    statusMsgs.length = 0;
+    render(
+      h(MetadataCatalogScanControl, {
+        sourceId: roProvider.sourceId,
+        sourceProvider: roProvider,
+        syncProvider: roProvider,
+        fallbackSyncProvider: null,
+        onStatusMessage: (m) => statusMsgs.push(m),
+      }),
+      host
+    );
+
+    (host.querySelector('[data-testid="scan-catalog-btn-webdav:ro-ui"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="confirm-dialog-confirm"]')).not.toBeNull();
+    });
+    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+    await vi.waitFor(async () => {
+      expect(statusMsgs.some((m) => m.includes('saved locally on this device only'))).toBe(true);
+      const localCat = await getLocalMetadataCatalog('webdav:ro-ui');
+      expect(localCat?.entries.map((e) => e.title)).toEqual(['Shared Volume']);
     });
   });
 });

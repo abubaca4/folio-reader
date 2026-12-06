@@ -421,6 +421,10 @@ export const ru: Record<TranslationKey, string> = {
   'library.metadataCatalogScanning': 'Сканирование {done} / {total}: {file}',
   'library.metadataCatalogDone':
     'Каталог обновлён: просканировано {scanned}, без изменений {skipped} (всего {total}).',
+  'library.metadataCatalogSyncFallbackSaved':
+    'Источник только для чтения — каталог сохранён в активном облаке синхронизации ({scanned} просканировано, {skipped} без изменений, всего {total}).',
+  'library.metadataCatalogReadOnlyLocalSaved':
+    'Источник только для чтения, и облако синхронизации не подключено — каталог сохранён только на этом устройстве ({scanned} просканировано, {skipped} без изменений, всего {total}).',
   'library.metadataCatalogCancelled':
     'Сканирование отменено — сохранено {scanned} книг (всего в каталоге: {total}).',
   'library.metadataCatalogUpToDate': 'Каталог метаданных актуален ({total} книг).',

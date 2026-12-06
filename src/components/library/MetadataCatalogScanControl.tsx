@@ -12,11 +12,11 @@ import {
   type MetadataCatalogDiffPlan,
   type MetadataCatalogScanProgress,
   notifyMetadataCatalogUpdated,
+  persistMetadataCatalogWithFallback,
   planMetadataCatalogScan,
-  readRemoteMetadataCatalog,
+  readRemoteMetadataCatalogWithFallback,
   runIncrementalMetadataCatalogScan,
   saveLocalMetadataCatalog,
-  writeRemoteMetadataCatalog,
 } from '@/sync';
 import { formatBytes } from '@/utils/formatBytes';
 
@@ -24,6 +24,7 @@ export interface MetadataCatalogScanControlProps {
   sourceId: string;
   sourceProvider?: BookSourceProvider | null;
   syncProvider?: SyncProvider | null;
+  fallbackSyncProvider?: SyncProvider | null;
   compact?: boolean;
   onStatusMessage?: (message: string) => void;
   onCatalogCompleted?: () => void;
@@ -35,6 +36,7 @@ export function MetadataCatalogScanControl({
   sourceId,
   sourceProvider: explicitSourceProvider,
   syncProvider: explicitSyncProvider,
+  fallbackSyncProvider: explicitFallbackSyncProvider,
   compact = false,
   onStatusMessage,
   onCatalogCompleted,
@@ -54,13 +56,18 @@ export function MetadataCatalogScanControl({
 
   const resolveProviders = () => {
     const src = explicitSourceProvider ?? connStore.getBookSourceProvider(sourceId) ?? null;
-    const sync = explicitSyncProvider ?? connStore.getSyncProvider(sourceId);
-    return { src, sync };
+    const ownSync = explicitSyncProvider ?? connStore.getSyncProvider(sourceId);
+    const activeSyncId = connStore.getActiveSyncSourceId();
+    const storeFallback =
+      activeSyncId && activeSyncId !== sourceId ? connStore.getActiveSyncProvider() : null;
+    const fallbackSync =
+      explicitFallbackSyncProvider !== undefined ? explicitFallbackSyncProvider : storeFallback;
+    return { src, ownSync, fallbackSync };
   };
 
   const handlePrepareScan = async () => {
     if (phase !== 'idle') return;
-    const { src, sync } = resolveProviders();
+    const { src, ownSync, fallbackSync } = resolveProviders();
     if (!src) return;
 
     abortRef.current?.abort();
@@ -70,9 +77,13 @@ export function MetadataCatalogScanControl({
 
     try {
       let existing = await getLocalMetadataCatalog(sourceId);
-      if (!existing && sync) {
+      if (!existing && (ownSync || fallbackSync)) {
         try {
-          existing = await readRemoteMetadataCatalog(sync, src);
+          existing = await readRemoteMetadataCatalogWithFallback({
+            sourceProvider: src,
+            ownSyncProvider: ownSync,
+            fallbackSyncProvider: fallbackSync,
+          });
           if (existing) {
             await saveLocalMetadataCatalog(sourceId, existing);
             notifyMetadataCatalogUpdated(sourceId);
@@ -90,6 +101,7 @@ export function MetadataCatalogScanControl({
 
       const plan = planMetadataCatalogScan(remoteBooks, existing?.entries ?? []);
       if (plan.toScanFiles.length === 0) {
+        let upToDatePersistedTo: 'source' | 'sync-provider' | 'local-only' | null = null;
         // Persist pruned/verified state if deletions occurred or catalog hasn't been written yet
         if (plan.prunedCount > 0 || !existing) {
           const updated = {
@@ -98,24 +110,41 @@ export function MetadataCatalogScanControl({
             entries: plan.unchangedEntries,
           };
           await saveLocalMetadataCatalog(sourceId, updated);
-          if (sync) {
-            try {
-              await writeRemoteMetadataCatalog(sync, updated, src);
-            } catch {
-              // Read-only shares still keep local IndexedDB index
-            }
-          }
+          upToDatePersistedTo = await persistMetadataCatalogWithFallback({
+            sourceProvider: src,
+            catalog: updated,
+            ownSyncProvider: ownSync,
+            fallbackSyncProvider: fallbackSync,
+          });
           notifyMetadataCatalogUpdated(sourceId);
           void connStore.persistCloudConfigForConnection(sourceId, {
             lastIndexedAt: updated.updatedAt,
             indexedCount: updated.entries.length,
           });
         }
-        onStatusMessage?.(
-          t('library.metadataCatalogUpToDate', {
-            total: String(plan.unchangedEntries.length),
-          })
-        );
+        if (upToDatePersistedTo === 'local-only' && src.canWrite === false) {
+          onStatusMessage?.(
+            t('library.metadataCatalogReadOnlyLocalSaved', {
+              scanned: '0',
+              skipped: String(plan.unchangedEntries.length),
+              total: String(plan.unchangedEntries.length),
+            })
+          );
+        } else if (upToDatePersistedTo === 'sync-provider') {
+          onStatusMessage?.(
+            t('library.metadataCatalogSyncFallbackSaved', {
+              scanned: '0',
+              skipped: String(plan.unchangedEntries.length),
+              total: String(plan.unchangedEntries.length),
+            })
+          );
+        } else {
+          onStatusMessage?.(
+            t('library.metadataCatalogUpToDate', {
+              total: String(plan.unchangedEntries.length),
+            })
+          );
+        }
         onCatalogCompleted?.();
         setPhase('idle');
         return;
@@ -140,7 +169,7 @@ export function MetadataCatalogScanControl({
       setPhase('idle');
       return;
     }
-    const { src, sync } = resolveProviders();
+    const { src, ownSync, fallbackSync } = resolveProviders();
     if (!src) {
       setPhase('idle');
       setPendingPlan(null);
@@ -156,7 +185,8 @@ export function MetadataCatalogScanControl({
     try {
       const result = await runIncrementalMetadataCatalogScan({
         sourceProvider: src,
-        syncProvider: sync,
+        syncProvider: ownSync,
+        fallbackSyncProvider: fallbackSync,
         plan,
         signal: controller.signal,
         onProgress: (p) => setProgress(p),
@@ -171,6 +201,22 @@ export function MetadataCatalogScanControl({
         onStatusMessage?.(
           t('library.metadataCatalogCancelled', {
             scanned: String(result.scannedCount),
+            total: String(result.catalog.entries.length),
+          })
+        );
+      } else if (result.persistedTo === 'local-only') {
+        onStatusMessage?.(
+          t('library.metadataCatalogReadOnlyLocalSaved', {
+            scanned: String(result.scannedCount),
+            skipped: String(result.unchangedCount),
+            total: String(result.catalog.entries.length),
+          })
+        );
+      } else if (result.persistedTo === 'sync-provider') {
+        onStatusMessage?.(
+          t('library.metadataCatalogSyncFallbackSaved', {
+            scanned: String(result.scannedCount),
+            skipped: String(result.unchangedCount),
             total: String(result.catalog.entries.length),
           })
         );
@@ -198,53 +244,47 @@ export function MetadataCatalogScanControl({
     }
   };
 
-  const handleCancelConfirm = () => {
-    setPendingPlan(null);
-    setPhase('idle');
-  };
-
-  const handleAbortActiveScan = () => {
+  const handleCancelScan = () => {
     abortRef.current?.abort();
   };
 
   return (
-    <span class="metadata-catalog-control">
-      {phase === 'scanning' ? (
-        <span
-          class="catalog-scan-progress-row"
-          data-testid={`catalog-scan-progress-${sourceId}`}
-        >
-          <span class="muted">
-            {t('library.metadataCatalogScanning', {
-              done: String(progress?.done ?? 0),
-              total: String(progress?.total ?? pendingPlan?.toScanFiles.length ?? 0),
-              file: progress?.currentFileName || '…',
-            })}
-          </span>
+    <>
+      <div class={`metadata-catalog-control ${compact ? 'metadata-catalog-compact' : ''}`}>
+        {phase === 'scanning' ? (
+          <div class="metadata-catalog-progress-row" data-testid={`catalog-progress-${sourceId}`}>
+            <span class="muted">
+              {t('library.metadataCatalogScanning', {
+                done: String(progress?.done ?? 0),
+                total: String(progress?.total ?? 0),
+                file: progress?.currentFileName ?? '',
+              })}
+            </span>
+            <button
+              type="button"
+              class="nav-btn"
+              data-testid={`cancel-catalog-btn-${sourceId}`}
+              onClick={handleCancelScan}
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        ) : (
           <button
             type="button"
             class="nav-btn"
-            data-testid={`catalog-scan-cancel-${sourceId}`}
-            onClick={handleAbortActiveScan}
+            data-testid={`scan-catalog-btn-${sourceId}`}
+            disabled={phase === 'preparing'}
+            onClick={() => void handlePrepareScan()}
           >
-            {t('common.cancel')}
+            {phase === 'preparing'
+              ? t('library.metadataCatalogPreparing')
+              : t('library.metadataCatalogScanBtn')}
           </button>
-        </span>
-      ) : (
-        <button
-          type="button"
-          class={compact ? 'nav-btn' : 'nav-btn secondary-action-btn'}
-          disabled={phase === 'preparing'}
-          data-testid={`scan-catalog-btn-${sourceId}`}
-          onClick={() => void handlePrepareScan()}
-        >
-          {phase === 'preparing'
-            ? t('library.metadataCatalogPreparing')
-            : t('library.metadataCatalogScanBtn')}
-        </button>
-      )}
+        )}
+      </div>
 
-      {phase === 'confirm' && pendingPlan ? (
+      {phase === 'confirm' && pendingPlan && (
         <ConfirmDialog
           title={t('library.metadataCatalogConfirmTitle')}
           message={t('library.metadataCatalogConfirmBody', {
@@ -255,9 +295,12 @@ export function MetadataCatalogScanControl({
           confirmLabel={t('library.metadataCatalogConfirmStart')}
           cancelLabel={t('common.cancel')}
           onConfirm={() => void handleConfirmScan()}
-          onCancel={handleCancelConfirm}
+          onCancel={() => {
+            setPhase('idle');
+            setPendingPlan(null);
+          }}
         />
-      ) : null}
-    </span>
+      )}
+    </>
   );
 }

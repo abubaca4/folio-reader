@@ -6,14 +6,17 @@ import {
   clearFolioDBDataForTests,
   resetFolioDBForTests,
 } from '@/storage/db';
+import { CloudStorageError } from '@/storage/errors';
 import type { BookSourceProvider, CloudFileEntry, RangeDownloadOptions, SyncProvider } from '@/storage/providers';
 import {
   getLocalMetadataCatalog,
   getMetadataCatalogPathForSource,
   listCloudTreeBookFiles,
   METADATA_CATALOG_PATH,
+  persistMetadataCatalogWithFallback,
   planMetadataCatalogScan,
   readRemoteMetadataCatalog,
+  readRemoteMetadataCatalogWithFallback,
   runIncrementalMetadataCatalogScan,
   syncRemoteMetadataCatalogIfNeeded,
   writeRemoteMetadataCatalog,
@@ -471,5 +474,137 @@ describe('Deep Metadata Catalog & Header-Only Range Extraction', () => {
     syncStore.set(METADATA_CATALOG_PATH, { data: legacyPayload, eTag: '"leg-1"', mtime: 900 });
     const legacyRead = await readRemoteMetadataCatalog(sourceC, sourceC);
     expect(legacyRead?.entries.map((e) => e.title)).toEqual(['Dune']);
+  });
+
+  it('falls back to active SyncProvider for read-only book sources (canWrite=false or 403) and local-only when none active', async () => {
+    const sampleFb2 = new TextEncoder().encode(
+      `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><book-title>ReadOnly Book</book-title><author><first-name>Jane</first-name><last-name>Doe</last-name></author></title-info></description><body><section><p>Hi</p></section></body></FictionBook>`
+    );
+
+    // 1. Read-only NAS (canWrite: false) + active SyncProvider (e.g. Dropbox/WebDAV sync) -> saves & reads via active SyncProvider
+    const syncBackingFiles = new Map<string, Uint8Array>();
+    const activeSyncProvider: SyncProvider = {
+      providerType: 'dropbox',
+      displayName: 'Personal Dropbox',
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      readSyncFile: async (p) => syncBackingFiles.get(p) ?? null,
+      writeSyncFile: async (p, data) => {
+        syncBackingFiles.set(p, new Uint8Array(data));
+      },
+      deleteSyncFile: async (p) => {
+        syncBackingFiles.delete(p);
+      },
+    };
+
+    const roNasWrites: string[] = [];
+    const roNasProvider: BookSourceProvider & SyncProvider = {
+      sourceId: 'webdav:ro-nas',
+      providerType: 'webdav',
+      displayName: 'RO NAS',
+      canWrite: false,
+      getCatalogSourceIdentity: () => ({
+        providerType: 'webdav',
+        accountIdOrUrl: 'https://ro-nas.example/dav',
+        booksSubfolder: 'Books',
+      }),
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async () => [
+        {
+          id: 'ro1',
+          name: 'ReadOnly.fb2',
+          relativePath: 'ReadOnly.fb2',
+          isFolder: false,
+          size: sampleFb2.byteLength,
+          mtime: 1000,
+        },
+      ],
+      getFileMeta: async () => null,
+      downloadFileStream: async () =>
+        new ReadableStream({
+          start(c) {
+            c.enqueue(sampleFb2);
+            c.close();
+          },
+        }),
+      readSyncFile: async () => null,
+      writeSyncFile: async (p) => {
+        roNasWrites.push(p);
+        throw new CloudStorageError({
+          code: 'MISSING_PERMISSIONS',
+          providerType: 'webdav',
+          status: 403,
+        });
+      },
+      deleteSyncFile: async () => {},
+    };
+
+    const remoteFiles = await listCloudTreeBookFiles(roNasProvider);
+    const plan = planMetadataCatalogScan(remoteFiles, []);
+    const resWithFallback = await runIncrementalMetadataCatalogScan({
+      sourceProvider: roNasProvider,
+      syncProvider: roNasProvider,
+      fallbackSyncProvider: activeSyncProvider,
+      plan,
+    });
+    expect(resWithFallback.persistedTo).toBe('sync-provider');
+    expect(roNasWrites).toEqual([]); // skipped write attempt directly when canWrite === false
+    const expectedPath = getMetadataCatalogPathForSource(roNasProvider);
+    expect(syncBackingFiles.has(expectedPath)).toBe(true);
+
+    // Clear local IDB and verify cross-device sync pulls catalog cleanly from activeSyncProvider fallback
+    await clearFolioDBDataForTests();
+    const pulled = await syncRemoteMetadataCatalogIfNeeded({
+      sourceProvider: roNasProvider,
+      syncProvider: roNasProvider,
+      fallbackSyncProvider: activeSyncProvider,
+      localCatalog: null,
+    });
+    expect(pulled?.entries.map((e) => e.title)).toEqual(['ReadOnly Book']);
+
+    // 2. HTTP 403 from server on a provider with canWrite !== false also falls back cleanly to activeSyncProvider
+    const throwingProvider: BookSourceProvider & SyncProvider = {
+      ...roNasProvider,
+      sourceId: 'webdav:server-403',
+      canWrite: true,
+      readSyncFile: async () => null,
+      writeSyncFile: async (p) => {
+        roNasWrites.push(p);
+        throw new CloudStorageError({
+          code: 'MISSING_PERMISSIONS',
+          providerType: 'webdav',
+          status: 403,
+        });
+      },
+    };
+    const fallbackTarget = await persistMetadataCatalogWithFallback({
+      sourceProvider: throwingProvider,
+      catalog: resWithFallback.catalog,
+      ownSyncProvider: throwingProvider,
+      fallbackSyncProvider: activeSyncProvider,
+    });
+    expect(fallbackTarget).toBe('sync-provider');
+    expect(roNasWrites.length).toBe(1);
+    const fetched403 = await readRemoteMetadataCatalogWithFallback({
+      sourceProvider: throwingProvider,
+      ownSyncProvider: throwingProvider,
+      fallbackSyncProvider: activeSyncProvider,
+    });
+    expect(fetched403?.entries.map((e) => e.title)).toEqual(['ReadOnly Book']);
+
+    // 3. Read-only source + NO active SyncProvider persists locally in IndexedDB ('local-only') without throwing
+    await clearFolioDBDataForTests();
+    const resLocalOnly = await runIncrementalMetadataCatalogScan({
+      sourceProvider: roNasProvider,
+      syncProvider: roNasProvider,
+      fallbackSyncProvider: null,
+      plan,
+    });
+    expect(resLocalOnly.persistedTo).toBe('local-only');
+    const localStored = await getLocalMetadataCatalog('webdav:ro-nas');
+    expect(localStored?.entries.map((e) => e.title)).toEqual(['ReadOnly Book']);
   });
 });

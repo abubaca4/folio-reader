@@ -299,12 +299,23 @@ export function CloudBrowserView({
   onLibraryRefresh,
 }: CloudBrowserViewProps) {
   const { t } = useI18n();
+  const sourceId = sourceProvider.sourceId;
   const [connState] = useCloudConnections();
-  const connConfig = connState.connections.find((c) => c.sourceId === sourceProvider.sourceId);
+  const connConfig = connState.connections.find((c) => c.sourceId === sourceId);
   const metadataCatalogEnabled = Boolean(connConfig?.metadataCatalogEnabled);
   const canWrite = Boolean(sourceProvider.canWrite);
   const [metadataCatalog, setMetadataCatalog] = useState<MetadataCatalogFile | null>(null);
   const [catalogStatusMsg, setCatalogStatusMsg] = useState<string | null>(null);
+
+  const sourceProviderRef = useRef(sourceProvider);
+  sourceProviderRef.current = sourceProvider;
+  const initialPathRef = useRef(initialPath);
+  initialPathRef.current = initialPath;
+  const checkedRemoteConfigSourceRef = useRef<string | null>(null);
+  const syncedCatalogStateRef = useRef<{ key: string; inFlight: boolean }>({
+    key: '',
+    inFlight: false,
+  });
 
   const [uploadProgress, setUploadProgress] = useState<{
     index: number;
@@ -427,6 +438,8 @@ export function CloudBrowserView({
         historyMode?: 'push' | 'replace' | 'none';
       }
     ): Promise<CloudFileEntry[] | null> => {
+      const activeSource = sourceProviderRef.current;
+      const activeSourceId = activeSource.sourceId;
       const normalized = normalizeCachedDirectoryPath(rawPath);
       const seq = ++loadSeqRef.current;
       const explicitRefresh = Boolean(options?.explicitRefresh);
@@ -436,7 +449,7 @@ export function CloudBrowserView({
         typeof window !== 'undefined' &&
         typeof window.history?.pushState === 'function'
       ) {
-        const targetHash = formatCloudHashRoute(sourceProvider.sourceId, normalized);
+        const targetHash = formatCloudHashRoute(activeSourceId, normalized);
         if (window.location.hash !== targetHash) {
           const prevState =
             window.history.state && typeof window.history.state === 'object'
@@ -445,7 +458,7 @@ export function CloudBrowserView({
           window.history.pushState(
             {
               ...prevState,
-              folioCloudSourceId: sourceProvider.sourceId,
+              folioCloudSourceId: activeSourceId,
               folioCloudPath: normalized,
             },
             '',
@@ -457,7 +470,7 @@ export function CloudBrowserView({
         typeof window !== 'undefined' &&
         typeof window.history?.replaceState === 'function'
       ) {
-        const targetHash = formatCloudHashRoute(sourceProvider.sourceId, normalized);
+        const targetHash = formatCloudHashRoute(activeSourceId, normalized);
         if (window.location.hash !== targetHash) {
           const prevState =
             window.history.state && typeof window.history.state === 'object'
@@ -466,7 +479,7 @@ export function CloudBrowserView({
           window.history.replaceState(
             {
               ...prevState,
-              folioCloudSourceId: sourceProvider.sourceId,
+              folioCloudSourceId: activeSourceId,
               folioCloudPath: normalized,
             },
             '',
@@ -480,7 +493,7 @@ export function CloudBrowserView({
 
       let hadCached = false;
       try {
-        const cached = await getCachedDirectoryListing(sourceProvider.sourceId, normalized);
+        const cached = await getCachedDirectoryListing(activeSourceId, normalized);
         if (loadSeqRef.current !== seq) return null;
         if (cached) {
           hadCached = true;
@@ -500,10 +513,10 @@ export function CloudBrowserView({
       }
 
       try {
-        const live = await sourceProvider.listDirectory(normalized);
+        const live = await activeSource.listDirectory(normalized);
         const filtered = filterSupportedEntries(live);
         await putCachedDirectoryListing(
-          sourceProvider.sourceId,
+          activeSourceId,
           normalized,
           filtered,
           options?.folderMeta
@@ -515,7 +528,7 @@ export function CloudBrowserView({
       } catch (err) {
         if (loadSeqRef.current !== seq) return null;
         if (isNotFoundCloudError(err)) {
-          await evictDirectoryCachePrefix(sourceProvider.sourceId, normalized).catch(() => {});
+          await evictDirectoryCachePrefix(activeSourceId, normalized).catch(() => {});
           setEntries([]);
           setErrorMsg(formatCloudError(err, tRef.current));
         } else {
@@ -532,7 +545,7 @@ export function CloudBrowserView({
         }
       }
     },
-    [sourceProvider]
+    [sourceId]
   );
 
   useEffect(() => {
@@ -561,22 +574,22 @@ export function CloudBrowserView({
     setCatalogStatusMsg(null);
     setVisibleCount(CLOUD_LIST_RENDER_BATCH_SIZE);
 
-    let startPath = initialPath;
+    let startPath = initialPathRef.current;
     if (typeof window !== 'undefined') {
       const parsed = parseCloudHashRoute(window.location.hash);
-      if (parsed && parsed.sourceId === sourceProvider.sourceId) {
+      if (parsed && parsed.sourceId === sourceId) {
         startPath = parsed.path;
       }
     }
     void loadDirectory(startPath, { historyMode: 'none' });
-  }, [sourceProvider, initialPath, loadDirectory]);
+  }, [sourceId, initialPath, loadDirectory]);
 
   // Keep subfolder in sync with mobile/OS browser Back gesture (`popstate`)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPopstate = () => {
       const parsed = parseCloudHashRoute(window.location.hash);
-      if (parsed && parsed.sourceId === sourceProvider.sourceId) {
+      if (parsed && parsed.sourceId === sourceId) {
         void loadDirectory(parsed.path, { historyMode: 'none' });
       }
     };
@@ -584,51 +597,77 @@ export function CloudBrowserView({
     return () => {
       window.removeEventListener('popstate', onPopstate);
     };
-  }, [sourceProvider.sourceId, loadDirectory]);
+  }, [sourceId, loadDirectory]);
 
-  // Cross-device auto-apply + catalog load from IndexedDB (fetching remote only when missing/newer)
+  // Cross-device auto-apply + catalog load from IndexedDB (runs at most once per account open/switch)
   useEffect(() => {
     let active = true;
     const syncStore = getConnectionStore();
+    if (syncedCatalogStateRef.current.key.split(':')[0] !== sourceId) {
+      syncedCatalogStateRef.current = { key: '', inFlight: false };
+    }
 
-    const syncCatalog = async (allowRemoteCheck: boolean) => {
-      if (allowRemoteCheck) {
-        await syncStore
-          .applyRemoteCloudConfig(sourceProvider.sourceId, { allowAutoApplySubfolder: false })
-          .catch(() => {});
+    const syncCatalog = async () => {
+      let remoteConfigLastIndexedAt: number | null | undefined;
+      let performedRemoteConfigCheck = false;
+      if (checkedRemoteConfigSourceRef.current !== sourceId) {
+        checkedRemoteConfigSourceRef.current = sourceId;
+        performedRemoteConfigCheck = true;
+        const cfgRes = await syncStore
+          .applyRemoteCloudConfig(sourceId, { allowAutoApplySubfolder: false })
+          .catch(() => ({ found: false, remoteConfig: undefined }));
         if (!active) return;
+        remoteConfigLastIndexedAt = cfgRes.remoteConfig?.metadataCatalog.lastIndexedAt ?? null;
       }
 
       const effectiveEnabled =
-        Boolean(syncStore.getConnection(sourceProvider.sourceId)?.metadataCatalogEnabled) ||
+        Boolean(syncStore.getConnection(sourceId)?.metadataCatalogEnabled) ||
         metadataCatalogEnabled;
       if (!effectiveEnabled) {
         if (active) setMetadataCatalog(null);
         return;
       }
 
-      const local = await getLocalMetadataCatalog(sourceProvider.sourceId).catch(() => null);
+      const local = await getLocalMetadataCatalog(sourceId).catch(() => null);
       if (!active) return;
       if (local) {
         setMetadataCatalog(local);
       }
 
-      if (!allowRemoteCheck) return;
-      const syncProv = syncStore.getSyncProvider(sourceProvider.sourceId);
-      const synced = await syncRemoteMetadataCatalogIfNeeded({
-        sourceProvider,
-        syncProvider: syncProv,
-        localCatalog: local,
-      }).catch(() => local);
-      if (active && synced) {
-        setMetadataCatalog(synced);
+      const syncKey = `${sourceId}:enabled`;
+      if (
+        syncedCatalogStateRef.current.inFlight ||
+        syncedCatalogStateRef.current.key === syncKey
+      ) {
+        return;
+      }
+      syncedCatalogStateRef.current = { key: syncKey, inFlight: true };
+      try {
+        const currentProv = sourceProviderRef.current;
+        const ownSync = syncStore.getSyncProvider(sourceId);
+        const activeSyncId = syncStore.getActiveSyncSourceId();
+        const fallbackSync =
+          activeSyncId && activeSyncId !== sourceId ? syncStore.getActiveSyncProvider() : null;
+        const synced = await syncRemoteMetadataCatalogIfNeeded({
+          sourceProvider: currentProv,
+          syncProvider: ownSync,
+          fallbackSyncProvider: fallbackSync,
+          localCatalog: local,
+          remoteConfigLastIndexedAt,
+          skipCloudConfigCheck: performedRemoteConfigCheck,
+        }).catch(() => local);
+        if (active && synced) {
+          setMetadataCatalog(synced);
+        }
+      } finally {
+        syncedCatalogStateRef.current.inFlight = false;
       }
     };
 
-    void syncCatalog(true);
+    void syncCatalog();
     const unsub = subscribeMetadataCatalogUpdated((updatedSourceId) => {
-      if (updatedSourceId === sourceProvider.sourceId) {
-        void getLocalMetadataCatalog(sourceProvider.sourceId)
+      if (updatedSourceId === sourceId) {
+        void getLocalMetadataCatalog(sourceId)
           .then((local) => {
             if (active) setMetadataCatalog(local);
           })
@@ -639,7 +678,7 @@ export function CloudBrowserView({
       active = false;
       unsub();
     };
-  }, [sourceProvider, metadataCatalogEnabled]);
+  }, [sourceId, metadataCatalogEnabled]);
 
   const hasIndexedCatalog =
     metadataCatalogEnabled && Boolean(metadataCatalog && metadataCatalog.entries.length > 0);
@@ -759,10 +798,11 @@ export function CloudBrowserView({
       return;
     }
 
-    if (typeof sourceProvider.searchFiles === 'function') {
+    const currentProv = sourceProviderRef.current;
+    if (typeof currentProv.searchFiles === 'function') {
       const mySeq = ++searchSeqRef.current;
       setIsSearchingRemote(true);
-      void sourceProvider
+      void currentProv
         .searchFiles(trimmed, currentPath)
         .then((found) => {
           if (searchSeqRef.current !== mySeq) return;
@@ -788,7 +828,9 @@ export function CloudBrowserView({
     bypassSearchTtlRef.current = false;
 
     const runBfs = async () => {
-      const existingRecords = await listCachedDirectoriesForAccount(sourceProvider.sourceId).catch(
+      const activeProv = sourceProviderRef.current;
+      const activeSourceId = activeProv.sourceId;
+      const existingRecords = await listCachedDirectoriesForAccount(activeSourceId).catch(
         () => [] as CachedDirectoryRecord[]
       );
       if (controller.signal.aborted) return;
@@ -849,10 +891,10 @@ export function CloudBrowserView({
           const target = networkQueue[idx];
           if (!target) return;
           try {
-            const live = await sourceProvider.listDirectory(target.relativePath);
+            const live = await activeProv.listDirectory(target.relativePath);
             if (controller.signal.aborted) return;
             const filtered = filterSupportedEntries(live);
-            await putCachedDirectoryListing(sourceProvider.sourceId, target.relativePath, filtered, {
+            await putCachedDirectoryListing(activeSourceId, target.relativePath, filtered, {
               eTag: target.eTag,
               mtime: target.mtime,
             }).catch(() => {});
@@ -877,7 +919,7 @@ export function CloudBrowserView({
             }
           } catch (err) {
             if (isNotFoundCloudError(err)) {
-              await evictDirectoryCachePrefix(sourceProvider.sourceId, target.relativePath).catch(
+              await evictDirectoryCachePrefix(activeSourceId, target.relativePath).catch(
                 () => {}
               );
             }
@@ -905,7 +947,7 @@ export function CloudBrowserView({
         bfsAbortRef.current = null;
       }
     };
-  }, [debouncedQuery, effectiveMetadataMode, currentPath, sourceProvider, searchCrawlNonce]);
+  }, [debouncedQuery, effectiveMetadataMode, currentPath, sourceId, searchCrawlNonce]);
 
   const catalogByLowerPath = useMemo(() => {
     const map = new Map<string, MetadataCatalogEntry>();

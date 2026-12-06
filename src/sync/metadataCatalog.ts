@@ -78,12 +78,28 @@ export interface MetadataCatalogScanProgress {
   currentFileName?: string;
 }
 
+export type CatalogPersistenceTarget = 'source' | 'sync-provider' | 'local-only';
+
+export function isReadOnlyPermissionError(err: unknown): boolean {
+  if (err instanceof CloudStorageError) {
+    return (
+      err.code === 'MISSING_PERMISSIONS' || err.status === 403 || err.status === 405
+    );
+  }
+  if (err && typeof err === 'object' && 'status' in err) {
+    const st = (err as { status?: number }).status;
+    return st === 403 || st === 405;
+  }
+  return false;
+}
+
 export interface MetadataCatalogScanResult {
   catalog: MetadataCatalogFile;
   scannedCount: number;
   unchangedCount: number;
   prunedCount: number;
   cancelled: boolean;
+  persistedTo: CatalogPersistenceTarget;
 }
 
 const catalogListeners = new Set<(sourceId: string) => void>();
@@ -315,6 +331,94 @@ export async function writeRemoteMetadataCatalog(
 }
 
 /**
+ * Reads `catalogs/metadata-<sourceKey>.json.gz` from the book source when writable,
+ * or falls back to the active `SyncProvider` for read-only sources (while still
+ * checking the read-only source once if `fallbackSyncProvider` has no catalog yet).
+ */
+export async function readRemoteMetadataCatalogWithFallback(params: {
+  sourceProvider: BookSourceProvider;
+  ownSyncProvider?: SyncProvider | null;
+  fallbackSyncProvider?: SyncProvider | null;
+}): Promise<MetadataCatalogFile | null> {
+  const { sourceProvider, ownSyncProvider, fallbackSyncProvider } = params;
+  const distinctFallback =
+    fallbackSyncProvider && fallbackSyncProvider !== ownSyncProvider
+      ? fallbackSyncProvider
+      : null;
+
+  if (sourceProvider.canWrite === false && distinctFallback) {
+    try {
+      const fromSync = await readRemoteMetadataCatalog(distinctFallback, sourceProvider);
+      if (fromSync) return fromSync;
+    } catch {
+      // Fall through cleanly if fallback sync provider read fails.
+    }
+  }
+
+  if (ownSyncProvider) {
+    try {
+      const fromOwn = await readRemoteMetadataCatalog(ownSyncProvider, sourceProvider);
+      if (fromOwn) return fromOwn;
+    } catch {
+      // Ignore read errors on own source and try fallback below.
+    }
+  }
+
+  if (sourceProvider.canWrite !== false && distinctFallback) {
+    try {
+      const fromSync = await readRemoteMetadataCatalog(distinctFallback, sourceProvider);
+      if (fromSync) return fromSync;
+    } catch {
+      // No remote catalog available.
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Writes `catalogs/metadata-<sourceKey>.json.gz` to the book source when writable,
+ * automatically falling back to the active `SyncProvider` on read-only sources
+ * (`canWrite === false` or HTTP `403`/`405` permission failure), or returning `'local-only'`
+ * when no writable remote sync provider is connected.
+ */
+export async function persistMetadataCatalogWithFallback(params: {
+  sourceProvider: BookSourceProvider;
+  catalog: MetadataCatalogFile;
+  ownSyncProvider?: SyncProvider | null;
+  fallbackSyncProvider?: SyncProvider | null;
+}): Promise<CatalogPersistenceTarget> {
+  const { sourceProvider, catalog, ownSyncProvider, fallbackSyncProvider } = params;
+  const distinctFallback =
+    fallbackSyncProvider && fallbackSyncProvider !== ownSyncProvider
+      ? fallbackSyncProvider
+      : null;
+
+  if (sourceProvider.canWrite !== false && ownSyncProvider) {
+    try {
+      await writeRemoteMetadataCatalog(ownSyncProvider, catalog, sourceProvider);
+      return 'source';
+    } catch (err) {
+      if (!isReadOnlyPermissionError(err) && !distinctFallback) {
+        return 'local-only';
+      }
+      // Permission / read-only error (403/405) or fallback available -> try active SyncProvider below.
+    }
+  }
+
+  if (distinctFallback) {
+    try {
+      await writeRemoteMetadataCatalog(distinctFallback, catalog, sourceProvider);
+      return 'sync-provider';
+    } catch {
+      return 'local-only';
+    }
+  }
+
+  return 'local-only';
+}
+
+/**
  * Ensures the source's metadata catalog is synced into local IndexedDB on other devices when
  * `metadataCatalog.enabled === true`, using `lastIndexedAt` and remote `eTag` checks to skip
  * redundant downloads when the local cache is already up to date.
@@ -322,12 +426,33 @@ export async function writeRemoteMetadataCatalog(
 export async function syncRemoteMetadataCatalogIfNeeded(params: {
   sourceProvider: BookSourceProvider;
   syncProvider: SyncProvider | null;
+  fallbackSyncProvider?: SyncProvider | null;
   localCatalog: MetadataCatalogFile | null;
+  remoteConfigLastIndexedAt?: number | null;
+  skipCloudConfigCheck?: boolean;
 }): Promise<MetadataCatalogFile | null> {
-  const { sourceProvider, syncProvider, localCatalog } = params;
-  if (!syncProvider) return localCatalog;
+  const {
+    sourceProvider,
+    syncProvider,
+    fallbackSyncProvider,
+    localCatalog,
+    remoteConfigLastIndexedAt,
+    skipCloudConfigCheck,
+  } = params;
 
-  const authed = await syncProvider.isAuthenticated().catch(() => false);
+  const distinctFallback =
+    fallbackSyncProvider && fallbackSyncProvider !== syncProvider
+      ? fallbackSyncProvider
+      : null;
+
+  const targetSyncProvider =
+    sourceProvider.canWrite === false && distinctFallback
+      ? distinctFallback
+      : syncProvider ?? distinctFallback;
+
+  if (!targetSyncProvider) return localCatalog;
+
+  const authed = await targetSyncProvider.isAuthenticated().catch(() => false);
   if (!authed) return localCatalog;
 
   const scopedPath = getMetadataCatalogPathForSource(sourceProvider);
@@ -335,18 +460,25 @@ export async function syncRemoteMetadataCatalogIfNeeded(params: {
 
   if (localCatalog) {
     // Prefer lightweight metadata checks (`getSyncFileMeta` eTag + optional `cloud-config.json` lastIndexedAt)
-    if (typeof syncProvider.getSyncFileMeta === 'function') {
-      const remoteMeta = await syncProvider.getSyncFileMeta(scopedPath).catch(() => null);
+    if (typeof targetSyncProvider.getSyncFileMeta === 'function') {
+      const remoteMeta = await targetSyncProvider.getSyncFileMeta(scopedPath).catch(() => null);
       if (remoteMeta?.eTag && localCatalog.remoteEtag) {
         shouldDownload = remoteMeta.eTag !== localCatalog.remoteEtag;
       } else if (remoteMeta?.mtime && localCatalog.updatedAt > 0 && remoteMeta.mtime > localCatalog.updatedAt) {
         shouldDownload = true;
       }
     }
-    if (!shouldDownload && typeof sourceProvider.readCloudConfigFile === 'function') {
-      const rawCfg = await sourceProvider.readCloudConfigFile().catch(() => null);
-      const parsedCfg = parseCloudConfigJson(rawCfg);
-      const remoteIndexedAt = parsedCfg?.metadataCatalog.lastIndexedAt;
+    if (!shouldDownload) {
+      let remoteIndexedAt = remoteConfigLastIndexedAt ?? undefined;
+      if (
+        remoteIndexedAt === undefined &&
+        !skipCloudConfigCheck &&
+        typeof sourceProvider.readCloudConfigFile === 'function'
+      ) {
+        const rawCfg = await sourceProvider.readCloudConfigFile().catch(() => null);
+        const parsedCfg = parseCloudConfigJson(rawCfg);
+        remoteIndexedAt = parsedCfg?.metadataCatalog.lastIndexedAt;
+      }
       if (remoteIndexedAt && remoteIndexedAt > (localCatalog.updatedAt || 0)) {
         shouldDownload = true;
       }
@@ -357,7 +489,9 @@ export async function syncRemoteMetadataCatalogIfNeeded(params: {
     return localCatalog;
   }
 
-  const remoteCatalog = await readRemoteMetadataCatalog(syncProvider, sourceProvider).catch(() => null);
+  const remoteCatalog = await readRemoteMetadataCatalog(targetSyncProvider, sourceProvider).catch(
+    () => null
+  );
   if (!remoteCatalog) {
     return localCatalog;
   }
@@ -423,12 +557,21 @@ export async function listCloudTreeBookFiles(
 export async function runIncrementalMetadataCatalogScan(params: {
   sourceProvider: BookSourceProvider;
   syncProvider?: SyncProvider | null;
+  fallbackSyncProvider?: SyncProvider | null;
   plan: MetadataCatalogDiffPlan;
   signal?: AbortSignal;
   onProgress?: (progress: MetadataCatalogScanProgress) => void;
   now?: () => number;
 }): Promise<MetadataCatalogScanResult> {
-  const { sourceProvider, syncProvider, plan, signal, onProgress, now = () => Date.now() } = params;
+  const {
+    sourceProvider,
+    syncProvider,
+    fallbackSyncProvider,
+    plan,
+    signal,
+    onProgress,
+    now = () => Date.now(),
+  } = params;
   const { extractCloudBookHeaderMetadata } = await import('@/parsers/headerMetadata');
   const scanned: MetadataCatalogEntry[] = [];
   const total = plan.toScanFiles.length;
@@ -486,13 +629,12 @@ export async function runIncrementalMetadataCatalogScan(params: {
   };
 
   await saveLocalMetadataCatalog(sourceProvider.sourceId, catalog);
-  if (syncProvider) {
-    try {
-      await writeRemoteMetadataCatalog(syncProvider, catalog, sourceProvider);
-    } catch {
-      // Read-only shares or offline failures still preserve the local IndexedDB catalog mirror.
-    }
-  }
+  const persistedTo = await persistMetadataCatalogWithFallback({
+    sourceProvider,
+    catalog,
+    ownSyncProvider: syncProvider,
+    fallbackSyncProvider,
+  });
   notifyMetadataCatalogUpdated(sourceProvider.sourceId);
 
   return {
@@ -501,5 +643,6 @@ export async function runIncrementalMetadataCatalogScan(params: {
     unchangedCount: plan.unchangedEntries.length,
     prunedCount: plan.prunedCount,
     cancelled,
+    persistedTo,
   };
 }
