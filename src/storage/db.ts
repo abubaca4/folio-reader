@@ -25,6 +25,8 @@ export interface CachedDirectoryRecord {
   normalizedPath: string;
   entries: CloudFileEntry[];
   updatedAt: number;
+  folderEtag?: string;
+  folderMtime?: number;
 }
 
 export interface RawFileFallbackRecord {
@@ -806,18 +808,26 @@ export async function getCachedDirectoryListing(
 export async function putCachedDirectoryListing(
   accountId: string,
   path: string,
-  entries: CloudFileEntry[]
+  entries: CloudFileEntry[],
+  meta?: { eTag?: string; mtime?: number }
 ): Promise<void> {
   if (!accountId.trim()) return;
   const normalizedPath = normalizeCachedDirectoryPath(path);
   const db = await getFolioDB();
-  await db.put('dirCache', {
+  const record: CachedDirectoryRecord = {
     cacheKey: makeDirectoryCacheKey(accountId, normalizedPath),
     accountId,
     normalizedPath,
     entries,
     updatedAt: Date.now(),
-  });
+  };
+  if (meta?.eTag !== undefined) {
+    record.folderEtag = meta.eTag;
+  }
+  if (meta?.mtime !== undefined) {
+    record.folderMtime = meta.mtime;
+  }
+  await db.put('dirCache', record);
 }
 
 export async function listCachedDirectoriesForAccount(

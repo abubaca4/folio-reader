@@ -39,7 +39,13 @@ import {
   upsertLocalProgressIndexForBook,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
-import { CloudBrowserView, readSavedCloudSort, readSavedCloudViewMode } from './library/CloudBrowserView';
+import {
+  CloudBrowserView,
+  readSavedCloudSort,
+  readSavedCloudViewMode,
+  SEARCH_CACHE_TTL_MS,
+  sortCloudEntries,
+} from './library/CloudBrowserView';
 import { CloudConnectionsModal } from './library/CloudConnectionsModal';
 import { formatShortDate, LibraryView } from './LibraryView';
 
@@ -483,9 +489,23 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await new Promise((r) => setTimeout(r, 20));
     expect(searchInput.value).toBe('');
 
-    // 4. Explorer View Mode switching + persistence
+    // 4. Explorer View Mode switching + persistence (all 7 Explorer view modes + legacy 'icons' migration)
+    const origLocalStorage = window.localStorage;
+    Object.defineProperty(window, 'localStorage', {
+      value: createMemoryKV({ 'folio-reader-cloud-view-mode-v1': 'icons' }),
+      configurable: true,
+    });
+    try {
+      expect(readSavedCloudViewMode()).toBe('large');
+    } finally {
+      Object.defineProperty(window, 'localStorage', {
+        value: origLocalStorage,
+        configurable: true,
+      });
+    }
+
     const viewSelect = host.querySelector('[data-testid="cloud-view-mode-select"]') as HTMLSelectElement;
-    for (const mode of ['details', 'list', 'icons', 'tiles'] as const) {
+    for (const mode of ['xlarge', 'large', 'medium', 'small', 'list', 'details', 'tiles'] as const) {
       viewSelect.value = mode;
       viewSelect.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 20));
@@ -495,13 +515,18 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       expect(readSavedCloudViewMode()).toBe(mode);
     }
 
+    // Clearer "Refresh folder" button label & tooltip
+    const refreshBtn = host.querySelector('[data-testid="cloud-refresh-btn"]') as HTMLButtonElement;
+    expect(refreshBtn.textContent).toContain('Refresh folder');
+    expect(refreshBtn.getAttribute('title')).toBe('Reload current folder from server');
+
     // Details mode renders table headers + rows
     viewSelect.value = 'details';
     viewSelect.dispatchEvent(new Event('change', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 20));
     expect(host.querySelector('table.cloud-details-table')).not.toBeNull();
 
-    // 5. Sorting keeps folders ALWAYS before files across Name / Size / Modified Date & dir toggle
+    // 5. Sorting keeps folders before files across Name / Size / Modified Date & dir toggle
     const readOrder = () =>
       Array.from(host.querySelectorAll('[data-testid="cloud-entries-list"] tbody tr')).map((el) =>
         el.getAttribute('data-testid')
@@ -528,7 +553,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       'cloud-file-Alpha.fb2',
       'cloud-file-Zeta.epub',
     ]);
-    expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'desc' });
+    expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'desc', foldersFirst: true });
 
     // Toggle to Size ASC -> folders still first, then Zeta.epub (30k) before Alpha.fb2 (120k)
     sortDirBtn.click();
@@ -539,7 +564,29 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       'cloud-file-Zeta.epub',
       'cloud-file-Alpha.fb2',
     ]);
-    expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'asc' });
+    expect(readSavedCloudSort()).toEqual({ field: 'size', dir: 'asc', foldersFirst: true });
+
+    // Unchecking Folders first mixes folders and files together by Name ASC and persists
+    sortField.value = 'name';
+    sortField.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    const foldersFirstCb = host.querySelector('[data-testid="cloud-folders-first-checkbox"]') as HTMLInputElement;
+    expect(foldersFirstCb.checked).toBe(true);
+    foldersFirstCb.checked = false;
+    foldersFirstCb.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(readOrder()).toEqual([
+      'cloud-file-Alpha.fb2',
+      'cloud-folder-Archive',
+      'cloud-folder-SciFi',
+      'cloud-file-Zeta.epub',
+    ]);
+    expect(readSavedCloudSort()).toEqual({ field: 'name', dir: 'asc', foldersFirst: false });
+
+    // Restore foldersFirst = true for remaining checks
+    foldersFirstCb.checked = true;
+    foldersFirstCb.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
 
     // Sort by Modified Date DESC -> folders (SciFi 1000, Archive 2000 -> Archive first), then files Zeta (8000) before Alpha (2000)
     sortField.value = 'mtime';
@@ -638,6 +685,215 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await store.removeConnection('dropbox:acct1');
     expect(await getCachedDirectoryListing('dropbox:acct1', 'Nested')).toBeNull();
     expect(await getCachedDirectoryListing('dropbox:acct1', '')).toBeNull();
+  });
+
+  it('sortCloudEntries uses Latin-first natural collation and honors foldersFirst toggle', () => {
+    const entries: CloudFileEntry[] = [
+      { id: '1', name: 'Александр.fb2', relativePath: 'Александр.fb2', isFolder: false, size: 100, mtime: 10 },
+      { id: '2', name: 'fanfics', relativePath: 'fanfics', isFolder: true, size: 0, mtime: 10 },
+      { id: '3', name: 'Book 10.epub', relativePath: 'Book 10.epub', isFolder: false, size: 100, mtime: 10 },
+      { id: '4', name: 'Book 2.epub', relativePath: 'Book 2.epub', isFolder: false, size: 100, mtime: 10 },
+      { id: '5', name: 'Raven912', relativePath: 'Raven912', isFolder: true, size: 0, mtime: 10 },
+      { id: '6', name: 'Жук.fb2', relativePath: 'Жук.fb2', isFolder: false, size: 100, mtime: 10 },
+      { id: '7', name: 'Ёжик B.fb2', relativePath: 'Ёжик B.fb2', isFolder: false, size: 100, mtime: 10 },
+      { id: '8', name: 'Ежик A.fb2', relativePath: 'Ежик A.fb2', isFolder: false, size: 100, mtime: 10 },
+    ];
+
+    // Default foldersFirst = true -> folders fanfics, Raven912 first, then Book 2 < Book 10, Latin < Cyrillic, Е/Ё before Ж
+    expect(sortCloudEntries(entries, 'name', 'asc', true).map((e) => e.name)).toEqual([
+      'fanfics',
+      'Raven912',
+      'Book 2.epub',
+      'Book 10.epub',
+      'Александр.fb2',
+      'Ежик A.fb2',
+      'Ёжик B.fb2',
+      'Жук.fb2',
+    ]);
+
+    // foldersFirst = false mixes folders & files in natural Latin-first order
+    expect(sortCloudEntries(entries, 'name', 'asc', false).map((e) => e.name)).toEqual([
+      'Book 2.epub',
+      'Book 10.epub',
+      'fanfics',
+      'Raven912',
+      'Александр.fb2',
+      'Ежик A.fb2',
+      'Ёжик B.fb2',
+      'Жук.fb2',
+    ]);
+  });
+
+  it('CloudBrowserView runs cancellable BFS across uncached/stale subfolders with Stop & Refresh TTL bypass', async () => {
+    let releaseDeep!: () => void;
+    const deepGate = new Promise<void>((r) => {
+      releaseDeep = r;
+    });
+    let sciFiMtime = 1000;
+    const listedPaths: string[] = [];
+
+    const provider: BookSourceProvider = {
+      sourceId: 'webdav:bfs-test',
+      providerType: 'webdav',
+      displayName: 'BFS NAS',
+      async isAuthenticated() {
+        return true;
+      },
+      async authenticate() {},
+      async logout() {},
+      async listDirectory(relPath) {
+        listedPaths.push(relPath);
+        if (relPath === '') {
+          return [
+            { id: 'f-scifi', name: 'SciFi', relativePath: 'SciFi', isFolder: true, size: 0, mtime: sciFiMtime },
+            { id: 'f-deep', name: 'Deep', relativePath: 'Deep', isFolder: true, size: 0, mtime: 2000 },
+          ];
+        }
+        if (relPath === 'SciFi') {
+          return [
+            { id: 'b-dune', name: 'Dune.epub', relativePath: 'SciFi/Dune.epub', isFolder: false, size: 5000, mtime: 500 },
+          ];
+        }
+        if (relPath === 'Deep') {
+          await deepGate;
+          return [
+            { id: 'b-deep', name: 'Dune Messiah.fb2', relativePath: 'Deep/Dune Messiah.fb2', isFolder: false, size: 4000, mtime: 600 },
+          ];
+        }
+        return [];
+      },
+      async getFileMeta() {
+        return null;
+      },
+      async downloadFileStream() {
+        throw new Error('unused');
+      },
+    };
+
+    render(
+      h(CloudBrowserView, {
+        sourceProvider: provider,
+        cachedBooks: [],
+        progressIndex: [],
+        busy: false,
+        onBack: () => {},
+        onOpenCloudBook: () => {},
+        onCacheOrPinCloudBook: () => {},
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Trigger search on provider without searchFiles: after 300ms debounce, crawls SciFi + Deep
+    const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
+    searchInput.value = 'dune';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 340));
+
+    // SciFi finished immediately & streamed live; Deep is still awaiting deepGate -> progress banner + Stop button visible
+    expect(host.querySelector('[data-testid="cloud-file-Dune.epub"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cloud-search-progress"]')).not.toBeNull();
+    const stopBtn = host.querySelector('[data-testid="cloud-search-stop-btn"]') as HTMLButtonElement;
+    expect(stopBtn).not.toBeNull();
+
+    // Release Deep and verify both results appear & dirCache persisted for both subfolders
+    releaseDeep();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(host.querySelector('[data-testid="cloud-file-Dune Messiah.fb2"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cloud-search-progress"]')).toBeNull();
+    const cachedSciFi = await getCachedDirectoryListing('webdav:bfs-test', 'SciFi');
+    expect(cachedSciFi?.folderMtime).toBe(1000);
+    expect(cachedSciFi?.entries.map((e) => e.name)).toContain('Dune.epub');
+
+    // Second search within 5-min TTL with unchanged mtime skips SciFi & Deep network requests completely
+    listedPaths.length = 0;
+    searchInput.value = 'messiah';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 340));
+    expect(listedPaths).toEqual([]);
+    expect(host.querySelector('[data-testid="cloud-file-Dune Messiah.fb2"]')).not.toBeNull();
+
+    // Clicking Refresh folder while searching forces TTL bypass & re-crawls subfolders (catching new parent mtime too)
+    sciFiMtime = 9999;
+    expect(SEARCH_CACHE_TTL_MS).toBe(5 * 60 * 1000);
+    (host.querySelector('[data-testid="cloud-refresh-btn"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(listedPaths).toContain('SciFi');
+    expect(listedPaths).toContain('Deep');
+
+    // Clicking Stop button aborts an active multi-subfolder crawl cleanly while keeping matches already found
+    const nestedListed: string[] = [];
+    let releaseSlowSub!: () => void;
+    const slowSubGate = new Promise<void>((r) => {
+      releaseSlowSub = r;
+    });
+    const slowProvider: BookSourceProvider = {
+      sourceId: 'webdav:abort-test',
+      providerType: 'webdav',
+      displayName: 'Slow NAS',
+      async isAuthenticated() {
+        return true;
+      },
+      async authenticate() {},
+      async logout() {},
+      async listDirectory(relPath) {
+        nestedListed.push(relPath);
+        if (relPath === '') {
+          return [
+            { id: 'f1', name: 'Fast', relativePath: 'Fast', isFolder: true, size: 0, mtime: 10 },
+            { id: 'f2', name: 'Slow', relativePath: 'Slow', isFolder: true, size: 0, mtime: 20 },
+          ];
+        }
+        if (relPath === 'Fast') {
+          return [
+            { id: 'b1', name: 'Starship.fb2', relativePath: 'Fast/Starship.fb2', isFolder: false, size: 100, mtime: 10 },
+          ];
+        }
+        if (relPath === 'Slow') {
+          await slowSubGate;
+          return [
+            { id: 'f3', name: 'NeverReached', relativePath: 'Slow/NeverReached', isFolder: true, size: 0, mtime: 30 },
+            { id: 'b2', name: 'Starlight.fb2', relativePath: 'Slow/Starlight.fb2', isFolder: false, size: 100, mtime: 10 },
+          ];
+        }
+        return [];
+      },
+      async getFileMeta() {
+        return null;
+      },
+      async downloadFileStream() {
+        throw new Error('unused');
+      },
+    };
+
+    render(
+      h(CloudBrowserView, {
+        sourceProvider: slowProvider,
+        cachedBooks: [],
+        progressIndex: [],
+        busy: false,
+        onBack: () => {},
+        onOpenCloudBook: () => {},
+        onCacheOrPinCloudBook: () => {},
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 30));
+
+    const abortSearchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
+    abortSearchInput.value = 'star';
+    abortSearchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 340));
+
+    expect(host.querySelector('[data-testid="cloud-file-Starship.fb2"]')).not.toBeNull();
+    (host.querySelector('[data-testid="cloud-search-stop-btn"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(host.querySelector('[data-testid="cloud-search-progress"]')).toBeNull();
+
+    releaseSlowSub();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(nestedListed).not.toContain('Slow/NeverReached');
+    expect(host.querySelector('[data-testid="cloud-file-Starship.fb2"]')).not.toBeNull();
   });
 
   it('shows spinning drawer Sync feedback + toast, pulls remote items, and downloads clean case-preserving Dropbox path across devices', async () => {

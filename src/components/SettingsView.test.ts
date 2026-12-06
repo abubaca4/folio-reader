@@ -1,0 +1,143 @@
+// @vitest-environment happy-dom
+import 'fake-indexeddb/auto';
+import { describe, expect, it } from 'vitest';
+import { h, render } from 'preact';
+import {
+  balanceSettingsColumns,
+  SETTINGS_CARD_IDS,
+  SettingsView,
+} from './SettingsView';
+
+describe('SettingsView 2-column height balancing', () => {
+  it('keeps General anchored top-left and greedily minimizes column height skew', () => {
+    const balanced = balanceSettingsColumns(
+      SETTINGS_CARD_IDS,
+      {
+        general: 320,
+        typography: 640,
+        themeProfiles: 520,
+        device: 480,
+        customAssets: 260,
+        reader: 340,
+      },
+      'general',
+      16
+    );
+
+    // Step-by-step trace with 16px gap:
+    // general (320) -> left=320, right=0
+    // typography (640): right=640 vs left=320 -> right=640
+    // themeProfiles (520): left <= right -> left = 320+16+520 = 856
+    // device (480): right < left -> right = 640+16+480 = 1136
+    // customAssets (260): left < right -> left = 856+16+260 = 1132
+    // reader (340): left <= right -> left = 1132+16+340 = 1488
+    expect(balanced.left[0]).toBe('general');
+    expect(balanced.left).toEqual(['general', 'themeProfiles', 'customAssets', 'reader']);
+    expect(balanced.right).toEqual(['typography', 'device']);
+    expect(Math.abs(balanced.leftHeight - balanced.rightHeight)).toBeLessThanOrEqual(360);
+  });
+
+  it('handles skewed or partial card heights deterministically', () => {
+    const skewed = balanceSettingsColumns(
+      SETTINGS_CARD_IDS,
+      {
+        general: 900,
+        typography: 150,
+        themeProfiles: 150,
+        device: 150,
+        customAssets: 150,
+        reader: 150,
+      },
+      'general',
+      16
+    );
+    expect(skewed.left).toEqual(['general']);
+    expect(skewed.right).toEqual(['typography', 'themeProfiles', 'device', 'customAssets', 'reader']);
+    expect(skewed.leftHeight).toBe(900);
+    expect(skewed.rightHeight).toBe(5 * 150 + 4 * 16);
+  });
+
+  it('renders single-parent balanced columns on wide desktop and preserves input focus across height updates', async () => {
+    const origInnerWidth = window.innerWidth;
+    const origResizeObserver = globalThis.ResizeObserver;
+    const observerState: { cb: (() => void) | null } = { cb: null };
+    class MockResizeObserver {
+      constructor(cb: () => void) {
+        observerState.cb = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = MockResizeObserver;
+
+    const mockHeights: Record<string, number> = {
+      general: 280,
+      typography: 700,
+      themeProfiles: 420,
+      device: 500,
+      customAssets: 220,
+      reader: 300,
+    };
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const cardId = (this as HTMLElement).dataset?.settingsCard;
+      if (cardId && cardId in mockHeights) {
+        const hPx = mockHeights[cardId];
+        return {
+          width: 500,
+          height: hPx,
+          top: 0,
+          left: 0,
+          right: 500,
+          bottom: hPx,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origGetRect.call(this);
+    };
+
+    try {
+      render(h(SettingsView, {}), host);
+      await new Promise((r) => setTimeout(r, 20));
+
+      const view = host.querySelector('[data-testid="settings-view"]') as HTMLElement;
+      expect(view.classList.contains('settings-columns-balanced')).toBe(true);
+      expect(
+        host.querySelector('[data-testid="general-section"]')?.getAttribute('data-settings-col')
+      ).toBe('left');
+
+      // Focus an input inside Typography card, mutate card height so Typography switches balanced column,
+      // and verify it stays mounted in place with focus intact
+      const typographyColBefore = host
+        .querySelector('[data-testid="typography-section"]')
+        ?.getAttribute('data-settings-col');
+      expect(typographyColBefore).toBe('right');
+      const autoWidthCb = host.querySelector('[data-testid="desktop-width-auto-checkbox"]') as HTMLInputElement;
+      autoWidthCb.focus();
+      expect(document.activeElement).toBe(autoWidthCb);
+
+      mockHeights.themeProfiles = 50;
+      mockHeights.typography = 120;
+      mockHeights.device = 600;
+      observerState.cb?.();
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(document.activeElement).toBe(autoWidthCb);
+      expect(host.querySelector('[data-testid="desktop-width-auto-checkbox"]')).toBe(autoWidthCb);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origGetRect;
+      (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = origResizeObserver;
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+      render(null, host);
+      host.remove();
+    }
+  });
+});

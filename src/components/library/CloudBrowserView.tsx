@@ -20,19 +20,28 @@ import {
   listCachedDirectoriesForAccount,
   normalizeCachedDirectoryPath,
   putCachedDirectoryListing,
+  type CachedDirectoryRecord,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import { matchRemoteEntryProgress, type ProgressIndexEntry } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
 
-export type CloudViewMode = 'details' | 'list' | 'tiles' | 'icons';
+export type CloudViewMode =
+  | 'xlarge'
+  | 'large'
+  | 'medium'
+  | 'small'
+  | 'list'
+  | 'details'
+  | 'tiles';
 export type CloudSortField = 'name' | 'mtime' | 'size';
 export type CloudSortDirection = 'asc' | 'desc';
 
 export interface CloudSortState {
   field: CloudSortField;
   dir: CloudSortDirection;
+  foldersFirst: boolean;
 }
 
 export interface CloudBrowserViewProps {
@@ -49,17 +58,43 @@ export interface CloudBrowserViewProps {
 const VIEW_MODE_STORAGE_KEY = 'folio-reader-cloud-view-mode-v1';
 const SORT_PREF_STORAGE_KEY = 'folio-reader-cloud-sort-v1';
 const SEARCH_DEBOUNCE_MS = 300;
+export const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const SEARCH_BFS_CONCURRENCY = 5;
+
+const VALID_VIEW_MODES: ReadonlySet<CloudViewMode> = new Set([
+  'xlarge',
+  'large',
+  'medium',
+  'small',
+  'list',
+  'details',
+  'tiles',
+]);
+
+/**
+ * Natural collator fixed to 'en' locale with base sensitivity so numbers sort numerically
+ * (Book 2 < Book 10), Latin A-Z sorts before Cyrillic А-Я regardless of UI locale,
+ * and Cyrillic 'ё' stays alongside 'е'.
+ */
+export const NATURAL_LATIN_FIRST_COLLATOR = new Intl.Collator('en', {
+  numeric: true,
+  sensitivity: 'base',
+});
 
 let memoryViewMode: CloudViewMode = 'tiles';
-let memorySortPref: CloudSortState = { field: 'name', dir: 'asc' };
+let memorySortPref: CloudSortState = { field: 'name', dir: 'asc', foldersFirst: true };
 
 export function readSavedCloudViewMode(): CloudViewMode {
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
       const raw = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
-      if (raw === 'details' || raw === 'list' || raw === 'tiles' || raw === 'icons') {
-        memoryViewMode = raw;
-        return raw;
+      if (raw === 'icons') {
+        memoryViewMode = 'large';
+        return 'large';
+      }
+      if (raw && VALID_VIEW_MODES.has(raw as CloudViewMode)) {
+        memoryViewMode = raw as CloudViewMode;
+        return memoryViewMode;
       }
     }
   } catch {
@@ -88,7 +123,8 @@ export function readSavedCloudSort(): CloudSortState {
         const field: CloudSortField =
           parsed.field === 'mtime' || parsed.field === 'size' ? parsed.field : 'name';
         const dir: CloudSortDirection = parsed.dir === 'desc' ? 'desc' : 'asc';
-        memorySortPref = { field, dir };
+        const foldersFirst = typeof parsed.foldersFirst === 'boolean' ? parsed.foldersFirst : true;
+        memorySortPref = { field, dir, foldersFirst };
         return memorySortPref;
       }
     }
@@ -116,11 +152,12 @@ function filterSupportedEntries(items: readonly CloudFileEntry[]): CloudFileEntr
 export function sortCloudEntries(
   items: readonly CloudFileEntry[],
   field: CloudSortField,
-  dir: CloudSortDirection
+  dir: CloudSortDirection,
+  foldersFirst = true
 ): CloudFileEntry[] {
   const mult = dir === 'asc' ? 1 : -1;
   return [...items].sort((a, b) => {
-    if (a.isFolder !== b.isFolder) {
+    if (foldersFirst && a.isFolder !== b.isFolder) {
       return a.isFolder ? -1 : 1;
     }
     if (field === 'mtime') {
@@ -130,11 +167,40 @@ export function sortCloudEntries(
       const diff = (a.size || 0) - (b.size || 0);
       if (diff !== 0) return diff * mult;
     } else {
-      const cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      const cmp = NATURAL_LATIN_FIRST_COLLATOR.compare(a.name, b.name);
       if (cmp !== 0) return cmp * mult;
     }
-    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    return NATURAL_LATIN_FIRST_COLLATOR.compare(a.name, b.name);
   });
+}
+
+function isWithinPrefix(candidatePath: string, prefixPath: string): boolean {
+  const normCandidate = normalizeCachedDirectoryPath(candidatePath).toLowerCase();
+  const normPrefix = normalizeCachedDirectoryPath(prefixPath).toLowerCase();
+  if (!normPrefix) return true;
+  return normCandidate === normPrefix || normCandidate.startsWith(`${normPrefix}/`);
+}
+
+function isCachedSubfolderFresh(
+  cached: CachedDirectoryRecord | undefined,
+  folderMeta: { eTag?: string; mtime?: number },
+  nowMs: number,
+  bypassTtl: boolean
+): cached is CachedDirectoryRecord {
+  if (bypassTtl || !cached) return false;
+  if (nowMs - cached.updatedAt > SEARCH_CACHE_TTL_MS) return false;
+  if (folderMeta.eTag && cached.folderEtag && folderMeta.eTag !== cached.folderEtag) {
+    return false;
+  }
+  if (
+    folderMeta.mtime &&
+    folderMeta.mtime > 0 &&
+    cached.folderMtime !== undefined &&
+    folderMeta.mtime !== cached.folderMtime
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isNotFoundCloudError(err: unknown): boolean {
@@ -178,16 +244,29 @@ export function CloudBrowserView({
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [cachedSubfolderEntries, setCachedSubfolderEntries] = useState<CloudFileEntry[]>([]);
+  const [crawlDiscoveredEntries, setCrawlDiscoveredEntries] = useState<CloudFileEntry[]>([]);
+  const [subfolderSearchProgress, setSubfolderSearchProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const [searchCrawlNonce, setSearchCrawlNonce] = useState(0);
   const [remoteSearchResults, setRemoteSearchResults] = useState<CloudFileEntry[] | null>(null);
   const [isSearchingRemote, setIsSearchingRemote] = useState(false);
 
   const loadSeqRef = useRef(0);
   const searchSeqRef = useRef(0);
+  const bfsAbortRef = useRef<AbortController | null>(null);
+  const bypassSearchTtlRef = useRef(false);
+  const entriesRef = useRef<CloudFileEntry[] | null>(entries);
+  entriesRef.current = entries;
   const tRef = useRef(t);
   tRef.current = t;
 
   const loadDirectory = useCallback(
-    async (rawPath: string, options?: { explicitRefresh?: boolean }) => {
+    async (
+      rawPath: string,
+      options?: { explicitRefresh?: boolean; folderMeta?: { eTag?: string; mtime?: number } }
+    ) => {
       const normalized = normalizeCachedDirectoryPath(rawPath);
       const seq = ++loadSeqRef.current;
       const explicitRefresh = Boolean(options?.explicitRefresh);
@@ -219,9 +298,12 @@ export function CloudBrowserView({
       try {
         const live = await sourceProvider.listDirectory(normalized);
         const filtered = filterSupportedEntries(live);
-        await putCachedDirectoryListing(sourceProvider.sourceId, normalized, filtered).catch(
-          () => {}
-        );
+        await putCachedDirectoryListing(
+          sourceProvider.sourceId,
+          normalized,
+          filtered,
+          options?.folderMeta
+        ).catch(() => {});
         if (loadSeqRef.current !== seq) return;
         setEntries(filtered);
         setErrorMsg(null);
@@ -248,19 +330,27 @@ export function CloudBrowserView({
   );
 
   useEffect(() => {
+    bfsAbortRef.current?.abort();
+    bfsAbortRef.current = null;
     setSearchQuery('');
     setDebouncedQuery('');
     setRemoteSearchResults(null);
     setCachedSubfolderEntries([]);
+    setCrawlDiscoveredEntries([]);
+    setSubfolderSearchProgress(null);
     void loadDirectory('');
   }, [sourceProvider, loadDirectory]);
 
-  // Debounce search query
+  // Debounce search query and cancel any in-flight BFS immediately when query edits or clears
   useEffect(() => {
+    bfsAbortRef.current?.abort();
+    bfsAbortRef.current = null;
+    setSubfolderSearchProgress(null);
     const trimmed = searchQuery.trim();
     if (!trimmed) {
       setDebouncedQuery('');
       setRemoteSearchResults(null);
+      setCrawlDiscoveredEntries([]);
       setIsSearchingRemote(false);
       return;
     }
@@ -270,7 +360,7 @@ export function CloudBrowserView({
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // Keep snapshot of locally cached directories for this account while searching
+  // Keep snapshot of locally cached directories under currentPath while searching
   useEffect(() => {
     if (!searchQuery.trim()) return;
     let active = true;
@@ -279,7 +369,9 @@ export function CloudBrowserView({
         if (!active) return;
         const flat: CloudFileEntry[] = [];
         for (const rec of records) {
-          flat.push(...rec.entries);
+          if (isWithinPrefix(rec.normalizedPath, currentPath)) {
+            flat.push(...rec.entries);
+          }
         }
         setCachedSubfolderEntries(filterSupportedEntries(flat));
       })
@@ -289,41 +381,173 @@ export function CloudBrowserView({
     return () => {
       active = false;
     };
-  }, [searchQuery, sourceProvider.sourceId, entries]);
+  }, [searchQuery, currentPath, sourceProvider.sourceId, entries]);
 
-  // Execute provider native searchFiles when available
+  // Execute provider native searchFiles OR cancellable BFS across uncached/stale subfolders
   useEffect(() => {
     const trimmed = debouncedQuery.trim();
-    if (!trimmed || typeof sourceProvider.searchFiles !== 'function') {
-      setRemoteSearchResults(null);
-      setIsSearchingRemote(false);
+    if (!trimmed) {
       return;
     }
-    const mySeq = ++searchSeqRef.current;
-    setIsSearchingRemote(true);
-    void sourceProvider
-      .searchFiles(trimmed, currentPath)
-      .then((found) => {
-        if (searchSeqRef.current !== mySeq) return;
-        setRemoteSearchResults(filterSupportedEntries(found));
-      })
-      .catch((err) => {
-        if (searchSeqRef.current !== mySeq) return;
-        console.warn('[CloudBrowserView] Remote search failed, keeping local matches:', err);
-        setRemoteSearchResults(null);
-      })
-      .finally(() => {
-        if (searchSeqRef.current === mySeq) {
-          setIsSearchingRemote(false);
+
+    if (typeof sourceProvider.searchFiles === 'function') {
+      const mySeq = ++searchSeqRef.current;
+      setIsSearchingRemote(true);
+      void sourceProvider
+        .searchFiles(trimmed, currentPath)
+        .then((found) => {
+          if (searchSeqRef.current !== mySeq) return;
+          setRemoteSearchResults(filterSupportedEntries(found));
+        })
+        .catch((err) => {
+          if (searchSeqRef.current !== mySeq) return;
+          console.warn('[CloudBrowserView] Remote search failed, keeping local matches:', err);
+          setRemoteSearchResults(null);
+        })
+        .finally(() => {
+          if (searchSeqRef.current === mySeq) {
+            setIsSearchingRemote(false);
+          }
+        });
+      return;
+    }
+
+    const controller = new AbortController();
+    bfsAbortRef.current?.abort();
+    bfsAbortRef.current = controller;
+    const bypassTtl = bypassSearchTtlRef.current;
+    bypassSearchTtlRef.current = false;
+
+    const runBfs = async () => {
+      const existingRecords = await listCachedDirectoriesForAccount(sourceProvider.sourceId).catch(
+        () => [] as CachedDirectoryRecord[]
+      );
+      if (controller.signal.aborted) return;
+
+      const cacheMap = new Map<string, CachedDirectoryRecord>();
+      for (const rec of existingRecords) {
+        cacheMap.set(rec.normalizedPath.toLowerCase(), rec);
+      }
+
+      const queuedSet = new Set<string>([currentPath.toLowerCase()]);
+      interface FolderQueueItem {
+        relativePath: string;
+        eTag?: string;
+        mtime?: number;
+      }
+      const queue: FolderQueueItem[] = [];
+      const enqueueFolders = (items: readonly CloudFileEntry[]) => {
+        for (const item of items) {
+          if (!item.isFolder) continue;
+          const norm = normalizeCachedDirectoryPath(item.relativePath);
+          const key = norm.toLowerCase();
+          if (!queuedSet.has(key) && isWithinPrefix(norm, currentPath)) {
+            queuedSet.add(key);
+            queue.push({ relativePath: norm, eTag: item.eTag, mtime: item.mtime });
+          }
         }
-      });
-  }, [debouncedQuery, currentPath, sourceProvider]);
+      };
+
+      const rootEntries = entriesRef.current ?? cacheMap.get(currentPath.toLowerCase())?.entries ?? [];
+      enqueueFolders(rootEntries);
+
+      // Process already-fresh cached folders without network first to discover nested uncached folders
+      const networkQueue: FolderQueueItem[] = [];
+      const nowMs = Date.now();
+      while (queue.length > 0) {
+        const next = queue.shift()!;
+        const cached = cacheMap.get(next.relativePath.toLowerCase());
+        if (isCachedSubfolderFresh(cached, next, nowMs, bypassTtl)) {
+          enqueueFolders(cached.entries);
+        } else {
+          networkQueue.push(next);
+        }
+      }
+
+      if (networkQueue.length === 0 || controller.signal.aborted) {
+        setSubfolderSearchProgress(null);
+        return;
+      }
+
+      let doneCount = 0;
+      let totalCount = networkQueue.length;
+      setSubfolderSearchProgress({ done: 0, total: totalCount });
+
+      let cursorIdx = 0;
+      const runWorker = async () => {
+        while (!controller.signal.aborted) {
+          const idx = cursorIdx++;
+          const target = networkQueue[idx];
+          if (!target) return;
+          try {
+            const live = await sourceProvider.listDirectory(target.relativePath);
+            if (controller.signal.aborted) return;
+            const filtered = filterSupportedEntries(live);
+            await putCachedDirectoryListing(sourceProvider.sourceId, target.relativePath, filtered, {
+              eTag: target.eTag,
+              mtime: target.mtime,
+            }).catch(() => {});
+            if (controller.signal.aborted) return;
+
+            if (filtered.length > 0) {
+              setCrawlDiscoveredEntries((prev) => [...prev, ...filtered]);
+            }
+            const beforeLen = networkQueue.length;
+            enqueueFolders(filtered);
+            while (queue.length > 0) {
+              const child = queue.shift()!;
+              const cachedChild = cacheMap.get(child.relativePath.toLowerCase());
+              if (isCachedSubfolderFresh(cachedChild, child, Date.now(), bypassTtl)) {
+                enqueueFolders(cachedChild.entries);
+              } else {
+                networkQueue.push(child);
+              }
+            }
+            if (networkQueue.length > beforeLen) {
+              totalCount = networkQueue.length;
+            }
+          } catch (err) {
+            if (isNotFoundCloudError(err)) {
+              await evictDirectoryCachePrefix(sourceProvider.sourceId, target.relativePath).catch(
+                () => {}
+              );
+            }
+          } finally {
+            doneCount += 1;
+            if (!controller.signal.aborted) {
+              setSubfolderSearchProgress({ done: doneCount, total: totalCount });
+            }
+          }
+        }
+      };
+
+      const workerCount = Math.min(SEARCH_BFS_CONCURRENCY, networkQueue.length);
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+      if (!controller.signal.aborted) {
+        setSubfolderSearchProgress(null);
+      }
+    };
+
+    void runBfs();
+    return () => {
+      controller.abort();
+      if (bfsAbortRef.current === controller) {
+        bfsAbortRef.current = null;
+      }
+    };
+  }, [debouncedQuery, currentPath, sourceProvider, searchCrawlNonce]);
 
   const localSearchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
     const seen = new Map<string, CloudFileEntry>();
-    for (const item of [...(entries ?? []), ...cachedSubfolderEntries]) {
+    for (const item of [
+      ...(entries ?? []),
+      ...cachedSubfolderEntries,
+      ...crawlDiscoveredEntries,
+    ]) {
+      if (!isWithinPrefix(item.relativePath, currentPath)) continue;
       const key = item.relativePath.toLowerCase();
       if (!seen.has(key)) {
         seen.set(key, item);
@@ -339,7 +563,7 @@ export function CloudBrowserView({
       }
     }
     return matched;
-  }, [searchQuery, entries, cachedSubfolderEntries]);
+  }, [searchQuery, entries, cachedSubfolderEntries, crawlDiscoveredEntries, currentPath]);
 
   const isSearchActive = searchQuery.trim().length > 0;
 
@@ -347,7 +571,7 @@ export function CloudBrowserView({
     const rawList = isSearchActive
       ? remoteSearchResults ?? localSearchMatches
       : entries ?? [];
-    return sortCloudEntries(rawList, sortState.field, sortState.dir);
+    return sortCloudEntries(rawList, sortState.field, sortState.dir, sortState.foldersFirst);
   }, [isSearchActive, remoteSearchResults, localSearchMatches, entries, sortState]);
 
   const cachedByRelativePath = useMemo(() => {
@@ -376,7 +600,11 @@ export function CloudBrowserView({
 
   const handleSortFieldChange = (nextField: CloudSortField) => {
     const defaultDir: CloudSortDirection = nextField === 'name' ? 'asc' : 'desc';
-    const nextSort: CloudSortState = { field: nextField, dir: defaultDir };
+    const nextSort: CloudSortState = {
+      field: nextField,
+      dir: defaultDir,
+      foldersFirst: sortState.foldersFirst,
+    };
     setSortState(nextSort);
     saveCloudSort(nextSort);
   };
@@ -385,6 +613,17 @@ export function CloudBrowserView({
     const nextSort: CloudSortState = {
       field: sortState.field,
       dir: sortState.dir === 'asc' ? 'desc' : 'asc',
+      foldersFirst: sortState.foldersFirst,
+    };
+    setSortState(nextSort);
+    saveCloudSort(nextSort);
+  };
+
+  const toggleFoldersFirst = (checked: boolean) => {
+    const nextSort: CloudSortState = {
+      field: sortState.field,
+      dir: sortState.dir,
+      foldersFirst: checked,
     };
     setSortState(nextSort);
     saveCloudSort(nextSort);
@@ -398,12 +637,32 @@ export function CloudBrowserView({
     }
   };
 
+  const handleStopSubfolderSearch = () => {
+    bfsAbortRef.current?.abort();
+    bfsAbortRef.current = null;
+    setSubfolderSearchProgress(null);
+  };
+
+  const handleRefreshFolderClick = () => {
+    void loadDirectory(currentPath, { explicitRefresh: true });
+    if (isSearchActive && typeof sourceProvider.searchFiles !== 'function') {
+      bypassSearchTtlRef.current = true;
+      setSearchCrawlNonce((n) => n + 1);
+    }
+  };
+
   const handleEntryClick = (entry: CloudFileEntry) => {
     if (entry.isFolder) {
+      bfsAbortRef.current?.abort();
+      bfsAbortRef.current = null;
+      setSubfolderSearchProgress(null);
       setSearchQuery('');
       setDebouncedQuery('');
       setRemoteSearchResults(null);
-      void loadDirectory(entry.relativePath);
+      setCrawlDiscoveredEntries([]);
+      void loadDirectory(entry.relativePath, {
+        folderMeta: { eTag: entry.eTag, mtime: entry.mtime },
+      });
       return;
     }
     if (!busy) {
@@ -436,8 +695,15 @@ export function CloudBrowserView({
     };
   };
 
-  const renderEntryIcon = (entry: CloudFileEntry, large = false) => {
-    const cls = large ? 'cloud-entry-icon-lg' : 'ui-icon';
+  const renderEntryIcon = (entry: CloudFileEntry, iconScale: 'sm' | 'md' | 'lg' | 'xl' = 'sm') => {
+    const cls =
+      iconScale === 'xl'
+        ? 'cloud-entry-icon-xl'
+        : iconScale === 'lg'
+          ? 'cloud-entry-icon-lg'
+          : iconScale === 'md'
+            ? 'cloud-entry-icon-md'
+            : 'ui-icon';
     return entry.isFolder ? <FolderIcon className={cls} /> : <LocalFileIcon className={cls} />;
   };
 
@@ -543,10 +809,14 @@ export function CloudBrowserView({
           type="button"
           class="nav-btn"
           data-testid="cloud-refresh-btn"
+          title={t('library.refreshFolderTooltip')}
+          aria-label={t('library.refreshFolderTooltip')}
           disabled={loading || isUpdating}
-          onClick={() => void loadDirectory(currentPath, { explicitRefresh: true })}
+          onClick={handleRefreshFolderClick}
         >
-          <RefreshIcon className={`ui-icon ${isUpdating ? 'icon-spin' : ''}`} />{' '}
+          <RefreshIcon
+            className={`ui-icon ${isUpdating || subfolderSearchProgress ? 'icon-spin' : ''}`}
+          />{' '}
           <span>{t('library.refreshFolder')}</span>
         </button>
       </div>
@@ -599,10 +869,13 @@ export function CloudBrowserView({
                 handleViewModeChange((e.target as HTMLSelectElement).value as CloudViewMode)
               }
             >
-              <option value="details">{t('library.viewDetails')}</option>
+              <option value="xlarge">{t('library.viewXLargeIcons')}</option>
+              <option value="large">{t('library.viewLargeIcons')}</option>
+              <option value="medium">{t('library.viewMediumIcons')}</option>
+              <option value="small">{t('library.viewSmallIcons')}</option>
               <option value="list">{t('library.viewList')}</option>
+              <option value="details">{t('library.viewDetails')}</option>
               <option value="tiles">{t('library.viewTiles')}</option>
-              <option value="icons">{t('library.viewLargeIcons')}</option>
             </select>
           </label>
 
@@ -633,6 +906,16 @@ export function CloudBrowserView({
               {sortState.dir === 'asc' ? '↑' : '↓'}
             </button>
           </div>
+
+          <label class="cloud-inline-control" style={{ cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              data-testid="cloud-folders-first-checkbox"
+              checked={sortState.foldersFirst}
+              onChange={(e) => toggleFoldersFirst((e.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>{t('library.sortFoldersFirst')}</span>
+          </label>
         </div>
       </div>
 
@@ -671,6 +954,25 @@ export function CloudBrowserView({
       {isSearchingRemote && (
         <div class="status-banner" role="status" data-testid="cloud-search-status">
           {t('library.searchingCloud')}
+        </div>
+      )}
+
+      {subfolderSearchProgress && (
+        <div class="cloud-search-progress-banner" role="status" data-testid="cloud-search-progress">
+          <span>
+            {t('library.searchingSubfolders', {
+              done: subfolderSearchProgress.done,
+              total: subfolderSearchProgress.total,
+            })}
+          </span>
+          <button
+            type="button"
+            class="nav-btn"
+            data-testid="cloud-search-stop-btn"
+            onClick={handleStopSubfolderSearch}
+          >
+            {t('library.stopSearch')}
+          </button>
         </div>
       )}
 
@@ -773,18 +1075,29 @@ export function CloudBrowserView({
         >
           {displayedEntries.map((entry) => {
             const { cachedMeta, pct, typeLabel, dateLabel } = getEntryMetaInfo(entry);
+            const isIconTileMode =
+              viewMode === 'xlarge' || viewMode === 'large' || viewMode === 'medium';
+            const iconScale: 'sm' | 'md' | 'lg' | 'xl' =
+              viewMode === 'xlarge'
+                ? 'xl'
+                : viewMode === 'large'
+                  ? 'lg'
+                  : viewMode === 'medium'
+                    ? 'md'
+                    : 'sm';
+            const iconWrapClass = isIconTileMode
+              ? `cloud-icon-wrap-${viewMode}`
+              : 'cloud-folder-icon-wrap';
             return (
               <li
                 key={entry.relativePath}
-                class={`cloud-entry-card cloud-entry-${viewMode}`}
+                class={`cloud-entry-card ${isIconTileMode ? 'cloud-entry-icon-card ' : ''}cloud-entry-${viewMode}`}
                 data-testid={
                   entry.isFolder ? `cloud-folder-${entry.name}` : `cloud-file-${entry.name}`
                 }
                 onClick={() => handleEntryClick(entry)}
               >
-                <div class={viewMode === 'icons' ? 'cloud-icon-wrap-lg' : 'cloud-folder-icon-wrap'}>
-                  {renderEntryIcon(entry, viewMode === 'icons')}
-                </div>
+                <div class={iconWrapClass}>{renderEntryIcon(entry, iconScale)}</div>
 
                 <div class="cloud-entry-body">
                   <div class="cloud-entry-title">{entry.name}</div>
@@ -794,13 +1107,13 @@ export function CloudBrowserView({
                   <div class="cloud-entry-meta muted">
                     {entry.isFolder ? (
                       <>
-                        <span>{typeLabel}</span>
+                        {viewMode !== 'small' && viewMode !== 'list' && <span>{typeLabel}</span>}
                         {dateLabel && viewMode === 'tiles' && <span> • {dateLabel}</span>}
                       </>
                     ) : (
                       <>
                         <span>{formatBytes(entry.size)}</span>
-                        {viewMode === 'list' && <span> • {typeLabel}</span>}
+                        {(viewMode === 'list' || viewMode === 'tiles') && <span> • {typeLabel}</span>}
                         {viewMode === 'tiles' && dateLabel && <span> • {dateLabel}</span>}
                         {pct !== null && (
                           <>

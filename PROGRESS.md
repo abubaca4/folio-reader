@@ -2,17 +2,17 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a — Local-Only Per-Path Directory Cache, Provider Search & Explorer Views
-- **Active Task**: Replacing cloud `catalog-*.json.gz` with local-only IndexedDB per-path SWR directory caching (+ `NOT_FOUND` prefix & account-removal eviction), adding provider-aware `searchFiles` (`/2/files/search_v2` in Dropbox + cached subfolder fallback), and adding Explorer-style View modes & sorting to `CloudBrowserView`
+- **Current Phase**: Phase 4.3a+ — CloudBrowserView Explorer Polish & SettingsView Column Balancing
+- **Active Task**: Adding cancellable recursive BFS subfolder search (5-min TTL + parent `mtime`/`eTag` freshness), all 7 Explorer view modes (`xlarge`..`tiles`), natural Latin-first collation + `foldersFirst` toggle, clearer "Refresh folder" button/tooltip, and automatic greedy 2-column height balancing in `SettingsView`
 
 ## Active Work Plan (File-Level)
 
-Goal: Keep `BookSourceProvider` clean for read-only shares, make browsing instant & offline-tolerant via SWR directory caching, and deliver Explorer-grade search, view modes, and sorting.
+Goal: Deliver seamless subfolder search on WebDAV/folder-only providers, authentic Windows Explorer view sizes & Latin-first natural sorting, clear folder refresh labeling, and balanced desktop Settings columns without losing focus.
 
-- [x] `src/storage/providers.ts`, `src/storage/db.ts`, `src/storage/connectionStore.ts`, `src/storage/dropbox/DropboxProvider.ts` — add optional `searchFiles?` on `BookSourceProvider`, implement Dropbox `/2/files/search_v2` filtering folders + supported books, add IndexedDB per-path directory cache + `NOT_FOUND` prefix & account-removal purge helpers
-- [x] `src/sync/syncEngine.ts`, `src/components/LibraryView.tsx` — remove cloud `catalog-*.json.gz` reading/writing (`refreshSourceCatalog`, `readCachedSourceCatalog`, `SourceCatalogFile`) and simplify `CloudBrowserView` wiring
-- [x] `src/components/library/CloudBrowserView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts`, `src/styles/app.css` — implement SWR per-path directory loading (`Updating...` indicator + background refresh + `NOT_FOUND` prefix eviction), debounced ~300ms provider-aware search with fallback across cached subfolders, Explorer View modes (Details/Table, Compact List, Tiles, Large Icons) & Sorting (Name, Modified date, Size; folders-first), persisted UI prefs, and EN/RU strings
-- [x] `src/sync/syncEngine.test.ts`, `src/storage/dropbox/DropboxProvider.test.ts`, `src/components/LibraryView.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — update/add unit tests for SWR dir cache, 404 prefix & account-removal eviction, Dropbox `search_v2`, fallback subfolder search, view modes & sorting, keep `AGENTS.md` & `PROGRESS.md` in sync, bump MINOR (`0.27.0`), and verify `typecheck` / `npm test` / `npm run build`
+- [x] `src/storage/db.ts`, `src/i18n/en.ts`, `src/i18n/ru.ts` — add optional `folderEtag` / `folderMtime` tracking on `CachedDirectoryRecord` / `putCachedDirectoryListing` and add EN/RU localization strings for 7 view modes, `foldersFirst` toggle, `"Refresh folder"` + tooltip, and recursive subfolder search progress/`Stop`
+- [x] `src/components/library/CloudBrowserView.tsx`, `src/styles/app.css` — implement cancellable recursive subfolder BFS (`concurrency = 5`, 5-min `SEARCH_CACHE_TTL_MS` + `folderEtag`/`folderMtime` staleness check, `Refresh folder` bypasses TTL while searching), 7 Explorer view modes (`xlarge`, `large`, `medium`, `small`, `list`, `details`, `tiles`; migrate `'icons'` → `'large'`), Latin-first natural collation (`Intl.Collator('en', { numeric: true, sensitivity: 'base' })`) + persisted `foldersFirst` toggle, and `"Refresh folder"` button/tooltip + spinning icon
+- [x] `src/components/SettingsView.tsx`, `src/styles/app.css` — implement pure `balanceSettingsColumns` greedy height-balancing helper keeping `General` card top-left, single-parent CSS flex column-wrap + `ResizeObserver` card placement on desktop (`>= 1024px`) so inputs never unmount or lose focus while preserving natural mobile order
+- [x] `src/components/LibraryView.test.ts`, `src/components/SettingsView.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add Vitest coverage for recursive BFS + TTL + 7 view modes + Latin-first collation + `foldersFirst` toggle + `balanceSettingsColumns`, update docs, bump MINOR (`0.28.0`), and verify `typecheck` / `npm test` / `npm run build`
 
 ## Phase Checklist
 
@@ -47,8 +47,8 @@ Goal: Keep `BookSourceProvider` clean for read-only shares, make browsing instan
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.27.0` local per-path SWR directory cache, provider-aware search & Explorer view modes/sorting (on top of `f751dac`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 11 files, 114 tests passed in 6.85s), `npm run build` (0 warnings; `folio-reader@0.27.0`, lazy `dist/assets/CloudBrowserView-Duuq4hrq.js` `13.11 kB`, lazy `dist/assets/cloud-dropbox-B4xURNFO.js` `19.54 kB`, main entry `dist/assets/index-DRMvcjVL.js` `174.48 kB` / `49.15 kB` gzip, `parser.worker-BwnfR1Wv.js` `9.60 kB`, 141 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `677.82 KiB`)
+- **Last Commit**: pending commit of `0.28.0` CloudBrowserView Explorer polish & SettingsView 2-column height balancing (on top of `6a997d1`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 12 files, 119 tests passed in 6.23s), `npm run build` (0 warnings; `folio-reader@0.28.0`, lazy `dist/assets/CloudBrowserView-DAcAyvih.js` `16.88 kB`, lazy `dist/assets/SettingsView-D-kQ9eBO.js` `24.61 kB`, main entry `dist/assets/index-B_CRVTB0.js` `175.38 kB` / `49.41 kB` gzip, `parser.worker-BwnfR1Wv.js` `9.60 kB`, 141 modules, `PWA v2.0.0` `dist/sw.js` precaching 39 entries / `685.89 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

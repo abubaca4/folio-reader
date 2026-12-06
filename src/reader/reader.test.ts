@@ -1010,14 +1010,14 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(h(SettingsView, {}), host);
       await new Promise((r) => setTimeout(r, 20));
 
-      const leftCol = host.querySelector('[data-testid="settings-col-left"]') as HTMLElement;
-      const rightCol = host.querySelector('[data-testid="settings-col-right"]') as HTMLElement;
-      expect(leftCol.querySelector('[data-testid="settings-lang-select"]')).not.toBeNull();
-      expect(leftCol.querySelector('[data-testid="typography-section"]')).not.toBeNull();
-      expect(rightCol.querySelector('[data-testid="theme-profiles-section"]')).not.toBeNull();
-      expect(rightCol.querySelector('[data-testid="device-settings-section"]')).not.toBeNull();
-      expect(rightCol.querySelector('[data-testid="custom-assets-section"]')).not.toBeNull();
-      expect(rightCol.querySelector('[data-testid="tap-grid-config"]')).not.toBeNull();
+      const settingsView = host.querySelector('[data-testid="settings-view"]') as HTMLElement;
+      expect(settingsView.querySelector('[data-testid="general-section"]')).not.toBeNull();
+      expect(settingsView.querySelector('[data-testid="settings-lang-select"]')).not.toBeNull();
+      expect(settingsView.querySelector('[data-testid="typography-section"]')).not.toBeNull();
+      expect(settingsView.querySelector('[data-testid="theme-profiles-section"]')).not.toBeNull();
+      expect(settingsView.querySelector('[data-testid="device-settings-section"]')).not.toBeNull();
+      expect(settingsView.querySelector('[data-testid="custom-assets-section"]')).not.toBeNull();
+      expect(settingsView.querySelector('[data-testid="tap-grid-config"]')).not.toBeNull();
 
       const autoCb = host.querySelector('[data-testid="desktop-width-auto-checkbox"]') as HTMLInputElement;
       const slider = host.querySelector('[data-testid="typography-max-width"]') as HTMLInputElement;

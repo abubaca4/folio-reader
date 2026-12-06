@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { type LanguagePreference, useI18n } from '@/i18n';
 import { isTauri } from '@/platform/env';
@@ -42,6 +42,65 @@ import type {
 } from '@/types/reader';
 
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+
+export const SETTINGS_CARD_IDS = [
+  'general',
+  'typography',
+  'themeProfiles',
+  'device',
+  'customAssets',
+  'reader',
+] as const;
+
+export type SettingsCardId = (typeof SETTINGS_CARD_IDS)[number];
+
+export interface BalancedSettingsColumns {
+  left: SettingsCardId[];
+  right: SettingsCardId[];
+  leftHeight: number;
+  rightHeight: number;
+}
+
+const SETTINGS_COLUMN_GAP_PX = 16;
+
+/**
+ * Greedily distributes Settings cards across two columns to minimize column height skew
+ * while keeping the General card anchored at the top of the left column.
+ */
+export function balanceSettingsColumns(
+  ids: readonly SettingsCardId[],
+  heights: Readonly<Partial<Record<SettingsCardId, number>>>,
+  pinnedFirstLeftId: SettingsCardId = 'general',
+  gapPx = SETTINGS_COLUMN_GAP_PX
+): BalancedSettingsColumns {
+  const left: SettingsCardId[] = [];
+  const right: SettingsCardId[] = [];
+  let leftHeight = 0;
+  let rightHeight = 0;
+
+  const place = (col: 'left' | 'right', id: SettingsCardId, h: number) => {
+    const safeH = Math.max(0, Number.isFinite(h) ? h : 0);
+    if (col === 'left') {
+      leftHeight += (left.length > 0 ? gapPx : 0) + safeH;
+      left.push(id);
+    } else {
+      rightHeight += (right.length > 0 ? gapPx : 0) + safeH;
+      right.push(id);
+    }
+  };
+
+  if (ids.includes(pinnedFirstLeftId)) {
+    place('left', pinnedFirstLeftId, heights[pinnedFirstLeftId] ?? 0);
+  }
+
+  for (const id of ids) {
+    if (id === pinnedFirstLeftId) continue;
+    const targetCol = leftHeight <= rightHeight ? 'left' : 'right';
+    place(targetCol, id, heights[id] ?? 0);
+  }
+
+  return { left, right, leftHeight, rightHeight };
+}
 
 const TAP_ZONE_KEYS: TapZoneKey[] = [
   'topLeft',
@@ -255,6 +314,90 @@ export function SettingsView() {
 
   const fontInputRef = useRef<HTMLInputElement>(null);
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const columnsContainerRef = useRef<HTMLDivElement>(null);
+  const isDesktopWide = viewportWidth >= 1024;
+  const [balancedLayout, setBalancedLayout] = useState<
+    (BalancedSettingsColumns & { hasMeasuredHeights: boolean }) | null
+  >(null);
+
+  const recomputeColumnBalance = useCallback(() => {
+    if (!isDesktopWide) {
+      setBalancedLayout((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const container = columnsContainerRef.current;
+    if (!container) return;
+    const heights: Partial<Record<SettingsCardId, number>> = {};
+    let maxH = 0;
+    const sections = container.querySelectorAll<HTMLElement>('section[data-settings-card]');
+    sections.forEach((sec) => {
+      const id = sec.dataset.settingsCard as SettingsCardId | undefined;
+      if (!id) return;
+      const h = sec.getBoundingClientRect().height || sec.offsetHeight || 0;
+      heights[id] = h;
+      if (h > maxH) maxH = h;
+    });
+    const hasMeasuredHeights = maxH > 0;
+    const result = balanceSettingsColumns(
+      SETTINGS_CARD_IDS,
+      heights,
+      'general',
+      SETTINGS_COLUMN_GAP_PX
+    );
+    setBalancedLayout((prev) => {
+      if (
+        prev &&
+        prev.hasMeasuredHeights === hasMeasuredHeights &&
+        prev.left.join(',') === result.left.join(',') &&
+        prev.right.join(',') === result.right.join(',') &&
+        Math.round(prev.leftHeight) === Math.round(result.leftHeight) &&
+        Math.round(prev.rightHeight) === Math.round(result.rightHeight)
+      ) {
+        return prev;
+      }
+      return { ...result, hasMeasuredHeights };
+    });
+  }, [isDesktopWide]);
+
+  useLayoutEffect(() => {
+    recomputeColumnBalance();
+  }, [recomputeColumnBalance]);
+
+  useEffect(() => {
+    const container = columnsContainerRef.current;
+    if (!container || !isDesktopWide || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      recomputeColumnBalance();
+    });
+    const sections = container.querySelectorAll<HTMLElement>('section[data-settings-card]');
+    sections.forEach((sec) => ro.observe(sec));
+    return () => ro.disconnect();
+  }, [isDesktopWide, recomputeColumnBalance]);
+
+  const getBalancedCardAttrs = (cardId: SettingsCardId) => {
+    if (!isDesktopWide || !balancedLayout || !balancedLayout.hasMeasuredHeights) {
+      const fallbackLeft = cardId === 'general' || cardId === 'typography';
+      return {
+        col: fallbackLeft ? 'left' : 'right',
+        style: undefined,
+      } as const;
+    }
+    const leftIdx = balancedLayout.left.indexOf(cardId);
+    const rightIdx = balancedLayout.right.indexOf(cardId);
+    const col = leftIdx !== -1 ? 'left' : 'right';
+    const order = leftIdx !== -1 ? leftIdx : balancedLayout.left.length + rightIdx;
+    const isLastLeft = leftIdx !== -1 && leftIdx === balancedLayout.left.length - 1;
+    const spacerPx = isLastLeft
+      ? Math.max(0, Math.ceil(balancedLayout.rightHeight - balancedLayout.leftHeight))
+      : 0;
+    return {
+      col,
+      style: {
+        order,
+        marginBottom: spacerPx > 0 ? `${spacerPx}px` : undefined,
+      },
+    } as const;
+  };
 
   const wakeSupported = createWakeLockController().isSupported();
 
@@ -361,11 +504,35 @@ export function SettingsView() {
     { key: 'statusTextColor', label: t('settings.colorStatusText') },
   ];
 
+  const generalCard = getBalancedCardAttrs('general');
+  const typographyCard = getBalancedCardAttrs('typography');
+  const themeProfilesCard = getBalancedCardAttrs('themeProfiles');
+  const deviceCard = getBalancedCardAttrs('device');
+  const customAssetsCard = getBalancedCardAttrs('customAssets');
+  const readerCard = getBalancedCardAttrs('reader');
+  const isBalancedDesktopActive = Boolean(isDesktopWide && balancedLayout?.hasMeasuredHeights);
+
   return (
-    <div class="settings-columns" data-testid="settings-view">
-      <div class="settings-column" data-testid="settings-col-left">
+    <div
+      ref={columnsContainerRef}
+      class={isBalancedDesktopActive ? 'settings-columns settings-columns-balanced' : 'settings-columns'}
+      style={
+        isBalancedDesktopActive && balancedLayout
+          ? {
+              height: `${Math.ceil(Math.max(balancedLayout.leftHeight, balancedLayout.rightHeight)) + 4}px`,
+            }
+          : undefined
+      }
+      data-testid="settings-view"
+    >
       {/* Language & Theme Selector */}
-      <section class="card">
+      <section
+        class="card"
+        data-testid="general-section"
+        data-settings-card="general"
+        data-settings-col={generalCard.col}
+        style={generalCard.style}
+      >
         <div class="library-header-row" style={{ marginBottom: '12px' }}>
           <h1 style={{ margin: 0 }}>{t('nav.settings')}</h1>
           <span
@@ -470,7 +637,13 @@ export function SettingsView() {
       </section>
 
       {/* Typography & Layout Controls */}
-      <section class="card" data-testid="typography-section">
+      <section
+        class="card"
+        data-testid="typography-section"
+        data-settings-card="typography"
+        data-settings-col={typographyCard.col}
+        style={typographyCard.style}
+      >
         <div class="library-header-row">
           <h2 style={{ margin: 0 }}>{t('settings.typographySection')}</h2>
           <button
@@ -638,11 +811,14 @@ export function SettingsView() {
           </label>
         </div>
       </section>
-      </div>
-
-      <div class="settings-column" data-testid="settings-col-right">
       {/* Independent Light & Dark Theme Profiles */}
-      <section class="card" data-testid="theme-profiles-section">
+      <section
+        class="card"
+        data-testid="theme-profiles-section"
+        data-settings-card="themeProfiles"
+        data-settings-col={themeProfilesCard.col}
+        style={themeProfilesCard.style}
+      >
         <div class="library-header-row">
           <h2 style={{ margin: 0 }}>{t('settings.themeSection')}</h2>
           <div class="settings-preset-bar" role="tablist">
@@ -787,7 +963,13 @@ export function SettingsView() {
       </section>
 
       {/* Device-Local Settings (never overwritten by cloud sync) */}
-      <section class="card" data-testid="device-settings-section">
+      <section
+        class="card"
+        data-testid="device-settings-section"
+        data-settings-card="device"
+        data-settings-col={deviceCard.col}
+        style={deviceCard.style}
+      >
         <h2 style={{ marginTop: 0, marginBottom: '4px' }}>{t('settings.deviceSection')}</h2>
         <p class="muted" style={{ marginTop: 0, marginBottom: '12px', fontSize: '0.88rem' }}>
           {t('settings.deviceSectionHint')}
@@ -1079,7 +1261,13 @@ export function SettingsView() {
       </section>
 
       {/* Custom Fonts & Background Textures */}
-      <section class="card" data-testid="custom-assets-section">
+      <section
+        class="card"
+        data-testid="custom-assets-section"
+        data-settings-card="customAssets"
+        data-settings-col={customAssetsCard.col}
+        style={customAssetsCard.style}
+      >
         <div class="library-header-row">
           <h2 style={{ margin: 0 }}>{t('settings.customAssetsSection')}</h2>
           <div class="settings-preset-bar">
@@ -1199,7 +1387,13 @@ export function SettingsView() {
       </section>
 
       {/* Reader Interactions & 9-Zone Tap Grid */}
-      <section class="card">
+      <section
+        class="card"
+        data-testid="reader-tapzones-section"
+        data-settings-card="reader"
+        data-settings-col={readerCard.col}
+        style={readerCard.style}
+      >
         <h2 style={{ marginTop: 0 }}>{t('settings.readerSection')}</h2>
 
         <div class="settings-toggles">
@@ -1270,7 +1464,6 @@ export function SettingsView() {
           ))}
         </div>
       </section>
-      </div>
     </div>
   );
 }
