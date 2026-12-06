@@ -1,0 +1,337 @@
+import { getPlatform } from '@/platform';
+import { getFolioDB } from '@/storage/db';
+import { CloudStorageError } from '@/storage/errors';
+import {
+  type BookSourceProvider,
+  type CloudFileEntry,
+  isSupportedCloudBookFileName,
+  normalizeRelativePosixPath,
+  type SyncProvider,
+} from '@/storage/providers';
+
+export const METADATA_CATALOG_PATH = 'metadata-catalog.json.gz';
+export const METADATA_CATALOG_SCHEMA_VERSION = 1 as const;
+const LOCAL_CATALOG_CACHE_PREFIX = '__metadata_catalog_v1_';
+const TREE_SCAN_CONCURRENCY = 5;
+
+export interface MetadataCatalogEntry {
+  path: string;
+  size: number;
+  lastModified: number;
+  etagOrRev?: string;
+  format: string;
+  title: string;
+  authors: string[];
+  series?: string;
+  seriesIndex?: number;
+  language?: string;
+  indexedAt: number;
+}
+
+export interface MetadataCatalogFile {
+  schemaVersion: 1;
+  updatedAt: number;
+  entries: MetadataCatalogEntry[];
+}
+
+export interface MetadataCatalogDiffPlan {
+  unchangedEntries: MetadataCatalogEntry[];
+  toScanFiles: CloudFileEntry[];
+  prunedCount: number;
+  totalScanBytes: number;
+}
+
+export interface MetadataCatalogScanProgress {
+  done: number;
+  total: number;
+  currentFileName?: string;
+}
+
+export interface MetadataCatalogScanResult {
+  catalog: MetadataCatalogFile;
+  scannedCount: number;
+  unchangedCount: number;
+  prunedCount: number;
+  cancelled: boolean;
+}
+
+const catalogListeners = new Set<(sourceId: string) => void>();
+
+export function subscribeMetadataCatalogUpdated(
+  listener: (sourceId: string) => void
+): () => void {
+  catalogListeners.add(listener);
+  return () => {
+    catalogListeners.delete(listener);
+  };
+}
+
+export function notifyMetadataCatalogUpdated(sourceId: string): void {
+  for (const listener of catalogListeners) {
+    listener(sourceId);
+  }
+}
+
+function makeLocalCatalogKey(sourceId: string): string {
+  return `${LOCAL_CATALOG_CACHE_PREFIX}${sourceId.trim()}`;
+}
+
+export async function getLocalMetadataCatalog(
+  sourceId: string
+): Promise<MetadataCatalogFile | null> {
+  if (!sourceId.trim()) return null;
+  try {
+    const db = await getFolioDB();
+    const row = await db.get('syncCache', makeLocalCatalogKey(sourceId));
+    const val = row?.value as Partial<MetadataCatalogFile> | undefined;
+    if (!val || !Array.isArray(val.entries)) return null;
+    return {
+      schemaVersion: METADATA_CATALOG_SCHEMA_VERSION,
+      updatedAt: typeof val.updatedAt === 'number' ? val.updatedAt : 0,
+      entries: val.entries,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLocalMetadataCatalog(
+  sourceId: string,
+  catalog: MetadataCatalogFile
+): Promise<void> {
+  if (!sourceId.trim()) return;
+  const db = await getFolioDB();
+  await db.put('syncCache', {
+    key: makeLocalCatalogKey(sourceId),
+    value: catalog,
+    updatedAt: catalog.updatedAt || Date.now(),
+  });
+}
+
+export async function deleteLocalMetadataCatalog(sourceId: string): Promise<void> {
+  if (!sourceId.trim()) return;
+  const db = await getFolioDB();
+  await db.delete('syncCache', makeLocalCatalogKey(sourceId));
+}
+
+function isCatalogEntryUnchanged(
+  existing: MetadataCatalogEntry,
+  remote: CloudFileEntry
+): boolean {
+  if (existing.size !== remote.size) return false;
+  if (existing.etagOrRev && remote.eTag) {
+    return existing.etagOrRev === remote.eTag;
+  }
+  return existing.lastModified === remote.mtime;
+}
+
+/**
+ * Computes an incremental diff between the current remote file list and an existing catalog:
+ * keeps unchanged files without re-downloading headers, queues only new/modified books,
+ * and prunes deleted files.
+ */
+export function planMetadataCatalogScan(
+  remoteBookFiles: readonly CloudFileEntry[],
+  existingEntries: readonly MetadataCatalogEntry[]
+): MetadataCatalogDiffPlan {
+  const existingByPath = new Map<string, MetadataCatalogEntry>();
+  for (const item of existingEntries) {
+    existingByPath.set(normalizeRelativePosixPath(item.path).toLowerCase(), item);
+  }
+
+  const unchangedEntries: MetadataCatalogEntry[] = [];
+  const toScanFiles: CloudFileEntry[] = [];
+  const seenPaths = new Set<string>();
+  let totalScanBytes = 0;
+
+  for (const file of remoteBookFiles) {
+    if (file.isFolder || !isSupportedCloudBookFileName(file.name)) continue;
+    const normPath = normalizeRelativePosixPath(file.relativePath);
+    const key = normPath.toLowerCase();
+    if (seenPaths.has(key)) continue;
+    seenPaths.add(key);
+
+    const prev = existingByPath.get(key);
+    if (prev && isCatalogEntryUnchanged(prev, file)) {
+      unchangedEntries.push(prev);
+    } else {
+      toScanFiles.push({ ...file, relativePath: normPath });
+      totalScanBytes += Math.max(0, file.size || 0);
+    }
+  }
+
+  let prunedCount = 0;
+  for (const key of existingByPath.keys()) {
+    if (!seenPaths.has(key)) {
+      prunedCount += 1;
+    }
+  }
+
+  return {
+    unchangedEntries,
+    toScanFiles,
+    prunedCount,
+    totalScanBytes,
+  };
+}
+
+export async function readRemoteMetadataCatalog(
+  syncProvider: SyncProvider
+): Promise<MetadataCatalogFile | null> {
+  const raw = await syncProvider.readSyncFile(METADATA_CATALOG_PATH);
+  if (!raw || raw.byteLength === 0) return null;
+  const decompressed = await getPlatform().compute.gzipDecompress(raw);
+  const parsed = JSON.parse(new TextDecoder().decode(decompressed)) as Partial<MetadataCatalogFile>;
+  if (!parsed || !Array.isArray(parsed.entries)) return null;
+  return {
+    schemaVersion: METADATA_CATALOG_SCHEMA_VERSION,
+    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+    entries: parsed.entries,
+  };
+}
+
+export async function writeRemoteMetadataCatalog(
+  syncProvider: SyncProvider,
+  catalog: MetadataCatalogFile
+): Promise<void> {
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(catalog));
+  const compressed = await getPlatform().compute.gzipCompress(jsonBytes);
+  await syncProvider.writeSyncFile(METADATA_CATALOG_PATH, compressed, 'application/gzip');
+}
+
+/**
+ * Walks the cloud source's folder tree via breadth-first search (`concurrency = 5`)
+ * and returns all supported book files.
+ */
+export async function listCloudTreeBookFiles(
+  sourceProvider: BookSourceProvider,
+  signal?: AbortSignal
+): Promise<CloudFileEntry[]> {
+  const books: CloudFileEntry[] = [];
+  const folderQueue: string[] = [''];
+  const visitedFolders = new Set<string>(['']);
+
+  while (folderQueue.length > 0) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const batch = folderQueue.splice(0, TREE_SCAN_CONCURRENCY);
+    const listings = await Promise.all(
+      batch.map(async (folderPath) => {
+        try {
+          return await sourceProvider.listDirectory(folderPath);
+        } catch (err) {
+          if (err instanceof CloudStorageError && err.code === 'NOT_FOUND') {
+            return [];
+          }
+          throw err;
+        }
+      })
+    );
+    for (const items of listings) {
+      for (const item of items) {
+        const normPath = normalizeRelativePosixPath(item.relativePath);
+        if (item.isFolder) {
+          const k = normPath.toLowerCase();
+          if (!visitedFolders.has(k)) {
+            visitedFolders.add(k);
+            folderQueue.push(normPath);
+          }
+        } else if (isSupportedCloudBookFileName(item.name)) {
+          books.push({ ...item, relativePath: normPath });
+        }
+      }
+    }
+  }
+
+  return books;
+}
+
+/**
+ * Executes an incremental metadata scan over `plan.toScanFiles`.
+ * If cancelled via `signal`, cleanly saves all entries already scanned alongside
+ * `plan.unchangedEntries` to both local IndexedDB and remote `metadata-catalog.json.gz`.
+ */
+export async function runIncrementalMetadataCatalogScan(params: {
+  sourceProvider: BookSourceProvider;
+  syncProvider?: SyncProvider | null;
+  plan: MetadataCatalogDiffPlan;
+  signal?: AbortSignal;
+  onProgress?: (progress: MetadataCatalogScanProgress) => void;
+  now?: () => number;
+}): Promise<MetadataCatalogScanResult> {
+  const { sourceProvider, syncProvider, plan, signal, onProgress, now = () => Date.now() } = params;
+  const { extractCloudBookHeaderMetadata } = await import('@/parsers/headerMetadata');
+  const scanned: MetadataCatalogEntry[] = [];
+  const total = plan.toScanFiles.length;
+  let cancelled = false;
+
+  for (let i = 0; i < total; i++) {
+    if (signal?.aborted) {
+      cancelled = true;
+      break;
+    }
+    const file = plan.toScanFiles[i]!;
+    onProgress?.({ done: i, total, currentFileName: file.name });
+
+    try {
+      const meta = await extractCloudBookHeaderMetadata(sourceProvider, file, signal);
+      scanned.push({
+        path: normalizeRelativePosixPath(file.relativePath),
+        size: file.size,
+        lastModified: file.mtime,
+        ...(file.eTag ? { etagOrRev: file.eTag } : {}),
+        format: meta.format,
+        title: meta.title,
+        authors: meta.authors,
+        ...(meta.series ? { series: meta.series } : {}),
+        ...(meta.seriesIndex !== undefined ? { seriesIndex: meta.seriesIndex } : {}),
+        ...(meta.language ? { language: meta.language } : {}),
+        indexedAt: now(),
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        cancelled = true;
+        break;
+      }
+      // Graceful per-file fallback so one corrupt/locked book never aborts the whole catalog scan
+      scanned.push({
+        path: normalizeRelativePosixPath(file.relativePath),
+        size: file.size,
+        lastModified: file.mtime,
+        ...(file.eTag ? { etagOrRev: file.eTag } : {}),
+        format: file.name.toLowerCase().endsWith('.fb2.zip')
+          ? 'fb2.zip'
+          : file.name.split('.').pop()?.toLowerCase() || 'book',
+        title: file.name.replace(/\.(fb2\.zip|fb2|epub|zip|7z|rar)$/i, ''),
+        authors: [],
+        indexedAt: now(),
+      });
+    }
+    onProgress?.({ done: i + 1, total, currentFileName: file.name });
+  }
+
+  const catalog: MetadataCatalogFile = {
+    schemaVersion: METADATA_CATALOG_SCHEMA_VERSION,
+    updatedAt: now(),
+    entries: [...plan.unchangedEntries, ...scanned],
+  };
+
+  await saveLocalMetadataCatalog(sourceProvider.sourceId, catalog);
+  if (syncProvider) {
+    try {
+      await writeRemoteMetadataCatalog(syncProvider, catalog);
+    } catch {
+      // Read-only shares or offline failures still preserve the local IndexedDB catalog mirror.
+    }
+  }
+  notifyMetadataCatalogUpdated(sourceProvider.sourceId);
+
+  return {
+    catalog,
+    scannedCount: scanned.length,
+    unchangedCount: plan.unchangedEntries.length,
+    prunedCount: plan.prunedCount,
+    cancelled,
+  };
+}

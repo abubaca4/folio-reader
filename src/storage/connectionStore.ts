@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
+  parseCloudConfigJson,
+  serializeCloudConfigJson,
+} from './cloudConfig';
+import {
   deletePersistedLastSyncAt,
   deleteSyncBackendBaseline,
+  getFolioDB,
   purgeAccountDirectoryCache,
 } from './db';
 import {
@@ -11,7 +16,13 @@ import {
   DropboxProvider,
   type DropboxProviderOptions,
 } from './dropbox/DropboxProvider';
-import type { BookSourceProvider, CloudFileEntry, SyncProvider } from './providers';
+import type {
+  BookSourceProvider,
+  CloudFileEntry,
+  RangeDownloadOptions,
+  RangeDownloadResponse,
+  SyncProvider,
+} from './providers';
 import type { WebDavProvider } from './webdav/WebDavProvider';
 import type { WebDavAuthConfig, WebDavConnectionConfig } from './webdav/types';
 
@@ -29,6 +40,7 @@ export interface DropboxConnectionConfig {
   syncFolder: string;
   accountLabel?: string;
   enabled: boolean;
+  metadataCatalogEnabled?: boolean;
   lastConnectedAt?: number;
 }
 
@@ -43,11 +55,13 @@ export interface PendingOAuthSession {
   sourceId: string;
   providerType: 'dropbox';
   createdAt: number;
+  applyRemoteConfigIfEmpty?: boolean;
 }
 
 export interface OAuthCallbackOutcome {
   handled: boolean;
   sourceId?: string;
+  appliedCloudConfigSubfolder?: string;
   error?: string;
 }
 
@@ -199,6 +213,24 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
     return impl.downloadFileStream(relativePath, signal);
   }
 
+  async downloadFileRange(
+    relativePath: string,
+    options?: RangeDownloadOptions
+  ): Promise<RangeDownloadResponse> {
+    const impl = await this.load();
+    return impl.downloadFileRange(relativePath, options);
+  }
+
+  async readCloudConfigFile(): Promise<Uint8Array | null> {
+    const impl = await this.load();
+    return impl.readCloudConfigFile();
+  }
+
+  async writeCloudConfigFile(data: Uint8Array): Promise<void> {
+    const impl = await this.load();
+    await impl.writeCloudConfigFile(data);
+  }
+
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
     const impl = await this.load();
     return impl.readSyncFile(relativePath);
@@ -250,6 +282,7 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
               ? item.accountLabel.trim()
               : undefined,
           enabled: item.enabled !== false,
+          metadataCatalogEnabled: Boolean(item.metadataCatalogEnabled),
           lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
         });
       } else if (item.providerType === 'webdav') {
@@ -270,6 +303,7 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
               : '.cloudreader',
           auth: sanitizeWebDavAuth(item.auth),
           enabled: item.enabled !== false,
+          metadataCatalogEnabled: Boolean(item.metadataCatalogEnabled),
           lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
         });
       }
@@ -396,6 +430,8 @@ export class ConnectionStore {
       syncFolder: input.syncFolder?.trim() || existing?.syncFolder || '.cloudreader',
       accountLabel: input.accountLabel?.trim() || existing?.accountLabel,
       enabled: input.enabled ?? existing?.enabled ?? true,
+      metadataCatalogEnabled:
+        input.metadataCatalogEnabled ?? existing?.metadataCatalogEnabled ?? false,
       lastConnectedAt: input.lastConnectedAt ?? existing?.lastConnectedAt,
     };
 
@@ -438,6 +474,8 @@ export class ConnectionStore {
       syncFolder: input.syncFolder?.trim() || existing?.syncFolder || '.cloudreader',
       auth: input.auth ?? existing?.auth ?? { type: 'none' },
       enabled: input.enabled ?? existing?.enabled ?? true,
+      metadataCatalogEnabled:
+        input.metadataCatalogEnabled ?? existing?.metadataCatalogEnabled ?? false,
       lastConnectedAt: input.lastConnectedAt ?? existing?.lastConnectedAt,
     };
 
@@ -485,6 +523,9 @@ export class ConnectionStore {
     await Promise.all([
       deleteSyncBackendBaseline(sourceId).catch(() => {}),
       purgeAccountDirectoryCache(sourceId).catch(() => {}),
+      getFolioDB()
+        .then((db) => db.delete('syncCache', `__metadata_catalog_v1_${sourceId}`))
+        .catch(() => {}),
     ]);
   }
 
@@ -567,6 +608,97 @@ export class ConnectionStore {
     return this.getProviderInstance(state.activeSyncSourceId) ?? null;
   }
 
+  async applyRemoteCloudConfig(
+    sourceId: string,
+    options?: { allowAutoApplySubfolder?: boolean }
+  ): Promise<{ found: boolean; appliedSubfolder?: string }> {
+    const conn = this.getConnection(sourceId);
+    const provider = this.getBookSourceProvider(sourceId);
+    if (!conn || !provider?.readCloudConfigFile) {
+      return { found: false };
+    }
+    try {
+      const raw = await provider.readCloudConfigFile();
+      const remoteCfg = parseCloudConfigJson(raw);
+      if (!remoteCfg) {
+        return { found: false };
+      }
+
+      let appliedSubfolder: string | undefined;
+      if (conn.providerType === 'dropbox') {
+        const shouldApplySub =
+          Boolean(options?.allowAutoApplySubfolder) &&
+          !conn.booksSubfolder.trim() &&
+          Boolean(remoteCfg.booksSubfolder);
+        const nextSub = shouldApplySub ? remoteCfg.booksSubfolder : conn.booksSubfolder;
+        if (shouldApplySub) {
+          appliedSubfolder = remoteCfg.booksSubfolder;
+        }
+        this.upsertDropboxConnection({
+          sourceId: conn.sourceId,
+          booksSubfolder: nextSub,
+          displayName: shouldApplySub ? `Dropbox (${nextSub})` : conn.displayName,
+          metadataCatalogEnabled: remoteCfg.metadataCatalog.enabled,
+        });
+      } else if (conn.providerType === 'webdav') {
+        const shouldApplySub =
+          Boolean(options?.allowAutoApplySubfolder) &&
+          !conn.booksRootPath.trim() &&
+          Boolean(remoteCfg.booksSubfolder);
+        const nextRoot = shouldApplySub ? remoteCfg.booksSubfolder : conn.booksRootPath;
+        if (shouldApplySub) {
+          appliedSubfolder = remoteCfg.booksSubfolder;
+        }
+        this.upsertWebDavConnection({
+          sourceId: conn.sourceId,
+          baseUrl: conn.baseUrl,
+          booksRootPath: nextRoot,
+          metadataCatalogEnabled: remoteCfg.metadataCatalog.enabled,
+        });
+      }
+      return { found: true, appliedSubfolder };
+    } catch {
+      return { found: false };
+    }
+  }
+
+  /**
+   * Persists `cloud-config.json` to the provider (never moving/renaming cloud folders
+   * and silently ignoring errors on read-only clouds).
+   */
+  async persistCloudConfigForConnection(
+    sourceId: string,
+    catalogStats?: { lastIndexedAt?: number; indexedCount?: number }
+  ): Promise<boolean> {
+    const conn = this.getConnection(sourceId);
+    const provider = this.getBookSourceProvider(sourceId);
+    if (!conn || !provider?.writeCloudConfigFile) {
+      return false;
+    }
+    try {
+      const bytes = serializeCloudConfigJson({
+        schemaVersion: 1,
+        booksSubfolder:
+          conn.providerType === 'dropbox' ? conn.booksSubfolder : conn.booksRootPath,
+        metadataCatalog: {
+          enabled: Boolean(conn.metadataCatalogEnabled),
+          ...(catalogStats?.lastIndexedAt !== undefined
+            ? { lastIndexedAt: catalogStats.lastIndexedAt }
+            : {}),
+          ...(catalogStats?.indexedCount !== undefined
+            ? { indexedCount: catalogStats.indexedCount }
+            : {}),
+        },
+        updatedAt: (this.providerFactoryOptions?.now ?? Date.now)(),
+      });
+      await provider.writeCloudConfigFile(bytes);
+      return true;
+    } catch {
+      // Read-only shares or offline clouds silently skip remote config write.
+      return false;
+    }
+  }
+
   /**
    * Prepare an OAuth 2.0 PKCE authorize URL for Dropbox and record pending source identity
    * in session storage before redirecting the browser.
@@ -578,6 +710,7 @@ export class ConnectionStore {
     booksSubfolder?: string;
     redirectUri?: string;
   }): Promise<{ url: string; state: string; sourceId: string; redirectUri: string }> {
+    const applyRemoteConfigIfEmpty = !options?.booksSubfolder?.trim();
     const cfg = this.upsertDropboxConnection({
       sourceId: options?.sourceId ?? 'dropbox:default',
       appKey: options?.appKey,
@@ -595,6 +728,7 @@ export class ConnectionStore {
       sourceId: cfg.sourceId,
       providerType: 'dropbox',
       createdAt: (this.providerFactoryOptions?.now ?? Date.now)(),
+      applyRemoteConfigIfEmpty,
     };
     this.sessionStorage.setItem(PENDING_OAUTH_STORAGE_KEY, JSON.stringify(pending));
 
@@ -617,6 +751,7 @@ export class ConnectionStore {
           sourceId: parsed.sourceId.trim(),
           providerType: 'dropbox',
           createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : 0,
+          applyRemoteConfigIfEmpty: Boolean(parsed.applyRemoteConfigIfEmpty),
         };
       }
       return null;
@@ -703,7 +838,22 @@ export class ConnectionStore {
         activeSyncSourceId: nextSyncId,
       });
 
-      return { handled: true, sourceId: targetSourceId };
+      let appliedCloudConfigSubfolder: string | undefined;
+      const allowAutoSub = pending?.applyRemoteConfigIfEmpty ?? !(existingConn?.providerType === 'dropbox' && existingConn.booksSubfolder.trim());
+      const remoteApplied = await this.applyRemoteCloudConfig(targetSourceId, {
+        allowAutoApplySubfolder: allowAutoSub,
+      });
+      if (remoteApplied.appliedSubfolder) {
+        appliedCloudConfigSubfolder = remoteApplied.appliedSubfolder;
+      } else if (!remoteApplied.found) {
+        await this.persistCloudConfigForConnection(targetSourceId);
+      }
+
+      return {
+        handled: true,
+        sourceId: targetSourceId,
+        ...(appliedCloudConfigSubfolder ? { appliedCloudConfigSubfolder } : {}),
+      };
     } catch (err) {
       applyCleanUrl(cleanUrl);
       return {

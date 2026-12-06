@@ -96,6 +96,9 @@ export interface BookSourceProvider {
     relativePath: string,
     options?: RangeDownloadOptions
   ): Promise<RangeDownloadResponse>;
+  /** Optional per-cloud config file (`/cloud-config.json` on Dropbox, `.folio-reader/cloud-config.json` on WebDAV). */
+  readCloudConfigFile?(): Promise<Uint8Array | null>;
+  writeCloudConfigFile?(data: Uint8Array): Promise<void>;
 }
 
 export interface SyncProvider {

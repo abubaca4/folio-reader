@@ -5,6 +5,7 @@ import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CloudStorageError,
   DEFAULT_DROPBOX_APP_KEY,
+  type DropboxConnectionConfig,
   formatCloudError,
   getPersistedProgressIndex,
   isBlockedMixedContentWebDavUrl,
@@ -18,6 +19,7 @@ import {
   type SyncBackendProbeResult,
   type SyncBackendSwitchStrategy,
 } from '@/sync';
+import { MetadataCatalogScanControl } from './MetadataCatalogScanControl';
 
 export interface CloudConnectionsModalProps {
   open: boolean;
@@ -25,7 +27,7 @@ export interface CloudConnectionsModalProps {
   onNotify?: (message: string) => void;
 }
 
-type ModalViewMode = 'list' | 'add' | 'edit-webdav';
+type ModalViewMode = 'list' | 'add' | 'edit-webdav' | 'edit-dropbox';
 type AddableProviderType = 'dropbox' | 'webdav';
 
 interface PendingSwitchDialogState {
@@ -82,6 +84,11 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
   const [wdTestSuccess, setWdTestSuccess] = useState<string | null>(null);
   const [wdError, setWdError] = useState<string | null>(null);
 
+  const [editingDropboxId, setEditingDropboxId] = useState<string | null>(null);
+  const [dbEditName, setDbEditName] = useState('');
+  const [dbEditAppKey, setDbEditAppKey] = useState(DEFAULT_DROPBOX_APP_KEY);
+  const [dbEditSubfolder, setDbEditSubfolder] = useState('');
+
   const emitToast = (message: string) => {
     if (onNotify) {
       onNotify(message);
@@ -125,6 +132,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     } else if (viewMode !== 'list') {
       setViewMode('list');
       setEditingWebDavId(null);
+      setEditingDropboxId(null);
     } else {
       onClose();
     }
@@ -134,6 +142,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     if (!open) {
       setViewMode('list');
       setEditingWebDavId(null);
+      setEditingDropboxId(null);
       setPendingSwitch(null);
       setSyncActionBusy(false);
       setConnectError(null);
@@ -151,6 +160,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
         } else if (viewMode !== 'list') {
           setViewMode('list');
           setEditingWebDavId(null);
+          setEditingDropboxId(null);
         } else {
           onClose();
         }
@@ -297,12 +307,61 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     }
   };
 
-  const handleSaveWebDav = () => {
+  const openEditDropboxForm = (conn: DropboxConnectionConfig) => {
+    setConnectError(null);
+    setEditingDropboxId(conn.sourceId);
+    setDbEditName(conn.displayName);
+    setDbEditAppKey(conn.appKey);
+    setDbEditSubfolder(conn.booksSubfolder);
+    setViewMode('edit-dropbox');
+  };
+
+  const handleSaveDropboxEdit = () => {
+    if (!editingDropboxId) return;
+    setConnectError(null);
+    const cleanedKey = dbEditAppKey.trim() || DEFAULT_DROPBOX_APP_KEY;
+    if (!cleanedKey) {
+      setConnectError(t('library.dropboxAppKeyHint'));
+      return;
+    }
+    const cleanedSubfolder = dbEditSubfolder.trim().replace(/^\/+|\/+$/g, '');
+    const saved = connStore.upsertDropboxConnection({
+      sourceId: editingDropboxId,
+      displayName: dbEditName.trim() || (cleanedSubfolder ? `Dropbox (${cleanedSubfolder})` : 'Dropbox'),
+      appKey: cleanedKey,
+      booksSubfolder: cleanedSubfolder,
+    });
+    void connStore.persistCloudConfigForConnection(saved.sourceId);
+    setViewMode('list');
+    setEditingDropboxId(null);
+  };
+
+  const handleToggleMetadataCatalog = (
+    conn: DropboxConnectionConfig | WebDavConnectionConfig,
+    enabled: boolean
+  ) => {
+    if (conn.providerType === 'webdav') {
+      connStore.upsertWebDavConnection({
+        sourceId: conn.sourceId,
+        baseUrl: conn.baseUrl,
+        metadataCatalogEnabled: enabled,
+      });
+    } else {
+      connStore.upsertDropboxConnection({
+        sourceId: conn.sourceId,
+        metadataCatalogEnabled: enabled,
+      });
+    }
+    void connStore.persistCloudConfigForConnection(conn.sourceId);
+  };
+
+  const handleSaveWebDav = async () => {
     setWdError(null);
     setWdTestSuccess(null);
     const payload = buildValidatedWebDavPayload();
     if (!payload) return;
-    connStore.upsertWebDavConnection({
+    const wasNew = !editingWebDavId;
+    const saved = connStore.upsertWebDavConnection({
       sourceId: editingWebDavId ?? undefined,
       displayName: payload.displayName,
       baseUrl: payload.baseUrl,
@@ -312,6 +371,18 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     });
     setViewMode('list');
     setEditingWebDavId(null);
+    if (wasNew && !payload.booksRootPath.trim()) {
+      const cfg = await connStore.applyRemoteCloudConfig(saved.sourceId, {
+        allowAutoApplySubfolder: true,
+      });
+      if (cfg.appliedSubfolder) {
+        emitToast(t('library.cloudConfigApplied', { folder: cfg.appliedSubfolder }));
+      } else if (cfg.found) {
+        emitToast(t('library.cloudConfigAppliedRoot'));
+      }
+    } else {
+      void connStore.persistCloudConfigForConnection(saved.sourceId);
+    }
   };
 
   const getSwitchSuccessMessage = (
@@ -559,20 +630,31 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                               {t('library.edit')}
                             </button>
                           ) : (
-                            <button
-                              type="button"
-                              class="nav-btn"
-                              style={{ fontSize: '0.8rem', padding: '4px 10px' }}
-                              onClick={() =>
-                                void startDropboxOAuth({
-                                  sourceId: conn.sourceId,
-                                  appKey: conn.appKey,
-                                  booksSubfolder: conn.booksSubfolder,
-                                })
-                              }
-                            >
-                              {isAuthed ? t('library.reconnect') : t('library.connect')}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                class="nav-btn"
+                                data-testid={`edit-dropbox-${conn.sourceId}`}
+                                style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                                onClick={() => openEditDropboxForm(conn)}
+                              >
+                                {t('library.edit')}
+                              </button>
+                              <button
+                                type="button"
+                                class="nav-btn"
+                                style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                                onClick={() =>
+                                  void startDropboxOAuth({
+                                    sourceId: conn.sourceId,
+                                    appKey: conn.appKey,
+                                    booksSubfolder: conn.booksSubfolder,
+                                  })
+                                }
+                              >
+                                {isAuthed ? t('library.reconnect') : t('library.connect')}
+                              </button>
+                            </>
                           )}
                           <button
                             type="button"
@@ -593,6 +675,33 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                           >
                             {t('library.disconnect')}
                           </button>
+                        </div>
+                        <div class="cloud-conn-catalog-row">
+                          <label class="checkbox-row">
+                            <input
+                              type="checkbox"
+                              data-testid={`catalog-toggle-${conn.sourceId}`}
+                              checked={Boolean(conn.metadataCatalogEnabled)}
+                              onChange={(e) =>
+                                handleToggleMetadataCatalog(
+                                  conn,
+                                  (e.currentTarget as HTMLInputElement).checked
+                                )
+                              }
+                            />
+                            <span>{t('library.metadataCatalogToggle')}</span>
+                          </label>
+                          <div class="muted" style={{ fontSize: '0.75rem' }}>
+                            {t('library.metadataCatalogHint')}
+                          </div>
+                          {conn.metadataCatalogEnabled ? (
+                            <div style={{ marginTop: '6px' }}>
+                              <MetadataCatalogScanControl
+                                sourceId={conn.sourceId}
+                                onStatusMessage={emitToast}
+                              />
+                            </div>
+                          ) : null}
                         </div>
                       </li>
                     );
@@ -617,6 +726,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                   onClick={() => {
                     setViewMode('list');
                     setEditingWebDavId(null);
+                    setEditingDropboxId(null);
                   }}
                 >
                   <BackHistoryIcon className="ui-icon" /> <span>{t('library.back')}</span>
@@ -624,9 +734,84 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                 <strong>
                   {viewMode === 'edit-webdav'
                     ? t('library.editWebdav')
-                    : t('library.addConnection')}
+                    : viewMode === 'edit-dropbox'
+                      ? t('library.editDropboxTitle')
+                      : t('library.addConnection')}
                 </strong>
               </div>
+
+              {viewMode === 'edit-dropbox' && editingDropboxId && (
+                <div class="cloud-conn-card" data-testid="edit-dropbox-form">
+                  <label class="settings-field">
+                    <span>{t('library.webdavName')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="edit-dropbox-name-input"
+                      value={dbEditName}
+                      onInput={(e) => setDbEditName((e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </label>
+                  <label class="settings-field" style={{ marginTop: '6px' }}>
+                    <span>{t('library.dropboxAppKey')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="edit-dropbox-app-key-input"
+                      value={dbEditAppKey}
+                      onInput={(e) => setDbEditAppKey((e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </label>
+                  <label class="settings-field" style={{ marginTop: '6px' }}>
+                    <span>{t('library.dropboxSubfolder')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="edit-dropbox-subfolder-input"
+                      value={dbEditSubfolder}
+                      placeholder="Books"
+                      onInput={(e) =>
+                        setDbEditSubfolder((e.currentTarget as HTMLInputElement).value)
+                      }
+                    />
+                  </label>
+                  {connectError && (
+                    <div
+                      class="error-banner"
+                      style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '8px' }}
+                    >
+                      {connectError}
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'flex-end',
+                      gap: '8px',
+                      marginTop: '10px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      onClick={() => {
+                        setViewMode('list');
+                        setEditingDropboxId(null);
+                      }}
+                    >
+                      {t('common.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      class="primary-btn"
+                      data-testid="dropbox-save-edit-submit"
+                      onClick={handleSaveDropboxEdit}
+                    >
+                      {t('library.saveConnectionChanges')}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {viewMode === 'add' && (
                 <div class="cloud-conn-card" style={{ marginBottom: '10px' }}>

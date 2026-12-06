@@ -129,6 +129,7 @@ export function App({
   const [isGlobalDragging, setIsGlobalDragging] = useState(false);
   const [globalDropBusyLabel, setGlobalDropBusyLabel] = useState<string | null>(null);
   const [globalDropError, setGlobalDropError] = useState<string | null>(null);
+  const [cloudConfigNotice, setCloudConfigNotice] = useState<string | null>(null);
   const [globalArchiveChoice, setGlobalArchiveChoice] = useState<ImportedArchiveChoice | null>(
     null
   );
@@ -369,6 +370,13 @@ export function App({
       if (!active) return;
 
       if (oauthOutcome.handled && !oauthOutcome.error) {
+        if (oauthOutcome.appliedCloudConfigSubfolder) {
+          setCloudConfigNotice(
+            t('library.cloudConfigApplied', {
+              folder: oauthOutcome.appliedCloudConfigSubfolder,
+            })
+          );
+        }
         void engine.syncNow({ forcePull: true, fullPush: true });
       } else if (store.getActiveSyncProvider()) {
         void engine.syncIfStale(20_000);
@@ -570,6 +578,14 @@ export function App({
       )}
 
       <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''} ${isReaderRoute && isReaderFullscreen && settings.extendedReadingArea ? 'main-content-extended' : ''}`}>
+        {cloudConfigNotice && (
+          <div class="pwa-banner" role="status" data-testid="cloud-config-toast">
+            <span>{cloudConfigNotice}</span>
+            <button type="button" class="nav-btn" onClick={() => setCloudConfigNotice(null)}>
+              {t('common.close')}
+            </button>
+          </div>
+        )}
         {globalDropError && (
           <div class="pwa-banner error-box" role="alert" data-testid="global-drop-error">
             <span>{globalDropError}</span>

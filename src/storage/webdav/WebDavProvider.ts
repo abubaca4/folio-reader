@@ -687,6 +687,53 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     }
   }
 
+  private buildBasePathUrl(relativePath: string, asCollection = false): string {
+    const normRel = normalizeRelativePosixPath(relativePath);
+    const encoded = encodeRelativeSegments(normRel);
+    const url = encoded ? `${this.normalizedBaseUrl}/${encoded}` : this.normalizedBaseUrl;
+    return asCollection ? `${url}/` : url;
+  }
+
+  async readCloudConfigFile(): Promise<Uint8Array | null> {
+    const url = this.buildBasePathUrl('.folio-reader/cloud-config.json', false);
+    const response = await this.performFetch(url, {
+      method: 'GET',
+      headers: this.getAuthHeaders(),
+    });
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'readCloudConfigFile');
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async writeCloudConfigFile(data: Uint8Array): Promise<void> {
+    const dirUrl = this.buildBasePathUrl('.folio-reader', true);
+    const mkResp = await this.performFetch(dirUrl, {
+      method: 'MKCOL',
+      headers: this.getAuthHeaders(),
+    });
+    if (!mkResp.ok && mkResp.status !== 405 && mkResp.status !== 301) {
+      throw await this.buildHttpError(mkResp, 'MKCOL .folio-reader');
+    }
+    const url = this.buildBasePathUrl('.folio-reader/cloud-config.json', false);
+    const bodyCopy = new Uint8Array(data.byteLength);
+    bodyCopy.set(data);
+    const response = await this.performFetch(url, {
+      method: 'PUT',
+      headers: {
+        ...this.getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: bodyCopy,
+    });
+    if (!response.ok) {
+      throw await this.buildHttpError(response, 'writeCloudConfigFile');
+    }
+  }
+
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
     const url = this.buildSyncUrl(relativePath, false);
     const response = await this.performFetch(url, {

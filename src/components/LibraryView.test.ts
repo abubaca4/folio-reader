@@ -38,6 +38,7 @@ import {
   PROGRESS_INDEX_PATH,
   type ProgressIndexEntry,
   resetCloudSyncEngineForTests,
+  saveLocalMetadataCatalog,
   upsertLocalProgressIndexForBook,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
@@ -2020,5 +2021,226 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const hint = host.querySelector('[data-testid="cloud-lookup-hint"]');
     expect(hint).not.toBeNull();
     expect(hint?.textContent).toContain('Dune (AlReader)');
+  });
+
+  it('CloudConnectionsModal enables extended metadata catalog toggle and shows traffic confirmation warning before scanning', async () => {
+    const fb2Sample = `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><author><first-name>Ursula</first-name><last-name>Le Guin</last-name></author><book-title>Earthsea</book-title><sequence name="Earthsea Cycle" number="1"/><lang>en</lang></title-info></description><body><section><p>Text</p></section></body></FictionBook>`;
+    const fb2Bytes = new TextEncoder().encode(fb2Sample);
+    const kv = new Map<string, string>();
+    const store = new ConnectionStore({
+      storage: {
+        getItem: (k) => kv.get(k) ?? null,
+        setItem: (k, v) => kv.set(k, v),
+        removeItem: (k) => kv.delete(k),
+      },
+      providerFactoryOptions: {
+        fetchFn: async (input, init) => {
+          const method = (init?.method ?? 'GET').toUpperCase();
+          const url = String(input);
+          if (method === 'PROPFIND') {
+            return new Response(
+              `<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+  <d:response><d:href>/dav/earthsea.fb2</d:href><d:propstat><d:prop><d:getcontentlength>${fb2Bytes.byteLength}</d:getcontentlength><d:getlastmodified>Thu, 01 Jan 2026 00:00:00 GMT</d:getlastmodified><d:getetag>"e1"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+  <d:response><d:href>/dav/cached-unchanged.fb2</d:href><d:propstat><d:prop><d:getcontentlength>512</d:getcontentlength><d:getlastmodified>Thu, 01 Jan 2026 00:00:00 GMT</d:getlastmodified><d:getetag>"u1"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+</d:multistatus>`,
+              { status: 207 }
+            );
+          }
+          if (method === 'GET') {
+            if (url.endsWith('/earthsea.fb2')) {
+              return new Response(fb2Bytes, {
+                status: 206,
+                headers: { 'Content-Range': `bytes 0-${fb2Bytes.byteLength - 1}/${fb2Bytes.byteLength}` },
+              });
+            }
+            return new Response(null, { status: 404 });
+          }
+          if (method === 'MKCOL' || method === 'PUT') {
+            return new Response(null, { status: 201 });
+          }
+          return new Response(null, { status: 405 });
+        },
+      },
+    });
+    store.upsertWebDavConnection({
+      sourceId: 'webdav:nas-cat',
+      displayName: 'Home NAS',
+      baseUrl: 'http://localhost:8090/dav',
+      booksRootPath: '',
+      auth: { type: 'none' },
+      metadataCatalogEnabled: false,
+    });
+    setConnectionStoreForTests(store);
+
+    // Pre-populate 1 unchanged entry so confirmation dialog displays both 1 to-scan and 1 skipped!
+    const mtimeMs = Date.parse('Thu, 01 Jan 2026 00:00:00 GMT');
+    await saveLocalMetadataCatalog('webdav:nas-cat', {
+      schemaVersion: 1,
+      updatedAt: 1000,
+      entries: [
+        {
+          path: 'cached-unchanged.fb2',
+          size: 512,
+          lastModified: mtimeMs,
+          etagOrRev: 'u1',
+          format: 'fb2',
+          title: 'Unchanged Tome',
+          authors: ['Same Author'],
+          indexedAt: 1000,
+        },
+      ],
+    });
+
+    const notifications: string[] = [];
+    render(
+      h(CloudConnectionsModal, {
+        open: true,
+        onClose: () => {},
+        onNotify: (msg: string) => notifications.push(msg),
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Toggle opt-in catalog checkbox ON
+    const toggle = host.querySelector(
+      '[data-testid="catalog-toggle-webdav:nas-cat"]'
+    ) as HTMLInputElement;
+    expect(toggle).not.toBeNull();
+    expect(toggle.checked).toBe(false);
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(store.getConnection('webdav:nas-cat')?.metadataCatalogEnabled).toBe(true);
+
+    // Click Scan / Update metadata catalog -> shows traffic confirmation dialog
+    const scanBtn = host.querySelector(
+      '[data-testid="scan-catalog-btn-webdav:nas-cat"]'
+    ) as HTMLButtonElement;
+    expect(scanBtn).not.toBeNull();
+    scanBtn.click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    const dialog = host.querySelector('[data-testid="confirm-dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('1'); // 1 new/modified & 1 unchanged skipped
+
+    // Confirm scan -> finishes and indexes earthsea.fb2
+    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(host.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
+    expect(notifications.some((m) => m.includes('1') && m.includes('2'))).toBe(true);
+  });
+
+  it('CloudBrowserView searches cataloged title, author, and series and displays matched metadata', async () => {
+    const kv = new Map<string, string>();
+    const store = new ConnectionStore({
+      storage: {
+        getItem: (k) => kv.get(k) ?? null,
+        setItem: (k, v) => kv.set(k, v),
+        removeItem: (k) => kv.delete(k),
+      },
+    });
+    store.upsertWebDavConnection({
+      sourceId: 'webdav:cat',
+      displayName: 'Catalog Cloud',
+      baseUrl: 'http://localhost:8091/dav',
+      booksRootPath: '',
+      metadataCatalogEnabled: true,
+    });
+    setConnectionStoreForTests(store);
+
+    await saveLocalMetadataCatalog('webdav:cat', {
+      schemaVersion: 1,
+      updatedAt: 5000,
+      entries: [
+        {
+          path: 'Archive/book01.fb2',
+          size: 1024,
+          lastModified: 1000,
+          format: 'fb2',
+          title: 'Dune',
+          authors: ['Frank Herbert'],
+          series: 'Dune Chronicles',
+          seriesIndex: 1,
+          indexedAt: 5000,
+        },
+        {
+          path: 'Archive/book02.epub',
+          size: 2048,
+          lastModified: 2000,
+          format: 'epub',
+          title: 'The Fall of Hyperion',
+          authors: ['Dan Simmons'],
+          series: 'Hyperion Cantos',
+          seriesIndex: 2,
+          indexedAt: 5000,
+        },
+      ],
+    });
+
+    const sourceProvider: BookSourceProvider = {
+      sourceId: 'webdav:cat',
+      providerType: 'webdav',
+      displayName: 'Catalog Cloud',
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async () => [
+        {
+          id: 'Archive',
+          name: 'Archive',
+          relativePath: 'Archive',
+          isFolder: true,
+          size: 0,
+          mtime: 1000,
+        },
+      ],
+      getFileMeta: async () => null,
+      downloadFileStream: async () => new ReadableStream(),
+    };
+
+    render(
+      h(CloudBrowserView, {
+        sourceProvider,
+        cachedBooks: [],
+        progressIndex: [],
+        busy: false,
+        onBack: () => {},
+        onOpenCloudBook: () => {},
+        onCacheOrPinCloudBook: () => {},
+      }),
+      host
+    );
+    await new Promise((r) => setTimeout(r, 60));
+
+    const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
+    expect(searchInput).not.toBeNull();
+
+    // Search by Author ("Herbert") even though filename is generic "book01.fb2"
+    searchInput.value = 'Herbert';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const book01Meta = host.querySelector('[data-testid="cloud-meta-book01.fb2"]');
+    expect(book01Meta).not.toBeNull();
+    expect(book01Meta?.textContent).toContain('Dune');
+    expect(book01Meta?.textContent).toContain('Frank Herbert');
+    expect(book01Meta?.textContent).toContain('Dune Chronicles #1');
+    expect(host.querySelector('[data-testid="cloud-file-book02.epub"]')).toBeNull();
+
+    // Search by Series ("Cantos")
+    searchInput.value = 'Cantos';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const book02Meta = host.querySelector('[data-testid="cloud-meta-book02.epub"]');
+    expect(book02Meta).not.toBeNull();
+    expect(book02Meta?.textContent).toContain('The Fall of Hyperion');
+    expect(book02Meta?.textContent).toContain('Dan Simmons');
+    expect(book02Meta?.textContent).toContain('Hyperion Cantos #2');
   });
 });

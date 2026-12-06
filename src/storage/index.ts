@@ -1,4 +1,5 @@
 export * from './cacheManager';
+export * from './cloudConfig';
 export * from './connectionStore';
 export * from './coverThumbnails';
 export * from './customAssets';

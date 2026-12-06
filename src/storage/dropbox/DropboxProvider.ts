@@ -1123,8 +1123,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   // -------------------- SyncProvider --------------------
 
-  async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
-    const apiPath = this.toSyncApiPath(relativePath);
+  private async readRawApiPath(apiPath: string, operation: string): Promise<Uint8Array | null> {
     const response = await this.authorizedFetch((token) =>
       this.performFetch(`${DROPBOX_CONTENT_BASE}/files/download`, {
         method: 'POST',
@@ -1136,22 +1135,21 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     );
 
     if (!response.ok) {
-      const err = await this.buildApiError(response, `Dropbox readSyncFile failed for ${relativePath}`);
+      const err = await this.buildApiError(response, `Dropbox ${operation} failed for ${apiPath}`);
       if (response.status === 409 && isNotFoundSummary(err.summary)) {
         return null;
       }
-      this.throwLoggedError(err, 'readSyncFile');
+      this.throwLoggedError(err, operation);
     }
 
     return new Uint8Array(await response.arrayBuffer());
   }
 
-  async writeSyncFile(
-    relativePath: string,
+  private async writeRawApiPath(
+    apiPath: string,
     data: Uint8Array,
-    _contentType = 'application/octet-stream'
+    operation: string
   ): Promise<void> {
-    const apiPath = this.toSyncApiPath(relativePath);
     const bodyCopy = new Uint8Array(data.byteLength);
     bodyCopy.set(data);
 
@@ -1174,9 +1172,29 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     );
 
     if (!response.ok) {
-      const err = await this.buildApiError(response, `Dropbox writeSyncFile failed for ${relativePath}`);
-      this.throwLoggedError(err, 'writeSyncFile');
+      const err = await this.buildApiError(response, `Dropbox ${operation} failed for ${apiPath}`);
+      this.throwLoggedError(err, operation);
     }
+  }
+
+  async readCloudConfigFile(): Promise<Uint8Array | null> {
+    return this.readRawApiPath('/cloud-config.json', 'readCloudConfigFile');
+  }
+
+  async writeCloudConfigFile(data: Uint8Array): Promise<void> {
+    await this.writeRawApiPath('/cloud-config.json', data, 'writeCloudConfigFile');
+  }
+
+  async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
+    return this.readRawApiPath(this.toSyncApiPath(relativePath), 'readSyncFile');
+  }
+
+  async writeSyncFile(
+    relativePath: string,
+    data: Uint8Array,
+    _contentType = 'application/octet-stream'
+  ): Promise<void> {
+    await this.writeRawApiPath(this.toSyncApiPath(relativePath), data, 'writeSyncFile');
   }
 
   async deleteSyncFile(relativePath: string): Promise<void> {

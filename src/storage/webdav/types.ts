@@ -29,6 +29,7 @@ export interface WebDavConnectionConfig {
   syncFolder: string;
   auth: WebDavAuthConfig;
   enabled: boolean;
+  metadataCatalogEnabled?: boolean;
   lastConnectedAt?: number;
 }
 

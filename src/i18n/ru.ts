@@ -405,4 +405,25 @@ export const ru: Record<TranslationKey, string> = {
   'cloudError.RANGE_NOT_SATISFIABLE':
     'Диапазон загрузки устарел из-за изменения файла на сервере; перезапуск загрузки.',
   'cloudError.UNKNOWN': 'Ошибка при работе с {provider}. Попробуйте повторить позже.',
+  'library.cloudConfigApplied': 'Применена облачная конфигурация: папка с книгами «{folder}».',
+  'library.cloudConfigAppliedRoot': 'Применена облачная конфигурация (корневая папка).',
+  'library.editDropboxTitle': 'Изменить подключение Dropbox',
+  'library.saveConnectionChanges': 'Сохранить изменения',
+  'library.metadataCatalogToggle': 'Расширенный поиск по метаданным',
+  'library.metadataCatalogHint':
+    'Необязательный каталог названий, авторов и серий в облаке (обновляется только вручную).',
+  'library.metadataCatalogScanBtn': 'Сканировать / обновить каталог метаданных',
+  'library.metadataCatalogPreparing': 'Проверка файлов в облаке…',
+  'library.metadataCatalogConfirmTitle': 'Сканировать каталог метаданных?',
+  'library.metadataCatalogConfirmBody':
+    'Найдено {count} новых или изменённых книг общим размером {size} (пропущено без изменений: {skipped}). По возможности запрашиваются только заголовки файлов через HTTP Range. Продолжить?',
+  'library.metadataCatalogConfirmStart': 'Начать сканирование',
+  'library.metadataCatalogScanning': 'Сканирование {done} / {total}: {file}',
+  'library.metadataCatalogDone':
+    'Каталог обновлён: просканировано {scanned}, без изменений {skipped} (всего {total}).',
+  'library.metadataCatalogCancelled':
+    'Сканирование отменено — сохранено {scanned} книг (всего в каталоге: {total}).',
+  'library.metadataCatalogUpToDate': 'Каталог метаданных актуален ({total} книг).',
+  'library.metadataCatalogLastIndexed': 'в каталоге: {count}',
+  'library.metadataCatalogError': 'Ошибка сканирования каталога: {message}',
 };

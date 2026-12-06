@@ -402,6 +402,27 @@ export const en = {
   'cloudError.RANGE_NOT_SATISFIABLE':
     'Download range expired because the remote file changed; restarting download.',
   'cloudError.UNKNOWN': '{provider} sync failed. Please try again later.',
+  'library.cloudConfigApplied': 'Cloud configuration applied: books folder "{folder}".',
+  'library.cloudConfigAppliedRoot': 'Cloud configuration applied (root folder).',
+  'library.editDropboxTitle': 'Edit Dropbox Connection',
+  'library.saveConnectionChanges': 'Save Changes',
+  'library.metadataCatalogToggle': 'Extended metadata catalog & search',
+  'library.metadataCatalogHint':
+    'Optional opt-in index of book titles, authors, and series stored on this cloud (never runs automatically in the background).',
+  'library.metadataCatalogScanBtn': 'Scan / Update metadata catalog',
+  'library.metadataCatalogPreparing': 'Checking cloud files…',
+  'library.metadataCatalogConfirmTitle': 'Scan Cloud Metadata Catalog?',
+  'library.metadataCatalogConfirmBody':
+    'Found {count} new or modified book(s) totaling {size} (skipping {skipped} unchanged). Only compact file headers will be requested via HTTP Range where supported; falling back to streaming when Range is unavailable. Continue?',
+  'library.metadataCatalogConfirmStart': 'Start Scan',
+  'library.metadataCatalogScanning': 'Scanning {done} / {total}: {file}',
+  'library.metadataCatalogDone':
+    'Catalog updated: {scanned} scanned, {skipped} unchanged ({total} total).',
+  'library.metadataCatalogCancelled':
+    'Scan cancelled — saved {scanned} scanned book(s) ({total} total in catalog).',
+  'library.metadataCatalogUpToDate': 'Metadata catalog is already up to date ({total} books).',
+  'library.metadataCatalogLastIndexed': '{count} indexed',
+  'library.metadataCatalogError': 'Metadata catalog scan failed: {message}',
 } as const;
 
 export type TranslationKey = keyof typeof en;

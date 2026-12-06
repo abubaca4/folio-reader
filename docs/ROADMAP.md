@@ -24,6 +24,9 @@ All adapters implement `BookSourceProvider` and/or `SyncProvider` (`src/storage/
 | **Box.com** | Books + Sync | Domain allowlist | 10 GB | OAuth 2.0 PKCE | Free tier has a **250 MB single-file upload/storage limit** (cannot host 275+ MB EPUBs). |
 | **Yandex Disk** | Books + Sync *(Tauri primary)* | Partial (download redirect CORS issues in browser) | 5 GB | OAuth 2.0 | Reliable in Tauri v2 (native Rust HTTP); in pure browser SPA, direct download redirects may fail CORS depending on Yandex CDN headers. |
 
+### 1.1 Future Virtual Library Views (Authors & Series)
+Once a cloud connection opts into `metadata-catalog.json.gz`, the indexed `{ path, title, authors, series, seriesIndex }` records provide everything needed for future **Virtual Library Views** inside `CloudBrowserView` (e.g., grouping by **Authors**, grouping & sorting numerically by **Series / #**, and **All Titles**) with instant offline filtering from the IndexedDB catalog mirror and zero additional cloud requests.
+
 ---
 
 ## 2. Extended Book, Document & Archive Formats (Phase 5)

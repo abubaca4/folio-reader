@@ -18,6 +18,7 @@ import {
   formatCloudError,
   getAllCoverThumbnails,
   getCachedDirectoryListing,
+  getConnectionStore,
   isSupportedCloudBookFileName,
   listCachedDirectoriesForAccount,
   listPartialDownloadsForAccount,
@@ -26,15 +27,23 @@ import {
   putCachedDirectoryListing,
   resolveCanonicalBookThumbnailId,
   type CachedDirectoryRecord,
+  useCloudConnections,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
+  getLocalMetadataCatalog,
   matchBookIdentity,
   matchRemoteEntryProgress,
+  type MetadataCatalogEntry,
+  type MetadataCatalogFile,
   type ProgressIndexEntry,
+  readRemoteMetadataCatalog,
+  saveLocalMetadataCatalog,
+  subscribeMetadataCatalogUpdated,
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
+import { MetadataCatalogScanControl } from './MetadataCatalogScanControl';
 
 export type CloudViewMode =
   | 'xlarge'
@@ -242,6 +251,25 @@ function getFileExtensionLabel(name: string): string {
   return 'FILE';
 }
 
+function matchesCatalogMetadata(entry: MetadataCatalogEntry, qLower: string): boolean {
+  if (entry.title.toLowerCase().includes(qLower)) return true;
+  if (entry.authors.some((a) => a.toLowerCase().includes(qLower))) return true;
+  if (entry.series && entry.series.toLowerCase().includes(qLower)) return true;
+  return false;
+}
+
+function formatCatalogMetaLine(entry: MetadataCatalogEntry): string {
+  const parts: string[] = [];
+  if (entry.title) parts.push(entry.title);
+  if (entry.authors.length > 0) parts.push(entry.authors.join(', '));
+  if (entry.series) {
+    parts.push(
+      entry.seriesIndex !== undefined ? `${entry.series} #${entry.seriesIndex}` : entry.series
+    );
+  }
+  return parts.join(' • ');
+}
+
 export function CloudBrowserView({
   sourceProvider,
   cachedBooks,
@@ -254,6 +282,12 @@ export function CloudBrowserView({
   onCacheOrPinCloudBook,
 }: CloudBrowserViewProps) {
   const { t } = useI18n();
+  const [connState] = useCloudConnections();
+  const connConfig = connState.connections.find((c) => c.sourceId === sourceProvider.sourceId);
+  const metadataCatalogEnabled = Boolean(connConfig?.metadataCatalogEnabled);
+  const [metadataCatalog, setMetadataCatalog] = useState<MetadataCatalogFile | null>(null);
+  const [catalogStatusMsg, setCatalogStatusMsg] = useState<string | null>(null);
+
   const [currentPath, setCurrentPath] = useState('');
   const [entries, setEntries] = useState<CloudFileEntry[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -360,8 +394,46 @@ export function CloudBrowserView({
     setCachedSubfolderEntries([]);
     setCrawlDiscoveredEntries([]);
     setSubfolderSearchProgress(null);
+    setCatalogStatusMsg(null);
     void loadDirectory('');
   }, [sourceProvider, loadDirectory]);
+
+  // Load metadata catalog from IndexedDB (and remote once if enabled + missing locally)
+  useEffect(() => {
+    if (!metadataCatalogEnabled) {
+      setMetadataCatalog(null);
+      return;
+    }
+    let active = true;
+    const refreshFromLocalOrRemote = async (allowRemoteFallback: boolean) => {
+      const local = await getLocalMetadataCatalog(sourceProvider.sourceId).catch(() => null);
+      if (!active) return;
+      if (local) {
+        setMetadataCatalog(local);
+        return;
+      }
+      if (!allowRemoteFallback) return;
+      const syncProv = getConnectionStore().getSyncProvider(sourceProvider.sourceId);
+      if (!syncProv) return;
+      const authed = await syncProv.isAuthenticated().catch(() => false);
+      if (!active || !authed) return;
+      const remote = await readRemoteMetadataCatalog(syncProv).catch(() => null);
+      if (!active || !remote) return;
+      await saveLocalMetadataCatalog(sourceProvider.sourceId, remote).catch(() => {});
+      if (active) setMetadataCatalog(remote);
+    };
+
+    void refreshFromLocalOrRemote(true);
+    const unsub = subscribeMetadataCatalogUpdated((updatedSourceId) => {
+      if (updatedSourceId === sourceProvider.sourceId) {
+        void refreshFromLocalOrRemote(false);
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [sourceProvider.sourceId, metadataCatalogEnabled]);
 
   // Debounce search query and cancel any in-flight BFS immediately when query edits or clears
   useEffect(() => {
@@ -560,6 +632,15 @@ export function CloudBrowserView({
     };
   }, [debouncedQuery, currentPath, sourceProvider, searchCrawlNonce]);
 
+  const catalogByLowerPath = useMemo(() => {
+    const map = new Map<string, MetadataCatalogEntry>();
+    if (!metadataCatalogEnabled || !metadataCatalog) return map;
+    for (const item of metadataCatalog.entries) {
+      map.set(normalizeCachedDirectoryPath(item.path).toLowerCase(), item);
+    }
+    return map;
+  }, [metadataCatalogEnabled, metadataCatalog]);
+
   const localSearchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
@@ -570,29 +651,78 @@ export function CloudBrowserView({
       ...crawlDiscoveredEntries,
     ]) {
       if (!isWithinPrefix(item.relativePath, currentPath)) continue;
-      const key = item.relativePath.toLowerCase();
+      const key = normalizeCachedDirectoryPath(item.relativePath).toLowerCase();
       if (!seen.has(key)) {
         seen.set(key, item);
       }
     }
     const matched: CloudFileEntry[] = [];
-    for (const item of seen.values()) {
+    const matchedKeys = new Set<string>();
+    for (const [key, item] of seen.entries()) {
+      const catEntry = catalogByLowerPath.get(key);
       if (
         item.name.toLowerCase().includes(q) ||
-        item.relativePath.toLowerCase().includes(q)
+        item.relativePath.toLowerCase().includes(q) ||
+        (catEntry ? matchesCatalogMetadata(catEntry, q) : false)
       ) {
         matched.push(item);
+        matchedKeys.add(key);
+      }
+    }
+    if (metadataCatalogEnabled && metadataCatalog) {
+      for (const cat of metadataCatalog.entries) {
+        if (!isWithinPrefix(cat.path, currentPath)) continue;
+        const normPath = normalizeCachedDirectoryPath(cat.path);
+        const key = normPath.toLowerCase();
+        if (matchedKeys.has(key)) continue;
+        if (normPath.toLowerCase().includes(q) || matchesCatalogMetadata(cat, q)) {
+          const baseName = normPath.split('/').pop() || normPath;
+          matched.push({
+            id: normPath,
+            name: baseName,
+            relativePath: normPath,
+            isFolder: false,
+            size: cat.size,
+            mtime: cat.lastModified,
+            eTag: cat.etagOrRev,
+          });
+          matchedKeys.add(key);
+        }
       }
     }
     return matched;
-  }, [searchQuery, entries, cachedSubfolderEntries, crawlDiscoveredEntries, currentPath]);
+  }, [
+    searchQuery,
+    entries,
+    cachedSubfolderEntries,
+    crawlDiscoveredEntries,
+    currentPath,
+    catalogByLowerPath,
+    metadataCatalogEnabled,
+    metadataCatalog,
+  ]);
 
   const isSearchActive = searchQuery.trim().length > 0;
 
   const displayedEntries = useMemo(() => {
-    const rawList = isSearchActive
-      ? remoteSearchResults ?? localSearchMatches
-      : entries ?? [];
+    let rawList: CloudFileEntry[];
+    if (!isSearchActive) {
+      rawList = entries ?? [];
+    } else if (remoteSearchResults) {
+      const merged = new Map<string, CloudFileEntry>();
+      for (const r of remoteSearchResults) {
+        merged.set(normalizeCachedDirectoryPath(r.relativePath).toLowerCase(), r);
+      }
+      for (const l of localSearchMatches) {
+        const key = normalizeCachedDirectoryPath(l.relativePath).toLowerCase();
+        if (!merged.has(key)) {
+          merged.set(key, l);
+        }
+      }
+      rawList = Array.from(merged.values());
+    } else {
+      rawList = localSearchMatches;
+    }
     return sortCloudEntries(rawList, sortState.field, sortState.dir, sortState.foldersFirst);
   }, [isSearchActive, remoteSearchResults, localSearchMatches, entries, sortState]);
 
@@ -811,6 +941,7 @@ export function CloudBrowserView({
     if (entry.isFolder) {
       return {
         cachedMeta: undefined,
+        catMeta: undefined as MetadataCatalogEntry | undefined,
         thumbUrl: undefined as string | undefined,
         resumePct: null as number | null,
         pct: null as number | null,
@@ -818,6 +949,8 @@ export function CloudBrowserView({
         dateLabel: formatShortDate(entry.mtime),
       };
     }
+    const normLower = normalizeCachedDirectoryPath(entry.relativePath).toLowerCase();
+    const catMeta = catalogByLowerPath.get(normLower);
     const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
     const partialRec = !cachedMeta
       ? partialsByRemotePath.get(normalizeCachedDirectoryPath(entry.relativePath).toLowerCase())
@@ -857,6 +990,7 @@ export function CloudBrowserView({
     const pct = progressMatch ? Math.round(progressMatch.entry.p * 10) / 10 : null;
     return {
       cachedMeta,
+      catMeta,
       thumbUrl,
       resumePct,
       pct,
@@ -999,21 +1133,40 @@ export function CloudBrowserView({
           </div>
         </div>
 
-        <button
-          type="button"
-          class="nav-btn"
-          data-testid="cloud-refresh-btn"
-          title={t('library.refreshFolderTooltip')}
-          aria-label={t('library.refreshFolderTooltip')}
-          disabled={loading || isUpdating}
-          onClick={handleRefreshFolderClick}
-        >
-          <RefreshIcon
-            className={`ui-icon ${isUpdating || subfolderSearchProgress ? 'icon-spin' : ''}`}
-          />{' '}
-          <span>{t('library.refreshFolder')}</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {metadataCatalogEnabled && (
+            <MetadataCatalogScanControl
+              compact
+              sourceId={sourceProvider.sourceId}
+              sourceProvider={sourceProvider}
+              onStatusMessage={setCatalogStatusMsg}
+            />
+          )}
+          <button
+            type="button"
+            class="nav-btn"
+            data-testid="cloud-refresh-btn"
+            title={t('library.refreshFolderTooltip')}
+            aria-label={t('library.refreshFolderTooltip')}
+            disabled={loading || isUpdating}
+            onClick={handleRefreshFolderClick}
+          >
+            <RefreshIcon
+              className={`ui-icon ${isUpdating || subfolderSearchProgress ? 'icon-spin' : ''}`}
+            />{' '}
+            <span>{t('library.refreshFolder')}</span>
+          </button>
+        </div>
       </div>
+
+      {catalogStatusMsg && (
+        <div class="status-banner" role="status" data-testid="cloud-catalog-status">
+          <span>{catalogStatusMsg}</span>
+          <button type="button" class="nav-btn" onClick={() => setCatalogStatusMsg(null)}>
+            {t('common.close')}
+          </button>
+        </div>
+      )}
 
       {lookupHint && (
         <div class="status-banner" role="status" data-testid="cloud-lookup-hint">
@@ -1225,7 +1378,7 @@ export function CloudBrowserView({
             </thead>
             <tbody>
               {displayedEntries.map((entry) => {
-                const { cachedMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
+                const { cachedMeta, catMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
                   getEntryMetaInfo(entry);
                 return (
                   <tr
@@ -1241,6 +1394,14 @@ export function CloudBrowserView({
                         {renderEntryIcon(entry, 'sm', thumbUrl)}
                         <div style={{ minWidth: 0 }}>
                           <div class="cloud-entry-name-truncate">{entry.name}</div>
+                          {catMeta && (
+                            <div
+                              class="muted cloud-entry-submeta"
+                              data-testid={`cloud-meta-${entry.name}`}
+                            >
+                              {formatCatalogMetaLine(catMeta)}
+                            </div>
+                          )}
                           {isSearchActive && entry.relativePath !== entry.name && (
                             <div class="muted cloud-entry-subpath">{entry.relativePath}</div>
                           )}
@@ -1269,7 +1430,7 @@ export function CloudBrowserView({
           data-view-mode={viewMode}
         >
           {displayedEntries.map((entry) => {
-            const { cachedMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
+            const { cachedMeta, catMeta, thumbUrl, resumePct, pct, typeLabel, dateLabel } =
               getEntryMetaInfo(entry);
             const isIconTileMode =
               viewMode === 'xlarge' ||
@@ -1302,6 +1463,14 @@ export function CloudBrowserView({
 
                 <div class="cloud-entry-body">
                   <div class="cloud-entry-title">{entry.name}</div>
+                  {catMeta && (
+                    <div
+                      class="muted cloud-entry-submeta"
+                      data-testid={`cloud-meta-${entry.name}`}
+                    >
+                      {formatCatalogMetaLine(catMeta)}
+                    </div>
+                  )}
                   {isSearchActive && entry.relativePath !== entry.name && (
                     <div class="muted cloud-entry-subpath">{entry.relativePath}</div>
                   )}
