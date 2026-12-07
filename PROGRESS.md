@@ -3,11 +3,17 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Preserve bookmarks and offline progress, harden cache ownership, and avoid blocking or stale reader/library actions before adding providers.
+- **Active Task**: Keep long book headings compact on narrow reading viewports without changing persisted typography or desktop rendering.
 
 ## Active Work Plan (File-Level)
 
-Goal: PC → phone handoff without losing progress or bookmarks, responsive library and reader on older phones. Baseline `68d9c5b`, 0.35.0. Resume from unchecked tasks; do not revert other completed slices.
+Mobile headings (baseline `c00654b`, 0.36.0):
+
+- [x] `src/styles/app.css` — resolve an effective heading size inside reader prose, cap it relative to the body only below 768 px, avoid justified title gaps and preserve centered FB2 titles.
+- [x] `src/styles/themeAndAssets.test.ts` — regression covering breakpoint/scope and unchanged typography tokens; confirm computed layout in browsers.
+- [x] `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — document responsive typography, bump patch, record validation.
+
+Previous milestone: PC → phone handoff without losing progress or bookmarks, responsive library and reader on older phones. Baseline `68d9c5b`, 0.35.0. Resume from unchecked tasks; do not revert other completed slices.
 
 1. [x] `src/sync/{syncEngine,conflictResolution,bookIdentity,localHistory}.ts`, `src/types/book.ts`, `src/components/reader/ReaderView.tsx` (sync/bookmark handlers), `src/sync/syncEngine.test.ts`, `src/reader/reader.test.ts` (conflict tests) — merge simultaneous position changes by furthest progress, preserve explicit bookmark deletion, acknowledge uploads only after success, use fresh remote state incl. backend merge.
 2. [x] Provider-side conditional progress writes (caller owns re-read/merge on conflict).
@@ -75,6 +81,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Mobile headings (`0.36.1`)**: `npm test` (222/222), `npm run typecheck`, `npm run build`, `git diff --check` passed. Edge and Firefox rendered a long Cyrillic title on a fixture using the reader CSS at 320, 390, 767, 768 and 1280 px. At 390 px, configured 48px / body 18px resolved to 26.91px for h1 and 23.4px for centered FB2 h2; desktop sizing and justified body text were unchanged.
 
 - **Last Commit**: `68d9c5b` (`0.35.0`); handoff and reader reliability changes verified in the uncommitted `0.36.0` working tree. `npm test`: 221/221 across 20 files, including damaged-file recovery, concurrent CAS and last-intent tests. `npm run typecheck`, `npm run build`, `git diff --check` passed; startup 225.18 kB raw / 63.71 kB gzip.
 - **Browser smoke**: Real production parser worker, EPUB ingestion, cold chapter load and same-chapter fragment navigation forward and back in paginated mode at 1280×800 on Edge and Firefox. No live cloud accounts used. Mobile-device stress, 275+ MB EPUB, and full offline PWA checks were not repeated.

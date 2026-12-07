@@ -88,6 +88,26 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(st.getPropertyValue('--reader-bg-image')).toBe('none');
   });
 
+  it('caps reading headings only on narrow screens without changing saved typography', () => {
+    const settings = loadReaderSettings();
+    settings.typography.heading.sizePx = 48;
+    settings.typography.body.sizePx = 18;
+    applyReaderVisualTokens(settings, 'light');
+    expect(document.documentElement.style.getPropertyValue('--reader-heading-size')).toBe('48px');
+
+    const css = fs.readFileSync(path.resolve(__dirname, 'app.css'), 'utf8').replace(/\r\n/g, '\n');
+    expect(css).toMatch(/\.reader-prose\s*\{\s*--reader-heading-effective-size: var\(--reader-heading-size\);/);
+    expect(css).toMatch(/@media \(width < 768px\)\s*\{\s*\.reader-prose\s*\{\s*--reader-heading-effective-size: min\(var\(--reader-heading-size\), calc\(var\(--reader-font-size\) \* 1\.3\)\);/);
+    const sizes = [
+      'calc(var(--reader-heading-effective-size) * 1.15)',
+      'var(--reader-heading-effective-size)',
+      'calc(var(--reader-heading-effective-size) * 0.9)',
+    ];
+    for (const [index, size] of sizes.entries()) {
+      expect(css).toContain(`.reader-prose h${index + 1} {\n  font-size: ${size};`);
+    }
+  });
+
   it('stores and removes custom fonts and background images in IndexedDB', async () => {
     const fontFile = new File([new Uint8Array([0, 1, 2, 3])], 'Literata-Regular.woff2', {
       type: 'font/woff2',

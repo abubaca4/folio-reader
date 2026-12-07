@@ -474,6 +474,8 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * Separate font settings for **Body Text**, **Headings**, and **Status Bar & Footnotes** (font family, size, weight/bold, italic, letter spacing, line height).
 
+  * Below 768 px, cap the effective base heading size at 1.3× the body size, then apply heading-level scaling. Use compact spacing and do not justify headings; keep centered FB2 titles centered. Leave persisted typography and desktop sizing unchanged.
+
   * Margins, first-line paragraph indent, text alignment (justify/left), CSS hyphenation (`hyphens: auto` with book language `lang` attribute), synced `charsPerPage` (default `1024`), Screen Wake Lock toggle (Web Wake Lock API with graceful fallback).
 
 ### 6.6 Desktop vs. Mobile Responsive Design & Safe Area Insets

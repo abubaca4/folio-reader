@@ -1088,6 +1088,7 @@
 }
 
 .reader-prose {
+  --reader-heading-effective-size: var(--reader-heading-size);
   font-family: var(--font-body);
   font-size: var(--reader-font-size);
   font-weight: var(--reader-body-weight);
@@ -1118,15 +1119,15 @@
 }
 
 .reader-prose h1 {
-  font-size: calc(var(--reader-heading-size) * 1.15);
+  font-size: calc(var(--reader-heading-effective-size) * 1.15);
 }
 
 .reader-prose h2 {
-  font-size: var(--reader-heading-size);
+  font-size: var(--reader-heading-effective-size);
 }
 
 .reader-prose h3 {
-  font-size: calc(var(--reader-heading-size) * 0.9);
+  font-size: calc(var(--reader-heading-effective-size) * 0.9);
 }
 
 .reader-prose h1.fb2-chapter-title,
@@ -1140,6 +1141,20 @@
 .reader-prose h3.fb2-subtitle {
   font-weight: 600;
   margin: 1.15em 0 0.7em;
+}
+
+@media (width < 768px) {
+  .reader-prose {
+    --reader-heading-effective-size: min(var(--reader-heading-size), calc(var(--reader-font-size) * 1.3));
+  }
+
+  .reader-prose :where(h1, h2, h3, h4, h5, h6) {
+    text-align: start;
+  }
+
+  .reader-prose :is(h1, h2, h3, .fb2-subtitle) {
+    margin-block: 0.65em 0.45em;
+  }
 }
 
 .reader-prose .fb2-empty-line {
