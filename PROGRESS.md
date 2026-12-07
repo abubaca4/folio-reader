@@ -2,12 +2,18 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — `coverThumbnails` Lifecycle Hardening & Settings Usage Reporting
-- **Active Task**: Auditing and tightening the `coverThumbnails` lifecycle across book updates (overwriting covers cleanly or removing stale covers when an updated edition removes its cover, and revoking/reloading UI `objectURL`s immediately), deletion paths (history removal, >1 year old-history pruning, tombstone sync propagation, and Reset App Data while preserving thumbnails on book-file cache eviction), and reporting `coverThumbnails` count & byte size inside `estimateAppServiceData()` and `SettingsView`.
+- **Current Phase**: Phase 4.3a+ — cloud browser mobile file actions
+- **Active Task**: Keep file names readable while Rename/Delete actions are open on narrow screens.
 
 ## Active Work Plan (File-Level)
 
-Goal: Keep `coverThumbnails` 100% consistent with book updates and history deletions, eliminate orphaned thumbnails and stale `objectURL`s in UI, and surface thumbnail storage usage in `SettingsView`.
+Goal: Open cloud entry actions without changing the layout of the entry.
+
+- [x] `src/components/library/CloudBrowserView.tsx` — render file actions outside the row using the existing responsive book actions dialog styles.
+- [x] `src/components/LibraryView.test.ts` — check the actions are outside the listing and can be dismissed.
+- [x] `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — record the UI contract, patch version and verification.
+
+Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and history deletions, eliminate orphaned thumbnails and stale `objectURL`s in UI, and surface thumbnail storage usage in `SettingsView`.
 
 - [x] `src/storage/db.ts`, `src/storage/coverThumbnails.ts`, `src/storage/cacheManager.ts` — centralize thumbnail change notifications (`putCoverThumbnail`, `deleteCoverThumbnail`, `deleteCoverThumbnailsBySourcePathKey`, `clearAppServiceData`), add `deleteCoverThumbnailForBook`, clean matching `sourcePathKey` on `removeFromHistory`, and extend `estimateAppServiceData()` + `StorageBreakdown` with `coverThumbnailsCount` and `coverThumbnailsBytes`
 - [x] `src/parsers/localImportHelper.ts`, `src/sync/cloudBookLoader.ts`, `src/sync/syncEngine.ts` — overwrite or delete stale `coverThumbnails` (including orphaned `sourcePathKey` entries) on remote/upload/local book updates (even when the replacement removes its cover), and delete `coverThumbnails` on `removeBookFromHistory`, synced tombstone deletion, and `pruneOldHistoryEntries`
@@ -47,8 +53,9 @@ Goal: Keep `coverThumbnails` 100% consistent with book updates and history delet
 
 ## Last Verified State
 
-- **Last Commit**: `9187e1f` (`v0.34.3`, uncommitted `0.34.4` changes in working tree: `coverThumbnails` lifecycle hardening + `SettingsView` thumbnail usage row)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 17 files, 156 tests passed in 8.29s), `npm run build` (0 warnings; `folio-reader@0.34.4`, lazy `dist/assets/SettingsView-wuOFp3Rd.js` `26.10 kB`, lazy `dist/assets/LibraryView-CkHA6o_P.js` `45.03 kB`, main entry `dist/assets/index-psoGQbZT.js` `220.92 kB` / `61.71 kB` gzip, 151 modules, `PWA v2.0.0` `dist/sw.js` precaching 45 entries / `943.38 KiB`)
+- **Last Commit**: `d549008` (`0.34.4`); mobile cloud action dialog verified in the `0.34.5` working tree.
+- **File actions verification (`0.34.5`)**: `npm run typecheck`, `npm test` (156 tests), `npm run build` (startup bundle within budget). Playwright with a mock WebDAV listing in Edge and Firefox at widths 320, 390 and 1280 px: opening `⋮` left the long ZIP filename row dimensions unchanged; both action buttons stacked vertically within the viewport.
+- **Prior milestone (`0.34.4`)**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 17 files, 156 tests passed in 8.29s), `npm run build` (0 warnings; `folio-reader@0.34.4`, lazy `dist/assets/SettingsView-wuOFp3Rd.js` `26.10 kB`, lazy `dist/assets/LibraryView-CkHA6o_P.js` `45.03 kB`, main entry `dist/assets/index-psoGQbZT.js` `220.92 kB` / `61.71 kB` gzip, 151 modules, `PWA v2.0.0` `dist/sw.js` precaching 45 entries / `943.38 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

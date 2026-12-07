@@ -2606,6 +2606,20 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       expect(host.querySelector('[data-testid="cloud-folder-OldFolder"]')).not.toBeNull();
     });
 
+    // Opening file actions must not insert their labels into the filename's layout.
+    const fileRow = host.querySelector('[data-testid="cloud-file-Book.epub"]')!;
+    const actionsButton = fileRow.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
+    actionsButton.click();
+    await vi.waitFor(() => {
+      const dialog = host.querySelector('[data-testid="cloud-entry-menu-Book.epub"]');
+      expect(dialog?.getAttribute('role')).toBe('dialog');
+      expect(fileRow.contains(dialog)).toBe(false);
+      expect(dialog?.querySelector('[data-testid="cloud-menu-rename-Book.epub"]')).not.toBeNull();
+      expect(dialog?.querySelector('[data-testid="cloud-menu-delete-Book.epub"]')).not.toBeNull();
+    });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await vi.waitFor(() => expect(actionsButton.getAttribute('aria-expanded')).toBe('false'));
+
     // 1. Create folder validation rejects ".." / "/" and creates valid folder
     (host.querySelector('[data-testid="cloud-new-folder-btn"]') as HTMLButtonElement).click();
     await vi.waitFor(() => {

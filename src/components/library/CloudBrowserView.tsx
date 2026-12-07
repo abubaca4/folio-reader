@@ -331,7 +331,7 @@ export function CloudBrowserView({
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [newFolderDraft, setNewFolderDraft] = useState('');
   const [newFolderError, setNewFolderError] = useState<string | null>(null);
-  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
+  const [menuEntry, setMenuEntry] = useState<CloudFileEntry | null>(null);
   const [renameTarget, setRenameTarget] = useState<CloudFileEntry | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -379,31 +379,26 @@ export function CloudBrowserView({
   tRef.current = t;
 
   useOverlayBackHandler(
-    Boolean(showNewFolderModal || renameTarget || openMenuPath),
+    Boolean(showNewFolderModal || renameTarget || menuEntry),
     () => {
       if (renameTarget) {
         setRenameTarget(null);
       } else if (showNewFolderModal) {
         setShowNewFolderModal(false);
-      } else if (openMenuPath) {
-        setOpenMenuPath(null);
+      } else if (menuEntry) {
+        setMenuEntry(null);
       }
     }
   );
 
   useEffect(() => {
-    if (!openMenuPath) return;
-    const handleOutsideClick = () => setOpenMenuPath(null);
+    if (!menuEntry) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenuPath(null);
+      if (e.key === 'Escape') setMenuEntry(null);
     };
-    window.addEventListener('click', handleOutsideClick);
     window.addEventListener('keydown', handleKey, true);
-    return () => {
-      window.removeEventListener('click', handleOutsideClick);
-      window.removeEventListener('keydown', handleKey, true);
-    };
-  }, [openMenuPath]);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [menuEntry]);
 
   useEffect(() => {
     if (showNewFolderModal) {
@@ -1507,7 +1502,7 @@ export function CloudBrowserView({
   };
 
   const openRenameDialogFor = (entry: CloudFileEntry) => {
-    setOpenMenuPath(null);
+    setMenuEntry(null);
     setRenameError(null);
     setRenameDraft(entry.name);
     setRenameTarget(entry);
@@ -1574,63 +1569,29 @@ export function CloudBrowserView({
     }
   };
 
-  const renderEntryActions = (entry: CloudFileEntry, cachedMeta?: BookMetadata) => {
-    const isMenuOpen = openMenuPath === entry.relativePath;
-    return (
-      <span class="cloud-entry-actions-wrap">
-        {!entry.isFolder && renderPinOrDownloadButton(entry, cachedMeta)}
-        {canWrite && (
-          <span class="book-menu-wrap">
-            <button
-              type="button"
-              class="nav-btn icon-only-btn"
-              data-testid={`cloud-entry-menu-btn-${entry.name}`}
-              aria-label={t('library.bookActionsMenu')}
-              title={t('library.bookActionsMenu')}
-              aria-expanded={isMenuOpen}
-              disabled={busy || writeOpBusy}
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpenMenuPath((prev) => (prev === entry.relativePath ? null : entry.relativePath));
-              }}
-            >
-              <MoreVerticalIcon className="ui-icon" />
-            </button>
-            {isMenuOpen && (
-              <div
-                class="book-context-menu card"
-                role="menu"
-                data-testid={`cloud-entry-menu-${entry.name}`}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  class="book-context-menu-item"
-                  data-testid={`cloud-menu-rename-${entry.name}`}
-                  onClick={() => openRenameDialogFor(entry)}
-                >
-                  {t('library.rename')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  class="book-context-menu-item book-context-menu-danger"
-                  data-testid={`cloud-menu-delete-${entry.name}`}
-                  onClick={() => {
-                    setOpenMenuPath(null);
-                    setDeleteTarget(entry);
-                  }}
-                >
-                  {t('common.delete')}
-                </button>
-              </div>
-            )}
-          </span>
-        )}
-      </span>
-    );
-  };
+  const renderEntryActions = (entry: CloudFileEntry, cachedMeta?: BookMetadata) => (
+    <span class="cloud-entry-actions-wrap">
+      {!entry.isFolder && renderPinOrDownloadButton(entry, cachedMeta)}
+      {canWrite && (
+        <button
+          type="button"
+          class="nav-btn icon-only-btn"
+          data-testid={`cloud-entry-menu-btn-${entry.name}`}
+          aria-label={t('library.bookActionsMenu')}
+          title={t('library.bookActionsMenu')}
+          aria-haspopup="dialog"
+          aria-expanded={menuEntry?.relativePath === entry.relativePath}
+          disabled={busy || writeOpBusy}
+          onClick={(e) => {
+            e.stopPropagation();
+            setMenuEntry(entry);
+          }}
+        >
+          <MoreVerticalIcon className="ui-icon" />
+        </button>
+      )}
+    </span>
+  );
 
   const renderProgressAndCacheInline = (
     entry: CloudFileEntry,
@@ -2303,6 +2264,47 @@ export function CloudBrowserView({
           data-testid="cloud-load-more-sentinel"
         >
           {t('common.loading')} ({visibleEntries.length} / {displayedEntries.length})
+        </div>
+      )}
+
+      {canWrite && menuEntry && (
+        <div
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cloud-actions-title"
+          data-testid={`cloud-entry-menu-${menuEntry.name}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMenuEntry(null);
+          }}
+        >
+          <div class="modal-dialog card book-context-dialog">
+            <div class="modal-header-row">
+              <strong class="book-context-title" id="cloud-actions-title">{menuEntry.name}</strong>
+              <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={() => setMenuEntry(null)}>×</button>
+            </div>
+            <div class="book-context-actions">
+              <button
+                type="button"
+                class="nav-btn drawer-action-btn"
+                data-testid={`cloud-menu-rename-${menuEntry.name}`}
+                onClick={() => openRenameDialogFor(menuEntry)}
+              >
+                {t('library.rename')}
+              </button>
+              <button
+                type="button"
+                class="nav-btn drawer-action-btn book-context-danger"
+                data-testid={`cloud-menu-delete-${menuEntry.name}`}
+                onClick={() => {
+                  setDeleteTarget(menuEntry);
+                  setMenuEntry(null);
+                }}
+              >
+                {t('common.delete')}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
