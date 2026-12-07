@@ -2,12 +2,19 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — cloud browser mobile file actions
-- **Active Task**: Keep file names readable while Rename/Delete actions are open on narrow screens.
+- **Current Phase**: Phase 4.3a+ — adaptive cloud downloads
+- **Active Task**: Adapt HTTP range sizes to actual throughput, including a fast-to-slow transition during a request.
 
 ## Active Work Plan (File-Level)
 
-Goal: Open cloud entry actions without changing the layout of the entry.
+Goal: Sequential 64 KiB–16 MiB adaptive downloads with durable resume offsets.
+
+- [x] `src/sync/adaptiveDownloadRange.ts`, `src/sync/resumableDownload.ts` — throughput policy, prefix checkpoint on slowdown, smaller network retries, keep 200 and fixed-range paths intact.
+- [x] `src/sync/resumableDownload.test.ts` — cover acceleration, in-flight slowdown, retry and byte integrity with a simulated clock.
+- [x] `AGENTS.md`, `package.json`, `package-lock.json` — document policy and bump to 0.35.0.
+- [x] `PROGRESS.md` — record verification and next step.
+
+Previous milestone: Open cloud entry actions without changing the layout of the entry.
 
 - [x] `src/components/library/CloudBrowserView.tsx` — render file actions outside the row using the existing responsive book actions dialog styles.
 - [x] `src/components/LibraryView.test.ts` — check the actions are outside the listing and can be dismissed.
@@ -53,7 +60,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Last Verified State
 
-- **Last Commit**: `d549008` (`0.34.4`); mobile cloud action dialog verified in the `0.34.5` working tree.
+- **Last Commit**: `84c15df` (`0.34.5`); adaptive downloads verified in the `0.35.0` working tree.
+- **Adaptive downloads (`0.35.0`)**: `npm test` (163 passed), `npm run typecheck`, `npm run build` (startup 220.92 kB / 61.71 kB gzip). Edge and Firefox both wrote a 24 MiB fixture through real OPFS with simulated body transfer timings: reached 16 MiB, checkpointed at byte 5,767,168 during slowdown, requested 145,636 bytes next and produced byte-identical output. This is a correctness check, not a live network benchmark.
 - **File actions verification (`0.34.5`)**: `npm run typecheck`, `npm test` (156 tests), `npm run build` (startup bundle within budget). Playwright with a mock WebDAV listing in Edge and Firefox at widths 320, 390 and 1280 px: opening `⋮` left the long ZIP filename row dimensions unchanged; both action buttons stacked vertically within the viewport.
 - **Prior milestone (`0.34.4`)**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 17 files, 156 tests passed in 8.29s), `npm run build` (0 warnings; `folio-reader@0.34.4`, lazy `dist/assets/SettingsView-wuOFp3Rd.js` `26.10 kB`, lazy `dist/assets/LibraryView-CkHA6o_P.js` `45.03 kB`, main entry `dist/assets/index-psoGQbZT.js` `220.92 kB` / `61.71 kB` gzip, 151 modules, `PWA v2.0.0` `dist/sw.js` precaching 45 entries / `943.38 KiB`)
 - **Verified Browsers**:

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
+import { Buffer } from 'node:buffer';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { h, render } from 'preact';
 import {
@@ -48,10 +49,188 @@ describe('resumable chunked cloud downloads', () => {
   function makePayload(size: number, seed = 17): Uint8Array {
     const buf = new Uint8Array(size);
     for (let i = 0; i < size; i++) {
-      buf[i] = (i * 31 + seed) & 0xff;
+      buf[i] = (i * 31 + (i >>> 8) + (i >>> 16) + seed) & 0xff;
     }
     return buf;
   }
+
+  const KiB = 1024;
+  const MiB = 1024 * KiB;
+  const checkpointTime = 1_800_000_000_000;
+
+  function timedBody(
+    bytes: Uint8Array,
+    onPull: (length: number) => void,
+    chunkSize = bytes.length,
+    onCancel?: () => void
+  ) {
+    let offset = 0;
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = bytes.subarray(offset, offset + chunkSize);
+        onPull(chunk.length);
+        controller.enqueue(chunk);
+        offset += chunk.length;
+        if (offset === bytes.length) controller.close();
+      },
+      cancel: onCancel,
+    }, { highWaterMark: 0 }); // Advance body time only when the downloader actually reads.
+  }
+
+  function adaptiveFixture(
+    payload: Uint8Array,
+    body?: (bytes: Uint8Array, start: number, advance: (ms: number) => void) =>
+      ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>
+  ) {
+    const entry: CloudFileEntry = {
+      id: 'adaptive', name: 'Adaptive.epub', relativePath: 'Books/Adaptive.epub',
+      isFolder: false, size: payload.length, mtime: 10_000, eTag: 'v1',
+    };
+    const requests: Array<[number | undefined, number | undefined]> = [];
+    let elapsed = 0;
+    const advance = (ms: number) => { elapsed += ms; };
+    const sourceProvider: BookSourceProvider = {
+      sourceId: 'webdav:adaptive', providerType: 'webdav', displayName: 'Adaptive NAS',
+      async isAuthenticated() { return true; },
+      async authenticate() {}, async logout() {},
+      async listDirectory() { return [entry]; },
+      async getFileMeta() { return entry; },
+      async downloadFileStream() {
+        requests.push([undefined, undefined]);
+        return bytesStream(payload);
+      },
+      async downloadFileRange(_path, options) {
+        requests.push([options?.startByte, options?.endByte]);
+        advance(10_000); // Header latency must not reduce the next range.
+        const start = options?.startByte ?? 0;
+        const end = options?.endByte ?? payload.length - 1;
+        const bytes = payload.subarray(start, end + 1);
+        return {
+          status: options?.startByte === undefined ? 200 : 206,
+          stream: body ? await body(bytes, start, advance) : timedBody(bytes, () => advance(10)),
+          totalSize: payload.length, contentRangeStart: start, contentRangeEnd: end,
+          eTag: entry.eTag,
+        };
+      },
+    };
+    const fileStore = new IndexedDBFallbackFileStore();
+    const options = {
+      sourceProvider, entry, fileStore, finalOpfsKey: 'adaptive-final',
+      monotonicNow: () => elapsed, now: () => checkpointTime, retryDelaysMs: [],
+    };
+    async function checkFinalBytes() {
+      const final = await fileStore.getFile(options.finalOpfsKey);
+      expect(final?.size).toBe(payload.length);
+      expect(Buffer.compare(new Uint8Array(await final!.arrayBuffer()), payload)).toBe(0);
+    }
+    return { options, requests, checkFinalBytes };
+  }
+
+  it.each([256 * KiB, 256 * KiB + 1])('uses the single-transfer cutoff for %i bytes', async (size) => {
+    const { options, requests, checkFinalBytes } = adaptiveFixture(makePayload(size));
+    await downloadCloudFileResumable(options);
+    expect(requests).toEqual(size === 256 * KiB
+      ? [[undefined, undefined]]
+      : [[0, 64 * KiB - 1], [64 * KiB, size - 1]]);
+    await checkFinalBytes();
+  });
+
+  it('streams an unknown-size book in a single request', async () => {
+    const { options, requests, checkFinalBytes } = adaptiveFixture(makePayload(MiB));
+    options.entry.size = 0;
+    await downloadCloudFileResumable(options);
+    expect(requests).toEqual([[undefined, undefined]]);
+    await checkFinalBytes();
+  });
+
+  it('keeps minimum-size ranges on a sustained slow link', async () => {
+    const { options, requests, checkFinalBytes } = adaptiveFixture(makePayload(320 * KiB),
+      (bytes, _start, advance) => timedBody(bytes, () => advance(1500), 16 * KiB));
+    await downloadCloudFileResumable(options);
+    expect(requests.map(([start, end]) => end! - start! + 1)).toEqual(Array(5).fill(64 * KiB));
+    await checkFinalBytes();
+  });
+
+  it('targets four seconds of body transfer, limiting growth to 4x and ranges to 16 MiB', async () => {
+    const sizes = [64 * KiB, 128 * KiB, 512 * KiB, 2 * MiB, 8 * MiB, 16 * MiB, 17];
+    const payload = makePayload(sizes.reduce((a, b) => a + b, 0));
+    const { options, requests, checkFinalBytes } = adaptiveFixture(payload, (bytes, start, advance) =>
+      timedBody(bytes, () => advance(start === 0 ? 2000 : 10)));
+    await downloadCloudFileResumable(options);
+    let start = 0;
+    const expected = sizes.map(size => {
+      const end = start + size - 1;
+      const range = [start, end];
+      start = end + 1;
+      return range;
+    });
+    expect(requests).toEqual(expected);
+    await checkFinalBytes();
+  });
+
+  it('retries a network TypeError at the committed offset with a quarter-size range', async () => {
+    const payload = makePayload(2 * MiB);
+    const committed = 320 * KiB;
+    let failures = 0;
+    const { options, requests, checkFinalBytes } = adaptiveFixture(payload, (bytes, start, advance) => {
+      if (start === committed && failures < 3) {
+        failures++;
+        let sentPrefix = false;
+        return new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sentPrefix) return controller.error(new TypeError('Connection lost'));
+            controller.enqueue(bytes.subarray(0, KiB));
+            sentPrefix = true;
+          },
+        }, { highWaterMark: 0 });
+      }
+      return timedBody(bytes, () => advance(10));
+    });
+    await downloadCloudFileResumable({ ...options, retryDelaysMs: [0, 0, 0] });
+    expect(requests.slice(2, 6)).toEqual([
+      [committed, committed + MiB - 1],
+      [committed, committed + 256 * KiB - 1],
+      [committed, committed + 64 * KiB - 1],
+      [committed, committed + 64 * KiB - 1],
+    ]);
+    await checkFinalBytes();
+  });
+
+  it('cancels a slow 206 tail and checkpoints the received prefix before requesting a smaller range', async () => {
+    const slowStart = 64 * KiB + 256 * KiB + MiB + 4 * MiB;
+    const payload = makePayload(slowStart + 16 * MiB);
+    let delivered = 0;
+    let bodyMs = 0;
+    let canceled = false;
+    let checkedCheckpoint = false;
+    const { options, requests, checkFinalBytes } = adaptiveFixture(payload, async (bytes, start, advance) => {
+      if (start === slowStart) {
+        return timedBody(bytes, length => {
+          delivered += length;
+          bodyMs += 1500;
+          advance(1500);
+        }, 32 * KiB, () => { canceled = true; });
+      }
+      if (start > slowStart && !checkedCheckpoint) {
+        const partial = await getPartialDownload(options.sourceProvider.sourceId, options.entry.relativePath);
+        expect(canceled).toBe(true);
+        expect(bodyMs).toBeGreaterThan(4000);
+        expect(start).toBe(slowStart + delivered);
+        expect(start).toBeLessThan(slowStart + MiB);
+        expect(bytes.length).toBeGreaterThanOrEqual(64 * KiB);
+        expect(bytes.length).toBeLessThan(MiB);
+        expect(partial).toMatchObject({ downloadedBytes: start, updatedAt: checkpointTime });
+        const part = await options.fileStore.getFile(partial!.partOpfsKey);
+        expect(Buffer.compare(new Uint8Array(await part!.arrayBuffer()), payload.subarray(0, start))).toBe(0);
+        checkedCheckpoint = true;
+      }
+      return timedBody(bytes, () => advance(10));
+    });
+    await downloadCloudFileResumable(options);
+    expect(requests[4]).toEqual([slowStart, slowStart + 16 * MiB - 1]);
+    expect(checkedCheckpoint).toBe(true);
+    await checkFinalBytes();
+  });
 
   it('downloads multi-chunk 206 Partial Content slices in order, assembles exact bytes, and cleans up .part state', async () => {
     const fileStore = new IndexedDBFallbackFileStore();

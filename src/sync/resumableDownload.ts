@@ -14,9 +14,9 @@ import {
   type CloudFileEntry,
   normalizeRelativePosixPath,
 } from '@/storage/providers';
+import { MIN_RANGE_BYTES, writeAdaptiveRange } from './adaptiveDownloadRange';
 
-export const RESUMABLE_CHUNK_SIZE_BYTES = 2 * 1024 * 1024;
-export const CHUNKED_DOWNLOAD_THRESHOLD_BYTES = 2 * 1024 * 1024;
+export const CHUNKED_DOWNLOAD_THRESHOLD_BYTES = 256 * 1024;
 export const TRANSIENT_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 
 export interface DownloadProgressInfo {
@@ -62,7 +62,9 @@ export interface ResumableDownloadOptions {
   fileStore: LocalFileStore;
   signal?: AbortSignal;
   onProgress?: (info: DownloadProgressInfo) => void;
+  /** Explicit fixed-size override; by default each download adapts independently. */
   chunkSizeBytes?: number;
+  monotonicNow?: () => number;
   retryDelaysMs?: readonly number[];
   now?: () => number;
 }
@@ -130,6 +132,11 @@ function isPartialCompatible(
   return true;
 }
 
+function isTransportFailure(err: unknown): boolean {
+  return err instanceof TypeError || (err instanceof CloudStorageError &&
+    (err.code === 'NETWORK_ERROR' || err.status === 408 || err.status === 504));
+}
+
 async function readStreamToBytes(
   stream: ReadableStream<Uint8Array>,
   onDelta?: (deltaBytes: number) => void
@@ -168,6 +175,13 @@ async function writeStreamChunkWithFallback(
 ): Promise<number> {
   if (typeof fileStore.writeChunkAtOffset === 'function') {
     return fileStore.writeChunkAtOffset(key, offset, stream, options);
+  }
+  if (offset === 0 || options.truncate) {
+    let previous = 0;
+    return fileStore.writeFromStream(key, stream, (total) => {
+      options.onChunkBytes?.(total - previous);
+      previous = total;
+    });
   }
   const incoming = await readStreamToBytes(stream, options.onChunkBytes);
   const safeOffset = options.truncate ? 0 : Math.max(0, offset);
@@ -222,7 +236,7 @@ async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Downloads a cloud book in chunked `2 MB` HTTP `Range` slices into an OPFS `.part` file
+ * Downloads a cloud book in adaptive HTTP `Range` slices into an OPFS `.part` file
  * with IndexedDB `partialDownloads` checkpoints, `etag`/`rev`/`lastModified` resume validation,
  * `200 OK` fallback & `416` recovery, exponential backoff retries, and clean `.part` promotion.
  */
@@ -236,7 +250,8 @@ export async function downloadCloudFileResumable(
     fileStore,
     signal,
     onProgress,
-    chunkSizeBytes = RESUMABLE_CHUNK_SIZE_BYTES,
+    chunkSizeBytes,
+    monotonicNow = () => performance.now(),
     retryDelaysMs = TRANSIENT_RETRY_DELAYS_MS,
     now = () => Date.now(),
   } = options;
@@ -317,19 +332,16 @@ export async function downloadCloudFileResumable(
   };
 
   const supportsRange = typeof sourceProvider.downloadFileRange === 'function';
-  const chunkThresholdBytes = Math.min(CHUNKED_DOWNLOAD_THRESHOLD_BYTES, chunkSizeBytes);
+  const chunkThresholdBytes = Math.min(CHUNKED_DOWNLOAD_THRESHOLD_BYTES, chunkSizeBytes ?? Infinity);
+  let rangeSize = chunkSizeBytes ?? MIN_RANGE_BYTES;
   let restarts = 0;
 
-  if (supportsRange && (totalSize > chunkThresholdBytes || offset > 0 || totalSize === 0)) {
-    while (totalSize === 0 || offset < totalSize) {
+  if (supportsRange && totalSize > 0 && (totalSize > chunkThresholdBytes || offset > 0)) {
+    while (offset < totalSize) {
       if (signal?.aborted) {
         throw new DOMException('Aborted', 'AbortError');
       }
 
-      const endByte =
-        totalSize > 0
-          ? Math.min(offset + chunkSizeBytes - 1, totalSize - 1)
-          : offset + chunkSizeBytes - 1;
 
       let chunkSucceeded = false;
       let restartFromZeroNeeded = false;
@@ -339,6 +351,8 @@ export async function downloadCloudFileResumable(
         if (signal?.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
+        const requested = Math.min(rangeSize, totalSize - offset);
+        const endByte = offset + requested - 1;
         try {
           const resp = await sourceProvider.downloadFileRange!(cleanRemotePath, {
             startByte: offset,
@@ -353,9 +367,16 @@ export async function downloadCloudFileResumable(
               (resp.rev && expectedRev && resp.rev !== expectedRev) ||
               (resp.lastModified && expectedMtime && resp.lastModified !== expectedMtime));
 
-          if (versionMismatch && restarts < 1) {
+          if (versionMismatch && resp.status !== 200) {
             await resp.stream.cancel().catch(() => {});
             await discardPartialState();
+            if (restarts >= 1) {
+              throw new CloudStorageError({
+                code: 'CONFLICT', providerType: sourceProvider.providerType,
+                message: 'File changed repeatedly during download',
+              });
+            }
+            rangeSize = chunkSizeBytes ?? MIN_RANGE_BYTES;
             totalSize = resp.totalSize ?? totalSize;
             expectedEtag = resp.eTag;
             expectedRev = resp.rev;
@@ -374,43 +395,43 @@ export async function downloadCloudFileResumable(
 
           // Server ignored Range header and sent full 200 OK payload -> reset to byte 0 cleanly
           const serverIgnoredRange = resp.status === 200 && offset > 0;
-          if (serverIgnoredRange) {
-            offset = 0;
-            resumed = false;
+          if (serverIgnoredRange) await discardPartialState();
+
+          if (resp.status === 206 && resp.contentRangeStart !== undefined && resp.contentRangeStart !== offset) {
+            await resp.stream.cancel().catch(() => {});
+            throw new TypeError('Unexpected start of partial response');
           }
 
           let streamDelta = 0;
-          const written = await writeStreamChunkWithFallback(
-            fileStore,
-            partOpfsKey,
-            offset,
-            resp.stream,
-            {
-              truncate: offset === 0 || resp.status === 200,
+          const write = (stream: ReadableStream<Uint8Array>) =>
+            writeStreamChunkWithFallback(fileStore, partOpfsKey, offset, stream, {
+              truncate: offset === 0,
               onChunkBytes: (delta) => {
                 streamDelta += delta;
                 emitProg(offset + streamDelta);
               },
-            }
-          );
-
-          offset += written;
-          if (resp.status === 200 && totalSize === 0) {
-            totalSize = offset;
+            });
+          let written: number;
+          if (resp.status === 206 && chunkSizeBytes === undefined) {
+            const range = await writeAdaptiveRange(resp.stream, requested, monotonicNow, write);
+            written = range.written;
+            rangeSize = range.nextSize;
+          } else {
+            written = await write(resp.stream);
           }
-          if (written === 0 && totalSize === 0) {
-            totalSize = offset;
+          if (resp.status === 200) {
+            if (totalSize > 0 && totalSize !== written) throw new TypeError('Incomplete full response');
+            totalSize = written;
+          } else if (written === 0) {
+            throw new TypeError('Empty partial response');
           }
-          if (offset > 0) {
-            await persistCheckpoint(offset);
-          }
+          const committed = offset + written;
+          if (committed > 0) await persistCheckpoint(committed);
+          offset = committed;
           emitProg(offset);
           chunkSucceeded = true;
 
-          // If server sent full 200 OK body in one response, download is complete.
-          if (resp.status === 200) {
-            totalSize = offset;
-          }
+
           break;
         } catch (err) {
           lastErr = err;
@@ -424,12 +445,16 @@ export async function downloadCloudFileResumable(
             restarts < 1
           ) {
             await discardPartialState();
+            rangeSize = chunkSizeBytes ?? MIN_RANGE_BYTES;
             restarts += 1;
             restartFromZeroNeeded = true;
             break;
           }
           if (!isTransientDownloadError(err) || attempt >= retryDelaysMs.length) {
             break;
+          }
+          if (chunkSizeBytes === undefined && isTransportFailure(err)) {
+            rangeSize = Math.max(MIN_RANGE_BYTES, Math.floor(requested / 4));
           }
           await sleepWithAbort(retryDelaysMs[attempt]!, signal);
         }
@@ -451,12 +476,10 @@ export async function downloadCloudFileResumable(
         throw lastErr;
       }
 
-      if (totalSize > 0 && offset >= totalSize) {
-        break;
-      }
+
     }
   } else {
-    // Small file (<= 2 MB) or provider without downloadFileRange: single direct download with retries
+    // Small or unknown size, or no Range support: stream the full response.
     let singleDone = false;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
