@@ -3,11 +3,18 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Extend device-local font sizes to body and notes; resolve all viewport-dependent size limits in TypeScript.
+- **Active Task**: Import four font faces as a single family and package the user's inglobal font files locally.
 
 ## Active Work Plan (File-Level)
 
-All local typography sizes (baseline `1bcdcef`, 0.37.0):
+Font family packages (baseline `1324ea1`, 0.38.0):
+
+- [x] `src/storage/fontFamilyPackage.ts`, `src/storage/customAssets.ts` — read a bounded `.font.zip` with explicit face names, register four descriptors under one family, retain single-font compatibility.
+- [x] `src/components/SettingsView.tsx`, `src/i18n/{en,ru}.ts`, `src/styles/themeAndAssets.test.ts` — picker and regression tests.
+- [x] `test-books/inglobal-family.font.zip` — local, gitignored artifact from the four original TTFs, byte-for-byte verification.
+- [x] `AGENTS.md`, `README.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — format instructions, minor bump, browser verification and close sessions.
+
+Previous milestone: All local typography sizes (baseline `1bcdcef`, 0.37.0):
 
 - [x] `src/types/reader.ts`, `src/storage/settingsStore.ts`, `src/styles/themePresets.ts` — body/notes local sizes and migration, one JS resolver for profiles and pixel caps.
 - [x] `src/App.tsx`, `src/components/SettingsView.tsx`, `src/components/reader/{ReaderView,PaginatedView}.tsx`, `src/styles/{app,tokens}.css`, `src/i18n/{en,ru}.ts` — Apply caps on resize, wire all controls and layout, remove CSS size limiting.
@@ -95,6 +102,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Font family packages (`0.39.0`, baseline `1324ea1`)**: `npm test` (228/228), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Edge and Firefox imported the user's `inglobal-family.font.zip` through Settings, selected it for body text, and loaded all four 400/700 normal/italic faces after reload. Both browser sessions closed. Gitignored archive entries were verified byte-for-byte against their original TTFs.
 
 - **All local typography sizes (`0.38.0`, baseline `1bcdcef`)**: `npm test` (227/227), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Edge/Firefox exercised the production Settings sliders and actual UTF-8 FB2 chapter/footnote layout: 56/64/32 px at 1280 px and 35/40/26 px at 390 px with maximum preferences. Both browser sessions were closed.
 

@@ -1368,7 +1368,7 @@ export function SettingsView() {
             <input
               ref={fontInputRef}
               type="file"
-              accept=".ttf,.otf,.woff2,.woff"
+              accept=".ttf,.otf,.woff2,.woff,.zip"
               style={{ display: 'none' }}
               onChange={(e) => {
                 void handleImportFont((e.target as HTMLInputElement).files);

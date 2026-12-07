@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import 'fake-indexeddb/auto';
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguagePreference } from '@/i18n';
 import { createWakeLockController } from '@/reader/wakeLock';
@@ -18,6 +19,7 @@ import {
   saveDeviceSettings,
   saveReaderSettings,
   subscribeSyncedSettingsDirty,
+  unregisterFontAssetFromBrowser,
 } from '@/storage';
 import { applyReaderVisualTokens, resolveReaderFontSizes, THEME_PRESETS } from './themePresets';
 
@@ -240,6 +242,42 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       expect(changes).toEqual([]);
     } finally {
       unsubscribe();
+    }
+  });
+
+  it('registers all four package faces as one asset and rejects incomplete families', async () => {
+    const makePackage = async (names: string[]) => {
+      const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
+      for (const [index, name] of names.entries()) {
+        await zip.add(`${name}.ttf`, new Uint8ArrayReader(Uint8Array.of(index + 1)), { level: 0 });
+      }
+      return new File([new Uint8Array(await zip.close())], 'Inglobal Family.font.zip');
+    };
+    class TestFace {
+      constructor(readonly family: string, readonly data: ArrayBuffer, readonly descriptors?: FontFaceDescriptors) {}
+      async load() { return this; }
+    }
+    const added = new Set<TestFace>();
+    vi.stubGlobal('FontFace', TestFace);
+    const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
+    Object.defineProperty(document, 'fonts', { configurable: true, value: added });
+    try {
+      await expect(importCustomFontFile(await makePackage(['regular', 'italic']))).rejects.toThrow('Expected regular');
+      expect(await listCustomAssets('font')).toEqual([]);
+      const asset = await importCustomFontFile(await makePackage(['regular', 'bold', 'italic', 'bold-italic']));
+      expect((await listCustomAssets('font')).map((font) => font.name)).toEqual(['Inglobal Family']);
+      expect([...added].map(({ family, data, descriptors }) => [family, new Uint8Array(data)[0], descriptors])).toEqual([
+        ['Inglobal Family', 1, { weight: '400', style: 'normal' }],
+        ['Inglobal Family', 2, { weight: '700', style: 'normal' }],
+        ['Inglobal Family', 3, { weight: '400', style: 'italic' }],
+        ['Inglobal Family', 4, { weight: '700', style: 'italic' }],
+      ]);
+      unregisterFontAssetFromBrowser(asset.id);
+      expect(added.size).toBe(0);
+    } finally {
+      if (previousFonts) Object.defineProperty(document, 'fonts', previousFonts);
+      else Reflect.deleteProperty(document, 'fonts');
+      vi.unstubAllGlobals();
     }
   });
 

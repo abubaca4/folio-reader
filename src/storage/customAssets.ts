@@ -5,7 +5,8 @@ import { getCustomAsset, listCustomAssets, putCustomAsset } from './db';
 export const CUSTOM_ASSET_SYNC_MAX_BYTES = 10 * 1024 * 1024;
 
 const registeredFontSignatures = new Map<string, string>();
-const loadedFontFaces = new Map<string, FontFace>();
+const loadedFontFaces = new Map<string, FontFace[]>();
+const isFontPackage = (name: string) => /\.font\.zip$/i.test(name);
 const customAssetsListeners = new Set<() => void>();
 
 export function subscribeCustomAssetsChanged(listener: () => void): () => void {
@@ -22,7 +23,7 @@ export function notifyCustomAssetsChanged(): void {
 }
 
 export function sanitizeFontFamilyName(fileName: string): string {
-  const stem = fileName.replace(/\.(ttf|otf|woff2?)$/i, '').trim();
+  const stem = fileName.replace(/\.(font\.zip|ttf|otf|woff2?)$/i, '').trim();
   const cleaned = stem.replace(/[^a-zA-Z0-9\u0400-\u04FF _-]/g, ' ').replace(/\s+/g, ' ').trim();
   return cleaned || 'CustomFont';
 }
@@ -43,6 +44,7 @@ export async function computeAssetSha256Hex(buffer: ArrayBuffer | Uint8Array): P
 
 function guessAssetMime(fileName: string): string {
   const lower = fileName.toLowerCase();
+  if (isFontPackage(lower)) return 'application/zip';
   if (lower.endsWith('.woff2')) return 'font/woff2';
   if (lower.endsWith('.woff')) return 'font/woff';
   if (lower.endsWith('.otf')) return 'font/otf';
@@ -62,32 +64,36 @@ export async function registerFontAssetInBrowser(asset: CustomAssetRecord): Prom
   }
 
   try {
-    const prevFace = loadedFontFaces.get(asset.id);
-    if (prevFace) {
-      document.fonts.delete(prevFace);
-      loadedFontFaces.delete(asset.id);
-    }
-    const buffer = asset.data ?? (await asset.blob.arrayBuffer());
-    const face = new FontFace(asset.name, buffer);
-    const loaded = await face.load();
-    document.fonts.add(loaded);
-    loadedFontFaces.set(asset.id, loaded);
-    registeredFontSignatures.set(asset.id, sig);
+    const faces = isFontPackage(asset.fileName)
+      ? await loadFontPackageFaces(asset)
+      : [await new FontFace(asset.name, asset.data ?? (await asset.blob.arrayBuffer())).load()];
+    installFontFaces(asset.id, sig, faces);
     return true;
   } catch {
     return false;
   }
 }
 
+async function loadFontPackageFaces(asset: CustomAssetRecord) {
+  const { readFontFamilyPackage } = await import('./fontFamilyPackage');
+  const parts = await readFontFamilyPackage(asset.blob);
+  if (typeof FontFace === 'undefined') return [];
+  return Promise.all(parts.map(({ data, weight, style }) => new FontFace(asset.name, data, { weight, style }).load()));
+}
+
+function installFontFaces(assetId: string, sig: string, faces: FontFace[]): void {
+  if (!faces.length || typeof document === 'undefined' || !document.fonts) return;
+  unregisterFontAssetFromBrowser(assetId);
+  for (const face of faces) document.fonts.add(face);
+  loadedFontFaces.set(assetId, faces);
+  registeredFontSignatures.set(assetId, sig);
+}
+
 export function unregisterFontAssetFromBrowser(assetId: string): void {
   registeredFontSignatures.delete(assetId);
-  const face = loadedFontFaces.get(assetId);
-  if (face && typeof document !== 'undefined' && document.fonts) {
-    try {
-      document.fonts.delete(face);
-    } catch {
-      // Ignore font removal errors.
-    }
+  const faces = loadedFontFaces.get(assetId);
+  if (faces && typeof document !== 'undefined' && document.fonts) {
+    for (const face of faces) document.fonts.delete(face);
   }
   loadedFontFaces.delete(assetId);
 }
@@ -101,8 +107,12 @@ export async function registerAllStoredCustomFonts(): Promise<CustomAssetRecord[
 }
 
 export async function importCustomFontFile(file: File): Promise<CustomAssetRecord> {
-  if (!/\.(ttf|otf|woff2?)$/i.test(file.name)) {
+  const packageFile = isFontPackage(file.name);
+  if (!packageFile && !/\.(ttf|otf|woff2?)$/i.test(file.name)) {
     throw new Error(`Unsupported font file: ${file.name}`);
+  }
+  if (packageFile && file.size > (await import('./fontFamilyPackage')).MAX_FONT_PACKAGE_BYTES) {
+    throw new Error('Font package is too large');
   }
   const familyName = sanitizeFontFamilyName(file.name);
   const buffer = await file.arrayBuffer();
@@ -123,8 +133,10 @@ export async function importCustomFontFile(file: File): Promise<CustomAssetRecor
     updatedAt: now,
     deleted: false,
   };
+  const packageFaces = packageFile ? await loadFontPackageFaces(record) : null;
   await putCustomAsset(record);
-  await registerFontAssetInBrowser(record);
+  if (packageFaces) installFontFaces(record.id, `${sha256}:${now}`, packageFaces);
+  else await registerFontAssetInBrowser(record);
   notifyCustomAssetsChanged();
   return record;
 }

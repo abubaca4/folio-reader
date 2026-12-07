@@ -468,6 +468,8 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * Users can select `.ttf`/`.otf`/`.woff2` font files and `.jpg`/`.png`/`.webp` background textures; cache locally in IndexedDB `customAssets` (tracking `id`, `size`, `sha256`, `updatedAt`, and `deleted` tombstones) and register fonts via `FontFace` API / backgrounds via Object URLs.
 
+  * A `.font.zip` is a single font asset containing four root-level faces (`regular`, `bold`, `italic`, `bold-italic` with a supported font extension). Register them under the package basename as one family with explicit 400/700 and normal/italic descriptors; preserve standalone font imports.
+
   * Synchronized across devices via `assets-manifest.json` + binary payloads under `assets/<id>` (`SyncProvider`) with a **10 MB per-asset sync cap** (larger files stay local-only with a non-blocking localized note), immediate live application after download without reload, tombstone deletion propagation, and backend migration support.
 
 * **Typography & Layout Settings** (all wired to CSS custom properties):

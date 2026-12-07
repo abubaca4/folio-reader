@@ -363,7 +363,7 @@ export const en = {
   'settings.clearServiceDataConfirmTitle': 'Reset App & Service Data?',
   'settings.clearServiceDataConfirmBody': 'This will permanently delete all local reading progress, anchors, bookmarks, custom fonts/backgrounds, and reader/device settings ({size}). Cached books in your Library will NOT be deleted.',
   'settings.customAssetsSection': 'Custom Fonts & Background Textures',
-  'settings.importFontBtn': 'Add Font (.ttf/.otf/.woff2)',
+  'settings.importFontBtn': 'Add Font (.ttf/.otf/.woff2/.font.zip)',
   'settings.importBgBtn': 'Add Background (.jpg/.png/.webp)',
   'settings.noCustomFonts': 'No custom fonts cached yet.',
   'settings.noCustomBackgrounds': 'No custom background images cached yet.',

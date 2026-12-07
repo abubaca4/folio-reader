@@ -23,6 +23,10 @@ npm test            # Run Vitest unit tests under timeout watchdog
 npm run build       # Build relocatable static bundle + PWA assets to dist/
 ```
 
+## Import a font family with four faces
+
+In **Settings → Custom Fonts & Background Textures**, import a single `.font.zip` to register regular, bold, italic and bold italic as one selectable family. The archive must contain four root-level files named `regular`, `bold`, `italic` and `bold-italic` with `.ttf`, `.otf`, `.woff` or `.woff2` extensions. Folio Reader uses the archive basename as the family name; the original font files are not modified. Packages use the existing asset sync (10 MiB per asset) and work offline after import. Use a client that supports `.font.zip` to render these families on another device.
+
 ## Dropbox Setup (App Folder + Client-Side PKCE)
 
 Folio Reader connects directly from the browser to Dropbox using **OAuth 2.0 Authorization Code Flow with PKCE** (`token_access_type=offline`) — **zero backend** and **never uses an App secret**.

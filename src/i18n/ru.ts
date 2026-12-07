@@ -367,7 +367,7 @@ export const ru: Record<TranslationKey, string> = {
   'settings.clearServiceDataConfirmTitle': 'Сбросить данные приложения?',
   'settings.clearServiceDataConfirmBody': 'Будут безвозвратно удалены весь локальный прогресс чтения, позиции, закладки, пользовательские шрифты/фоны и настройки читалки/устройства ({size}). Кэшированные книги в Библиотеке НЕ будут удалены.',
   'settings.customAssetsSection': 'Пользовательские шрифты и фоны',
-  'settings.importFontBtn': 'Добавить шрифт (.ttf/.otf/.woff2)',
+  'settings.importFontBtn': 'Добавить шрифт (.ttf/.otf/.woff2/.font.zip)',
   'settings.importBgBtn': 'Добавить фон (.jpg/.png/.webp)',
   'settings.noCustomFonts': 'Пользовательские шрифты пока не добавлены.',
   'settings.noCustomBackgrounds': 'Пользовательские фоны пока не добавлены.',
