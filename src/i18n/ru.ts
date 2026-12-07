@@ -55,6 +55,8 @@ export const ru: Record<TranslationKey, string> = {
   'library.archiveMultiTitle': 'Выберите книгу из архива: {name}',
   'library.parsingProgress': 'Обработка {name} ({percent}%)...',
   'library.parseError': 'Не удалось открыть книгу: {message}',
+    'library.unreadableBook': 'Не удалось прочитать «{name}». Проверьте файл или попробуйте другую копию. История чтения сохранена.',
+    'library.unreadableUpload': 'Файл «{name}» загружен, но прочитать его как книгу не удалось. Загрузите исправленную копию. История чтения сохранена.',
   'library.openSelected': 'Открыть выбранную',
   'library.cancelArchive': 'Отмена',
   'library.recentTitle': 'Недавние книги',

@@ -518,6 +518,41 @@ describe('DropboxProvider', () => {
     await expect(provider.listDirectory('')).rejects.toBeInstanceOf(DropboxApiError);
   });
 
+  it('reads bytes with their rev and performs strict create/update under the sync root', async () => {
+    const path = 'progress-index.json.gz';
+    const bytes = Uint8Array.of(17);
+    const fetchFn = vi.fn<typeof fetch>();
+    const provider = new DropboxProvider({
+      syncFolder: 'sync', fetchFn,
+      tokenStorage: createMockStorage({
+        'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({ accessToken: 'token', expiresAt: Date.now() + 3600000 }),
+      }),
+    });
+    const argAt = (i: number) => JSON.parse(new Headers(fetchFn.mock.calls[i]![1]?.headers).get('Dropbox-API-Arg')!);
+    fetchFn.mockResolvedValueOnce(jsonResponse({ error_summary: 'path/not_found/...' }, 409));
+    expect(await provider.readVersionedSyncFile(path)).toEqual({ data: null, version: null });
+    fetchFn.mockResolvedValueOnce(jsonResponse({}));
+    await provider.writeVersionedSyncFile(path, bytes, null);
+    expect(argAt(1)).toMatchObject({ path: `/sync/${path}`, mode: 'add', strict_conflict: true, autorename: false });
+
+    fetchFn.mockResolvedValueOnce(new Response(bytes, { headers: { 'Dropbox-API-Result': '{"rev":"r1"}' } }));
+    const snapshot = await provider.readVersionedSyncFile(path);
+    expect(snapshot).toEqual({ data: bytes, version: 'r1' });
+    expect(fetchFn.mock.calls[2]![0]).toBe('https://content.dropboxapi.com/2/files/download');
+    expect(argAt(2)).toEqual({ path: `/sync/${path}` });
+    fetchFn.mockResolvedValueOnce(jsonResponse({}));
+    await provider.writeVersionedSyncFile(path, bytes, snapshot.version, 'application/gzip');
+    expect(argAt(3)).toMatchObject({ path: `/sync/${path}`, mode: { '.tag': 'update', update: 'r1' }, strict_conflict: true, autorename: false });
+    expect(fetchFn.mock.calls[3]![0]).toBe('https://content.dropboxapi.com/2/files/upload');
+    for (const [expected, error] of [[null, 'path/conflict/file'], ['old', 'path/conflict/file'], ['deleted', 'path/not_found']] as const) {
+      fetchFn.mockResolvedValueOnce(jsonResponse({ error_summary: error }, 409));
+      await expect(provider.writeVersionedSyncFile(path, bytes, expected)).rejects.toMatchObject({ code: 'CONFLICT' });
+    }
+    fetchFn.mockResolvedValueOnce(new Response(bytes));
+    await expect(provider.readVersionedSyncFile(path)).rejects.toThrow(/revision/);
+    expect(fetchFn).toHaveBeenCalledTimes(8);
+  });
+
   it('maps all official Dropbox API v2 HTTP, tag, and network errors to typed CloudStorageError codes and clean en/ru messages', async () => {
     const createProviderForError = (impl: typeof fetch) =>
       new DropboxProvider({

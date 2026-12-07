@@ -1,6 +1,7 @@
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
-import { deleteChaptersFrom, getBookMetadata, putBookMetadata } from '@/storage/db';
+import { isQuotaExceededError } from '@/storage/cacheManager';
+import { deleteBookContentData, deleteChaptersFrom, getBookMetadata, getFolioDB, putBookMetadata } from '@/storage/db';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { type IngestResult, type ParseProgress, parserRegistry } from './registry';
@@ -52,6 +53,27 @@ export async function ingestFromOpfs(
   req: IngestRequest,
   fileStore: LocalFileStore = getPlatform().fileStore
 ): Promise<IngestResult> {
+  let parsedPath = req.relativePath;
+  try {
+    return await ingest(req, fileStore, (path) => { parsedPath = path; });
+  } catch (error) {
+    // The source has already been written. Never serve old metadata or partial chapters
+    // against those bytes. Leave states, progressIndex and coverThumbnails alone.
+    const pathHash = await computePathHash(parsedPath);
+    await deleteBookContentData(pathHash);
+    if (req.archiveEntryIndex === undefined && !req.archiveInnerPath) {
+      const db = await getFolioDB();
+      const owners = await db.getAllKeysFromIndex('books', 'by-opfsKey', req.opfsKey);
+      await Promise.all(owners.map(deleteBookContentData));
+      // A quota retry still needs the source; corrupt standalone payloads have no owner.
+      if (!isQuotaExceededError(error)) await fileStore.deleteFile(req.opfsKey);
+    }
+    // A selected member can fail independently of other books in the same archive.
+    throw error;
+  }
+}
+
+async function ingest(req: IngestRequest, fileStore: LocalFileStore, selectPath: (path: string) => void): Promise<IngestResult> {
   const rawBlob = await fileStore.getFile(req.opfsKey);
   if (!rawBlob) {
     throw new Error(`Source file not found in local store: ${req.opfsKey}`);
@@ -98,7 +120,8 @@ export async function ingestFromOpfs(
     }
 
     const virtualPath = `${baseArchivePath}::${chosen.decodedPath}`;
-    const pathHash = await computePathHash(virtualPath);
+    selectPath(virtualPath);
+        const pathHash = await computePathHash(virtualPath);
     const existing = await getBookMetadata(pathHash);
     const parser = await parserRegistry.getOrLoadByFormat(chosen.format);
     if (!parser) {

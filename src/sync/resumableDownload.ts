@@ -200,7 +200,7 @@ async function writeStreamChunkWithFallback(
   return incoming.byteLength;
 }
 
-function blobToReadableStream(blob: Blob): ReadableStream<Uint8Array> {
+export function blobToReadableStream(blob: Blob): ReadableStream<Uint8Array> {
   if (typeof blob.stream === 'function') {
     return blob.stream() as unknown as ReadableStream<Uint8Array>;
   }

@@ -101,6 +101,7 @@ export interface BookStateRecord {
   percent: number;
   anchor?: ReadingAnchor;
   bookmarks?: BookmarkItem[];
+  bookmarkTombstones?: Record<string, number>;
   syncBookId?: string;
   perBookOverrides?: Record<string, unknown>;
 }

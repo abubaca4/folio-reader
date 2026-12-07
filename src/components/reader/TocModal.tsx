@@ -8,7 +8,7 @@ export interface TocModalProps {
   metrics: BookChapterMetrics;
   currentChapterIndex: number;
   bookmarks: BookmarkItem[];
-  onSelectChapter: (chapterIndex: number) => void;
+  onSelectChapter: (chapterIndex: number, anchorId?: string) => void;
   onSelectBookmark: (bookmark: BookmarkItem) => void;
   onDeleteBookmark: (bookmarkId: string) => void;
   onClose: () => void;
@@ -60,7 +60,7 @@ function TocBranch({
   expandedIds: Set<string>;
   depth?: number;
   onToggleExpand: (id: string) => void;
-  onSelect: (chapterIndex: number) => void;
+  onSelect: TocModalProps['onSelectChapter'];
 }) {
   const { t } = useI18n();
   if (items.length === 0) return null;
@@ -99,7 +99,7 @@ function TocBranch({
               <button
                 type="button"
                 class={`toc-item-btn ${isActive ? 'toc-item-active' : ''}`}
-                onClick={() => onSelect(item.chapterIndex)}
+                onClick={() => onSelect(item.chapterIndex, item.anchorId)}
               >
                 <span class="toc-item-title">{item.title}</span>
                 <span class="toc-item-meta-row">
@@ -259,8 +259,8 @@ export function TocModal({
                     currentChapterIndex={currentChapterIndex}
                     expandedIds={expandedIds}
                     onToggleExpand={toggleExpand}
-                    onSelect={(idx) => {
-                      onSelectChapter(idx);
+                    onSelect={(idx, anchorId) => {
+                      onSelectChapter(idx, anchorId);
                       onClose();
                     }}
                   />

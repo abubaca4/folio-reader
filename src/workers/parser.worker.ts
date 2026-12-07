@@ -1,39 +1,90 @@
+import { headerPagesFromPort } from '@/parsers/catalogHeaderPort';
+import type { ExtractedCloudBookMetadata, HeaderInfo } from '@/parsers/catalogHeaderCore';
+import type { EpubChapterRequest } from '@/parsers/epubChapterRequest';
 import type { IngestRequest } from '@/parsers/ingestService';
 import type { IngestResult, ParseProgress } from '@/parsers/registry';
+import type { SearchBookOptions } from '@/reader/bookSearchScan';
 import { IndexedDBFallbackFileStore } from '@/storage/db';
 import { OPFSFileStore } from '@/storage/opfsStore';
+import type { ChapterRecord, ZipCodepage } from '@/types/book';
+import type { SearchMatch } from '@/types/reader';
 
-export type WorkerInboundMessage = {
-  id: string;
-  payload: Omit<IngestRequest, 'onProgress'>;
-};
-
-export type WorkerOutboundMessage =
+export interface ParserJobs {
+  cover: { payload: { file: Blob; fileName: string; zipCodepage: ZipCodepage }; result: Blob | null };
+  catalog: { payload: { info: HeaderInfo } & ({ port: MessagePort } | { blob: Blob }); result: ExtractedCloudBookMetadata };
+  ingest: { payload: Omit<IngestRequest, 'onProgress'>; result: IngestResult };
+  chapter: { payload: EpubChapterRequest; result: ChapterRecord };
+  search: { payload: Omit<SearchBookOptions, 'signal' | 'onProgress'>; result: SearchMatch[] };
+}
+export type ParserRequest<K extends keyof ParserJobs> = { id: string; type: K; payload: ParserJobs[K]['payload'] };
+export type WorkerInboundMessage = { [K in keyof ParserJobs]: ParserRequest<K> }[keyof ParserJobs]
+  | { id: string; type: 'cancel-search' };
+export type WorkerOutboundMessage<K extends keyof ParserJobs = keyof ParserJobs> =
   | { id: string; type: 'progress'; progress: ParseProgress }
-  | { id: string; type: 'result'; result: IngestResult }
+  | { id: string; type: 'search-progress'; done: number; total: number }
+  | { id: string; type: 'result'; result: ParserJobs[K]['result'] }
   | { id: string; type: 'error'; message: string };
 
 const workerFileStore = new OPFSFileStore(new IndexedDBFallbackFileStore());
+const searches = new Map<string, AbortController>();
+const send = (msg: WorkerOutboundMessage) => self.postMessage(msg);
 
 self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
-  const { id, payload } = event.data;
+  const job = event.data;
+  const { id } = job;
   try {
-    const { ingestFromOpfs } = await import('@/parsers/ingestService');
-    const result = await ingestFromOpfs(
-      {
-        ...payload,
-        onProgress: (progress) => {
-          const msg: WorkerOutboundMessage = { id, type: 'progress', progress };
-          self.postMessage(msg);
-        },
-      },
-      workerFileStore
-    );
-    const doneMsg: WorkerOutboundMessage = { id, type: 'result', result };
-    self.postMessage(doneMsg);
+    switch (job.type) {
+      case 'cancel-search':
+        searches.get(id)?.abort();
+        return;
+      case 'cover': {
+        const { extractCoverBlob } = await import('@/parsers/coverExtractionCore');
+        const { file, fileName, zipCodepage } = job.payload;
+        send({ id, type: 'result', result: await extractCoverBlob(file, fileName, zipCodepage) });
+        return;
+      }
+      case 'catalog': {
+        const payload = job.payload;
+        try {
+          const { parseCatalogHeader } = await import('@/parsers/catalogHeaderCore');
+          const source = 'port' in payload ? headerPagesFromPort(payload.port) : payload.blob;
+          send({ id, type: 'result', result: await parseCatalogHeader(payload.info, source) });
+        } finally {
+          if ('port' in payload) payload.port.close();
+        }
+        return;
+      }
+      case 'chapter': {
+        const { readEpubChapter } = await import('@/parsers/epubParser');
+        const result = await readEpubChapter(job.payload, workerFileStore);
+        send({ id, type: 'result', result });
+        return;
+      }
+      case 'search': {
+        const controller = new AbortController();
+        searches.set(id, controller);
+        try {
+          const { scanBook } = await import('@/reader/bookSearchScan');
+          const result = await scanBook({
+            ...job.payload, signal: controller.signal,
+            onProgress: (done, total) => send({ id, type: 'search-progress', done, total }),
+          }, workerFileStore);
+          send({ id, type: 'result', result });
+        } finally {
+          searches.delete(id);
+        }
+        return;
+      }
+      case 'ingest': {
+        const { ingestFromOpfs } = await import('@/parsers/ingestService');
+        const result = await ingestFromOpfs({
+          ...job.payload,
+          onProgress: (progress) => send({ id, type: 'progress', progress }),
+        }, workerFileStore);
+        send({ id, type: 'result', result });
+      }
+    }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const errMsg: WorkerOutboundMessage = { id, type: 'error', message };
-    self.postMessage(errMsg);
+    send({ id, type: 'error', message: err instanceof Error ? err.message : String(err) });
   }
 };

@@ -1,4 +1,5 @@
 import type { ParseProgress } from '@/parsers';
+import { BookParseError } from '@/parsers/bookParseError';
 import { importBookFromOpfsFile } from '@/parsers/parserClient';
 import { getPlatform } from '@/platform';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
@@ -7,6 +8,8 @@ import {
   deleteCoverThumbnailForBook,
   deleteCoverThumbnailsBySourcePathKey,
   ensureCoverThumbnailFromBlob,
+  getAsset,
+  deleteBookContentData,
   getBookChapters,
   getBookMetadata,
   getBookState,
@@ -34,10 +37,19 @@ import {
   upsertLocalProgressIndexForBook,
 } from './localHistory';
 import {
+  blobToReadableStream,
   downloadCloudFileResumable,
   type DownloadProgressInfo,
 } from './resumableDownload';
 import type { CloudSyncEngine } from './syncEngine';
+
+async function parseDownloadedBook(options: Parameters<typeof importBookFromOpfsFile>[0]) {
+  try {
+    return await importBookFromOpfsFile(options);
+  } catch (error) {
+    throw new BookParseError(options.fileName, error);
+  }
+}
 
 export interface OpenCloudBookOptions {
   sourceProvider: BookSourceProvider;
@@ -165,23 +177,17 @@ export async function refreshCachedCloudBookFromFile(params: {
   const targetOpfsKey = existingMeta.opfsKey || `raw_${existingMeta.pathHash}_${entry.name}`;
   const sourcePathKey = buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath);
 
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(bytes);
-      controller.close();
-    },
-  });
-  await platform.fileStore.writeFromStream(targetOpfsKey, stream);
+  await platform.fileStore.writeFromStream(targetOpfsKey, blobToReadableStream(file));
 
-  const ingestRes = await importBookFromOpfsFile({
+  const ingestRes = await parseDownloadedBook({
     opfsKey: targetOpfsKey,
     relativePath: localRelPath,
     fileName: entry.name,
     zipCodepage,
   });
   if (ingestRes.kind !== 'book') {
-    return null;
+    await deleteBookContentData(existingMeta.pathHash);
+    throw new BookParseError(entry.name, 'Expected one book, got a multi-book archive');
   }
 
   const blob = await platform.fileStore.getFile(targetOpfsKey);
@@ -205,10 +211,11 @@ export async function refreshCachedCloudBookFromFile(params: {
     (fallbackProgressEntry
       ? {
           pathHash: updatedMeta.pathHash,
-          updatedAt: fallbackProgressEntry.t,
+          updatedAt: fallbackProgressEntry.stateUpdatedAt ?? fallbackProgressEntry.t,
           percent: fallbackProgressEntry.p,
           anchor: fallbackProgressEntry.anchor,
           bookmarks: fallbackProgressEntry.bookmarks,
+                    bookmarkTombstones: fallbackProgressEntry.bookmarkTombstones,
           syncBookId: fallbackProgressEntry.bookId,
           perBookOverrides: fallbackProgressEntry.perBookOverrides,
         }
@@ -334,9 +341,25 @@ export async function handleUploadedCloudBookFile(params: {
     return { updatedHistoryOrCache: Boolean(res), cachedThumbnail: Boolean(res) };
   }
 
-  // Brand-new uploaded book: extract & cache cover thumbnail directly from the local `File`
-  const { extractCoverBlobFromFile } = await import('@/parsers/coverExtractor');
-  const coverBlob = await extractCoverBlobFromFile(file, zipCodepage).catch(() => null);
+  // Validate with the same worker as an open. A book without artwork is valid;
+  // a corrupt book must not silently erase the last usable thumbnail.
+  const store = getPlatform().fileStore;
+  const scratchKey = `upload_${crypto.randomUUID()}`;
+  let parsedHash: string | undefined;
+  let coverBlob: Blob | null = null;
+  try {
+    await store.writeFromStream(scratchKey, blobToReadableStream(file));
+    const parsed = await parseDownloadedBook({ opfsKey: scratchKey, relativePath: scratchKey, fileName: file.name, zipCodepage });
+    if (parsed.kind === 'book') {
+      parsedHash = parsed.metadata.pathHash;
+      if (parsed.metadata.coverAssetId) {
+        coverBlob = (await getAsset(parsedHash, parsed.metadata.coverAssetId))?.blob ?? null;
+      }
+    }
+  } finally {
+    if (parsedHash) await deleteBookContentData(parsedHash);
+    await store.deleteFile(scratchKey);
+  }
   const contentHash = await computeSampledContentHash(file);
   const bookId = `bk_${contentHash.slice(0, 24)}`;
   if (!coverBlob) {
@@ -409,10 +432,11 @@ export async function openOrCacheCloudBook(
     }
 
     // Remote file changed: download & re-parse while preserving reading anchor & recalculating %/fileSize
+    onProgress?.({ stage: 'reading', percent: 2 });
+    const finalOpfsKey = latestMeta.opfsKey || `raw_${expectedPathHash}_${effectiveEntry.name}`;
+    let dl;
     try {
-      onProgress?.({ stage: 'reading', percent: 2 });
-      const finalOpfsKey = latestMeta.opfsKey || `raw_${expectedPathHash}_${effectiveEntry.name}`;
-      const dl = await downloadCloudFileResumable({
+      dl = await downloadCloudFileResumable({
         sourceProvider,
         entry: { ...effectiveEntry, relativePath: cleanRemotePath },
         finalOpfsKey,
@@ -424,7 +448,13 @@ export async function openOrCacheCloudBook(
           onProgress?.({ stage: 'reading', percent: scaled });
         },
       });
-      const reparsed = await importBookFromOpfsFile({
+    } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+      // Download writes a separate .part first. Only a still-cached book is a fallback.
+      if (!(await getBookMetadata(expectedPathHash)) || !(await platform.fileStore.exists(finalOpfsKey))) throw err;
+      return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
+    }
+    const reparsed = await parseDownloadedBook({
         opfsKey: dl.opfsKey,
         relativePath: localRelPath,
         fileName: effectiveEntry.name,
@@ -471,14 +501,8 @@ export async function openOrCacheCloudBook(
           updatedFromCloud: true,
         };
       }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw err;
-      }
-      // Fall back seamlessly to cached copy if download fails offline
-      return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
-    }
-    return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
+    await deleteBookContentData(latestMeta.pathHash);
+    return reparsed;
   }
 
   onProgress?.({ stage: 'reading', percent: 2 });
@@ -496,7 +520,7 @@ export async function openOrCacheCloudBook(
     },
   });
 
-  const ingestRes = await importBookFromOpfsFile({
+  const ingestRes = await parseDownloadedBook({
     opfsKey: downloadRes.opfsKey,
     relativePath: localRelPath,
     fileName: entry.name,
@@ -582,23 +606,6 @@ export async function openOrCacheCloudBook(
         } else {
           restoredState = adopted;
         }
-      } else if (pullRes.outcome === 'skipped' && matchedIndexEntry && (matchedIndexEntry.anchor || matchedIndexEntry.p > 0 || matchedIndexEntry.bookmarks?.length)) {
-        const resolvedAnchor = matchedIndexEntry.anchor
-          ? {
-              ...matchedIndexEntry.anchor,
-              chapterIndex: resolveChapterIndexForAnchor(meta, matchedIndexEntry.anchor),
-            }
-          : undefined;
-        restoredState = {
-          pathHash: meta.pathHash,
-          updatedAt: matchedIndexEntry.t,
-          percent: matchedIndexEntry.p,
-          anchor: resolvedAnchor,
-          bookmarks: matchedIndexEntry.bookmarks,
-          syncBookId: matchedBookId,
-          perBookOverrides: matchedIndexEntry.perBookOverrides,
-        };
-        await putBookState(restoredState);
       } else {
         restoredState = await getBookState(meta.pathHash);
       }
@@ -609,6 +616,16 @@ export async function openOrCacheCloudBook(
     restoredState = await getBookState(meta.pathHash);
   }
 
+  if (matchedIndexEntry && (!restoredState || (matchedIndexEntry.stateUpdatedAt ?? matchedIndexEntry.t) > restoredState.updatedAt)) {
+    const { anchor, bookmarks, bookmarkTombstones, perBookOverrides } = matchedIndexEntry;
+    restoredState = {
+      pathHash: meta.pathHash, updatedAt: matchedIndexEntry.stateUpdatedAt ?? matchedIndexEntry.t,
+      percent: matchedIndexEntry.p, syncBookId: matchedBookId,
+      anchor: anchor && { ...anchor, chapterIndex: resolveChapterIndexForAnchor(meta, anchor) },
+      bookmarks, bookmarkTombstones, perBookOverrides,
+    };
+    await putBookState(restoredState);
+  }
   await upsertLocalProgressIndexForBook(meta, restoredState).catch(() => {});
 
   return {

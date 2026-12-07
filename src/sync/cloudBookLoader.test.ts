@@ -1,10 +1,15 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { setPlatformFileStore } from '@/platform';
+import { BookParseError } from '@/parsers/bookParseError';
+import { importSingleLocalFile } from '@/parsers/localImportHelper';
+import { CloudSyncEngine } from './syncEngine';
+import { upsertLocalProgressIndexForBook } from './localHistory';
+import { getPlatform, setPlatformFileStore } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import {
   clearFolioDBDataForTests,
   getAllCoverThumbnails,
+  getBookChapters,
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
@@ -102,6 +107,88 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
   afterEach(async () => {
     await clearFolioDBDataForTests();
     resetFolioDBForTests();
+  });
+
+  const valid = makeFb2Doc([{ title: 'Chapter One', body: 'Readable paragraph' }]);
+  const invalid = '<html><body><p>Sign in to download</p></body></html>';
+  const anchor = { chapterId: 'sec-0', chapterIndex: 0, blockIndex: 1, charOffset: 4,
+    contextBefore: 'Read', contextAfter: 'able', globalPercent: 40, updatedAt: 555 };
+  const progress = { anchor, percent: 40, updatedAt: 555,
+    bookmarks: [{ id: 'keep', label: 'Here', createdAt: 550, anchor }], bookmarkTombstones: { removed: 554 } };
+
+  function remoteFixture(name = 'Novel.fb2') {
+    let file = new File([valid], name);
+    let revision = 1;
+    const entry = (): CloudFileEntry => ({ id: name, name, relativePath: `Books/${name}`, isFolder: false,
+      size: file.size, mtime: revision, eTag: String(revision) });
+    const provider: BookSourceProvider = {
+      sourceId: 'webdav:nas', providerType: 'webdav', displayName: 'NAS',
+      isAuthenticated: async () => true, authenticate: async () => {}, logout: async () => {},
+      getFileMeta: async () => entry(), listDirectory: async () => [entry()],
+      downloadFileStream: async () => file.stream(),
+    };
+    return { provider, entry, replace(text: string) { revision++; return file = new File([text], name); },
+      open: () => openOrCacheCloudBook({ sourceProvider: provider, entry: entry() }) };
+  }
+
+  it.each(['download', 'upload', 'background'] as const)('rejects a corrupt %s replacement and restores the corrected book without resetting history', async (mode) => {
+    const remote = remoteFixture();
+    const first = await remote.open();
+    if (first.kind !== 'book') throw new Error('Expected book');
+    const pathHash = first.metadata.pathHash;
+    await putBookState({ pathHash, ...progress });
+    await upsertLocalProgressIndexForBook(pathHash);
+    const before = await getPersistedProgressIndex();
+    const file = remote.replace(invalid);
+    const replace = mode === 'download' ? remote.open() : mode === 'background'
+      ? new CloudSyncEngine({ getSyncProvider: () => null, getBookSourceProvider: () => remote.provider }).checkRemoteBookUpdate(first.metadata)
+      : handleUploadedCloudBookFile({ entry: remote.entry(), sourceProvider: remote.provider, existingCachedMeta: first.metadata, file });
+    await expect(replace).rejects.toBeInstanceOf(BookParseError);
+    expect(await getBookMetadata(pathHash)).toBeUndefined();
+    expect(await getBookChapters(pathHash)).toEqual([]);
+    expect(await getBookState(pathHash)).toMatchObject(progress);
+    expect(await getPersistedProgressIndex()).toEqual(before);
+    remote.replace(valid.replace('Readable paragraph', 'Readable paragraph, corrected.'));
+    const corrected = await remote.open();
+    expect(corrected).toMatchObject({ kind: 'book', fromCache: false, state: {
+      anchor: { chapterId: anchor.chapterId, charOffset: anchor.charOffset }, bookmarks: progress.bookmarks,
+      bookmarkTombstones: progress.bookmarkTombstones } });
+    expect(await getPersistedProgressIndex()).toMatchObject([{ bookId: before[0]!.bookId,
+      bookmarks: progress.bookmarks, bookmarkTombstones: progress.bookmarkTombstones }]);
+  });
+
+  it.each(['not a book', invalid, '<FictionBook><body><section><p>  </p></section></body></FictionBook>',
+    '<FictionBook><description><title-info><annotation><p>Intro</p></annotation></title-info></description><body/></FictionBook>'])('rejects unreadable FB2 on first open: %s', async text => {
+    const remote = remoteFixture();
+    remote.replace(text);
+    await expect(remote.open()).rejects.toBeInstanceOf(BookParseError);
+    expect(await getPersistedProgressIndex()).toEqual([]);
+  });
+
+  it('rejects a corrupt new EPUB upload without manufacturing history or leaving temporary files', async () => {
+    const remote = remoteFixture('Novel.epub');
+    const file = remote.replace('Not a ZIP');
+    await expect(handleUploadedCloudBookFile({ entry: remote.entry(), sourceProvider: remote.provider, file })).rejects.toBeInstanceOf(BookParseError);
+    expect(await getPersistedProgressIndex()).toEqual([]);
+    expect(await getPlatform().fileStore.listKeys()).toEqual([]);
+  });
+
+  it('does not advertise a corrupt same-path local file or reset history on a corrected import', async () => {
+    const open = (text: string) => importSingleLocalFile({ file: new File([text], 'Local.fb2'), zipCodepage: 'auto' });
+    const first = await open(valid);
+    if (first.kind !== 'book') throw new Error('Expected book');
+    const pathHash = first.metadata.pathHash;
+    await putBookState({ pathHash, ...progress });
+    await upsertLocalProgressIndexForBook(pathHash);
+    const before = await getPersistedProgressIndex();
+    await expect(open(invalid)).rejects.toThrow();
+    expect(await getPlatform().fileStore.listKeys()).toEqual([]);
+    expect(await getBookMetadata(pathHash)).toBeUndefined();
+    expect(await getPersistedProgressIndex()).toEqual(before);
+    await open(valid.replace('Readable paragraph', 'Readable paragraph, corrected.'));
+    expect(await getBookState(pathHash)).toMatchObject(progress);
+    expect(await getPersistedProgressIndex()).toMatchObject([{ bookId: before[0]!.bookId, p: 40, anchor,
+      bookmarks: progress.bookmarks, bookmarkTombstones: progress.bookmarkTombstones }]);
   });
 
   it('detects remote file version changes across etag/rev, size, and mtime', () => {
@@ -263,6 +350,9 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     ]);
     const v3Bytes = new TextEncoder().encode(v3Text);
     const v3File = new File([v3Bytes], 'Novel.fb2', { type: 'text/xml', lastModified: 40_000 });
+    // A real large File may be impossible to buffer. Only slices/stream may be read.
+    Object.defineProperty(v3File, 'stream', { value: () => new Blob([v3Bytes]).stream() });
+    Object.defineProperty(v3File, 'arrayBuffer', { value: () => { throw new Error('Unexpected full-file read'); } });
     const v3Res = await refreshCachedCloudBookFromFile({
       sourceProvider: provider,
       entry: { ...currentMeta, size: v3Bytes.byteLength, mtime: 40_000, eTag: 'rev-v3' },
@@ -310,6 +400,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
 
     const seededEntry = {
       bookId: 'bid-serial',
+      bookmarkTombstones: { deleted: 4_999 },
       contentHash: 'old-hash',
       pathSuffix: 'books/serialstory.fb2',
       fileName: 'SerialStory.fb2',

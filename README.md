@@ -72,6 +72,10 @@ Open the **Settings** tab in your Dropbox app:
 
 Folio Reader connects directly from your browser to WebDAV servers (Nextcloud, Synology NAS, dufs, rclone, nginx + `ngx_http_dav_module`) as both a **Book Source** and a **Sync Backend** (`/.cloudreader/`).
 
+**Revision-checked sync writes:** The WebDAV server must return a strong `ETag` (e.g. `"r42"`, not `W/"r42"`) on the same `GET` that serves the file. The browser must be able to read that header. For an existing file without a usable tag, the versioned operation stops rather than guessing from `Last-Modified` or issuing an unconditional `PUT`. Enable strong ETags or use Dropbox for sync; WebDAV can still serve books.
+
+Allow and forward `If-Match` and `If-None-Match` unchanged, and verify that the WebDAV handler **enforces** them: on a disposable existing file, a `PUT` with a stale `If-Match` or with `If-None-Match: *` must fail (normally `412`) and leave the bytes untouched. CORS configuration alone does not enforce these conditions. A conflict means the caller must read the latest file and merge before retrying.
+
 When Folio Reader is hosted on GitHub Pages or another origin, your WebDAV server must allow cross-origin requests and preflight (`OPTIONS`) checks. Example `nginx` site snippet:
 
 ```nginx
@@ -84,14 +88,14 @@ location /webdav/ {
 
     add_header Access-Control-Allow-Origin $cors_origin always;
     add_header Access-Control-Allow-Methods "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, MKCOL, MOVE" always;
-    add_header Access-Control-Allow-Headers "Authorization, Content-Type, Depth, If-Modified-Since, Range, Destination, Overwrite" always;
+    add_header Access-Control-Allow-Headers "Authorization, Content-Type, Depth, If-Modified-Since, If-Match, If-None-Match, Range, Destination, Overwrite" always;
     add_header Access-Control-Expose-Headers "Accept-Ranges, ETag, Content-Length, Content-Range, Last-Modified" always;
     add_header Access-Control-Allow-Credentials "true" always;
 
     if ($request_method = OPTIONS) {
         add_header Access-Control-Allow-Origin $cors_origin always;
         add_header Access-Control-Allow-Methods "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, MKCOL, MOVE" always;
-        add_header Access-Control-Allow-Headers "Authorization, Content-Type, Depth, If-Modified-Since, Range, Destination, Overwrite" always;
+        add_header Access-Control-Allow-Headers "Authorization, Content-Type, Depth, If-Modified-Since, If-Match, If-None-Match, Range, Destination, Overwrite" always;
         add_header Access-Control-Max-Age 86400;
         return 204;
     }

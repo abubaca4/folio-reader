@@ -123,6 +123,8 @@ export interface SyncProvider {
   logout(): Promise<void>;
 
   readSyncFile(relativePath: string): Promise<Uint8Array | null>;
+  readVersionedSyncFile?(path: string): Promise<{ data: Uint8Array | null; version: string | null }>;
+  writeVersionedSyncFile?(path: string, data: Uint8Array, expectedVersion: string | null, contentType?: string): Promise<void>;
   writeSyncFile(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
   deleteSyncFile(relativePath: string): Promise<void>;
 }
@@ -161,7 +163,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 | File Path | Format | Purpose & Update Policy | 
 | ----- | ----- | ----- | 
-| `progress-index.json.gz` | Gzipped JSON | Single unified reading history + full state archive of **all previously opened books** sorted newest-first by `t` (unlimited length, including optional unsupported-format progress stubs; UI renders incrementally in batches of 40 via `IntersectionObserver`), plus optional `tombstones?: Record<string, number>` mapping `bookId -> deletedAt` (UTC ms) for multi-device "Remove from history" propagation. Each entry stores `{ bookId, contentHash, pathSuffix, fileName, sourceUri?, sourceId?, providerHashes?, format?, title?, author?, p, t, anchor?, bookmarks?, perBookOverrides? }` (with canonical `sourceUri` `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>`, optional `providerHashes` like Dropbox `content_hash`, structural `ReadingAnchor`, bookmarks, and per-book overrides). Serves Recent Books, cloud folder `%` preview, and full position restoration in **1 request**. | 
+| `progress-index.json.gz` | Gzipped JSON | Single unified reading history + full state archive of **all previously opened books** sorted newest-first by `t` (unlimited length, including optional unsupported-format progress stubs; UI renders incrementally in batches of 40 via `IntersectionObserver`), plus optional `tombstones?: Record<string, number>` mapping `bookId -> deletedAt` (UTC ms) for multi-device "Remove from history" propagation. Each entry stores `{ bookId, contentHash, pathSuffix, fileName, sourceUri?, sourceId?, providerHashes?, format?, title?, author?, p, t, stateUpdatedAt?, anchor?, bookmarks?, bookmarkTombstones?, perBookOverrides? }` (with canonical `sourceUri` `<accountOrLabel>@<providerType>:/<relativePath>` or `<providerType>:/<relativePath>`, optional `providerHashes` like Dropbox `content_hash`, structural `ReadingAnchor`, bookmarks, and per-book overrides). Serves Recent Books, cloud folder `%` preview, and full position restoration in **1 request**. |
 | `settings.json` | JSON | Synced reader preferences only (themes, typography, tap zones, `charsPerPage`, language override — NEVER Device-Local Settings or raw binary assets). | 
 | `assets-manifest.json` & `assets/<id>` | JSON + Binary files | Delta-synchronized custom fonts (`.ttf`/`.otf`/`.woff2`) and background textures (`.jpg`/`.png`/`.webp`) up to **10 MB** per asset (`{ id, kind, name, mimeType, size, sha256, updatedAt, deleted? }` in `assets-manifest.json`, raw binary under `assets/<id>`). Merged by newer `updatedAt` with SHA-256 skip for unchanged binaries, `deleted: true` tombstone propagation, and isolated per-asset error handling so individual failures never break progress/settings sync. | 
 | `cloud-config.json` | JSON | Per-cloud account configuration (`/.cloudreader/cloud-config.json` in Dropbox App Folder with legacy `/cloud-config.json` read fallback; `<syncFolder>/cloud-config.json` inside the unified sync directory in WebDAV, with legacy `.folio-reader/cloud-config.json` read fallback & migration): `{ schemaVersion: 1, booksSubfolder, metadataCatalog: { enabled, lastIndexedAt?, indexedCount? }, updatedAt }`. Dropbox probes existence via `list_folder` before downloading and lists the configured books root before falling back to lazy `create_folder_v2` on `path/not_found` so existing Dropbox setups incur zero `409` console errors. Auto-applied when adding a connection with an empty books subfolder (and at most once per account open/switch in `CloudBrowserView`, never emitting redundant connection store updates when unchanged); updating the subfolder only updates the local pointer + `cloud-config.json` (silently skipping read-only errors) and never moves/renames server folders. |
@@ -200,17 +202,15 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
   * Tapping/clicking the **status bar** triggers an immediate manual sync and updates the displayed last-sync timestamp.
 
-  * Scope sync baselines (`SyncBackendBaseline` in IndexedDB `syncCache`: `entries`, `tombstones`, `lastSyncAt`, `settingsUpdatedAt`) **per sync backend ID** rather than globally. Disabling sync, switching backends, or removing the active sync account NEVER silently wipes local `progressIndex` or settings (removing an account deletes only that removed account's stored baseline and falls back cleanly to Local-only). Syncing with an unbaselined backend performs a safe union merge (newer `updatedAt` wins, respecting explicit tombstones only) instead of treating missing remote entries as deletions.
+  * Scope sync baselines (`SyncBackendBaseline` in IndexedDB `syncCache`: `entries`, `tombstones`, `lastSyncAt`, `settingsUpdatedAt`) **per sync backend ID** rather than globally. Disabling sync, switching backends, or removing the active sync account NEVER silently wipes local `progressIndex` or settings (removing an account deletes only that removed account's stored baseline and falls back cleanly to Local-only). Syncing with an unbaselined backend performs a safe union merge (apply the handoff rules below to shared entries; only explicit tombstones delete history) instead of treating missing remote entries as deletions.
 
   * Switching the **Active Sync Backend** in `CloudConnectionsModal` uses a state-aware transition flow (no standalone Push button): Cloud → Local-only switches immediately preserving local `progressIndex` with a toast; switching to Cloud B probes B first (aborting with `CloudStorageError` toast on failure), pulls immediately without dialog if local `progressIndex` is empty, offers **Upload local history & settings to cloud** vs. **Start with empty cloud history** (+ Cancel) when local is non-empty and B is empty, and offers **Merge histories** / **Use local (overwrite cloud)** / **Use cloud (replace local)** (+ Cancel) when both have data.
 
-* **Conflict Resolution (3-Way Merge)**: Record `sessionBaseUpdatedAt` (the book's `updatedAt` timestamp when the reading session begins) and encapsulate merge decisions in `resolveStateConflict(sessionBaseUpdatedAt, localState, remoteState)` (`src/sync/conflictResolution.ts`):
+* **Device handoff** (`resolveStateConflict`): Compare each position (percent and structural anchor) with the backend baseline, or use the session timestamp when no baseline entry exists. If only one side moved, take that position, including an intentional rewind. If both moved and their editions do not have conflicting content hashes, take the furthest percent. Otherwise use the newer reading-state timestamp (`stateUpdatedAt`, falling back to `t` for legacy entries). Adopt the winning anchor without a prompt. Keep recency (`t`) separate: merely opening a book must not reset its position.
 
-  * If `remote.updatedAt <= sessionBaseUpdatedAt`: remote has no newer changes → local wins silently.
+  * Merge bookmarks independently of position: union by stable ID, retaining the newest `createdAt` for duplicates. Per-entry `bookmarkTombstones` map bookmark IDs to deletion times; retain the latest deletion for each ID and suppress that ID even if it reappears on an offline device. An absent bookmark is not a deletion. These IDs are never reused; removing a bookmark does not delete the book.
 
-  * If `remote.updatedAt > sessionBaseUpdatedAt` and user has NOT moved locally (`local.updatedAt <= sessionBaseUpdatedAt`): remote wins silently → jump immediately to the remote position.
-
-  * If `remote.updatedAt > sessionBaseUpdatedAt` and user HAS moved locally (`local.updatedAt > sessionBaseUpdatedAt`): true conflict → do NOT overwrite remote silently; present a non-blocking conflict banner/dialog comparing Remote vs. Local (% / chapter / timestamp) with **"Jump to cloud"** and **"Keep local"** actions.
+  * **Conditional history writes (CAS)**: Read the current `progress-index.json.gz` bytes and version together, including when merging into a newly selected backend. Dropbox uses its revision for updates and create-only mode for absent files. WebDAV requires a strong, quoted `ETag` exposed on GET; send it unchanged in `If-Match`, or send `If-None-Match: *` when the file was absent. Never downgrade a missing validator to an unconditional update. On a version conflict, re-read and re-merge (at most three attempts). Acknowledge only successfully synchronized state; edits made during an upload remain pending. Providers without the optional versioned methods cannot guarantee atomic writes.
 
 * **Tombstone-Based Multi-Device History Deletion**:
 
@@ -231,6 +231,8 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
     1. Open immediately from local cache (< 200 ms, offline-first) when offline or unauthenticated. When online, run a quick bounded metadata probe (`getFileMeta(relativePath)` with short timeout, falling back cleanly to the cached copy offline/on network error) and compare `eTag`/`rev`/`size`/`mtime`/`lastModified`.
 
     2. If `eTag`, `rev`, `size`, or `mtime` changed, download the updated file to OPFS, re-parse in the Web Worker, **re-resolve the saved structural `ReadingAnchor`** & reading `%` (`recalculateBookStateAfterReplace`) into the updated `fileSize`/`chapterWeights`, update `contentHash`/`progressIndex`, and show a localized refresh toast.
+
+  * A parse failure is not a network failure. If a replacement from a download, upload, background refresh or local import is unreadable, report the parse error and discard the invalid payload and derived cache. Do not silently open stale content, create history for a failed first open, or erase existing identity, percent, anchor, bookmarks or deletion records. Restore saved state when the corrected file is opened.
 
   * When uploading/overwriting a supported cloud book via `CloudBrowserView` `uploadFile`, parse the `File` in the background worker to re-resolve any matching cached book or `progressIndex` reading anchor (via chapter ID/index + fuzzy block/offset) and recalculate `globalPercent` (leaving the saved anchor untouched if the chapter is absent), and extract/cache lossy WebP/JPEG cover thumbnails (`coverThumbnails`, linked via `bookId` and `sourcePathKey`) for both replaced and newly uploaded books without re-downloading.
 
@@ -282,7 +284,7 @@ To guarantee fast reading on Cortex-A53 and prevent truncation/OOM on huge books
 
   * Use random-access ZIP reading (`@zip.js/zip.js`) to extract **only** `META-INF/container.xml`, `content.opf` (metadata + manifest + spine), and NCX/NAV Table of Contents on initial open.
 
-  * Extract and sanitize individual spine XHTML chapters and their referenced images **on demand** (current chapter + 1 adjacent prefetch), caching parsed chapters/blobs in IndexedDB/memory with bounded LRU size.
+  * On an IndexedDB chapter miss, extract and sanitize spine XHTML and its referenced images in the parser worker, not on the UI thread. Share one in-flight request per edition and chapter. Prefetch at most one adjacent chapter at a time; rapid navigation replaces the waiting prefetch target.
 
   * Extract cover image blob for local cache display.
 
@@ -298,11 +300,11 @@ To guarantee fast reading on Cortex-A53 and prevent truncation/OOM on huge books
 
 * **LRU Eviction**:
 
-  * Maintain `lastOpenedAt` and `isPinned` for every cached book.
+  * Update `lastOpenedAt` and `isPinned` atomically on existing cache records; a late touch or pin must never recreate an evicted book. Multiple entries can own the same OPFS archive: eviction, cache removal and history deletion (including synced tombstones) release the raw file only after its last owner is removed.
 
   * Enforce a configurable soft cache limit (e.g., Auto / 500 MB / 1 GB / 2 GB) and handle `QuotaExceededError` gracefully.
 
-  * Evict the **oldest opened unpinned book first** (removing its OPFS file, IndexedDB chapters, footnotes, and assets, while retaining lightweight sync progress metadata). Only evict pinned books as a last resort with a clear warning.
+  * Evict the **oldest opened unpinned book first** (releasing its OPFS ownership and removing its IndexedDB chapters, footnotes, and assets, while retaining lightweight sync progress metadata). Only evict pinned books as a last resort with a clear warning.
 
 * **Cover Display Rule**: Persist compact lossy cover thumbnails (`coverThumbnails` IndexedDB store, max `160×240` px, `image/webp` q=0.78 or `image/jpeg` q=0.80 fallback — never PNG, never inside `progress-index.json.gz`) keyed by canonical `bookId` whenever a book is opened/parsed. Thumbnails survive book-file LRU eviction (`removeBookFromCache` / `evictBook`) so evicted history rows and matched `CloudBrowserView` items still show covers without re-downloading remote files; delete thumbnails only on permanent **"Remove from history"** or app-data reset. Never download uncached remote cloud files just to fetch covers (future Tauri local directory browsing will lazily extract and cache thumbnails locally for all local filesystem books).
 
@@ -414,7 +416,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
 * **Table of Contents (TOC)**:
 
-  * Hierarchical tree with **Expand All / Collapse All** controls.
+  * Hierarchical tree with **Expand All / Collapse All** controls. Preserve EPUB TOC fragments through sanitization. In all three reading modes, resolve the decoded fragment within the target spine chapter after it renders, then show its page or scroll to the element. A missing fragment falls back to that chapter’s start.
 
   * Highlights/underlines the current chapter; displays chapter length (pages) and start `%` / page number.
 
@@ -433,6 +435,8 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 * **Library / File Browser (Recent-First + Library Side Drawer)**:
 
   * **Main Screen (Recent History & Quick Sources Strip)**: Defaults directly to the **Recent Books** list with reading `%` and last-read date (matched from `progress-index.json.gz`), headed by a compact, horizontally scrollable **Quick Sources Strip** (`Open from <Source>` pill chips per enabled `BookSourceProvider` plus `"Open from device"` at the end). Supports drag-and-drop of local files on desktop.
+
+  * Render Recent in batches of 40 without waiting for quota or cache-size scans. Ignore superseded refresh results. Only the latest open or lookup may navigate or change the busy/error UI; cancel, route changes and unmount invalidate late metadata probes, downloads and imports.
 
   * **Compact Top Cache Bar**: A slim single-line bar at the top showing current **Book Cache** size (book payloads only, excluding service data) + a **Clear** button (clears unpinned book cache after confirmation).
 
@@ -478,7 +482,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * `index.html` enables `viewport-fit=cover` so `env(safe-area-inset-*)` reports real hardware insets across iOS Safari, Chrome iOS, Android, and standalone PWA mode.
 
-  * Interactive chrome (the full-width Bottom Control Bar with flush background extension, Status Bar, Side Drawer, Modals, Footnote Overlay, Cover Lightbox, Toast, and Sync Conflict Banner) ALWAYS applies `env(safe-area-inset-*, 0px)` padding directly so controls and close buttons are never clipped by notches, rounded corners, or the Home Indicator (resolving automatically to `0px` when the browser address bar already occupies the bottom edge).
+  * Interactive chrome (the full-width Bottom Control Bar with flush background extension, Status Bar, Side Drawer, Modals, Footnote Overlay, Cover Lightbox, and Toast) ALWAYS applies `env(safe-area-inset-*, 0px)` padding directly so controls and close buttons are never clipped by notches, rounded corners, or the Home Indicator (resolving automatically to `0px` when the browser address bar already occupies the bottom edge).
 
   * The reader canvas (text, compact chapter header, footnote preview, and fullscreen progress bar) reads `--reader-safe-top`, `--reader-safe-bottom`, `--reader-safe-left`, and `--reader-safe-right` (defaulting to `env(safe-area-inset-*, 0px)`). A **Device-Local** setting `extendedReadingArea` (default `false`, never synced to cloud) allows overriding those `--reader-safe-*` variables to `0px` in **fullscreen reading mode** (`reader-shell-fullscreen.reader-shell-extended` / `main-content-fullscreen.main-content-extended`) for edge-to-edge reading under notches and rounded corners, while keeping interactive chrome protected whenever visible.
 

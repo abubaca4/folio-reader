@@ -14,6 +14,7 @@ import {
   WebDavServerIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
+import { BookParseError } from '@/parsers/bookParseError';
 import { loadSavedZipCodepage } from '@/parsers/localImportHelper';
 import { formatCloudHashRoute, parseCloudHashRoute } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
@@ -87,6 +88,7 @@ export interface CloudBrowserViewProps {
   partialRefreshNonce?: number;
   lookupHint?: string | null;
   onBack: () => void;
+  onDirectoryNavigate?: () => void;
   onOpenCloudBook: (entry: CloudFileEntry) => void;
   onCacheOrPinCloudBook: (entry: CloudFileEntry, cachedMeta?: BookMetadata) => void;
   onLibraryRefresh?: () => void;
@@ -297,6 +299,7 @@ export function CloudBrowserView({
   partialRefreshNonce = 0,
   lookupHint,
   onBack,
+  onDirectoryNavigate,
   onOpenCloudBook,
   onCacheOrPinCloudBook,
   onLibraryRefresh,
@@ -442,6 +445,7 @@ export function CloudBrowserView({
       const seq = ++loadSeqRef.current;
       const explicitRefresh = Boolean(options?.explicitRefresh);
 
+      if (options?.historyMode === 'push' || options?.historyMode === 'replace') onDirectoryNavigate?.();
       if (
         options?.historyMode === 'push' &&
         typeof window !== 'undefined' &&
@@ -543,7 +547,7 @@ export function CloudBrowserView({
         }
       }
     },
-    [sourceId]
+    [sourceId, onDirectoryNavigate]
   );
 
   useEffect(() => {
@@ -1227,9 +1231,7 @@ export function CloudBrowserView({
       });
       return;
     }
-    if (!busy) {
-      onOpenCloudBook(entry);
-    }
+    onOpenCloudBook(entry);
   };
 
   const handleHeaderBackClick = () => {
@@ -1368,7 +1370,6 @@ export function CloudBrowserView({
               : t('library.pin')
             : t('library.cacheOffline')
         }
-        disabled={busy}
         onClick={(e) => {
           e.stopPropagation();
           onCacheOrPinCloudBook(entry, cachedMeta);
@@ -1392,7 +1393,9 @@ export function CloudBrowserView({
     const controller = new AbortController();
     uploadAbortRef.current = controller;
     setErrorMsg(null);
+    setCatalogStatusMsg(null);
     const uploadedFiles: File[] = [];
+    const failures: string[] = [];
 
     try {
       for (let i = 0; i < files.length; i++) {
@@ -1417,11 +1420,17 @@ export function CloudBrowserView({
             });
           },
           controller.signal
-        );
+        ).catch((error: unknown) => {
+          if (!controller.signal.aborted) failures.push(formatCloudError(error, t));
+          throw error;
+        });
         uploadedFiles.push(file);
       }
+    } catch {
+      // A later transfer can fail or be cancelled after earlier files were replaced.
+    }
+    try {
       if (uploadedFiles.length > 0) {
-        setCatalogStatusMsg(t('library.uploadComplete', { count: uploadedFiles.length }));
         const refreshedEntries = await loadDirectory(currentPath, {
           explicitRefresh: true,
           historyMode: 'none',
@@ -1456,7 +1465,13 @@ export function CloudBrowserView({
             progressIndex,
             zipCodepage: loadSavedZipCodepage(),
             syncEngine: getCloudSyncEngine(),
-          }).catch(() => null);
+          }).catch((error: unknown) => {
+            failures.push(error instanceof BookParseError
+              ? t('library.unreadableUpload', { name: uploadedFile.name })
+              : formatCloudError(error, t));
+            refreshedAnyHistoryOrCache = true;
+            return null;
+          });
           if (uploadOutcome?.updatedHistoryOrCache) {
             refreshedAnyHistoryOrCache = true;
           }
@@ -1465,14 +1480,12 @@ export function CloudBrowserView({
           onLibraryRefresh?.();
         }
       }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        if (uploadedFiles.length > 0) {
-          await loadDirectory(currentPath, { explicitRefresh: true, historyMode: 'none' });
-        }
-      } else {
-        setErrorMsg(formatCloudError(err, t));
+      if (failures.length) setErrorMsg(failures.join('\n'));
+      else if (uploadedFiles.length && !controller.signal.aborted) {
+        setCatalogStatusMsg(t('library.uploadComplete', { count: uploadedFiles.length }));
       }
+    } catch (err) {
+      setErrorMsg([...failures, formatCloudError(err, t)].join('\n'));
     } finally {
       uploadAbortRef.current = null;
       setUploadProgress(null);

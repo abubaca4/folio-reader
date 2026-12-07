@@ -25,7 +25,6 @@ export interface LibrarySideDrawerProps {
   open: boolean;
   zipCodepage: ZipCodepage;
   devBooks: DevTestBookItem[];
-  busy: boolean;
   syncing?: boolean;
   onChangeZipCodepage: (cp: ZipCodepage) => void;
   onTriggerLocalFilePicker: () => void;
@@ -40,7 +39,6 @@ export function LibrarySideDrawer({
   open,
   zipCodepage,
   devBooks,
-  busy,
   syncing = false,
   onChangeZipCodepage,
   onTriggerLocalFilePicker,
@@ -118,7 +116,6 @@ export function LibrarySideDrawer({
             type="button"
             class="nav-btn drawer-action-btn"
             data-testid="drawer-open-file"
-            disabled={busy}
             onClick={() => {
               onClose();
               onTriggerLocalFilePicker();
@@ -132,7 +129,6 @@ export function LibrarySideDrawer({
             type="button"
             class="nav-btn drawer-action-btn"
             data-testid="drawer-open-cloud"
-            disabled={busy}
             onClick={handleOpenFromCloudClick}
           >
             <CloudIcon className="ui-icon" />
@@ -234,7 +230,6 @@ export function LibrarySideDrawer({
                     key={entry.name}
                     type="button"
                     class="nav-btn drawer-action-btn"
-                    disabled={busy}
                     data-testid={`dev-import-${entry.name}`}
                     onClick={() => {
                       onClose();

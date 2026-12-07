@@ -3,8 +3,7 @@ import { useI18n } from '@/i18n';
 import {
   buildAnchorFromBlock,
   captureVerticalAnchor,
-  measureAnchorRect,
-  resolveAnchorInContainer,
+
 } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
@@ -23,7 +22,7 @@ import {
 import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
-import type { PaginatedTarget } from './PaginatedView';
+import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
 
 export interface ChapterScrollViewProps {
   book: BookMetadata;
@@ -138,9 +137,8 @@ export function ChapterScrollView({
       } else if (initialTarget.kind === 'fraction') {
         const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
         setDocumentScrollY(Math.round(frac * getDocumentMaxScroll()));
-      } else if (initialTarget.kind === 'anchor' && initialTarget.anchor && prose) {
-        const resolved = resolveAnchorInContainer(prose, initialTarget.anchor);
-        const rect = measureAnchorRect(resolved);
+      } else if ((initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') && prose) {
+        const rect = measureReaderTarget(prose, initialTarget);
         const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
         if (rect) {
           setDocumentScrollY(Math.max(0, getDocumentScrollY() + (rect.top - visibleTop) - 12));

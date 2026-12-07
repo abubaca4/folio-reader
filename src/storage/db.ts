@@ -68,6 +68,7 @@ export interface FolioDBSchema extends DBSchema {
     indexes: {
       'by-lastOpenedAt': number;
       'by-isPinned': number;
+      'by-opfsKey': string;
     };
   };
   chapters: {
@@ -136,7 +137,7 @@ export interface FolioDBSchema extends DBSchema {
 }
 
 const DB_NAME = 'folio-reader-db';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 
 let dbPromise: Promise<IDBPDatabase<FolioDBSchema>> | null = null;
 let dbInstance: IDBPDatabase<FolioDBSchema> | null = null;
@@ -144,11 +145,14 @@ let dbInstance: IDBPDatabase<FolioDBSchema> | null = null;
 export function getFolioDB(): Promise<IDBPDatabase<FolioDBSchema>> {
   if (!dbPromise) {
     dbPromise = openDB<FolioDBSchema>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
+      upgrade(db, oldVersion, _newVersion, tx) {
         if (!db.objectStoreNames.contains('books')) {
           const books = db.createObjectStore('books', { keyPath: 'pathHash' });
           books.createIndex('by-lastOpenedAt', 'lastOpenedAt');
           books.createIndex('by-isPinned', 'isPinned');
+        }
+        if (oldVersion < 7) {
+          tx.objectStore('books').createIndex('by-opfsKey', 'opfsKey');
         }
         if (!db.objectStoreNames.contains('chapters')) {
           const chapters = db.createObjectStore('chapters', {
@@ -239,6 +243,21 @@ export async function putBookMetadata(book: BookMetadata): Promise<void> {
 export async function getBookMetadata(pathHash: string): Promise<BookMetadata | undefined> {
   const db = await getFolioDB();
   return db.get('books', pathHash);
+}
+
+export async function updateCachedBookFields(
+  pathHash: string,
+  fields: Partial<Pick<BookMetadata, 'isPinned' | 'lastOpenedAt'>>
+): Promise<BookMetadata | undefined> {
+  const db = await getFolioDB();
+  const tx = db.transaction('books', 'readwrite');
+  const book = await tx.store.get(pathHash);
+  if (book) {
+    Object.assign(book, fields);
+    await tx.store.put(book);
+  }
+  await tx.done;
+  return book;
 }
 
 export async function listBooks(): Promise<BookMetadata[]> {
@@ -358,33 +377,25 @@ export async function getAsset(
   return record;
 }
 
-async function deleteByPathHashIndex(
-  storeName: 'chapters' | 'footnotes' | 'assets',
-  pathHash: string
-): Promise<void> {
+/** Release the book and its parsed rows together, electing at most one last owner to unlink the file. */
+export async function deleteBookContentData(pathHash: string) {
   const db = await getFolioDB();
-  const tx = db.transaction(storeName, 'readwrite');
-  const index = tx.store.index('by-pathHash');
-  let cursor = await index.openKeyCursor(pathHash);
-  while (cursor) {
-    await tx.store.delete(cursor.primaryKey);
-    cursor = await cursor.continue();
-  }
-  await tx.done;
-}
-
-/**
- * Deletes cached book metadata, chapters, footnotes, and assets while preserving
- * `states` progress metadata so reading progress survives cache eviction.
- */
-export async function deleteBookContentData(pathHash: string): Promise<void> {
+  const tx = db.transaction(['books', 'chapters', 'footnotes', 'assets'], 'readwrite');
+  const books = tx.objectStore('books');
+  const meta = await books.get(pathHash);
+  // All three primary keys start with pathHash; their second part is a number or string,
+  // both of which sort below an array in IndexedDB. Range deletes never load blob values.
+  const range = IDBKeyRange.bound([pathHash], [pathHash, []], false, true);
   await Promise.all([
-    deleteByPathHashIndex('chapters', pathHash),
-    deleteByPathHashIndex('footnotes', pathHash),
-    deleteByPathHashIndex('assets', pathHash),
+    books.delete(pathHash),
+    tx.objectStore('chapters').delete(range),
+    tx.objectStore('footnotes').delete(range),
+    tx.objectStore('assets').delete(range),
   ]);
-  const db = await getFolioDB();
-  await db.delete('books', pathHash);
+  const key = meta?.opfsKey;
+  const releasedKey = key && !(await books.index('by-opfsKey').count(key)) ? key : undefined;
+  await tx.done;
+  return { meta, releasedKey };
 }
 
 export async function putBookState(state: BookStateRecord): Promise<void> {
@@ -691,15 +702,18 @@ export async function deleteCoverThumbnailsBySourcePathKey(
   const cleanKey = sourcePathKey.trim().toLowerCase();
   if (!cleanKey) return 0;
   const db = await getFolioDB();
-  const rows = await db.getAll('coverThumbnails');
+  const tx = db.transaction('coverThumbnails', 'readwrite');
   const exclude = exceptBookId?.trim();
   let deleted = 0;
-  for (const row of rows) {
-    if (row.sourcePathKey?.toLowerCase() === cleanKey && (!exclude || row.bookId !== exclude)) {
-      await db.delete('coverThumbnails', row.bookId);
+  let cursor = await tx.store.openCursor();
+  while (cursor) {
+    if (cursor.value.sourcePathKey?.toLowerCase() === cleanKey && cursor.primaryKey !== exclude) {
+      await cursor.delete();
       deleted += 1;
     }
+    cursor = await cursor.continue();
   }
+  await tx.done;
   if (deleted > 0) {
     notifyCoverThumbnailsUpdated();
   }

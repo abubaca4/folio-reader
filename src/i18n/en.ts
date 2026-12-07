@@ -53,6 +53,8 @@ export const en = {
   'library.archiveMultiTitle': 'Select book from archive: {name}',
   'library.parsingProgress': 'Parsing {name} ({percent}%)...',
   'library.parseError': 'Failed to open book: {message}',
+    'library.unreadableBook': 'Could not read “{name}”. Check the file or try another copy. Your reading history has not been removed.',
+    'library.unreadableUpload': '“{name}” was uploaded, but could not be read as a book. Upload a corrected copy. Your reading history has not been removed.',
   'library.openSelected': 'Open selected',
   'library.cancelArchive': 'Cancel',
   'library.recentTitle': 'Recent Books',

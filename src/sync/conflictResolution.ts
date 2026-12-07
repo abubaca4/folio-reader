@@ -1,26 +1,52 @@
-import type { BookStateRecord } from '@/types/book';
+import type { BookStateRecord, BookmarkItem } from '@/types/book';
 
-export type SyncConflictResolution =
-  | { outcome: 'local-silent'; winner: BookStateRecord }
-  | { outcome: 'remote-silent'; winner: BookStateRecord }
-  | { outcome: 'conflict'; local: BookStateRecord; remote: BookStateRecord };
+type Marks = Pick<BookStateRecord, 'bookmarks' | 'bookmarkTombstones'>;
 
-/**
- * 3-way state conflict resolution using the session's initial base timestamp:
- * - Remote has no newer updates than session base -> keep local silently.
- * - Remote is newer and user has NOT moved locally -> adopt remote silently.
- * - Remote is newer and user HAS moved locally -> surface interactive conflict.
- */
+// Bookmark IDs are never reused. Keep deletion evidence even after every known copy is gone.
+export function mergeBookmarks(a: Marks, b: Marks): Marks {
+  const deleted = new Map<string, number>();
+  for (const marks of [a, b]) {
+    for (const [id, at] of Object.entries(marks.bookmarkTombstones ?? {})) {
+      deleted.set(id, Math.max(at, deleted.get(id) ?? 0));
+    }
+  }
+  const live = new Map<string, BookmarkItem>();
+  for (const mark of [...(a.bookmarks ?? []), ...(b.bookmarks ?? [])]) {
+    const prev = live.get(mark.id);
+    if (!deleted.has(mark.id) && (!prev || mark.createdAt > prev.createdAt ||
+      (mark.createdAt === prev.createdAt && JSON.stringify(mark) > JSON.stringify(prev)))) {
+      live.set(mark.id, mark);
+    }
+  }
+  return {
+    ...(a.bookmarks || b.bookmarks || deleted.size ? { bookmarks: [...live.values()].sort((x, y) =>
+      y.createdAt - x.createdAt || (x.id < y.id ? -1 : 1)) } : {}),
+    ...(deleted.size ? { bookmarkTombstones: Object.fromEntries(deleted) } : {}),
+  };
+}
+
+export function samePosition(a: BookStateRecord, b: BookStateRecord): boolean {
+  return Math.round(a.percent * 100) === Math.round(b.percent * 100) &&
+    a.anchor?.chapterId === b.anchor?.chapterId && a.anchor?.chapterIndex === b.anchor?.chapterIndex &&
+    a.anchor?.blockIndex === b.anchor?.blockIndex && a.anchor?.charOffset === b.anchor?.charOffset;
+}
+
+export type SyncConflictResolution = { outcome: 'local-silent' | 'remote-silent'; winner: BookStateRecord };
+
 export function resolveStateConflict(
-  sessionBaseUpdatedAt: number,
-  localState: BookStateRecord,
-  remoteState: BookStateRecord
+  base: number | BookStateRecord | undefined,
+  local: BookStateRecord,
+  remote: BookStateRecord,
+  sameEdition = true
 ): SyncConflictResolution {
-  if (remoteState.updatedAt <= sessionBaseUpdatedAt) {
-    return { outcome: 'local-silent', winner: localState };
-  }
-  if (localState.updatedAt <= sessionBaseUpdatedAt) {
-    return { outcome: 'remote-silent', winner: remoteState };
-  }
-  return { outcome: 'conflict', local: localState, remote: remoteState };
+  const moved = (s: BookStateRecord) => base !== undefined && (typeof base === 'number' ? s.updatedAt > base : !samePosition(s, base));
+  const localMoved = moved(local);
+  const remoteMoved = moved(remote);
+  const takeRemote = localMoved !== remoteMoved ? remoteMoved :
+    sameEdition && localMoved && local.percent !== remote.percent ? remote.percent > local.percent :
+      remote.updatedAt > local.updatedAt;
+  return {
+    outcome: takeRemote ? 'remote-silent' : 'local-silent',
+    winner: { ...(takeRemote ? remote : local), ...mergeBookmarks(local, remote) },
+  };
 }

@@ -3,7 +3,11 @@ import { CacheManager } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
-import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parser.worker';
+import type { SearchBookOptions } from '@/reader/bookSearchScan';
+import type { ParserJobs, ParserRequest, WorkerOutboundMessage } from '@/workers/parser.worker';
+import { serveHeaderPages, type HeaderPageReader } from './catalogHeaderPort';
+import type { HeaderInfo } from './catalogHeaderCore';
+import { epubChapterRequest } from './epubChapterRequest';
 import { type IngestResult, PARSER_VERSION, type ParseProgress } from './registry';
 
 let workerInstance: Worker | null = null;
@@ -14,30 +18,36 @@ function getParserWorker(): Worker | null {
     return null;
   }
   if (!workerInstance) {
-    workerInstance = new Worker(new URL('../workers/parser.worker.ts', import.meta.url), {
-      type: 'module',
-    });
+    try {
+      workerInstance = new Worker(new URL('../workers/parser.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+    } catch {
+      // Workers can be unavailable even when the constructor exists (e.g. sandboxed embeds).
+      return null;
+    }
   }
   return workerInstance;
 }
 
-function runWorkerIngest(
-  payload: WorkerInboundMessage['payload'],
-  onProgress?: (progress: ParseProgress) => void
-): Promise<IngestResult> {
-  const worker = getParserWorker();
-  if (!worker) {
-    return import('./ingestService').then(({ ingestFromOpfs }) =>
-      ingestFromOpfs({ ...payload, onProgress })
-    );
-  }
-
-  return new Promise<IngestResult>((resolve, reject) => {
+function dispatch<K extends keyof ParserJobs>(
+  worker: Worker, type: K, payload: ParserJobs[K]['payload'],
+  { onProgress, onSearchProgress, signal, transfer }: {
+    transfer?: Transferable[];
+    onProgress?: (progress: ParseProgress) => void;
+    onSearchProgress?: SearchBookOptions['onProgress'];
+    signal?: AbortSignal;
+  } = {}
+): Promise<ParserJobs[K]['result']> {
+  return new Promise((resolve, reject) => {
     const id = `job-${++msgCounter}`;
-    const handleMessage = (event: MessageEvent<WorkerOutboundMessage>) => {
+    const cancel = () => worker.postMessage({ id, type: 'cancel-search' });
+    const handleMessage = (event: MessageEvent<WorkerOutboundMessage<K>>) => {
       if (event.data.id !== id) return;
       if (event.data.type === 'progress') {
         onProgress?.(event.data.progress);
+      } else if (event.data.type === 'search-progress') {
+        if (!signal?.aborted) onSearchProgress?.(event.data.done, event.data.total);
       } else if (event.data.type === 'result') {
         cleanup();
         resolve(event.data.result);
@@ -48,18 +58,74 @@ function runWorkerIngest(
     };
     const handleError = (err: ErrorEvent) => {
       cleanup();
+      if (workerInstance === worker) {
+        workerInstance = null;
+        worker.terminate();
+      }
       reject(new Error(err.message || 'Parser worker failed'));
     };
     const cleanup = () => {
       worker.removeEventListener('message', handleMessage);
       worker.removeEventListener('error', handleError);
+      signal?.removeEventListener('abort', cancel);
     };
 
     worker.addEventListener('message', handleMessage);
     worker.addEventListener('error', handleError);
-    const outbound: WorkerInboundMessage = { id, payload };
-    worker.postMessage(outbound);
+    signal?.addEventListener('abort', cancel, { once: true });
+    const outbound: ParserRequest<K> = { id, type, payload };
+    try {
+      worker.postMessage(outbound, transfer ?? []);
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
   });
+}
+
+function runWorkerIngest(payload: ParserJobs['ingest']['payload'], onProgress?: (progress: ParseProgress) => void) {
+  const worker = getParserWorker();
+  if (worker) return dispatch(worker, 'ingest', payload, { onProgress });
+  return import('./ingestService').then(({ ingestFromOpfs }) => ingestFromOpfs({ ...payload, onProgress }));
+}
+
+export function runWorkerChapter(book: BookMetadata, chapterIndex: number) {
+  const worker = getParserWorker();
+  if (worker) return dispatch(worker, 'chapter', epubChapterRequest(book, chapterIndex));
+  return import('./epubParser').then(({ loadEpubChapter }) => loadEpubChapter(book, chapterIndex));
+}
+
+export function runWorkerCover(file: File, zipCodepage: ZipCodepage = 'auto') {
+  const worker = getParserWorker();
+  if (worker) return dispatch(worker, 'cover', { file, fileName: file.name, zipCodepage });
+  return import('./coverExtractionCore').then(({ extractCoverBlob }) => extractCoverBlob(file, file.name, zipCodepage));
+}
+
+export async function runWorkerCatalogHeader(info: HeaderInfo, source: Blob | HeaderPageReader) {
+  const worker = getParserWorker();
+  if (!worker) {
+    const { parseCatalogHeader } = await import('./catalogHeaderCore');
+    return parseCatalogHeader(info, source);
+  }
+  if (typeof source !== 'function') return dispatch(worker, 'catalog', { info, blob: source });
+  const { port1, port2 } = new MessageChannel();
+  let providerError: unknown;
+  serveHeaderPages(port1, source, error => { providerError = error; });
+  try {
+    return await dispatch(worker, 'catalog', { info, port: port2 }, { transfer: [port2] });
+  } catch (error) {
+    throw providerError ?? error;
+  } finally {
+    port1.close();
+    port2.close();
+  }
+}
+
+export function runWorkerSearch(options: SearchBookOptions) {
+  const { signal, onProgress, ...payload } = options;
+  const worker = getParserWorker();
+  if (worker) return dispatch(worker, 'search', payload, { onSearchProgress: onProgress, signal });
+  return import('@/reader/bookSearchScan').then(({ scanBook }) => scanBook(options));
 }
 
 /**
@@ -122,6 +188,7 @@ export async function importBookFromOpfsFile(options: {
   relativePath: string;
   fileName: string;
   zipCodepage?: ZipCodepage;
+  archiveInnerPath?: string;
   archiveEntryIndex?: number;
   onProgress?: (progress: ParseProgress) => void;
 }): Promise<IngestResult> {
@@ -136,6 +203,7 @@ export async function importBookFromOpfsFile(options: {
         fileName: options.fileName,
         zipCodepage: options.zipCodepage,
         archiveEntryIndex: options.archiveEntryIndex,
+        archiveInnerPath: options.archiveInnerPath,
       },
       (prog) => {
         const scaled = 20 + Math.round(prog.percent * 0.8);

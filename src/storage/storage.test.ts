@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPlatform } from '@/platform';
-import { CacheManager, CacheQuotaExceededError } from './cacheManager';
+import { CacheManager, CacheQuotaExceededError, removeBookPayload } from './cacheManager';
 import {
   computeThumbnailDimensions,
   generateCoverThumbnailBlob,
@@ -12,6 +12,8 @@ import {
   getBookMetadata,
   getBookState,
   getCoverThumbnail,
+  getFolioDB,
+  getPersistedProgressIndex,
   IndexedDBFallbackFileStore,
   listBooks,
   listCustomAssets,
@@ -20,6 +22,7 @@ import {
   putChaptersBatch,
   putCoverThumbnail,
   putCustomAsset,
+  putPersistedProgressIndex,
   resetFolioDBForTests,
 } from './db';
 import { sanitizeOpfsKey } from './opfsStore';
@@ -109,6 +112,92 @@ describe('storage & LRU cache manager', () => {
     // Reading state for evicted b1 is preserved!
     expect(await getBookState('b1')).toEqual({ pathHash: 'b1', updatedAt: 999, percent: 42.5 });
     expect((await listBooks()).map((b) => b.pathHash)).toEqual(['b3', 'b2']);
+  });
+
+  it('does not resurrect a book removed while pinning waits for persistence', async () => {
+    const cache = new CacheManager(new IndexedDBFallbackFileStore());
+    const book = makeBook({ pathHash: 'pending-pin' });
+    await putBookMetadata(book);
+    let resume!: (persisted: boolean) => void;
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    vi.spyOn(cache, 'ensurePersistentStorage').mockImplementation(() => new Promise((resolve) => {
+      resume = resolve;
+      started();
+    }));
+    const pin = cache.setPinned(book.pathHash, true);
+    await waiting;
+    await cache.removeFromHistory(book.pathHash);
+    resume(true);
+    expect(await pin).toBeUndefined();
+    expect(await getBookMetadata(book.pathHash)).toBeUndefined();
+  });
+
+  it('does not let a stale touch overwrite a newer pin or resurrect deleted metadata', async () => {
+    const cache = new CacheManager(new IndexedDBFallbackFileStore());
+    const book = makeBook({ pathHash: 'pending-touch' });
+    await putBookMetadata(book);
+    const touch = cache.touchBookOpened(book.pathHash);
+    // Queue a replacement transaction directly behind the touch read, before its result arrives.
+    const db = await getFolioDB();
+    await db.put('books', { ...book, isPinned: true, title: 'Updated' });
+    await touch;
+    expect(await getBookMetadata(book.pathHash)).toMatchObject({ isPinned: true, title: 'Updated' });
+
+    const secondTouch = cache.touchBookOpened(book.pathHash);
+    await getFolioDB();
+    await db.delete('books', book.pathHash);
+    await secondTouch;
+    expect(await getBookMetadata(book.pathHash)).toBeUndefined();
+  });
+
+  it.each(['history', 'lru', 'payload'] as const)('keeps the pinned archive sibling after %s removal', async (mode) => {
+    const store = new IndexedDBFallbackFileStore();
+    const cache = new CacheManager(store);
+    const key = 'anthology.zip';
+    const books = ['first', 'second'].map((name, i) => makeBook({
+      pathHash: name, syncBookId: name, opfsKey: key, archiveInnerPath: `${name}.fb2`,
+      relativePath: `${key}::${name}.fb2`, sourceUri: `webdav:/${key}`, contentHash: name,
+      fileSize: 300 * 1024 * 1024, isPinned: i === 1,
+    }));
+    await store.writeBytes(key, new Uint8Array([1, 2, 3]));
+    await putPersistedProgressIndex(books.map(b => ({
+      bookId: b.pathHash, contentHash: b.pathHash, fileName: b.fileName,
+      pathSuffix: b.relativePath, sourceUri: b.sourceUri, p: 42, t: 1000,
+    })));
+    for (const book of books) {
+      await putBookMetadata(book);
+      await putBookState({ pathHash: book.pathHash, percent: 42, updatedAt: 1000 });
+      await putChaptersBatch([{ pathHash: book.pathHash, chapterIndex: 0, chapterId: 'ch', title: 'Ch',
+        html: '<p>Hello</p>', charCount: 5, cumulativeCharOffset: 0, blockCount: 1 }]);
+    }
+
+    if (mode === 'history') await cache.removeFromHistory('first');
+    else if (mode === 'lru') await cache.enforceSoftLimit('500mb');
+    else await removeBookPayload('first', store);
+    expect(await store.exists(key)).toBe(true);
+    expect(await getBookMetadata('first')).toBeUndefined();
+    expect(await getBookChapters('first')).toHaveLength(0);
+    expect(await getBookMetadata('second')).toMatchObject({ isPinned: true, opfsKey: key });
+    expect(await getBookChapters('second')).toHaveLength(1);
+    expect(await getBookState('second')).toMatchObject({ percent: 42 });
+    expect(Boolean(await getBookState('first'))).toBe(mode !== 'history');
+    expect((await getPersistedProgressIndex()).map(e => e.bookId).sort())
+      .toEqual(mode === 'history' ? ['second'] : ['first', 'second']);
+
+    await removeBookPayload('second', store);
+    expect(await store.exists(key)).toBe(false);
+  });
+
+  it('unlinks the last shared file exactly once when both removals run concurrently', async () => {
+    const store = new IndexedDBFallbackFileStore();
+    const key = 'concurrent.zip';
+    await store.writeBytes(key, new Uint8Array([1]));
+    for (const pathHash of ['a', 'b']) await putBookMetadata(makeBook({ pathHash, opfsKey: key }));
+    const unlink = vi.spyOn(store, 'deleteFile');
+    await Promise.all(['a', 'b'].map(id => removeBookPayload(id, store)));
+    expect(unlink).toHaveBeenCalledTimes(1);
+    expect(await store.exists(key)).toBe(false);
   });
 
   it('recovers from QuotaExceededError by evicting unpinned books and retrying', async () => {

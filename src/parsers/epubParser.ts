@@ -10,7 +10,7 @@ import {
   putFootnotesBatch,
 } from '@/storage/db';
 import type {
-  AssetRecord,
+
   BookMetadata,
   ChapterRecord,
   FootnoteRecord,
@@ -18,6 +18,7 @@ import type {
 } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { escapeAttr, escapeHtml, resolvePosixPath } from '@/utils/xmlSanitize';
+import { epubChapterRequest, type EpubChapterRequest } from './epubChapterRequest';
 import { type BookFormatParser, PARSER_VERSION, type ParseContext } from './registry';
 import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
 
@@ -599,6 +600,8 @@ export function sanitizeEpubXhtml(
         headingBuf = '';
       }
 
+      const fragmentId = attrs.id || attrs['xml:id'] || (local === 'a' ? attrs.name : undefined);
+      const idAttr = fragmentId ? ` id="${escapeAttr(fragmentId)}"` : '';
       if (local === 'img' || (local === 'image' && (attrs['xlink:href'] || attrs.href))) {
         const src = attrs.src ?? attrs['xlink:href'] ?? attrs.href ?? '';
         if (src && !src.startsWith('data:') && !/^https?:\/\//i.test(src)) {
@@ -608,7 +611,7 @@ export function sanitizeEpubXhtml(
             const alt = attrs.alt ?? '';
             const blockAttr = blockDepth === 0 && footnoteAsideDepth === 0 ? ` data-block="${blockCount++}"` : '';
             targetParts().push(
-              `<img data-asset="${escapeAttr(resolved)}" alt="${escapeAttr(alt)}" class="folio-book-image"${blockAttr} />`
+              `<img data-asset="${escapeAttr(resolved)}" alt="${escapeAttr(alt)}" class="folio-book-image"${idAttr}${blockAttr} />`
             );
           }
         }
@@ -616,6 +619,9 @@ export function sanitizeEpubXhtml(
       }
 
       if (local === 'a') {
+        if (attrs.name && attrs.name !== fragmentId) {
+          targetParts().push(`<span id="${escapeAttr(attrs.name)}"></span>`);
+        }
         const href = attrs.href ?? '';
         const epubType = (attrs['epub:type'] ?? '').toLowerCase();
         const role = (attrs.role ?? '').toLowerCase();
@@ -629,20 +635,20 @@ export function sanitizeEpubXhtml(
             ? href.slice(1)
             : resolvePosixPath(chapterPath, href, true) + (href.includes('#') ? `#${href.split('#')[1]}` : '');
           targetParts().push(
-            `<a href="#fn-${escapeAttr(noteId)}" data-footnote="${escapeAttr(noteId)}" class="folio-footnote-ref">`
+            `<a href="#fn-${escapeAttr(noteId)}" data-footnote="${escapeAttr(noteId)}" class="folio-footnote-ref"${idAttr}>`
           );
         } else if (/^https?:\/\//i.test(href)) {
           targetParts().push(
-            `<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer">`
+            `<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer"${idAttr}>`
           );
         } else {
-          targetParts().push('<span>');
+          targetParts().push(`<a${idAttr}>`);
         }
         return;
       }
 
       if (ALLOWED_HTML_TAGS.has(local)) {
-        const idAttr = attrs.id ? ` id="${escapeAttr(attrs.id)}"` : '';
+
         let blockAttr = '';
         if (BLOCK_TAGS.has(local) && footnoteAsideDepth === 0) {
           if (blockDepth === 0) {
@@ -874,16 +880,23 @@ export async function loadEpubChapter(
   chapterIndex: number,
   fileStore: LocalFileStore = getPlatform().fileStore
 ): Promise<ChapterRecord> {
+  return readEpubChapter(epubChapterRequest(book, chapterIndex), fileStore);
+}
+
+export async function readEpubChapter(
+  book: EpubChapterRequest, fileStore: LocalFileStore
+): Promise<ChapterRecord> {
+  const { chapterIndex, spineHref } = book;
   const cached = await getChapter(book.pathHash, chapterIndex);
   if (cached) {
     return cached;
   }
-  const spineHref = book.spineHrefs?.[chapterIndex];
+
   if (!spineHref) {
     throw new Error(`EPUB spine index ${chapterIndex} out of bounds`);
   }
   if (!book.opfsKey) {
-    throw new Error(`EPUB book ${book.title} has no OPFS archive key`);
+    throw new Error(`EPUB book ${book.pathHash} has no OPFS archive key`);
   }
 
   let archiveBlob = await fileStore.getFile(book.opfsKey);
@@ -912,7 +925,6 @@ export async function loadEpubChapter(
     const xhtml = await readEntryText(chapterEntry);
     const parsed = sanitizeEpubXhtml(xhtml, spineHref, book.pathHash);
 
-    const assetsToStore: AssetRecord[] = [];
     for (const assetPath of parsed.referencedAssets) {
       const existing = await getAsset(book.pathHash, assetPath);
       if (existing) continue;
@@ -920,17 +932,14 @@ export async function loadEpubChapter(
       if (assetEntry) {
         const mime = guessMimeFromPath(assetPath);
         const blob = await readEntryBlob(assetEntry, mime);
-        assetsToStore.push({
+        // Persist each image before inflating the next (some spines contain entire comics).
+        await putAssetsBatch([{
           pathHash: book.pathHash,
           assetId: assetPath,
           mimeType: mime,
           blob,
-        });
+        }]);
       }
-    }
-
-    if (assetsToStore.length > 0) {
-      await putAssetsBatch(assetsToStore);
     }
     if (parsed.footnotes.length > 0) {
       await putFootnotesBatch(parsed.footnotes);
@@ -940,7 +949,7 @@ export async function loadEpubChapter(
       pathHash: book.pathHash,
       chapterIndex,
       chapterId: spineHref,
-      title: parsed.title || book.toc.find((t) => t.chapterIndex === chapterIndex)?.title || `Chapter ${chapterIndex + 1}`,
+      title: parsed.title || book.fallbackTitle || `Chapter ${chapterIndex + 1}`,
       html: parsed.html,
       charCount: parsed.charCount,
       cumulativeCharOffset: 0,

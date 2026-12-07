@@ -3,6 +3,10 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { h, render } from 'preact';
+import { act } from 'preact/test-utils';
+import * as cloudLoader from '@/sync/cloudBookLoader';
+import * as parserClient from '@/parsers/parserClient';
+import type { IngestResult } from '@/parsers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
@@ -56,6 +60,12 @@ import {
 import { CloudConnectionsModal } from './library/CloudConnectionsModal';
 import { MetadataCatalogScanControl } from './library/MetadataCatalogScanControl';
 import { formatShortDate, LibraryView } from './LibraryView';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 function createMemoryKV(initial: Record<string, string> = {}): DropboxKeyValueStorage {
   const map = new Map<string, string>(Object.entries(initial));
@@ -1602,6 +1612,157 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     unsubUpdated();
   });
 
+  it('renders Recent before quota scans finish and ignores an older scan after refresh', async () => {
+    await putBookMetadata(makeBook());
+    const breakdown = await new CacheManager().getStorageBreakdown();
+    const slow = deferred<typeof breakdown>();
+    const stats = vi.spyOn(CacheManager.prototype, 'getStorageBreakdown')
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValue({ ...breakdown, bookCacheBytes: 123 });
+    try {
+      render(h(LibraryView, {}), host);
+      await vi.waitFor(() => expect(host.querySelector('[data-testid="book-row-book-hash-1"]')).not.toBeNull());
+      expect(stats).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('[data-testid="book-cache-size"]')?.textContent).toBe('—');
+      host.querySelector<HTMLButtonElement>('[data-testid="pin-btn-book-hash-1"]')!.click();
+      const cacheSize = () => host.querySelector('[data-testid="book-cache-size"]')?.textContent;
+      await vi.waitFor(() => expect(cacheSize()).toContain('123'));
+      await act(async () => { slow.resolve({ ...breakdown, bookCacheBytes: 456 }); });
+      expect(cacheSize()).toContain('123');
+    } finally {
+      stats.mockRestore();
+    }
+  });
+
+  describe('library open intent', () => {
+    const sourceId = 'webdav:race';
+    const remoteEntry = (name: string): CloudFileEntry => ({
+      id: name, name, relativePath: name, isFolder: false, size: 100, mtime: 500, eTag: 'new',
+    });
+    const row = (key: string) => host.querySelector<HTMLElement>(`[data-testid="book-row-${key}"]`);
+    const busy = () => host.querySelector('[data-testid="parse-progress"]')?.textContent;
+    const result = (pathHash: string): cloudLoader.OpenCloudBookResult => ({
+      kind: 'book', metadata: makeBook({ pathHash }), fromCache: false,
+    });
+
+    async function setup() {
+      const store = getConnectionStore();
+      store.upsertWebDavConnection({ sourceId, displayName: 'Race', baseUrl: 'https://nas.example/dav', booksRootPath: '' });
+      const meta = vi.fn(async (path: string): Promise<CloudFileEntry | null> => remoteEntry(path));
+      const provider: BookSourceProvider = {
+        sourceId, providerType: 'webdav', displayName: 'Race', isAuthenticated: async () => true,
+        authenticate: async () => {}, logout: async () => {}, getFileMeta: meta,
+        listDirectory: async () => [], downloadFileStream: vi.fn(),
+      };
+      vi.spyOn(store, 'getBookSourceProvider').mockReturnValue(provider);
+      await putBookMetadata(makeBook({ pathHash: 'A', relativePath: 'A.fb2', fileName: 'A.fb2',
+        sourceId, opfsKey: 'books/A', remoteEtag: 'old' }));
+      await putPersistedProgressIndex([{ bookId: 'B', fileName: 'B.fb2', pathSuffix: 'B.fb2',
+        contentHash: 'hash-B', sourceId, sourceUri: 'webdav:/B.fb2', p: 5, t: 1 }]);
+      render(h(LibraryView, {}), host);
+      await vi.waitFor(() => expect(row('cloud:B')).not.toBeNull());
+      return meta;
+    }
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('does not navigate on a stale cached probe, or start a stale uncached download', async () => {
+      const meta = await setup();
+      const a = deferred<CloudFileEntry | null>();
+      const b = deferred<CloudFileEntry | null>();
+      meta.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+      const load = vi.spyOn(cloudLoader, 'openOrCacheCloudBook');
+      row('A')!.click();
+      await vi.waitFor(() => expect(meta).toHaveBeenCalledWith('A.fb2'));
+      row('cloud:B')!.click();
+      await vi.waitFor(() => expect(meta).toHaveBeenCalledWith('B.fb2'));
+      await act(async () => { a.resolve(null); });
+      expect(window.location.hash).toBe('#/library');
+      // A new device picker supersedes B even if the user picks no file.
+      host.querySelector<HTMLButtonElement>('[data-testid="quick-source-local"]')!.click();
+      await act(async () => { b.resolve(remoteEntry('B.fb2')); });
+      expect(load).not.toHaveBeenCalled();
+      expect(window.location.hash).toBe('#/library');
+    });
+
+    it('keeps B busy and opens only B when a superseded download completes', async () => {
+      await setup();
+      const a = deferred<cloudLoader.OpenCloudBookResult>();
+      const b = deferred<cloudLoader.OpenCloudBookResult>();
+      const load = vi.spyOn(cloudLoader, 'openOrCacheCloudBook')
+        .mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+      row('A')!.click();
+      await vi.waitFor(() => expect(busy()).toContain('A.fb2'));
+      row('cloud:B')!.click();
+      await vi.waitFor(() => expect(busy()).toContain('B.fb2'));
+      const first = load.mock.calls[0]![0];
+      expect(first.signal?.aborted).toBe(true);
+      await act(async () => {
+        first.onProgress?.({ stage: 'reading', percent: 99 });
+        a.resolve(result('A'));
+      });
+      expect(busy()).toContain('B.fb2');
+      expect(window.location.hash).toBe('#/library');
+      b.resolve(result('B'));
+      await vi.waitFor(() => expect(window.location.hash).toBe('#/reader/B'));
+    });
+
+    it('does not open an archive entry after a device import supersedes it and is cancelled', async () => {
+      await setup();
+      const archive = deferred<IngestResult>();
+      const device = deferred<IngestResult>();
+      const read = vi.spyOn(parserClient, 'importBookStream').mockResolvedValueOnce({
+        kind: 'archive-directory', opfsKey: 'books/archive', archivePath: 'local/archive.zip', archiveName: 'archive.zip',
+        entries: ['A', 'B'].map((name, entryIndex) => ({ entryIndex, decodedPath: name, fileName: name,
+          format: 'fb2', uncompressedSize: 1, compressedSize: 1 })),
+      }).mockReturnValueOnce(device.promise);
+      vi.spyOn(parserClient, 'importArchiveEntryFromOpfs').mockReturnValue(archive.promise);
+      const pick = (name: string) => {
+        host.querySelector<HTMLButtonElement>('[data-testid="quick-source-local"]')!.click();
+        const input = host.querySelector<HTMLInputElement>('[data-testid="file-input"]')!;
+        Object.defineProperty(input, 'files', { configurable: true, value: [new File(['test'], name)] });
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      pick('archive.zip');
+      await vi.waitFor(() => expect(host.querySelector('[data-testid="archive-picker"] li')).not.toBeNull());
+      host.querySelector<HTMLElement>('[data-testid="archive-picker"] li')!.click();
+      pick('device.fb2');
+      await act(async () => { archive.resolve({ kind: 'book', metadata: makeBook() }); });
+      expect(busy()).toContain('device.fb2');
+      host.querySelector<HTMLButtonElement>('[data-testid="cloud-download-cancel-btn"]')!.click();
+      await act(async () => {
+        read.mock.calls[1]![0].onProgress?.({ stage: 'reading', percent: 99 });
+        device.resolve({ kind: 'book', metadata: makeBook() });
+      });
+      expect(busy()).toBeUndefined();
+      expect(window.location.hash).toBe('#/library');
+    });
+
+    it.each(['route-away', 'unmount', 'cancel'])('ignores a late download after %s', async (action) => {
+      await setup();
+      const gate = deferred<cloudLoader.OpenCloudBookResult>();
+      const load = vi.spyOn(cloudLoader, 'openOrCacheCloudBook').mockReturnValue(gate.promise);
+      row('cloud:B')!.click();
+      await vi.waitFor(() => expect(busy()).toContain('B.fb2'));
+      if (action === 'route-away') window.location.hash = '#/settings';
+      else if (action === 'unmount') render(null, host);
+      else host.querySelector<HTMLButtonElement>('[data-testid="cloud-download-cancel-btn"]')!.click();
+      await act(async () => { gate.resolve(result('B')); });
+      expect(window.location.hash).toBe(action === 'route-away' ? '#/settings' : '#/library');
+      await vi.waitFor(() => expect(load.mock.calls[0]![0].signal?.aborted).toBe(true));
+      expect(busy()).toBeUndefined();
+    });
+
+    it('shows the localized parse error instead of opening the cached book on a corrupt replacement', async () => {
+      await setup();
+      vi.spyOn(cloudLoader, 'openOrCacheCloudBook').mockRejectedValue(new Error('Invalid EPUB'));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      row('A')!.click();
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Failed to open book: Invalid EPUB'));
+      expect(window.location.hash).toBe('#/library');
+    });
+  });
+
   it('renders 650+ Recent books incrementally in batches of 40 via IntersectionObserver with lazy cover attributes', async () => {
     const entries: ProgressIndexEntry[] = Array.from({ length: 650 }, (_, i) => ({
       bookId: `bk_bulk_${i}`,
@@ -1816,6 +1977,8 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     const dropboxRemoteFiles = new Map<string, Uint8Array>();
     const webdavRemoteFiles = new Map<string, Uint8Array>();
+    const webdavVersions = new Map<string, number>();
+    const webdavETag = (url: string) => `"rev-${webdavVersions.get(url) ?? 0}"`;
     let webdavProbeStatus = 200;
 
     const remotePopulatedEntries: ProgressIndexEntry[] = [
@@ -1857,15 +2020,23 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
           }
           const bytes = webdavRemoteFiles.get(url);
           return bytes
-            ? new Response(new Uint8Array(bytes), { status: 200 })
+            ? new Response(new Uint8Array(bytes), { headers: { ETag: webdavETag(url) } })
             : new Response('Not found', { status: 404 });
         }
         if (method === 'MKCOL') {
           return new Response('', { status: 201 });
         }
         if (method === 'PUT') {
+          const headers = new Headers(init?.headers);
+          const exists = webdavRemoteFiles.has(url);
+          const match = headers.get('If-Match');
+          if ((match !== null && (!exists || match !== webdavETag(url))) ||
+              (headers.get('If-None-Match') === '*' && exists)) {
+            return new Response(null, { status: 412 });
+          }
           webdavRemoteFiles.set(url, new Uint8Array(init?.body as Uint8Array));
-          return new Response('', { status: 204 });
+          webdavVersions.set(url, (webdavVersions.get(url) ?? 0) + 1);
+          return new Response(null, { status: 204 });
         }
       }
       return new Response('', { status: 200 });

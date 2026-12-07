@@ -119,12 +119,13 @@ export async function linkImportedLocalBook(
       !matchedIndexEntry ||
       (!matchedIndexEntry.anchor &&
         matchedIndexEntry.p <= 0 &&
-        !matchedIndexEntry.bookmarks?.length)
+        !matchedIndexEntry.bookmarks?.length && !matchedIndexEntry.bookmarkTombstones)
     ) {
       return;
     }
     const existingLocal = await getBookState(meta.pathHash);
-    if (!existingLocal || matchedIndexEntry.t > existingLocal.updatedAt) {
+    const stateUpdatedAt = matchedIndexEntry.stateUpdatedAt ?? matchedIndexEntry.t;
+    if (!existingLocal || stateUpdatedAt > existingLocal.updatedAt) {
       const resolvedAnchor = matchedIndexEntry.anchor
         ? {
             ...matchedIndexEntry.anchor,
@@ -133,10 +134,11 @@ export async function linkImportedLocalBook(
         : undefined;
       await putBookState({
         pathHash: meta.pathHash,
-        updatedAt: matchedIndexEntry.t,
+        updatedAt: stateUpdatedAt,
         percent: matchedIndexEntry.p,
         anchor: resolvedAnchor,
         bookmarks: matchedIndexEntry.bookmarks,
+        bookmarkTombstones: matchedIndexEntry.bookmarkTombstones,
         syncBookId: matchedBookId,
         perBookOverrides: matchedIndexEntry.perBookOverrides,
       });

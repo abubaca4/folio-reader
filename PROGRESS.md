@@ -2,12 +2,28 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — adaptive cloud downloads
-- **Active Task**: Adapt HTTP range sizes to actual throughput, including a fast-to-slow transition during a request.
+- **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
+- **Active Task**: Preserve bookmarks and offline progress, harden cache ownership, and avoid blocking or stale reader/library actions before adding providers.
 
 ## Active Work Plan (File-Level)
 
-Goal: Sequential 64 KiB–16 MiB adaptive downloads with durable resume offsets.
+Goal: PC → phone handoff without losing progress or bookmarks, responsive library and reader on older phones. Baseline `68d9c5b`, 0.35.0. Resume from unchecked tasks; do not revert other completed slices.
+
+1. [x] `src/sync/{syncEngine,conflictResolution,bookIdentity,localHistory}.ts`, `src/types/book.ts`, `src/components/reader/ReaderView.tsx` (sync/bookmark handlers), `src/sync/syncEngine.test.ts`, `src/reader/reader.test.ts` (conflict tests) — merge simultaneous position changes by furthest progress, preserve explicit bookmark deletion, acknowledge uploads only after success, use fresh remote state incl. backend merge.
+2. [x] Provider-side conditional progress writes (caller owns re-read/merge on conflict).
+   - [x] `src/storage/{providers,connectionStore}.ts`, `src/storage/{dropbox/DropboxProvider,webdav/WebDavProvider}.ts` — optional versioned methods, lazy forwarding and atomic preconditions.
+   - [x] `src/storage/{dropbox/DropboxProvider,webdav/WebDavProvider}.test.ts`, `README.md` — tested success, missing files and stale writes; documented WebDAV validators and CORS. Watchdog: 24 provider tests passed excluding the engine/UI roundtrip. Full suite during parallel edits: 162 passed, 17 failed; roundtrip blocked by `settingsDirty is not defined` in `CloudSyncEngine.runSyncCycle`. Repeat full suite and typecheck at task 8.
+3. [x] `src/storage/{cacheManager,db}.ts`, `src/storage/storage.test.ts` — atomic pin/touch without resurrection; release shared archive only when last owner removed, including tombstone paths.
+4. [x] `src/reader/chapterLoader.ts`, `src/parsers/{parserClient,epubParser}.ts`, `src/workers/parser.worker.ts`, `src/components/reader/ContinuousScrollView.tsx`, dedicated worker/loader tests — worker cold chapter load, single in-flight extraction, bounded cache/prefetch, inspect other reader parsing paths.
+5. [x] `src/components/LibraryView.tsx`, `src/components/LibraryView.test.ts` — render history in batches without waiting for quota scans; last user action wins over stale opens/lookup/metadata probes.
+6. [x] `src/components/reader/{TocModal,ReaderView,PaginatedView,ChapterScrollView,ContinuousScrollView}.tsx` (navigation only), `src/reader/` fragment tests — navigate to fragment inside a spine chapter in all modes; fallback if absent.
+7. [x] `src/sync/cloudBookLoader.ts`, `src/sync/cloudBookLoader.test.ts`, `src/i18n/{en,ru}.ts`, import helpers as needed — distinguish corrupt replacement from a transport failure, retain valid progress and report parse failure clearly.
+   - [x] Follow up worker audit: `src/parsers/{parserClient,epubParser,coverExtractor,headerMetadata}.ts`, `src/workers/parser.worker.ts`, `src/sync/syncEngine.ts` remote reparse; preserve fragment IDs on links/images and move outstanding heavy work off the UI path.
+   - [x] Corrected local-import timestamp: restore from reading-state time, not last-open time; preserve legacy `t` fallback. Invalid standalone files no longer leave orphan raw payloads.
+   - [x] Integration review: `src/sync/{syncEngine,conflictResolution}.ts` and tests — first-sync timestamps, evicted/reopened history, empty-target precondition, pending first-open writes, settings pull overlap. `src/components/LibraryView.test.ts` — exercise a realistic WebDAV validator.
+8. [x] `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — synchronize spec and version; run watchdog tests, typecheck, production build and targeted browser checks. Record any limits/next steps.
+
+Previous milestone: Sequential 64 KiB–16 MiB adaptive downloads with durable resume offsets.
 
 - [x] `src/sync/adaptiveDownloadRange.ts`, `src/sync/resumableDownload.ts` — throughput policy, prefix checkpoint on slowdown, smaller network retries, keep 200 and fixed-range paths intact.
 - [x] `src/sync/resumableDownload.test.ts` — cover acceleration, in-flight slowdown, retry and byte integrity with a simulated clock.
@@ -60,7 +76,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Last Verified State
 
-- **Last Commit**: `84c15df` (`0.34.5`); adaptive downloads verified in the `0.35.0` working tree.
+- **Last Commit**: `68d9c5b` (`0.35.0`); handoff and reader reliability changes verified in the uncommitted `0.36.0` working tree. `npm test`: 221/221 across 20 files, including damaged-file recovery, concurrent CAS and last-intent tests. `npm run typecheck`, `npm run build`, `git diff --check` passed; startup 225.18 kB raw / 63.71 kB gzip.
+- **Browser smoke**: Real production parser worker, EPUB ingestion, cold chapter load and same-chapter fragment navigation forward and back in paginated mode at 1280×800 on Edge and Firefox. No live cloud accounts used. Mobile-device stress, 275+ MB EPUB, and full offline PWA checks were not repeated.
 - **Adaptive downloads (`0.35.0`)**: `npm test` (163 passed), `npm run typecheck`, `npm run build` (startup 220.92 kB / 61.71 kB gzip). Edge and Firefox both wrote a 24 MiB fixture through real OPFS with simulated body transfer timings: reached 16 MiB, checkpointed at byte 5,767,168 during slowdown, requested 145,636 bytes next and produced byte-identical output. This is a correctness check, not a live network benchmark.
 - **File actions verification (`0.34.5`)**: `npm run typecheck`, `npm test` (156 tests), `npm run build` (startup bundle within budget). Playwright with a mock WebDAV listing in Edge and Firefox at widths 320, 390 and 1280 px: opening `⋮` left the long ZIP filename row dimensions unchanged; both action buttons stacked vertically within the viewport.
 - **Prior milestone (`0.34.4`)**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 17 files, 156 tests passed in 8.29s), `npm run build` (0 warnings; `folio-reader@0.34.4`, lazy `dist/assets/SettingsView-wuOFp3Rd.js` `26.10 kB`, lazy `dist/assets/LibraryView-CkHA6o_P.js` `45.03 kB`, main entry `dist/assets/index-psoGQbZT.js` `220.92 kB` / `61.71 kB` gzip, 151 modules, `PWA v2.0.0` `dist/sw.js` precaching 45 entries / `943.38 KiB`)
@@ -70,5 +87,5 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Known Issues & Exact Next Step
 
-- **Known Issues**: None.
-- **Exact Next Step**: Begin **Phase 4.3b** — implement **Google Drive (`drive.appdata`)** dedicated lazy `SyncProvider` and wire it cleanly into `ConnectionStore` & `CloudConnectionsModal`.
+- **Known limitations**: Three Zed buffers showed stale TypeScript diagnostics despite the passing on-disk checks; reload from disk before saving. Versioned WebDAV requires strong ETags exposed to the browser. Physical low-end device benchmarks remain outstanding.
+- **Exact Next Step**: Validate handoff with the user's own two devices and cloud account before beginning **Phase 4.3b** — implement **Google Drive (`drive.appdata`)** dedicated lazy `SyncProvider` and wire it cleanly into `ConnectionStore` & `CloudConnectionsModal`.

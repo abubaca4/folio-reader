@@ -1,36 +1,58 @@
-import { getAsset, getChapter } from '@/storage';
+import { runWorkerChapter } from '@/parsers/parserClient';
+import { getAsset, getChapter } from '@/storage/db';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 
-export async function loadBookChapter(
+const inFlight = new Map<string, Promise<ChapterRecord | undefined>>();
+
+function chapterKey(book: BookMetadata, index: number): string {
+  return JSON.stringify([
+    book.pathHash, book.opfsKey, book.archiveInnerPath, book.parserVersion, book.contentHash,
+    book.providerHash, book.remoteRev, book.remoteEtag, book.remoteMtime, book.remoteLastModified,
+    book.fileSize, index,
+  ]);
+}
+
+export function loadBookChapter(
   book: BookMetadata,
   chapterIndex: number
 ): Promise<ChapterRecord | undefined> {
-  if (chapterIndex < 0 || chapterIndex >= book.chapterCount) {
-    return undefined;
+  if (!Number.isInteger(chapterIndex) || chapterIndex < 0 || chapterIndex >= book.chapterCount) {
+    return Promise.resolve(undefined);
   }
-  if (book.format === 'epub') {
-    const { loadEpubChapter } = await import('@/parsers/epubParser');
-    return loadEpubChapter(book, chapterIndex);
+  const key = chapterKey(book, chapterIndex);
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const request = getChapter(book.pathHash, chapterIndex)
+    .then((cached) => cached ?? (book.format === 'epub' ? runWorkerChapter(book, chapterIndex) : undefined))
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
+  return request;
+}
+
+// One speculative extraction at a time; rapid navigation replaces the waiting target.
+let prefetching = false;
+let nextPrefetch: { book: BookMetadata; index: number } | undefined;
+
+async function drainPrefetch(): Promise<void> {
+  prefetching = true;
+  try {
+    while (nextPrefetch) {
+      const { book, index } = nextPrefetch;
+      nextPrefetch = undefined;
+      await loadBookChapter(book, index).catch(() => undefined);
+    }
+  } finally {
+    prefetching = false;
   }
-  return getChapter(book.pathHash, chapterIndex);
 }
 
 export function prefetchAdjacentChapters(book: BookMetadata, chapterIndex: number): void {
-  if (book.format !== 'epub') return;
-  const targets = [chapterIndex + 1, chapterIndex - 1].filter(
-    (idx) => idx >= 0 && idx < book.chapterCount
-  );
-  for (const idx of targets) {
-    void getChapter(book.pathHash, idx).then(async (cached) => {
-      if (!cached) {
-        const { loadEpubChapter } = await import('@/parsers/epubParser');
-        return loadEpubChapter(book, idx).catch(() => {
-          // Prefetch failures are non-fatal; chapter will load on demand if opened.
-        });
-      }
-      return undefined;
-    });
-  }
+  nextPrefetch = undefined;
+  if (book.format !== 'epub' || book.chapterCount < 2) return;
+  const index = chapterIndex + 1 < book.chapterCount ? chapterIndex + 1 : chapterIndex - 1;
+  if (inFlight.has(chapterKey(book, index))) return;
+  nextPrefetch = { book, index };
+  if (!prefetching) void drainPrefetch();
 }
 
 /**

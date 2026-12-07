@@ -211,6 +211,8 @@ export class Fb2Parser implements BookFormatParser {
     let bodyDepth = 0;
     let bodyMode: 'none' | 'main' | 'notes' = 'none';
     let seenMainBody = false;
+        let rootName: string | undefined;
+        let readableBody = false;
     let frontMatterEmitted = false;
 
     const emitFrontMatterIfApplicable = () => {
@@ -350,7 +352,8 @@ export class Fb2Parser implements BookFormatParser {
 
     const handleOpenTag = (rawTagName: string, attrs: Record<string, string>) => {
       const name = rawTagName.toLowerCase();
-      tagStack.push(name);
+      rootName ??= name;
+            tagStack.push(name);
 
       if (name === 'binary') {
         inBinary = true;
@@ -670,6 +673,7 @@ export class Fb2Parser implements BookFormatParser {
           const assetId = stripHashPrefix(getAttr(attrs, 'l:href', 'xlink:href', 'href'));
           const alt = getAttr(attrs, 'alt') ?? '';
           if (assetId) {
+            if (activeFrame) readableBody = true;
             appendHtml(
               `<img data-asset="${escapeAttr(assetId)}" alt="${escapeAttr(alt)}" class="folio-book-image"${blockAttr()} />`
             );
@@ -717,6 +721,9 @@ export class Fb2Parser implements BookFormatParser {
         }
       }
 
+      if (!readableBody && (activeTarget === 'body' || activeTarget === 'title') && /\S/.test(text)) {
+        readableBody = true;
+      }
       if (activeTarget === 'title') {
         const top = sectionStack[sectionStack.length - 1];
         if (top) top.titleParts.push(text);
@@ -1047,6 +1054,11 @@ export class Fb2Parser implements BookFormatParser {
       xmlStream.close();
     } finally {
       reader.releaseLock();
+    }
+
+    if (rootName !== 'fictionbook' || !seenMainBody || !readableBody || chapterIndexCounter === 0) {
+      await Promise.all(pendingWrites);
+      throw new Error('Expected a FictionBook document with readable body content');
     }
 
     flushChapters();

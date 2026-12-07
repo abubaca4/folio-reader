@@ -17,7 +17,7 @@ import {
   listAllPartialDownloads,
   listBooks,
   PARTIAL_DOWNLOAD_MAX_AGE_MS,
-  putBookMetadata,
+  updateCachedBookFields,
 } from './db';
 import { deleteCoverThumbnailForBook } from './coverThumbnails';
 import { stripLocalCloudCachePrefix } from './providers';
@@ -92,6 +92,13 @@ export interface StorageBreakdown {
   persisted: boolean;
 }
 
+/** Payload only: the caller decides whether to retain or delete history and state. */
+export async function removeBookPayload(pathHash: string, fileStore: LocalFileStore) {
+  const { meta, releasedKey } = await deleteBookContentData(pathHash);
+  if (releasedKey) await fileStore.deleteFile(releasedKey);
+  return meta;
+}
+
 export class CacheManager {
   private readonly fileStore: LocalFileStore;
   private persistenceRequested = false;
@@ -110,41 +117,24 @@ export class CacheManager {
   }
 
   async touchBookOpened(pathHash: string): Promise<void> {
-    const existing = await getBookMetadata(pathHash);
-    if (!existing) return;
-    await putBookMetadata({
-      ...existing,
-      lastOpenedAt: Date.now(),
-    });
+    await updateCachedBookFields(pathHash, { lastOpenedAt: Date.now() });
   }
 
   async setPinned(pathHash: string, isPinned: boolean): Promise<BookMetadata | undefined> {
-    const existing = await getBookMetadata(pathHash);
-    if (!existing) return undefined;
     if (isPinned) {
       await this.ensurePersistentStorage().catch(() => false);
     }
-    const latest = (await getBookMetadata(pathHash)) ?? existing;
-    const updated: BookMetadata = {
-      ...latest,
-      isPinned,
-    };
-    await putBookMetadata(updated);
-    return updated;
+    return updateCachedBookFields(pathHash, { isPinned });
   }
 
   async evictBook(pathHash: string): Promise<number> {
     const meta = await getBookMetadata(pathHash);
-    const size = meta?.fileSize ?? 0;
     if (meta) {
       const state = await getBookState(pathHash);
       await upsertLocalProgressIndexForBook(meta, state, { skipMetaWrite: true }).catch(() => {});
     }
-    if (meta?.opfsKey) {
-      await this.fileStore.deleteFile(meta.opfsKey);
-    }
-    await deleteBookContentData(pathHash);
-    return size;
+    const removed = await removeBookPayload(pathHash, this.fileStore);
+    return removed?.fileSize ?? 0;
   }
 
   /**
@@ -161,19 +151,16 @@ export class CacheManager {
    * and local history entry. Does not touch any remote cloud files.
    */
   async removeFromHistory(pathHash: string): Promise<number> {
-    const meta = await getBookMetadata(pathHash);
-    const size = meta?.fileSize ?? 0;
-    if (meta?.opfsKey) {
-      await this.fileStore.deleteFile(meta.opfsKey);
-    }
-    await deleteBookContentData(pathHash);
+    const meta = await removeBookPayload(pathHash, this.fileStore);
     await deleteBookState(pathHash);
     if (meta) {
       const canonicalBookId =
         meta.syncBookId ??
         `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
       const cleanRel = meta.relativePath ? stripLocalCloudCachePrefix(meta.relativePath).replace(/^\/+/, '').toLowerCase() : '';
-      const sourcePathKey = meta.sourceId && cleanRel ? `${meta.sourceId}:${cleanRel}` : undefined;
+      // A cloud URI/path may identify the outer archive rather than the selected entry.
+      const entrySpecificPath = !meta.archiveInnerPath || cleanRel.includes('::');
+      const sourcePathKey = meta.sourceId && cleanRel && entrySpecificPath ? `${meta.sourceId}:${cleanRel}` : undefined;
       await deleteCoverThumbnailForBook({
         bookId: canonicalBookId,
         pathHash,
@@ -181,13 +168,13 @@ export class CacheManager {
       }).catch(() => {});
       await removeLocalProgressIndexEntries({
         bookId: canonicalBookId,
-        sourceUri: meta.sourceUri,
-        pathSuffix: meta.relativePath ? normalizePathSuffix(meta.relativePath) : undefined,
+        sourceUri: meta.archiveInnerPath ? undefined : meta.sourceUri,
+        pathSuffix: meta.relativePath && entrySpecificPath ? normalizePathSuffix(meta.relativePath) : undefined,
       }).catch(() => {});
     } else {
       await deleteCoverThumbnail(pathHash).catch(() => {});
     }
-    return size;
+    return meta?.fileSize ?? 0;
   }
 
   async clearUnpinnedBookCache(): Promise<EvictionResult> {
@@ -250,6 +237,7 @@ export class CacheManager {
       estimateAppServiceData(),
     ]);
 
+    const pinnedKeys = new Set(books.filter((b) => b.isPinned).map((b) => b.opfsKey));
     const seenOpfsKeys = new Set<string>();
     let bookCacheBytes = 0;
     let unpinnedBookCacheBytes = 0;
@@ -269,7 +257,10 @@ export class CacheManager {
         pinnedBookCount += 1;
       } else {
         unpinnedBookCount += 1;
-        unpinnedBookCacheBytes += totalForBook;
+        unpinnedBookCacheBytes += parsedBytes;
+      }
+      if (!pinnedKeys.has(book.opfsKey)) {
+        unpinnedBookCacheBytes += rawBytes;
       }
     }
 

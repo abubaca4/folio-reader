@@ -24,6 +24,7 @@ import {
   loadSavedZipCodepage,
   saveZipCodepage,
 } from '@/parsers/localImportHelper';
+import { BookParseError } from '@/parsers/bookParseError';
 import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/parserClient';
 import { formatCloudHashRoute, navigateTo, parseCloudHashRoute } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
@@ -329,6 +330,24 @@ function BookCoverThumb({
 
 const RECENT_RENDER_BATCH_SIZE = 40;
 
+type OpenIntent = { signal: AbortSignal; current: () => boolean };
+type LocalMatch = { item: UnifiedHistoryItem; pinAfterImport?: boolean };
+
+async function probeCloudMetadata(provider: BookSourceProvider, path: string) {
+  let timeout: number | undefined;
+  try {
+    return await Promise.race([
+      provider.getFileMeta(path),
+      new Promise<null>((resolve) => { timeout = window.setTimeout(() => resolve(null), 2500); }),
+    ]);
+  } catch {
+    // Metadata is optional: use the cached copy or the known history path.
+    return null;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 export interface LibraryViewProps {
   /** Incremented by parent App bottom-bar Menu button to toggle the Library Side Drawer */
   openMenuSeq?: number;
@@ -353,24 +372,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const [progressIndex, setProgressIndex] = useState<ProgressIndexEntry[]>([]);
   const [thumbRev, setThumbRev] = useState(0);
-  const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown>({
-    bookCount: 0,
-    pinnedBookCount: 0,
-    unpinnedBookCount: 0,
-    bookCacheBytes: 0,
-    unpinnedBookCacheBytes: 0,
-    readingStatesCount: 0,
-    readingStatesBytes: 0,
-    customAssetsCount: 0,
-    customAssetsBytes: 0,
-    coverThumbnailsCount: 0,
-    coverThumbnailsBytes: 0,
-    appShellBytes: 0,
-    totalBrowserUsageBytes: 0,
-    quotaBytes: 0,
-    availableBytes: 0,
-    persisted: false,
-  });
+  const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown | null>(null);
 
   useEffect(() => {
     return subscribeCoverThumbnailsUpdated(() => {
@@ -394,17 +396,13 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     sources: BookSourceProvider[];
     pinAfterImport?: boolean;
   } | null>(null);
-  const pendingLocalMatchRef = useRef<{
-    item: UnifiedHistoryItem;
-    pinAfterImport?: boolean;
-  } | null>(null);
+  const pickerRef = useRef<{ intent: OpenIntent; match: LocalMatch | null } | null>(null);
 
   const [devBooks, setDevBooks] = useState<DevTestBookItem[]>([]);
   const [zipCodepage, setZipCodepage] = useState<ZipCodepage>(() => loadSavedZipCodepage());
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
-  const [isDownloadingCloud, setIsDownloadingCloud] = useState(false);
   const [partialRefreshNonce, setPartialRefreshNonce] = useState(0);
-  const downloadAbortRef = useRef<AbortController | null>(null);
+  const activeOpen = useRef<{ controller: AbortController; hash: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSyncingDrawer, setIsSyncingDrawer] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -416,9 +414,38 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     entries: ZipBookEntry[];
   } | null>(null);
 
+  const resetOpen = useCallback((keepArchive: boolean) => {
+    activeOpen.current?.controller.abort();
+    activeOpen.current = null;
+    pickerRef.current = null;
+    setBusyLabel(null);
+    setUncachedPromptState(null);
+    if (!keepArchive) setArchiveChoice(null);
+  }, []);
+  const cancelOpen = useCallback(() => resetOpen(false), [resetOpen]);
+
+  const beginOpen = (keepArchive = false): OpenIntent => {
+    resetOpen(keepArchive);
+    const controller = new AbortController();
+    const hash = window.location.hash;
+    activeOpen.current = { controller, hash };
+    setErrorMsg(null);
+    return {
+      signal: controller.signal,
+      // location.hash changes before hashchange is dispatched or the view unmounts.
+      current: () => !controller.signal.aborted && window.location.hash === hash,
+    };
+  };
+
+  const pickLocalFile = (intent: OpenIntent, match: LocalMatch | null = null) => {
+    pickerRef.current = { intent, match };
+    fileInputRef.current?.click();
+  };
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const syncCloudFromHash = () => {
+      if (activeOpen.current && activeOpen.current.hash !== window.location.hash) cancelOpen();
       const parsed = parseCloudHashRoute(window.location.hash);
       if (parsed) {
         setActiveCloudSourceId(parsed.sourceId);
@@ -429,12 +456,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     window.addEventListener('popstate', syncCloudFromHash);
     window.addEventListener('hashchange', syncCloudFromHash);
     return () => {
+      activeOpen.current?.controller.abort();
       window.removeEventListener('popstate', syncCloudFromHash);
       window.removeEventListener('hashchange', syncCloudFromHash);
     };
-  }, []);
+  }, [cancelOpen]);
 
   const openCloudBrowserForSource = useCallback((sourceId: string, cloudPath = '') => {
+    cancelOpen();
     if (typeof window !== 'undefined' && typeof window.history?.pushState === 'function') {
       const targetHash = formatCloudHashRoute(sourceId, cloudPath);
       if (window.location.hash !== targetHash) {
@@ -450,9 +479,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       }
     }
     setActiveCloudSourceId(sourceId);
-  }, []);
+  }, [cancelOpen]);
 
   const closeCloudBrowser = useCallback(() => {
+    cancelOpen();
     setActiveCloudSourceId(null);
     setCloudLookupHint(null);
     if (typeof window !== 'undefined' && typeof window.history?.pushState === 'function') {
@@ -464,30 +494,29 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         window.history.pushState({ ...prevState, folioCloudSourceId: null }, '', '#/library');
       }
     }
-  }, []);
+  }, [cancelOpen]);
 
   useEffect(() => {
     if (openMenuSeq !== prevMenuSeqRef.current) {
       prevMenuSeqRef.current = openMenuSeq;
+      cancelOpen();
       setDrawerOpen((v) => !v);
     }
-  }, [openMenuSeq]);
+  }, [openMenuSeq, cancelOpen]);
 
   const refreshLibrary = useCallback(async () => {
     const seq = ++refreshSeqRef.current;
     const cacheMgr = new CacheManager();
     const syncEngine = getCloudSyncEngine();
-    const [cachedList, statesList, breakdown, idxList] = await Promise.all([
+    const [cachedList, statesList, idxList] = await Promise.all([
       listBooks(),
       listBookStates(),
-      cacheMgr.getStorageBreakdown(),
       syncEngine ? syncEngine.getCachedOrLoadProgressIndex() : getPersistedProgressIndex(),
     ]);
     if (seq !== refreshSeqRef.current) return;
 
     setBooks(cachedList);
     setProgressIndex(idxList);
-    setStorageBreakdown(breakdown);
 
     const stateByHash = new Map<string, BookStateRecord>(
       statesList.map((s) => [s.pathHash, s])
@@ -588,16 +617,20 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       (a, b) => b.lastReadAt - a.lastReadAt
     );
     setHistoryItems(combined);
+    void cacheMgr.getStorageBreakdown().then((breakdown) => {
+      if (seq === refreshSeqRef.current) setStorageBreakdown(breakdown);
+    }).catch(() => { /* Quota estimates are best effort and do not gate history. */ });
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     void refreshLibrary();
     void (async () => {
       try {
         const res = await fetch('./__dev-test-books/manifest.json');
         if (!res.ok) return;
         const data = (await res.json()) as { files?: DevTestBookItem[] };
-        if (Array.isArray(data.files)) {
+        if (!cancelled && Array.isArray(data.files)) {
           setDevBooks(data.files);
         }
       } catch {
@@ -605,7 +638,6 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       }
     })();
 
-    let cancelled = false;
     const triggerAutoSync = (engine: NonNullable<ReturnType<typeof getCloudSyncEngine>>) => {
       void getConnectionStore()
         .waitForHydration()
@@ -638,16 +670,27 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
 
     return () => {
       cancelled = true;
+      ++refreshSeqRef.current;
       unsubGlobalSync();
       unsubEngineReady?.();
     };
   }, [refreshLibrary]);
 
+  const parseError = (err: unknown) => t('library.parseError', {
+    message: err instanceof Error ? err.message : String(err),
+  });
+
+  const parsingProgress = (intent: OpenIntent, name: string) => (prog: ParseProgress) => {
+    if (intent.current()) setBusyLabel(t('library.parsingProgress', { name, percent: prog.percent }));
+  };
+
   const handleIngestResult = async (
+    intent: OpenIntent,
     result: IngestResult,
     autoOpen: boolean,
-    promptMatch: { item: UnifiedHistoryItem; pinAfterImport?: boolean } | null = null
+    promptMatch: LocalMatch | null = null
   ) => {
+    if (!intent.current()) return;
     if (result.kind === 'archive-directory') {
       setArchiveChoice({
         opfsKey: result.opfsKey,
@@ -658,24 +701,24 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       return;
     }
     const linkedMeta = await linkImportedLocalBook(result.metadata, promptMatch);
+    if (!intent.current()) return;
     await refreshLibrary();
-    if (autoOpen && !promptMatch?.pinAfterImport) {
+    if (intent.current() && autoOpen && !promptMatch?.pinAfterImport) {
       navigateTo({ name: 'reader', pathHash: linkedMeta.pathHash });
     }
   };
 
-  const importLocalFiles = async (fileList: FileList | File[]) => {
+  const importLocalFiles = async (fileList: FileList) => {
+    const picker = pickerRef.current;
+    pickerRef.current = null;
+    if (!picker) return;
+    const { intent, match } = picker;
     const files = Array.from(fileList);
-    if (files.length === 0) return;
-    const promptMatch = pendingLocalMatchRef.current;
-    pendingLocalMatchRef.current = null;
-    setErrorMsg(null);
     for (let i = 0; i < files.length; i++) {
+      if (!intent.current()) return;
       const file = files[i]!;
       try {
-        const onProgress = (prog: ParseProgress) => {
-          setBusyLabel(t('library.parsingProgress', { name: file.name, percent: prog.percent }));
-        };
+        const onProgress = parsingProgress(intent, file.name);
         onProgress({ stage: 'reading', percent: 0 });
         const result = await importBookStream({
           relativePath: `local/${file.name}`,
@@ -685,27 +728,27 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           zipCodepage,
           onProgress,
         });
-        await handleIngestResult(result, files.length === 1, i === 0 ? promptMatch : null);
+        await handleIngestResult(intent, result, files.length === 1, i === 0 ? match : null);
       } catch (err) {
-        setErrorMsg(
-          t('library.parseError', {
-            message: err instanceof Error ? err.message : String(err),
-          })
-        );
+        if (intent.current()) {
+          setErrorMsg(parseError(err));
+          await refreshLibrary();
+        }
       } finally {
-        setBusyLabel(null);
+        if (intent.current()) setBusyLabel(null);
       }
     }
   };
 
   const importDevTestBook = async (entry: DevTestBookItem) => {
-    setErrorMsg(null);
+    const intent = beginOpen();
     try {
-      const onProgress = (prog: ParseProgress) => {
-        setBusyLabel(t('library.parsingProgress', { name: entry.name, percent: prog.percent }));
-      };
+      const onProgress = parsingProgress(intent, entry.name);
       onProgress({ stage: 'reading', percent: 0 });
-      const res = await fetch(`./__dev-test-books/${encodeURIComponent(entry.name)}`);
+      const res = await fetch(`./__dev-test-books/${encodeURIComponent(entry.name)}`, {
+        signal: intent.signal,
+      });
+      if (!intent.current()) return;
       if (!res.ok || !res.body) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -717,26 +760,19 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         zipCodepage,
         onProgress,
       });
-      await handleIngestResult(result, true);
+      await handleIngestResult(intent, result, true);
     } catch (err) {
-      console.error('[LibraryView] Cloud open failed:', err);
-      if (err instanceof CloudStorageError || err instanceof TypeError) {
-        setErrorMsg(formatCloudError(err, t));
-      } else {
-        setErrorMsg(
-          t('library.parseError', {
-            message: err instanceof Error ? err.message : String(err),
-          })
-        );
-      }
+      if (intent.current()) setErrorMsg(parseError(err));
     } finally {
-      setBusyLabel(null);
+      if (intent.current()) setBusyLabel(null);
     }
   };
 
   const handlePickArchiveBook = async (entry: ZipBookEntry) => {
     if (!archiveChoice) return;
-    setErrorMsg(null);
+    const intent = beginOpen(true);
+    const onProgress = parsingProgress(intent, entry.fileName);
+    onProgress({ stage: 'reading', percent: 0 });
     try {
       const result = await importArchiveEntryFromOpfs({
         opfsKey: archiveChoice.opfsKey,
@@ -744,27 +780,15 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         fileName: archiveChoice.archiveName,
         zipCodepage,
         archiveEntryIndex: entry.entryIndex,
-        onProgress: (prog) => {
-          setBusyLabel(
-            t('library.parsingProgress', { name: entry.fileName, percent: prog.percent })
-          );
-        },
+        onProgress,
       });
+      if (!intent.current()) return;
       setArchiveChoice(null);
-      await handleIngestResult(result, true);
+      await handleIngestResult(intent, result, true);
     } catch (err) {
-      console.error('[LibraryView] Cloud open failed:', err);
-      if (err instanceof CloudStorageError || err instanceof TypeError) {
-        setErrorMsg(formatCloudError(err, t));
-      } else {
-        setErrorMsg(
-          t('library.parseError', {
-            message: err instanceof Error ? err.message : String(err),
-          })
-        );
-      }
+      if (intent.current()) setErrorMsg(parseError(err));
     } finally {
-      setBusyLabel(null);
+      if (intent.current()) setBusyLabel(null);
     }
   };
 
@@ -887,15 +911,12 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   }, [isSyncingDrawer, refreshLibrary, showToast, t]);
 
   const openCloudEntry = async (
-    sourceProvider: NonNullable<ReturnType<ReturnType<typeof getConnectionStore>['getBookSourceProvider']>>,
+    intent: OpenIntent,
+    sourceProvider: BookSourceProvider,
     entry: CloudFileEntry,
     options?: { cacheOnly?: boolean; pinAfterCache?: boolean }
   ) => {
-    setErrorMsg(null);
-    downloadAbortRef.current?.abort();
-    const controller = new AbortController();
-    downloadAbortRef.current = controller;
-    setIsDownloadingCloud(true);
+    if (!intent.current()) return;
     try {
       setBusyLabel(t('library.downloadAndOpen', { name: entry.name }));
       const res = await openOrCacheCloudBook({
@@ -904,8 +925,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         zipCodepage,
         pinAfterCache: options?.pinAfterCache,
         syncEngine: getCloudSyncEngine(),
-        signal: controller.signal,
+        signal: intent.signal,
         onDownloadProgress: (dl) => {
+          if (!intent.current()) return;
           setBusyLabel(
             t(dl.resuming ? 'library.resumingDownloadProgress' : 'library.downloadingProgress', {
               name: entry.name,
@@ -916,11 +938,12 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           );
         },
         onProgress: (prog) => {
-          if (prog.percent >= 20 || prog.stage !== 'reading') {
+          if (intent.current() && (prog.percent >= 20 || prog.stage !== 'reading')) {
             setBusyLabel(t('library.parsingProgress', { name: entry.name, percent: prog.percent }));
           }
         },
       });
+      if (!intent.current()) return;
       if (res.kind === 'archive-directory') {
         setArchiveChoice({
           opfsKey: res.opfsKey,
@@ -931,6 +954,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         return;
       }
       await refreshLibrary();
+      if (!intent.current()) return;
       if (res.kind === 'book' && res.updatedFromCloud) {
         showToast(t('library.cloudBookRefreshed', { name: res.metadata.title || entry.name }));
       }
@@ -939,11 +963,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         navigateTo({ name: 'reader', pathHash: res.metadata.pathHash });
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (!intent.current() || (err instanceof DOMException && err.name === 'AbortError')) {
         return;
       }
       console.error('[LibraryView] Cloud open failed:', err);
-      if (err instanceof DownloadInterruptedError) {
+      if (err instanceof BookParseError) {
+        setErrorMsg(t('library.unreadableBook', { name: err.fileName }));
+        await refreshLibrary();
+      } else if (err instanceof DownloadInterruptedError) {
         setErrorMsg(
           t('library.downloadInterrupted', {
             percent: err.percent,
@@ -954,30 +981,49 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       } else if (err instanceof CloudStorageError || err instanceof TypeError) {
         setErrorMsg(formatCloudError(err, t));
       } else {
-        setErrorMsg(
-          t('library.parseError', {
-            message: err instanceof Error ? err.message : String(err),
-          })
-        );
+        setErrorMsg(parseError(err));
       }
     } finally {
-      if (downloadAbortRef.current === controller) {
-        downloadAbortRef.current = null;
+      if (intent.current()) {
+        setBusyLabel(null);
+        setPartialRefreshNonce((n) => n + 1);
       }
-      setIsDownloadingCloud(false);
-      setBusyLabel(null);
-      setPartialRefreshNonce((n) => n + 1);
     }
   };
 
-  const promptOrPickForUncachedItem = async (
+  const openUncachedHistoryItem = async (
+    intent: OpenIntent,
     item: UnifiedHistoryItem,
     pinAfterImport: boolean
   ) => {
+    if (!isSupportedReaderFormat(item.format)) {
+      showToast(t('library.unsupportedFormatToast', { format: `.${item.format.toLowerCase()}` }));
+      return;
+    }
+    setBusyLabel(t('common.loading'));
+    if (!isLocalOriginItem(item) && item.relativePath) {
+      const provider = await resolveProviderForCloudItem(item);
+      if (!intent.current()) return;
+      if (provider) {
+        const path = stripLocalCloudCachePrefix(item.relativePath);
+        const liveMeta = await probeCloudMetadata(provider, path);
+        if (!intent.current()) return;
+        await openCloudEntry(intent, provider, liveMeta ?? {
+          id: item.bookId ?? path,
+          name: item.fileName,
+          relativePath: path,
+          isFolder: false,
+          size: item.fileSize ?? 0,
+          mtime: item.lastReadAt,
+        }, { cacheOnly: pinAfterImport, pinAfterCache: pinAfterImport });
+        return;
+      }
+    }
     const connectedSources = await getConnectedCloudBookSources();
+    if (!intent.current()) return;
+    setBusyLabel(null);
     if (connectedSources.length === 0) {
-      pendingLocalMatchRef.current = { item, pinAfterImport };
-      fileInputRef.current?.click();
+      pickLocalFile(intent, { item, pinAfterImport });
       return;
     }
     setUncachedPromptState({
@@ -988,92 +1034,39 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   };
 
   const handleOpenHistoryItem = async (item: UnifiedHistoryItem) => {
+    const intent = beginOpen();
     if (item.localBook) {
       const cached = item.localBook;
       const online = typeof navigator === 'undefined' || navigator.onLine !== false;
       if (online && cached.sourceId && cached.opfsKey) {
-        try {
-          const provider = await resolveProviderForCloudItem(cached);
-          if (provider) {
-            const cleanPath = stripLocalCloudCachePrefix(cached.relativePath);
-            const outerPath = cleanPath.includes('::')
-              ? cleanPath.slice(0, cleanPath.indexOf('::'))
-              : cleanPath;
-            const liveMeta = await Promise.race([
-              provider.getFileMeta(outerPath),
-              new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
-            ]);
-            if (liveMeta && !liveMeta.isFolder && hasRemoteBookVersionChanged(cached, liveMeta)) {
-              await openCloudEntry(provider, liveMeta);
-              return;
-            }
+        setBusyLabel(t('common.loading'));
+        const provider = await resolveProviderForCloudItem(cached).catch(() => null);
+        if (!intent.current()) return;
+        if (provider) {
+          const outerPath = stripLocalCloudCachePrefix(cached.relativePath).split('::')[0]!;
+          const liveMeta = await probeCloudMetadata(provider, outerPath);
+          if (!intent.current()) return;
+          if (liveMeta && !liveMeta.isFolder && hasRemoteBookVersionChanged(cached, liveMeta)) {
+            await openCloudEntry(intent, provider, liveMeta);
+            return;
           }
-        } catch {
-          // Offline or metadata probe failure falls back seamlessly to cached copy
         }
       }
       navigateTo({ name: 'reader', pathHash: cached.pathHash });
       return;
     }
-    if (!isSupportedReaderFormat(item.format)) {
-      showToast(
-        t('library.unsupportedFormatToast', {
-          format: `.${item.format.toLowerCase()}`,
-        })
-      );
-      return;
-    }
-    if (!isLocalOriginItem(item) && item.relativePath) {
-      const provider = await resolveProviderForCloudItem(item);
-      if (provider) {
-        await openCloudEntry(provider, {
-          id: item.bookId ?? item.relativePath,
-          name: item.fileName,
-          relativePath: stripLocalCloudCachePrefix(item.relativePath),
-          isFolder: false,
-          size: item.fileSize ?? 0,
-          mtime: item.lastReadAt,
-        });
-        return;
-      }
-    }
-    await promptOrPickForUncachedItem(item, false);
+    await openUncachedHistoryItem(intent, item, false);
   };
 
   const handleTogglePinHistoryItem = async (item: UnifiedHistoryItem) => {
+    const intent = beginOpen();
     const cacheMgr = new CacheManager();
     if (item.localBook) {
       await cacheMgr.setPinned(item.localBook.pathHash, !item.localBook.isPinned);
       await refreshLibrary();
       return;
     }
-    if (!isSupportedReaderFormat(item.format)) {
-      showToast(
-        t('library.unsupportedFormatToast', {
-          format: `.${item.format.toLowerCase()}`,
-        })
-      );
-      return;
-    }
-    if (!isLocalOriginItem(item) && item.relativePath) {
-      const provider = await resolveProviderForCloudItem(item);
-      if (provider) {
-        await openCloudEntry(
-          provider,
-          {
-            id: item.bookId ?? item.relativePath,
-            name: item.fileName,
-            relativePath: stripLocalCloudCachePrefix(item.relativePath),
-            isFolder: false,
-            size: item.fileSize ?? 0,
-            mtime: item.lastReadAt,
-          },
-          { cacheOnly: true, pinAfterCache: true }
-        );
-        return;
-      }
-    }
-    await promptOrPickForUncachedItem(item, true);
+    await openUncachedHistoryItem(intent, item, true);
   };
 
   const clearLongPressTimer = () => {
@@ -1100,7 +1093,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const handleOpenActiveCloudBook = useCallback(
     (entry: CloudFileEntry) => {
       if (activeCloudProvider) {
-        void openCloudEntry(activeCloudProvider, entry);
+        void openCloudEntry(beginOpen(), activeCloudProvider, entry);
       }
     },
     [activeCloudProvider]
@@ -1108,10 +1101,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
 
   const handleCacheOrPinActiveCloudBook = useCallback(
     (entry: CloudFileEntry, cachedMeta?: BookMetadata) => {
+      const intent = beginOpen();
       if (cachedMeta) {
         void new CacheManager().setPinned(cachedMeta.pathHash, !cachedMeta.isPinned).then(refreshLibrary);
       } else if (activeCloudProvider) {
-        void openCloudEntry(activeCloudProvider, entry, {
+        void openCloudEntry(intent, activeCloudProvider, entry, {
           cacheOnly: true,
           pinAfterCache: true,
         });
@@ -1159,6 +1153,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         accept=".fb2,.epub,.zip,.fb2.zip"
         class="sr-only"
         data-testid="file-input"
+        onClick={() => {
+          if (!pickerRef.current) pickerRef.current = { intent: beginOpen(), match: null };
+        }}
+        onCancel={() => { if (pickerRef.current?.intent.current()) cancelOpen(); }}
         onChange={(e) => {
           const input = e.target as HTMLInputElement;
           if (input.files?.length) {
@@ -1178,17 +1176,17 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
               data-testid="library-menu-btn"
               aria-label={t('reader.menu')}
               title={t('reader.menu')}
-              onClick={() => setDrawerOpen(true)}
+              onClick={() => { cancelOpen(); setDrawerOpen(true); }}
             >
               <MenuIcon className="ui-icon" />
             </button>
           )}
           <span class="slim-cache-label">
             <strong>{t('library.storageQuota')}:</strong>{' '}
-            <span data-testid="book-cache-size">{formatBytes(storageBreakdown.bookCacheBytes)}</span>
+            <span data-testid="book-cache-size">{storageBreakdown ? formatBytes(storageBreakdown.bookCacheBytes) : '—'}</span>
             <span class="muted slim-cache-avail">
               {' '}
-              ({formatBytes(storageBreakdown.availableBytes)})
+              ({storageBreakdown ? formatBytes(storageBreakdown.availableBytes) : '—'})
             </span>
           </span>
         </div>
@@ -1196,6 +1194,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           type="button"
           class="nav-btn slim-cache-clear-btn"
           data-testid="clear-unpinned-cache-btn"
+          disabled={!storageBreakdown}
           onClick={() => setShowClearConfirm(true)}
         >
           {t('library.clearShort')}
@@ -1215,16 +1214,17 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           }}
         >
           <span>{busyLabel}</span>
-          {isDownloadingCloud && (
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="cloud-download-cancel-btn"
-              onClick={() => downloadAbortRef.current?.abort()}
-            >
-              {t('library.cancelDownload')}
-            </button>
-          )}
+          <button
+            type="button"
+            class="nav-btn"
+            data-testid="cloud-download-cancel-btn"
+            onClick={() => {
+              cancelOpen();
+              setPartialRefreshNonce((n) => n + 1);
+            }}
+          >
+            {t('common.cancel')}
+          </button>
         </div>
       )}
 
@@ -1240,7 +1240,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
             <h2 style={{ margin: 0 }}>
               {t('library.archiveMultiTitle', { name: archiveChoice.archiveName })}
             </h2>
-            <button type="button" class="nav-btn" onClick={() => setArchiveChoice(null)}>
+            <button type="button" class="nav-btn" onClick={cancelOpen}>
               {t('library.cancelArchive')}
             </button>
           </div>
@@ -1250,7 +1250,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                 key={entry.entryIndex}
                 class="book-row book-row-clickable"
                 onClick={() => {
-                  if (!busyLabel) void handlePickArchiveBook(entry);
+                  void handlePickArchiveBook(entry);
                 }}
               >
                 <div class="book-row-info">
@@ -1274,6 +1274,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           partialRefreshNonce={partialRefreshNonce}
           lookupHint={cloudLookupHint}
           onBack={closeCloudBrowser}
+          onDirectoryNavigate={cancelOpen}
           onLibraryRefresh={handleLibraryRefresh}
           onOpenCloudBook={handleOpenActiveCloudBook}
           onCacheOrPinCloudBook={handleCacheOrPinActiveCloudBook}
@@ -1311,10 +1312,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
               type="button"
               class="quick-source-chip"
               data-testid="quick-source-local"
-              onClick={() => {
-                pendingLocalMatchRef.current = null;
-                fileInputRef.current?.click();
-              }}
+              onClick={() => pickLocalFile(beginOpen())}
             >
               <LocalFileIcon className="ui-icon" />
               <span>{t('library.quickSourceDevice')}</span>
@@ -1347,9 +1345,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                         suppressNextClickRef.current = false;
                         return;
                       }
-                      if (!busyLabel) {
-                        void handleOpenHistoryItem(item);
-                      }
+                      void handleOpenHistoryItem(item);
                     }}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -1520,7 +1516,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         </>
       )}
 
-      {showClearConfirm && (
+      {showClearConfirm && storageBreakdown && (
         <ConfirmDialog
           title={t('library.clearUnpinnedConfirmTitle')}
           message={
@@ -1648,16 +1644,12 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         open={drawerOpen}
         zipCodepage={zipCodepage}
         devBooks={devBooks}
-        busy={busyLabel !== null}
         syncing={isSyncingDrawer}
         onChangeZipCodepage={(nextCp) => {
           setZipCodepage(nextCp);
           saveZipCodepage(nextCp);
         }}
-        onTriggerLocalFilePicker={() => {
-          pendingLocalMatchRef.current = null;
-          fileInputRef.current?.click();
-        }}
+        onTriggerLocalFilePicker={() => pickLocalFile(beginOpen())}
         onOpenCloudSource={(sourceId) => {
           setCloudLookupHint(null);
           openCloudBrowserForSource(sourceId);
@@ -1686,12 +1678,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           item={uncachedPromptState.item}
           sources={uncachedPromptState.sources}
           onOpenFromDevice={() => {
-            pendingLocalMatchRef.current = {
+            pickLocalFile(beginOpen(), {
               item: uncachedPromptState.item,
               pinAfterImport: uncachedPromptState.pinAfterImport,
-            };
-            setUncachedPromptState(null);
-            fileInputRef.current?.click();
+            });
           }}
           onOpenFromCloudSource={(sourceId) => {
             const hint = formatBookLookupHint(uncachedPromptState.item);
@@ -1699,9 +1689,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
             setCloudLookupHint(hint);
             openCloudBrowserForSource(sourceId);
           }}
-          onCancel={() => {
-            setUncachedPromptState(null);
-          }}
+          onCancel={cancelOpen}
         />
       )}
 

@@ -276,6 +276,18 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
     return impl.readSyncFile(relativePath);
   }
 
+  async readVersionedSyncFile(path: string) {
+    const impl = await this.load();
+    return impl.readVersionedSyncFile(path);
+  }
+
+  async writeVersionedSyncFile(
+    path: string, data: Uint8Array, expectedVersion: string | null, contentType?: string
+  ): Promise<void> {
+    const impl = await this.load();
+    await impl.writeVersionedSyncFile(path, data, expectedVersion, contentType);
+  }
+
   async getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {
     const impl = await this.load();
     return impl.getSyncFileMeta(relativePath);

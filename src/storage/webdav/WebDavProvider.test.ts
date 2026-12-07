@@ -294,6 +294,47 @@ describe('WebDavProvider & WebDAV Integration', () => {
     }
   });
 
+  it('forwards versioned GET and conditional PUT through the lazy connection provider', async () => {
+    const fetchFn = vi.fn<typeof fetch>();
+    const store = new ConnectionStore({ storage: createMemoryStorage(), providerFactoryOptions: { fetchFn } });
+    const conn = store.upsertWebDavConnection({ baseUrl: 'https://nas.test/dav', syncFolder: 'sync' });
+    const provider = store.getSyncProvider(conn.sourceId)!;
+    const path = 'progress-index.json.gz';
+    const bytes = Uint8Array.of(23);
+    expect(fetchFn).not.toHaveBeenCalled();
+    fetchFn.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    expect(await provider.readVersionedSyncFile!(path)).toEqual({ data: null, version: null });
+    fetchFn.mockResolvedValueOnce(new Response(null, { status: 201 })) // MKCOL
+      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+    await provider.writeVersionedSyncFile!(path, bytes, null, 'application/gzip');
+    const headersAt = (i: number) => new Headers(fetchFn.mock.calls[i]![1]?.headers);
+    expect(headersAt(2).get('If-None-Match')).toBe('*');
+    expect(headersAt(2).has('If-Match')).toBe(false);
+    expect(headersAt(2).get('Content-Type')).toBe('application/gzip');
+    fetchFn.mockResolvedValueOnce(new Response(bytes, { headers: { ETag: '"r1"' } }));
+    const snapshot = await provider.readVersionedSyncFile!(path);
+    expect(snapshot).toEqual({ data: bytes, version: '"r1"' });
+    expect(fetchFn.mock.calls[3]).toMatchObject([`https://nas.test/dav/sync/${path}`, { method: 'GET', cache: 'no-store' }]);
+    fetchFn.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await provider.writeVersionedSyncFile!(path, bytes, snapshot.version);
+    expect(fetchFn.mock.calls[4]).toMatchObject([`https://nas.test/dav/sync/${path}`, { method: 'PUT', body: bytes }]);
+    expect(headersAt(4).get('If-Match')).toBe('"r1"');
+    expect(headersAt(4).has('If-None-Match')).toBe(false);
+    for (const [expected, status] of [[null, 412], ['"stale"', 412], ['"deleted"', 404], ['"changed"', 409]] as const) {
+      fetchFn.mockResolvedValueOnce(new Response(null, { status }));
+      await expect(provider.writeVersionedSyncFile!(path, bytes, expected)).rejects.toMatchObject({ status, code: 'CONFLICT' });
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(9);
+  });
+
+  it.each([null, 'W/"weak"', 'unquoted', '*', '"a", "b"'])('refuses unsafe WebDAV validator %s', async (etag) => {
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('existing', { headers: etag ? { ETag: etag } : {} }));
+    const provider = new WebDavProvider({ baseUrl: 'https://nas.test/dav', fetchFn });
+    await expect(provider.readVersionedSyncFile('progress-index.json.gz')).rejects.toThrow(/strong ETag/);
+    if (etag) await expect(provider.writeVersionedSyncFile('progress-index.json.gz', Uint8Array.of(1), etag)).rejects.toThrow(/strong ETag/);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
   it('completes full CloudSyncEngine roundtrip over WebDavProvider and supports CloudConnectionsModal add/test/save', async () => {
     await clearFolioDBDataForTests();
     resetFolioDBForTests();
@@ -303,6 +344,8 @@ describe('WebDavProvider & WebDAV Integration', () => {
 
     const collections = new Set<string>();
     const davFiles = new Map<string, Uint8Array>();
+    const versions = new Map<string, string>();
+    let revision = 0;
 
     const mockServerFetch: typeof fetch = async (input, init) => {
       const url = new URL(String(input));
@@ -321,16 +364,23 @@ describe('WebDavProvider & WebDAV Integration', () => {
         return new Response(null, { status: 201 });
       }
       if (method === 'PUT') {
+        const headers = new Headers(init?.headers);
+        if ((headers.get('If-None-Match') === '*' && davFiles.has(path)) ||
+            (headers.has('If-Match') && headers.get('If-Match') !== versions.get(path))) {
+          return new Response(null, { status: 412 });
+        }
+        versions.set(path, `"${++revision}"`);
         davFiles.set(path, new Uint8Array(init?.body as Uint8Array));
         return new Response(null, { status: 201 });
       }
       if (method === 'GET') {
         const hit = davFiles.get(path);
-        return hit ? new Response(new Uint8Array(hit), { status: 200 }) : new Response(null, { status: 404 });
+        return hit ? new Response(new Uint8Array(hit), { headers: { ETag: versions.get(path)! } }) : new Response(null, { status: 404 });
       }
       if (method === 'DELETE') {
         if (!davFiles.has(path)) return new Response(null, { status: 404 });
         davFiles.delete(path);
+        versions.delete(path);
         return new Response(null, { status: 204 });
       }
       return new Response(null, { status: 500 });

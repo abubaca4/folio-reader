@@ -23,6 +23,8 @@ import {
 export type { WebDavAuthConfig, WebDavProviderOptions };
 
 const DEFAULT_SYNC_DIR = '.cloudreader';
+// RFC 9110 entity-tag grammar, excluding weak validators, lists and the wildcard.
+const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 const PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8" ?>
 <d:propfind xmlns:d="DAV:">
   <d:prop>
@@ -859,12 +861,15 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     await this.writeSyncFile('cloud-config.json', data, 'application/json');
   }
 
-  async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
-    const url = this.buildSyncUrl(relativePath, false);
-    const response = await this.performFetch(url, {
+  private getSyncResponse(path: string): Promise<Response> {
+    return this.performFetch(this.buildSyncUrl(path, false), {
       method: 'GET',
       headers: this.getAuthHeaders(),
     });
+  }
+
+  async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
+    const response = await this.getSyncResponse(relativePath);
     if (response.status === 404) {
       if (
         normalizeRelativePosixPath(relativePath) === 'metadata-catalog.json.gz' &&
@@ -882,6 +887,17 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
       throw await this.buildHttpError(response, 'readSyncFile');
     }
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async readVersionedSyncFile(path: string) {
+    const response = await this.getSyncResponse(path);
+    if (response.status === 404) return { data: null, version: null };
+    if (!response.ok) throw await this.buildHttpError(response, 'readVersionedSyncFile');
+    const version = response.headers.get('ETag');
+    if (!version || !STRONG_ETAG.test(version)) {
+      throw new WebDavApiError('Safe sync requires a strong ETag on GET; expose ETag in the WebDAV CORS configuration.', response.status);
+    }
+    return { data: new Uint8Array(await response.arrayBuffer()), version };
   }
 
   async getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {
@@ -911,17 +927,33 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     data: Uint8Array,
     contentType = 'application/octet-stream'
   ): Promise<void> {
+    await this.putSyncFile(relativePath, data, contentType);
+  }
+
+  async writeVersionedSyncFile(
+    path: string, data: Uint8Array, expectedVersion: string | null, contentType = 'application/octet-stream'
+  ): Promise<void> {
+    if (expectedVersion !== null && !STRONG_ETAG.test(expectedVersion)) {
+      throw new WebDavApiError('If-Match requires a single strong ETag', 0);
+    }
+    await this.putSyncFile(path, data, contentType, expectedVersion);
+  }
+
+  private async putSyncFile(
+    relativePath: string, data: Uint8Array, contentType: string, expectedVersion?: string | null
+  ): Promise<void> {
     await this.ensureSyncParentFolders(relativePath);
     const url = this.buildSyncUrl(relativePath, false);
+    const headers = new Headers(this.getAuthHeaders());
+    headers.set('Content-Type', contentType);
+    if (expectedVersion === null) headers.set('If-None-Match', '*');
+    else if (expectedVersion !== undefined) headers.set('If-Match', expectedVersion);
     const sendPut = () => {
       const bodyCopy = new Uint8Array(data.byteLength);
       bodyCopy.set(data);
       return this.performFetch(url, {
         method: 'PUT',
-        headers: {
-          ...this.getAuthHeaders(),
-          'Content-Type': contentType,
-        },
+        headers,
         body: bodyCopy,
       });
     };
@@ -929,8 +961,14 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     let response = await sendPut();
     if (response.status === 409) {
       this.ensuredFolders.clear();
-      await this.ensureSyncParentFolders(relativePath);
-      response = await sendPut();
+      if (expectedVersion === undefined) {
+        await this.ensureSyncParentFolders(relativePath);
+        response = await sendPut();
+      }
+    }
+    if (expectedVersion !== undefined && (response.status === 409 || response.status === 412 ||
+        (expectedVersion !== null && response.status === 404))) {
+      throw new WebDavApiError('Conditional PUT failed: re-read the sync file before retrying', response.status, 'CONFLICT');
     }
     if (!response.ok) {
       throw await this.buildHttpError(response, 'writeSyncFile');

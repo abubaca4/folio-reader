@@ -3,8 +3,7 @@ import { useI18n } from '@/i18n';
 import {
   buildAnchorFromBlock,
   captureVerticalAnchor,
-  measureAnchorRect,
-  resolveAnchorInContainer,
+
 } from '@/reader/anchor';
 import {
   hydrateChapterImages,
@@ -26,7 +25,7 @@ import {
 import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
-import type { PaginatedTarget } from './PaginatedView';
+import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
 
 export interface ContinuousScrollViewProps {
   book: BookMetadata;
@@ -362,9 +361,8 @@ export function ContinuousScrollView({
       const frac = Math.max(0, Math.min(1, pending.fraction ?? 0));
       const offset = frac * Math.max(0, sRect.height - viewportH * 0.5);
       setDocumentScrollY(Math.max(0, scrollY + (sRect.top - visibleTop) + offset));
-    } else if (pending.kind === 'anchor' && pending.anchor) {
-      const res = resolveAnchorInContainer(sectionEl, pending.anchor);
-      const rect = measureAnchorRect(res);
+    } else if (pending.kind === 'anchor' || pending.kind === 'fragment') {
+      const rect = measureReaderTarget(sectionEl, pending);
       if (rect) {
         setDocumentScrollY(Math.max(0, scrollY + (rect.top - visibleTop) - 12));
       } else {

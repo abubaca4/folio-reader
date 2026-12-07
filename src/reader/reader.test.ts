@@ -1822,7 +1822,7 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
-  it('handles 3-way sync conflict resolution silently when non-conflicting and prompts on true divergence', async () => {
+  it('adopts the furthest concurrent position silently but honors one-sided rewinds', async () => {
     const mkState = (updatedAt: number, percent: number, chIdx = 0): BookStateRecord => ({
       pathHash: 'sync-book',
       updatedAt,
@@ -1855,15 +1855,19 @@ describe('reader metrics, anchoring, search & settings', () => {
       winner: remoteAhead,
     });
 
-    // 3) remote > base and user HAS moved locally (local > base) -> true conflict
+    // Both moved: further wins even against a more recent, shorter position.
     const localMoved = mkState(2500, 22, 0);
     expect(resolveStateConflict(1000, localMoved, remoteAhead)).toEqual({
-      outcome: 'conflict',
-      local: localMoved,
-      remote: remoteAhead,
+      outcome: 'remote-silent',
+      winner: remoteAhead,
     });
 
-    // ReaderView conflict banner flow: silent adoption vs conflict banner ("Jump to cloud" / "Keep local")
+    expect(resolveStateConflict(1000, remoteAhead, mkState(4000, 40)).winner).toEqual(remoteAhead);
+    expect(resolveStateConflict(1000, localMoved, mkState(4000, 22)).winner.updatedAt).toBe(4000);
+    expect(resolveStateConflict(baseLocal, mkState(4000, 4), { ...baseLocal, updatedAt: 5000 }).winner.percent).toBe(4);
+    expect(resolveStateConflict(baseLocal, { ...baseLocal, updatedAt: 5000 }, mkState(4000, 4)).winner.percent).toBe(4);
+
+    // Reader adoption follows the same resolution.
     const meta = makeMeta({ pathHash: 'sync-ui-book', chapterCount: 2, chapterWeights: [1000, 1000] });
     await putBookMetadata(meta);
     await putChaptersBatch([
@@ -1944,7 +1948,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
       expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
 
-      // Case B: User moves locally (e.g., via Next/Prev chapter button), then newer remote arrives -> conflict banner!
+      // Case B: both move; the further cloud anchor is adopted without prompting.
       (host.querySelector('[data-testid="scroll-prev-chapter-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 50));
 
@@ -1965,16 +1969,20 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
       await new Promise((r) => setTimeout(r, 40));
 
-      const banner = host.querySelector('[data-testid="sync-conflict-banner"]') as HTMLElement;
-      expect(banner).not.toBeNull();
-      expect(banner.textContent).toContain('75%');
-
-      // Click "Keep local" -> dismisses banner and persists local with timestamp > remote
-      (host.querySelector('[data-testid="conflict-keep-local-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 30));
       expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
-      const persisted = await getBookState(meta.pathHash);
-      expect(persisted!.updatedAt).toBeGreaterThan(9999999999999);
+      expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+      expect((await getBookState(meta.pathHash))?.percent).toBe(75);
+
+      const toggle = host.querySelector('[data-testid="reader-bookmark-btn"]') as HTMLButtonElement;
+      toggle.click();
+      await vi.waitFor(async () => expect((await getBookState(meta.pathHash))?.bookmarks).toHaveLength(1));
+      const saved = (await getBookState(meta.pathHash))!;
+      const id = saved.bookmarks![0]!.id;
+      toggle.click();
+      await vi.waitFor(async () => expect((await getBookState(meta.pathHash))?.bookmarkTombstones?.[id]).toBeDefined());
+      renderWithRemote({ ...saved, updatedAt: saved.updatedAt + 1 });
+      await vi.waitFor(async () => expect((await getBookState(meta.pathHash))?.bookmarks).toEqual([]));
+      expect(toggle.getAttribute('aria-pressed')).toBe('false');
     } finally {
       render(null, host);
       host.remove();

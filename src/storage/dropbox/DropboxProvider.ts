@@ -1478,7 +1478,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   // -------------------- SyncProvider --------------------
 
-  private async readRawApiPath(apiPath: string, operation: string): Promise<Uint8Array | null> {
+  private async downloadRawApiPath(apiPath: string, operation: string): Promise<Response | null> {
     const response = await this.authorizedFetch((token) =>
       this.performFetch(`${DROPBOX_CONTENT_BASE}/files/download`, {
         method: 'POST',
@@ -1491,19 +1491,25 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
     if (!response.ok) {
       const err = await this.buildApiError(response, `Dropbox ${operation} failed for ${apiPath}`);
-      if (response.status === 409 && isNotFoundSummary(err.summary)) {
+      if (response.status === 409 && err.code === 'NOT_FOUND') {
         return null;
       }
       this.throwLoggedError(err, operation);
     }
 
-    return new Uint8Array(await response.arrayBuffer());
+    return response;
+  }
+
+  private async readRawApiPath(apiPath: string, operation: string): Promise<Uint8Array | null> {
+    const response = await this.downloadRawApiPath(apiPath, operation);
+    return response ? new Uint8Array(await response.arrayBuffer()) : null;
   }
 
   private async writeRawApiPath(
     apiPath: string,
     data: Uint8Array,
-    operation: string
+    operation: string,
+    mode: 'overwrite' | 'add' | { '.tag': 'update'; update: string } = 'overwrite'
   ): Promise<void> {
     const bodyCopy = new Uint8Array(data.byteLength);
     bodyCopy.set(data);
@@ -1517,7 +1523,9 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
           'Content-Type': 'application/octet-stream',
           'Dropbox-API-Arg': encodeDropboxApiArg({
             path: apiPath,
-            mode: 'overwrite',
+            mode,
+            // Without strict_conflict, Dropbox can recreate a deleted update target.
+            ...(mode !== 'overwrite' && { strict_conflict: true }),
             autorename: false,
             mute: true,
           }),
@@ -1528,6 +1536,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
     if (!response.ok) {
       const err = await this.buildApiError(response, `Dropbox ${operation} failed for ${apiPath}`);
+      if (mode !== 'overwrite' && err.code === 'CONFLICT') throw err;
+      if ((typeof mode === 'object' && err.code === 'NOT_FOUND') || (mode !== 'overwrite' && response.status === 412)) {
+        throw new DropboxApiError(err.message, response.status, err.summary, 'CONFLICT', err.rawDetail);
+      }
       this.throwLoggedError(err, operation);
     }
   }
@@ -1599,6 +1611,26 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
     return this.readRawApiPath(this.toSyncApiPath(relativePath), 'readSyncFile');
+  }
+
+  async readVersionedSyncFile(path: string) {
+    const response = await this.downloadRawApiPath(this.toSyncApiPath(path), 'readVersionedSyncFile');
+    if (!response) return { data: null, version: null };
+    let rev: unknown;
+    try {
+      rev = JSON.parse(response.headers.get('Dropbox-API-Result') ?? 'null')?.rev;
+    } catch { /* Missing or malformed metadata cannot authorize an update. */ }
+    if (typeof rev !== 'string' || !rev.trim()) {
+      throw new DropboxApiError('Missing revision in Dropbox-API-Result on download', response.status);
+    }
+    return { data: new Uint8Array(await response.arrayBuffer()), version: rev };
+  }
+
+  async writeVersionedSyncFile(
+    path: string, data: Uint8Array, expectedVersion: string | null, _contentType?: string
+  ): Promise<void> {
+    const mode = expectedVersion === null ? 'add' : { '.tag': 'update' as const, update: expectedVersion };
+    await this.writeRawApiPath(this.toSyncApiPath(path), data, 'writeVersionedSyncFile', mode);
   }
 
   async getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {

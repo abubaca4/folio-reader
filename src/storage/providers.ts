@@ -137,6 +137,10 @@ export interface SyncProvider {
   logout(): Promise<void>;
 
   readSyncFile(relativePath: string): Promise<Uint8Array | null>;
+  /** Read bytes and their opaque version together; both are null only when absent. */
+  readVersionedSyncFile?(path: string): Promise<{ data: Uint8Array | null; version: string | null }>;
+  /** Create only when absent (null), otherwise replace only the observed version. */
+  writeVersionedSyncFile?(path: string, data: Uint8Array, expectedVersion: string | null, contentType?: string): Promise<void>;
   getSyncFileMeta?(relativePath: string): Promise<SyncFileMeta | null>;
   writeSyncFile(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
   deleteSyncFile(relativePath: string): Promise<void>;

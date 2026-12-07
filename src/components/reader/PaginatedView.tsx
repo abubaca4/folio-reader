@@ -22,11 +22,28 @@ import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/type
 const COLUMN_GAP = 32;
 
 export interface PaginatedTarget {
-  kind: 'start' | 'end' | 'fraction' | 'anchor';
+  kind: 'start' | 'end' | 'fraction' | 'anchor' | 'fragment';
+    anchorId?: string;
   chapterIndex: number;
   fraction?: number;
   anchor?: ReadingAnchor;
   revision: number;
+}
+
+export function measureReaderTarget(container: HTMLElement, target: PaginatedTarget): DOMRect | null {
+  if (target.kind === 'anchor' && target.anchor) {
+    return measureAnchorRect(resolveAnchorInContainer(container, target.anchor));
+  }
+  if (target.kind !== 'fragment' || !target.anchorId) return null;
+  let id = target.anchorId;
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    // Some books use a literal percent sign in their IDs.
+  }
+  const element = container.querySelector(`#${CSS.escape(id)}`);
+  // For a section spanning columns, use its first box rather than the union of all boxes.
+  return element?.getClientRects()[0] ?? null;
 }
 
 export interface PaginatedViewProps {
@@ -96,7 +113,7 @@ export function PaginatedView({
   const pageIndexRef = useRef(0);
   const totalPagesRef = useRef(1);
   const appliedRevisionRef = useRef(-1);
-  const pendingAnchorRef = useRef<{ revision: number; anchor: ReadingAnchor } | null>(null);
+  const pendingAnchorRef = useRef<PaginatedTarget | null>(null);
   const lastWheelTurnAtRef = useRef(0);
   const latchedPreviewKeyRef = useRef('');
   const touchStateRef = useRef<{
@@ -170,15 +187,14 @@ export function PaginatedView({
     return Math.max(fromSentinel, fromScroll);
   }, [layout.pageWidth]);
 
-  const resolvePageForAnchor = useCallback(
-    (anchor: ReadingAnchor): number | null => {
+  const resolvePageForTarget = useCallback(
+    (target: PaginatedTarget): number | null => {
       const prose = proseRef.current;
       const cols = columnsRef.current;
       if (!prose || !cols) return null;
-      const res = resolveAnchorInContainer(prose, anchor);
       const colsRect = cols.getBoundingClientRect();
       const stride = layout.pageWidth + COLUMN_GAP;
-      const rect = measureAnchorRect(res);
+      const rect = measureReaderTarget(prose, target);
       if (!rect) {
         return null;
       }
@@ -212,12 +228,9 @@ export function PaginatedView({
         pendingAnchorRef.current = null;
         const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
         nextPage = count <= 1 ? 0 : Math.min(count - 1, Math.round(frac * (count - 1)));
-      } else if (initialTarget.kind === 'anchor' && initialTarget.anchor) {
-        pendingAnchorRef.current = {
-          revision: initialTarget.revision,
-          anchor: initialTarget.anchor,
-        };
-        const resolved = resolvePageForAnchor(initialTarget.anchor);
+      } else if (initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') {
+        pendingAnchorRef.current = initialTarget;
+        const resolved = resolvePageForTarget(initialTarget);
         nextPage = resolved !== null ? Math.min(count - 1, resolved) : 0;
       } else {
         pendingAnchorRef.current = null;
@@ -230,7 +243,7 @@ export function PaginatedView({
     ) {
       // Re-resolve anchor if stage height/width settled (e.g., ResizeObserver or footnote preview bar)
       // before any manual page turn occurred.
-      const resolved = resolvePageForAnchor(pendingAnchorRef.current.anchor);
+      const resolved = resolvePageForTarget(pendingAnchorRef.current);
       if (resolved !== null) {
         nextPage = Math.min(count - 1, resolved);
       }
@@ -238,7 +251,7 @@ export function PaginatedView({
 
     setPageIndex(nextPage);
     pageIndexRef.current = nextPage;
-  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolvePageForAnchor]);
+  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolvePageForTarget]);
 
   // Hydrate inline images and re-measure totalPages once images finish loading.
   useEffect(() => {

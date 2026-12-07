@@ -27,6 +27,9 @@ export interface ProgressIndexEntry {
   anchor?: ReadingAnchor;
   /** Bookmarks saved by the user */
   bookmarks?: BookmarkItem[];
+  bookmarkTombstones?: Record<string, number>;
+  /** State timestamp, independent of the last-opened history timestamp `t`. */
+  stateUpdatedAt?: number;
   /** Per-book typographic / layout overrides */
   perBookOverrides?: Record<string, unknown>;
 }

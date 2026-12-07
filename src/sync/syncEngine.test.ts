@@ -173,6 +173,15 @@ function createMemorySyncProvider(authenticated = true): SyncProvider & {
   };
 }
 
+function withCreateOnlyHistory(provider = createMemorySyncProvider()) {
+  provider.readVersionedSyncFile = async path => ({ data: await provider.readSyncFile(path), version: provider.files.has(path) ? 'existing' : null });
+  provider.writeVersionedSyncFile = async (path, data, expected) => {
+    if (expected !== null || provider.files.has(path)) throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType });
+    provider.files.set(path, data);
+  };
+  return provider;
+}
+
 function makeBook(overrides: Partial<BookMetadata> = {}): BookMetadata {
   return {
     pathHash: 'hash-book-1',
@@ -380,11 +389,114 @@ describe('CloudSyncEngine', () => {
     expect(saved[totalCount - 1]!.bookId).toBe('bk_0');
   });
 
-  it('handles 3-way conflict detection on dirty push without overwriting remote state', async () => {
+  it('keeps a synced rewind over retained state and a later reopen over deletion', async () => {
+    const provider = createMemorySyncProvider();
+    const book = makeBook({ syncBookId: 'book', contentHash: 'edition', lastOpenedAt: 600, addedAt: 1 });
+    await putBookMetadata(book);
+    await putBookState({ pathHash: book.pathHash, updatedAt: 100, percent: 90 });
+    const index = { bookId: 'book', contentHash: 'edition', fileName: 'dune.epub', pathSuffix: 'books/dune.epub', p: 40, t: 200 };
+    await putPersistedProgressIndex([index]);
+    provider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify({ entries: [], tombstones: { book: 500 } })));
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+    expect(await engine.readRemoteProgressIndexBundle(provider)).toMatchObject({ entries: [{ p: 40, t: 600, stateUpdatedAt: 200 }], tombstones: {} });
+    expect(await getBookState(book.pathHash)).toMatchObject({ percent: 40 });
+  });
+
+  it('does not interpret missing baseline as two advances from epoch zero', async () => {
+    const provider = createMemorySyncProvider();
+    const local = { bookId: 'a', contentHash: 'a', fileName: 'a', pathSuffix: 'a', t: 10, p: 80 };
+    await putPersistedProgressIndex([local]);
+    provider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify([{ ...local, t: 20, p: 30 }])));
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+    expect(await getPersistedProgressIndex()).toMatchObject([{ p: 30 }]);
+  });
+
+  it('rejects upload-local if another device initialized the probed backend', async () => {
+    const provider = withCreateOnlyHistory();
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    const probe = await engine.probeSyncBackend(provider);
+    const bytes = gzipSync(JSON.stringify([{ bookId: 'theirs', p: 90, t: 20 }]));
+    provider.files.set(PROGRESS_INDEX_PATH, bytes);
+    expect((await engine.switchSyncBackend(provider, 'upload-local', { preloadedProbe: probe })).errorCode).toBe('CONFLICT');
+    expect(provider.files.get(PROGRESS_INDEX_PATH)).toEqual(bytes);
+    expect(provider.files.has(SYNC_SETTINGS_PATH)).toBe(false);
+  });
+
+  it('uses the observed revision for an empty file and does not retry a raced initialization as overwrite', async () => {
+    const provider = createMemorySyncProvider();
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    provider.files.set(PROGRESS_INDEX_PATH, gzipSync('[]'));
+    provider.readVersionedSyncFile = async path => ({ data: await provider.readSyncFile(path), version: 'empty-revision' });
+    const other = gzipSync(JSON.stringify({ entries: [], tombstones: { removed: 99 } }));
+    provider.writeVersionedSyncFile = vi.fn(async (path, _bytes, expected) => {
+      expect(expected).toBe('empty-revision');
+      provider.files.set(path, other);
+      throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType });
+    });
+    expect((await engine.switchSyncBackend(provider, 'upload-local')).errorCode).toBe('CONFLICT');
+    expect(provider.writeVersionedSyncFile).toHaveBeenCalledTimes(1);
+    expect(provider.files.get(PROGRESS_INDEX_PATH)).toEqual(other);
+  });
+
+  it('retries a failed first-open upload without another user edit', async () => {
+    const provider = createMemorySyncProvider();
+    const book = makeBook({ syncBookId: 'book', contentHash: 'edition' });
+    await putBookMetadata(book);
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    vi.spyOn(provider, 'writeSyncFile').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    expect(await engine.pullOpenedBookState(book, 0)).toEqual({ outcome: 'skipped' });
+    expect(await listSyncQueue()).toMatchObject([{ pathHash: book.pathHash }]);
+    expect((await engine.flushIfDirty()).outcome).toBe('synced');
+    expect(await listSyncQueue()).toEqual([]);
+    expect(await engine.readRemoteProgressIndex(provider)).toMatchObject([{ bookId: 'book' }]);
+  });
+
+  it.each(['readVersionedSyncFile', 'writeVersionedSyncFile'] as const)('fails closed without %s, leaving the first open queued', async missing => {
+    const provider = withCreateOnlyHistory();
+    delete provider[missing];
+    const book = makeBook({ syncBookId: 'book', contentHash: 'edition' });
+    await putBookMetadata(book);
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    expect(await engine.pullOpenedBookState(book, 0)).toEqual({ outcome: 'skipped' });
+    expect(provider.files.size).toBe(0);
+    expect(await listSyncQueue()).toMatchObject([{ pathHash: book.pathHash }]);
+  });
+
+  it('uses the latest duplicate state during explicit local overwrite', async () => {
+    const provider = createMemorySyncProvider();
+    for (const [pathHash, updatedAt, percent] of [['a', 200, 30], ['z', 100, 90]] as const) {
+      await putBookMetadata(makeBook({ pathHash, syncBookId: 'book', contentHash: 'edition' }));
+      await putBookState({ pathHash, percent, updatedAt });
+    }
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    expect((await engine.switchSyncBackend(provider, 'use-local')).outcome).toBe('synced');
+    expect(await engine.readRemoteProgressIndex(provider)).toMatchObject([{ p: 30, stateUpdatedAt: 200 }]);
+  });
+
+  it('runs a full stale pull behind opened-book reconciliation', async () => {
+    const provider = createMemorySyncProvider();
+    const book = makeBook({ syncBookId: 'book', contentHash: 'edition' });
+    await putBookMetadata(book);
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    let full: ReturnType<typeof engine.syncIfStale> | undefined;
+    const read = provider.readSyncFile.bind(provider);
+    const spy = vi.spyOn(provider, 'readSyncFile').mockImplementation(async path => {
+      if (!full && path === PROGRESS_INDEX_PATH) full = engine.syncIfStale();
+      return read(path);
+    });
+    await engine.pullOpenedBookState(book, 0);
+    expect((await full)?.outcome).toBe('synced');
+    expect(spy).toHaveBeenCalledWith(SYNC_SETTINGS_PATH);
+    expect(spy).toHaveBeenCalledWith(ASSETS_MANIFEST_PATH);
+  });
+
+  it('adopts the further concurrent position and acknowledges dirty work', async () => {
     const syncProvider = createMemorySyncProvider(true);
     const fileStore = createMemoryFileStore();
     await fileStore.writeBytes('raw_book_1', new Uint8Array([1, 2, 3]));
-    const book = makeBook({ syncBookId: 'bk_conflict_1' });
+    const book = makeBook({ syncBookId: 'bk_conflict_1', contentHash: 'edition' });
     await putBookMetadata(book);
 
     const remoteEntry: ProgressIndexEntry = {
@@ -436,16 +548,135 @@ describe('CloudSyncEngine', () => {
 
     const res = await engine.syncNow();
     expect(res.outcome).toBe('synced');
-    expect(res.conflicts).toBe(1);
-    expect(conflicts).toEqual([{ bookId: 'bk_conflict_1', localPct: 62, remotePct: 78 }]);
-
-    // Remote state must remain untouched at 78% and queue item remains pending.
+    expect(res.conflicts).toBe(0);
+    expect(conflicts).toEqual([]);
+    expect((await getBookState(book.pathHash))?.percent).toBe(78);
     const stillRemote = (await engine.readRemoteProgressIndex(syncProvider)).find(
       (e) => e.bookId === 'bk_conflict_1'
     );
     expect(stillRemote?.p).toBe(78);
     expect(stillRemote?.anchor?.chapterId).toBe('ch4');
-    expect((await listSyncQueue()).length).toBe(1);
+    expect(await listSyncQueue()).toHaveLength(0);
+  });
+
+  it('retains the common ancestor after a failed upload; merges progress, additions and explicit removals on retry', async () => {
+    const provider = createMemorySyncProvider();
+    const book = makeBook({ syncBookId: 'book', contentHash: 'edition' });
+    const pathHash = book.pathHash;
+    await putBookMetadata(book);
+    const anchor = { chapterId: 'c', chapterIndex: 0, blockIndex: 0, charOffset: 3, contextBefore: '', contextAfter: '', globalPercent: 10, updatedAt: 100 };
+    const mark = (id: string) => ({ id, anchor, label: id, createdAt: 100 });
+    await putBookState({ pathHash, updatedAt: 100, percent: 10, bookmarks: [mark('removed')] });
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute, fileStore: createMemoryFileStore() });
+    await engine.syncNow({ forcePull: true });
+    const [initial] = await engine.readRemoteProgressIndex(provider);
+    await putBookState({ pathHash, updatedAt: 200, percent: 70, bookmarks: [mark('local')], bookmarkTombstones: { removed: 200 } });
+    await engine.markBookStateDirty(pathHash);
+    vi.spyOn(provider, 'writeSyncFile').mockRejectedValueOnce(new TypeError('offline'));
+    expect((await engine.syncNow()).outcome).toBe('offline');
+    expect(engine.getSessionBaseUpdatedAt(pathHash)).toBe(100);
+    expect(await listSyncQueue()).toHaveLength(1);
+    provider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify([{ ...initial, p: 50, stateUpdatedAt: 300, bookmarks: [mark('removed'), mark('remote')] }])));
+    expect((await engine.syncNow()).outcome).toBe('synced');
+    const [merged] = await engine.readRemoteProgressIndex(provider);
+    expect(merged?.p).toBe(70);
+    expect(merged?.bookmarks?.map(m => m.id)).toEqual(['local', 'remote']);
+    expect(merged?.bookmarkTombstones).toEqual({ removed: 200 });
+    expect((await getBookState(pathHash))?.bookmarks).toEqual(merged?.bookmarks);
+    // Cloud only changes bookmarks, while the reader intentionally backs up.
+    await putBookState({ ...(await getBookState(pathHash))!, updatedAt: 400, percent: 20 });
+    await engine.markBookStateDirty(pathHash);
+    provider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify([{ ...merged, stateUpdatedAt: 500, bookmarks: [mark('third'), mark('removed')] }])));
+    expect((await engine.syncNow()).outcome).toBe('synced');
+    const [rewound] = await engine.readRemoteProgressIndex(provider);
+    expect(rewound?.p).toBe(20);
+    expect(rewound?.bookmarks?.map(m => m.id)).toEqual(['local', 'remote', 'third']);
+  });
+
+  it('does not turn a bookmark-only edit during upload into a rewind', async () => {
+    const provider = createMemorySyncProvider();
+    const book = makeBook({ syncBookId: 'book', contentHash: 'edition' });
+    const state = { pathHash: book.pathHash, percent: 10, updatedAt: 10 };
+    await putBookMetadata(book);
+    await putBookState(state);
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute, fileStore: createMemoryFileStore() });
+    await engine.syncNow({ forcePull: true });
+    const [base] = await engine.readRemoteProgressIndex(provider);
+    // A second local book requires an upload while cloud progress for the first book is pulled.
+    await putPersistedProgressIndex([base!, { ...base!, bookId: 'other' }]);
+    provider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify([{ ...base, p: 80, stateUpdatedAt: 20 }])));
+    const mark = { id: 'late', label: 'late', createdAt: 30, anchor: { chapterId: 'c', chapterIndex: 0, blockIndex: 0, charOffset: 0, contextBefore: '', contextAfter: '', globalPercent: 10, updatedAt: 10 } };
+    const write = provider.writeSyncFile.bind(provider);
+    vi.spyOn(provider, 'writeSyncFile').mockImplementationOnce(async (path, data) => {
+      await putBookState({ ...state, updatedAt: 30, bookmarks: [mark] });
+      await putPersistedProgressIndex((await getPersistedProgressIndex()).map(e => e.bookId === 'book' ? { ...e, stateUpdatedAt: 30, bookmarks: [mark] } : e));
+      await engine.markBookStateDirty(book.pathHash);
+      await write(path, data);
+    });
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+    expect(await getBookState(book.pathHash)).toMatchObject({ percent: 80, bookmarks: [mark] });
+    expect((await getPersistedProgressIndex()).find(e => e.bookId === 'book')).toMatchObject({ p: 80, bookmarks: [mark] });
+    expect((await engine.syncNow()).outcome).toBe('synced');
+    expect((await engine.readRemoteProgressIndex(provider)).find(e => e.bookId === 'book')).toMatchObject({ p: 80, bookmarks: [mark] });
+  });
+
+  it('rebases a rejected write on a concurrent different-book update; never falls back to overwrite', async () => {
+    const provider = createMemorySyncProvider();
+    const local = { bookId: 'a', contentHash: 'a', fileName: 'a', pathSuffix: 'a', t: 10, p: 25 };
+    const other = { ...local, bookId: 'b', t: 20 };
+    await putPersistedProgressIndex([local]);
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute, fileStore: createMemoryFileStore() });
+    let rev: string | null = null;
+    const versions: (string | null)[] = [];
+    provider.readVersionedSyncFile = async path => ({ data: await provider.readSyncFile(path), version: rev });
+    const conflict = () => new CloudStorageError({ code: 'CONFLICT', providerType: 'mock' });
+    provider.writeVersionedSyncFile = async (path, data, expected) => {
+      versions.push(expected);
+      if (rev === null) {
+        rev = 'b1';
+        provider.files.set(path, gzipSync(JSON.stringify({ entries: [other], tombstones: { gone: 1 } })));
+        throw conflict();
+      }
+      expect(expected).toBe(rev);
+      provider.files.set(path, data);
+      rev = 'merged';
+    };
+    const legacy = vi.spyOn(provider, 'writeSyncFile');
+    await engine.markProgressIndexDirty();
+    expect((await engine.syncNow()).outcome).toBe('synced');
+    expect(versions).toEqual([null, 'b1']);
+    expect((await engine.readRemoteProgressIndexBundle(provider))).toMatchObject({ entries: [other, local], tombstones: { gone: 1 } });
+    const failed = vi.fn(async () => { throw conflict(); });
+    provider.writeVersionedSyncFile = failed;
+    await putPersistedProgressIndex([{ ...local, p: 50 }, other]);
+    await engine.markProgressIndexDirty();
+    expect((await engine.syncNow()).errorCode).toBe('CONFLICT');
+    expect(failed).toHaveBeenCalledTimes(3);
+    expect(legacy.mock.calls.some(([path]) => path === PROGRESS_INDEX_PATH)).toBe(false);
+    expect(await listSyncQueue()).toHaveLength(1);
+  });
+
+  it('preserves local edits and replacement queue IDs created while an upload is in flight', async () => {
+    const provider = createMemorySyncProvider();
+    const book = makeBook({ syncBookId: 'a', contentHash: 'edition' });
+    const state = { pathHash: book.pathHash, updatedAt: 10, percent: 60 };
+    await putBookMetadata(book);
+    await putBookState(state);
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute, fileStore: createMemoryFileStore() });
+    await engine.markBookStateDirty(book.pathHash);
+    const write = provider.writeSyncFile.bind(provider);
+    vi.spyOn(provider, 'writeSyncFile').mockImplementationOnce(async (path, data) => {
+      await putBookState({ ...state, updatedAt: 11, percent: 30 });
+      await putPersistedProgressIndex([{ bookId: 'b', contentHash: 'b', fileName: 'b', pathSuffix: 'b', p: 20, t: 20 }]);
+      await engine.markBookStateDirty(book.pathHash);
+      await write(path, data);
+    });
+    expect((await engine.syncNow()).outcome).toBe('synced');
+    expect((await getBookState(book.pathHash))?.percent).toBe(30);
+    expect(await listSyncQueue()).toHaveLength(1);
+    expect((await getPersistedProgressIndex()).map(e => e.bookId)).toContain('b');
+    expect((await engine.syncNow()).outcome).toBe('synced');
+    expect((await engine.readRemoteProgressIndex(provider)).find(e => e.bookId === 'a')?.p).toBe(30);
   });
 
   it('syncs SyncedReaderSettings in settings.json while NEVER leaking or overwriting DeviceLocalSettings', async () => {
@@ -660,7 +891,7 @@ describe('CloudSyncEngine', () => {
           path: string;
           mode: string;
         };
-        expect(arg.mode).toBe('overwrite');
+        expect(arg.mode).toBe(arg.path.endsWith(PROGRESS_INDEX_PATH) ? 'add' : 'overwrite');
         expect(arg.path.startsWith('/.cloudreader/')).toBe(true);
         expect(arg.path.includes('//')).toBe(false);
         uploadedPaths.push({ path: arg.path, contentType: headers.get('Content-Type') });
@@ -1135,6 +1366,7 @@ describe('CloudSyncEngine', () => {
       },
     });
 
+    withCreateOnlyHistory(providerB);
     // Probe empty B -> hasRemoteData === false
     const probeB = await engine.probeSyncBackend(providerB, 'webdav:acctB');
     expect(probeB.hasRemoteData).toBe(false);
@@ -1309,13 +1541,18 @@ describe('CloudSyncEngine', () => {
         t: 16_000,
       },
     ]);
+    await providerB.writeSyncFile(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify([
+      ...newRemoteEntries, { ...newRemoteEntries[0], bookId: 'after-probe' },
+    ])));
     const mergeRes = await engine.switchSyncBackend(providerB, 'merge', {
+      preloadedProbe: probeB,
       backendId: 'webdav:acctB',
     });
     expect(mergeRes.outcome).toBe('synced');
     const remoteAfterMerge = (await engine.readRemoteProgressIndex(providerB)).map((e) => e.bookId);
     expect(remoteAfterMerge).toContain('bk_from_b');
     expect(remoteAfterMerge).toContain('bk_extra_local');
+    expect(remoteAfterMerge).toContain('after-probe');
     expect(remoteAfterMerge).toContain('bk_physically_cached');
 
     // 3. use-local overwrites Cloud B with current local history & settings
@@ -1693,7 +1930,7 @@ describe('CloudSyncEngine', () => {
     expect(syncFiles.has(PROGRESS_INDEX_PATH)).toBe(true);
 
     // 5. Switching to a new Sync Backend with 'upload-local' carries active local assets over
-    const targetBase = createMemorySyncProvider(true);
+    const targetBase = withCreateOnlyHistory();
     const targetFiles = targetBase.files;
     const targetProvider: SyncProvider & { sourceId: string } = {
       ...targetBase,

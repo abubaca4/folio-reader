@@ -3,10 +3,9 @@ import { buildChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetri
 import { ensureCoverThumbnailForBook } from '@/storage/coverThumbnails';
 import {
   getBookMetadata,
-  getBookState,
-  getPersistedProgressIndex,
-  putBookMetadata,
-  putPersistedProgressIndex,
+  getFolioDB,
+
+
 } from '@/storage/db';
 import { formatSourceUri, parseSourceUri, stripLocalCloudCachePrefix } from '@/storage/providers';
 import type { BookMetadata, BookStateRecord, ChapterRecord, ReadingAnchor } from '@/types/book';
@@ -17,6 +16,25 @@ import {
   normalizePathSuffix,
   type ProgressIndexEntry,
 } from './bookIdentity';
+
+import { mergeBookmarks } from './conflictResolution';
+
+export interface HistorySnapshot {
+  entries: ProgressIndexEntry[];
+  tombstones: Record<string, number>;
+}
+
+/** Read/modify/write both halves in one transaction, including across tabs. */
+export async function editLocalHistory(edit: (current: HistorySnapshot) => HistorySnapshot): Promise<HistorySnapshot> {
+  const tx = (await getFolioDB()).transaction('syncCache', 'readwrite');
+  const [index, deleted] = await Promise.all([tx.store.get('progressIndex'), tx.store.get('tombstones')]);
+  const next = edit({ entries: (index?.value ?? []) as ProgressIndexEntry[], tombstones: (deleted?.value ?? {}) as Record<string, number> });
+  const updatedAt = Date.now();
+  await tx.store.put({ key: 'progressIndex', value: next.entries, updatedAt });
+  await tx.store.put({ key: 'tombstones', value: next.tombstones, updatedAt });
+  await tx.done;
+  return next;
+}
 
 const progressIndexListeners = new Set<(entries: ProgressIndexEntry[]) => void>();
 
@@ -388,7 +406,9 @@ export function buildLocalProgressIndexEntry(
     p: Math.round((state?.percent ?? 0) * 100) / 100,
     t: Math.max(meta.lastOpenedAt || 0, state?.updatedAt || 0, meta.addedAt || 0),
     anchor: state?.anchor,
-    bookmarks: state?.bookmarks && state.bookmarks.length > 0 ? state.bookmarks : undefined,
+    stateUpdatedAt: state?.updatedAt ?? 0,
+    bookmarks: state?.bookmarks,
+    bookmarkTombstones: state?.bookmarkTombstones,
     perBookOverrides: state?.perBookOverrides,
   };
 }
@@ -403,11 +423,11 @@ export async function upsertLocalProgressIndexForBook(
   explicitState?: BookStateRecord,
   options?: { skipMetaWrite?: boolean }
 ): Promise<ProgressIndexEntry | null> {
-  const meta =
+  let meta =
     typeof bookOrHash === 'string' ? await getBookMetadata(bookOrHash) : bookOrHash;
   if (!meta) return null;
 
-  const state = explicitState ?? (await getBookState(meta.pathHash));
+  const db = await getFolioDB();
 
   let contentHash = meta.contentHash ?? '';
   if (!contentHash && meta.opfsKey) {
@@ -421,7 +441,16 @@ export async function upsertLocalProgressIndexForBook(
     }
   }
 
-  const existingList = await getPersistedProgressIndex();
+  const tx = db.transaction(['books', 'states', 'syncCache'], 'readwrite');
+  const [latest, storedState, index, deletionRow] = await Promise.all([
+    tx.objectStore('books').get(meta.pathHash), tx.objectStore('states').get(meta.pathHash),
+    tx.objectStore('syncCache').get('progressIndex'), tx.objectStore('syncCache').get('tombstones'),
+  ]);
+  if (!latest) return null;
+  meta = latest;
+  contentHash = latest.contentHash || contentHash;
+  const state = storedState ?? explicitState;
+  const existingList = (index?.value ?? []) as ProgressIndexEntry[];
   const providerType = getProviderTypeFromSourceId(meta.sourceId);
   const sourceUri = buildCleanSourceUri(meta);
 
@@ -450,8 +479,8 @@ export async function upsertLocalProgressIndexForBook(
       (contentHash && meta.contentHash !== contentHash) ||
       meta.sourceUri !== sourceUri)
   ) {
-    await putBookMetadata({
-      ...meta,
+    await tx.objectStore('books').put({
+      ...latest,
       syncBookId: bookId,
       contentHash: contentHash || meta.contentHash,
       sourceUri,
@@ -478,15 +507,21 @@ export async function upsertLocalProgressIndexForBook(
       p: prevEntry.p,
       t: Math.max(nextEntry.t, prevEntry.t),
       anchor: prevEntry.anchor ?? nextEntry.anchor,
-      bookmarks: prevEntry.bookmarks ?? nextEntry.bookmarks,
+      stateUpdatedAt: prevEntry.stateUpdatedAt ?? prevEntry.t,
+      bookmarks: prevEntry.bookmarks,
+      bookmarkTombstones: prevEntry.bookmarkTombstones,
       perBookOverrides: prevEntry.perBookOverrides ?? nextEntry.perBookOverrides,
     };
   }
 
+  const deletions = (deletionRow?.value ?? {}) as Record<string, number>;
+  if (deletions[bookId] !== undefined && nextEntry.t <= deletions[bookId]!) return null;
+  if (prevEntry) Object.assign(nextEntry, mergeBookmarks(prevEntry, nextEntry));
   const filtered = existingList.filter((e) => e.bookId !== bookId);
   filtered.push(nextEntry);
   const sorted = sortProgressIndexEntries(filtered);
-  await putPersistedProgressIndex(sorted);
+  await tx.objectStore('syncCache').put({ key: 'progressIndex', value: sorted, updatedAt: Date.now() });
+  await tx.done;
   if (!options?.skipMetaWrite && meta.coverAssetId) {
     await ensureCoverThumbnailForBook(meta, bookId).catch(() => null);
   }
@@ -504,21 +539,16 @@ export async function removeLocalProgressIndexEntries(params: {
   const targetSuffix = params.pathSuffix?.trim().toLowerCase();
   if (!targetBookId && !targetUri && !targetSuffix) return false;
 
-  const existingList = await getPersistedProgressIndex();
-  if (existingList.length === 0) return false;
-
-  const next = existingList.filter(
-    (entry) =>
-      !(
-        (targetBookId && entry.bookId === targetBookId) ||
-        (targetUri && entry.sourceUri === targetUri) ||
-        (targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix)
-      )
-  );
-  if (next.length === existingList.length) return false;
-
-  const sorted = sortProgressIndexEntries(next);
-  await putPersistedProgressIndex(sorted);
-  notifyLocalProgressIndexUpdated(sorted);
-  return true;
+  let changed = false;
+  const { entries } = await editLocalHistory(({ entries, tombstones }) => {
+    const next = entries.filter((entry) => !(
+      (targetBookId && entry.bookId === targetBookId) ||
+      (targetUri && entry.sourceUri === targetUri) ||
+      (targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix)
+    ));
+    changed = next.length !== entries.length;
+    return { entries: next, tombstones };
+  });
+  if (changed) notifyLocalProgressIndexUpdated(entries);
+  return changed;
 }
