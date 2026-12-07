@@ -232,7 +232,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
     2. If `eTag`, `rev`, `size`, or `mtime` changed, download the updated file to OPFS, re-parse in the Web Worker, **re-resolve the saved structural `ReadingAnchor`** & reading `%` (`recalculateBookStateAfterReplace`) into the updated `fileSize`/`chapterWeights`, update `contentHash`/`progressIndex`, and show a localized refresh toast.
 
-  * When overwriting a cached cloud book via `CloudBrowserView` `uploadFile`, immediately re-ingest & recalculate its cached metadata, `fileSize`, reading anchor, and `%` from the uploaded `File`.
+  * When uploading/overwriting a supported cloud book via `CloudBrowserView` `uploadFile`, parse the `File` in the background worker to re-resolve any matching cached book or `progressIndex` reading anchor (via chapter ID/index + fuzzy block/offset) and recalculate `globalPercent` (leaving the saved anchor untouched if the chapter is absent), and extract/cache lossy WebP/JPEG cover thumbnails (`coverThumbnails`, linked via `bookId` and `sourcePathKey`) for both replaced and newly uploaded books without re-downloading.
 
 ## 4. Book Formats, Archives & Large-File Pipeline
 
@@ -252,7 +252,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
   * **Single vs. Multi-Book Archives**:
 
-    * If an archive contains **1** supported book file → open that book directly.
+    * If an archive contains **1** supported book file → open that book directly, storing the outer archive container size (`rawBlob.size`) in `BookMetadata.fileSize` and `progressIndex` for consistent display against OS and cloud listings.
 
     * If an archive contains **2+** supported book files → open the archive as a virtual directory in the file browser so the user can choose which book to read.
 

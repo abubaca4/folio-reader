@@ -1020,6 +1020,7 @@ export class Fb2Parser implements BookFormatParser {
     const stream = blob.stream();
     const reader = stream.getReader();
     let bytesRead = 0;
+    const progressTotalBytes = blob.size || fileSize;
 
     try {
       while (true) {
@@ -1031,10 +1032,10 @@ export class Fb2Parser implements BookFormatParser {
           if (textChunk) {
             xmlStream.write(textChunk);
           }
-          if (fileSize > 0) {
+          if (progressTotalBytes > 0) {
             ctx.onProgress?.({
               stage: 'parsing',
-              percent: Math.min(95, Math.round((bytesRead / fileSize) * 95)),
+              percent: Math.min(95, Math.round((bytesRead / progressTotalBytes) * 95)),
             });
           }
         }

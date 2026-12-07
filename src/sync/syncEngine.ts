@@ -13,6 +13,7 @@ import {
   deleteCoverThumbnail,
   deleteSyncQueueItems,
   enqueueSyncItem,
+  getBookChapters,
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
@@ -2150,8 +2151,17 @@ export class CloudSyncEngine {
     };
     await putBookMetadata(updatedMeta);
 
-    const savedState = await getBookState(updatedMeta.pathHash);
-    const updatedState = recalculateBookStateAfterReplace(book, updatedMeta, savedState);
+    const [savedState, parsedChapters] = await Promise.all([
+      getBookState(updatedMeta.pathHash),
+      getBookChapters(updatedMeta.pathHash).catch(() => []),
+    ]);
+    const updatedState = recalculateBookStateAfterReplace(
+      book,
+      updatedMeta,
+      savedState,
+      this.now(),
+      parsedChapters
+    );
     if (updatedState) {
       await putBookState(updatedState);
     }

@@ -37,6 +37,7 @@ export interface RawFileFallbackRecord {
 
 export interface CoverThumbnailRecord {
   bookId: string;
+  sourcePathKey?: string;
   blob?: Blob;
   data?: ArrayBuffer;
   mimeType: 'image/webp' | 'image/jpeg' | string;

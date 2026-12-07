@@ -2,15 +2,16 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — Unified Dropbox `cloud-config.json` & Zero-409 Listing/Config Probing
-- **Active Task**: Unified Dropbox `cloud-config.json` under `/.cloudreader/cloud-config.json` (with legacy `/cloud-config.json` read fallback and automatic migration on write) and eliminated speculative `/2/files/create_folder_v2` and `/2/files/download` `409` console errors when opening Dropbox (`list_folder`-first root probe + lazy creation on `path/not_found` + session caching).
+- **Current Phase**: Phase 4.3a+ — Upload-Replace Anchor/% Recalculation, Upload Cover Thumbnail Caching & Archive `fileSize` Consistency
+- **Active Task**: Parsing uploaded files in the background worker to resolve saved `ReadingAnchor` (chapter + fuzzy block/offset) and recalculate `globalPercent` for matching cached or `progressIndex` history entries (leaving anchors untouched if missing), extracting & caching lossy WebP/JPEG thumbnails during `uploadFile` for both new and replaced books, and storing single-book `.fb2.zip` container `file.size` consistently in `BookMetadata` & `progressIndex`.
 
 ## Active Work Plan (File-Level)
 
-Goal: Store all Dropbox sync/config files cleanly inside `/.cloudreader/` and eliminate spurious `409` responses in browser devtools on Dropbox open.
+Goal: Keep reading percentages accurate across cloud book edits/uploads, show cover thumbnails immediately after upload without re-downloading, and keep `.fb2.zip` sizes identical between `LibraryView`, `CloudBrowserView`, and OS file managers.
 
-- [x] `src/storage/cloudConfig.ts`, `src/storage/providers.ts`, `src/storage/dropbox/DropboxProvider.ts` — unify `DROPBOX_CLOUD_CONFIG_PATH` to `/.cloudreader/cloud-config.json` (with legacy `/cloud-config.json` read fallback), list `/2/files/list_folder` before lazy `create_folder_v2` on `path/not_found`, and check `list_folder` root + `/.cloudreader` before downloading `cloud-config.json` with session caching
-- [x] `src/storage/dropbox/DropboxProvider.test.ts`, `src/storage/cloudConfig.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — verify zero speculative `create_folder_v2` when `/Books` exists, zero `409` downloads when `cloud-config.json` is absent, and legacy `/cloud-config.json` fallback/migration; bump patch (`0.34.2`), run `npm test` & `npm run build`, and commit
+- [x] `src/parsers/ingestService.ts`, `src/parsers/fb2Parser.ts`, `src/parsers/coverExtractor.ts` — preserve single-book `.fb2.zip` container `rawBlob.size` as `BookMetadata.fileSize` (using inner `blob.size` for streaming parse progress), and add lightweight `extractCoverBlobFromFile` helper for `.fb2`, `.fb2.zip`, and `.epub`
+- [x] `src/storage/db.ts`, `src/storage/coverThumbnails.ts`, `src/sync/localHistory.ts`, `src/sync/cloudBookLoader.ts`, `src/sync/syncEngine.ts`, `src/components/library/CloudBrowserView.tsx` — add chapter-HTML anchor & fuzzy context resolution in `recalculateBookStateAfterReplace` (preserving anchor untouched when saved chapter is absent), handle both cached and `progressIndex`-only matches + brand-new upload cover thumbnail caching (`sourcePathKey` linking + thumbnail update notifications) inside `handleUploadedCloudBookFile` and `CloudBrowserView.handleUploadFiles`
+- [x] `src/parsers/parsers.test.ts`, `src/sync/cloudBookLoader.test.ts`, `src/components/LibraryView.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add Vitest tests for upload-replace anchor resolution (`globalPercent` downward shift + untouched missing chapter), upload WebP/JPEG thumbnail extraction, and `.fb2.zip` compressed container `fileSize`; update docs, bump patch (`0.34.3`), run `npm test` & `npm run build`, and commit
 
 ## Phase Checklist
 
@@ -45,8 +46,8 @@ Goal: Store all Dropbox sync/config files cleanly inside `/.cloudreader/` and el
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.34.2` (unified Dropbox `/.cloudreader/cloud-config.json` path + eliminated redundant `create_folder_v2` and `readCloudConfigFile` `409` calls, on top of `a3cda5a`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 17 files, 153 tests passed in 8.42s), `npm run build` (0 warnings; `folio-reader@0.34.2`, lazy `dist/assets/cloud-dropbox-Cup06O2G.js` `29.34 kB`, lazy `dist/assets/CloudBrowserView-CMlQcKTJ.js` `37.78 kB`, main entry `dist/assets/index-BFsqc0fV.js` `214.44 kB` / `59.74 kB` gzip, 150 modules, `PWA v2.0.0` `dist/sw.js` precaching 44 entries / `928.97 KiB`)
+- **Last Commit**: pending commit of `0.34.3` (upload-replace chapter/anchor `%` recalculation with missing-chapter preservation, upload lossy cover thumbnail extraction, and consistent `.fb2.zip` container `fileSize`, on top of `115376b`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 17 files, 156 tests passed in 8.13s), `npm run build` (0 warnings; `folio-reader@0.34.3`, lazy `dist/assets/coverExtractor-GnkLnlYX.js` `4.25 kB`, lazy `dist/assets/CloudBrowserView-4mpYKjfG.js` `38.13 kB`, main entry `dist/assets/index-Dp1WZmul.js` `218.02 kB` / `60.91 kB` gzip, 151 modules, `PWA v2.0.0` `dist/sw.js` precaching 45 entries / `939.80 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

@@ -14,6 +14,7 @@ import {
   WebDavServerIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
+import { loadSavedZipCodepage } from '@/parsers/localImportHelper';
 import { formatCloudHashRoute, parseCloudHashRoute } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
@@ -33,21 +34,23 @@ import {
   type PartialDownloadRecord,
   putCachedDirectoryListing,
   resolveCanonicalBookThumbnailId,
+  subscribeCoverThumbnailsUpdated,
   type CachedDirectoryRecord,
   useCloudConnections,
   validateCloudEntryName,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
+  buildCloudSourcePathKey,
   getCloudSyncEngine,
   getLocalMetadataCatalog,
+  handleUploadedCloudBookFile,
   hasRemoteBookVersionChanged,
   matchBookIdentity,
   matchRemoteEntryProgress,
   type MetadataCatalogEntry,
   type MetadataCatalogFile,
   type ProgressIndexEntry,
-  refreshCachedCloudBookFromFile,
   subscribeMetadataCatalogUpdated,
   syncRemoteMetadataCatalogIfNeeded,
   updateLocalMetadataCatalogOnDeleteOrRename,
@@ -1035,9 +1038,19 @@ export function CloudBrowserView({
   const [thumbRecordsById, setThumbRecordsById] = useState<Map<string, CoverThumbnailRecord>>(
     () => new Map()
   );
+  const [thumbRecordsBySourcePath, setThumbRecordsBySourcePath] = useState<
+    Map<string, CoverThumbnailRecord>
+  >(() => new Map());
+  const [thumbRev, setThumbRev] = useState(0);
   const [partialsByRemotePath, setPartialsByRemotePath] = useState<
     Map<string, PartialDownloadRecord>
   >(() => new Map());
+
+  useEffect(() => {
+    return subscribeCoverThumbnailsUpdated(() => {
+      setThumbRev((r) => r + 1);
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1063,24 +1076,29 @@ export function CloudBrowserView({
     void getAllCoverThumbnails()
       .then((rows) => {
         if (!active) return;
-        const next = new Map<string, CoverThumbnailRecord>();
+        const byId = new Map<string, CoverThumbnailRecord>();
+        const bySourcePath = new Map<string, CoverThumbnailRecord>();
         for (const row of rows) {
-          next.set(row.bookId, row);
+          byId.set(row.bookId, row);
+          if (row.sourcePathKey) {
+            bySourcePath.set(row.sourcePathKey.toLowerCase(), row);
+          }
         }
-        setThumbRecordsById(next);
+        setThumbRecordsById(byId);
+        setThumbRecordsBySourcePath(bySourcePath);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [cachedBooks, progressIndex]);
+  }, [cachedBooks, progressIndex, thumbRev]);
 
   const [thumbUrlsById, setThumbUrlsById] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const createdUrls: string[] = [];
     const nextUrls: Record<string, string> = {};
-    if (thumbRecordsById.size > 0) {
+    if (thumbRecordsById.size > 0 || thumbRecordsBySourcePath.size > 0) {
       for (const entry of displayedEntries) {
         if (entry.isFolder) continue;
         const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
@@ -1106,12 +1124,16 @@ export function CloudBrowserView({
                 author: sizeBook.authors[0],
               })
             : null);
+        const sourcePathRec = thumbRecordsBySourcePath.get(
+          buildCloudSourcePathKey(sourceProvider.sourceId, entry.relativePath)
+        );
         const candidateBookId =
           cachedMeta?.syncBookId ??
           progressMatch?.entry.bookId ??
-          (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined);
+          (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined) ??
+          sourcePathRec?.bookId;
         if (!candidateBookId || nextUrls[candidateBookId]) continue;
-        const rec = thumbRecordsById.get(candidateBookId);
+        const rec = thumbRecordsById.get(candidateBookId) ?? sourcePathRec;
         if (rec?.blob) {
           const objUrl = URL.createObjectURL(rec.blob);
           createdUrls.push(objUrl);
@@ -1128,6 +1150,7 @@ export function CloudBrowserView({
   }, [
     displayedEntries,
     thumbRecordsById,
+    thumbRecordsBySourcePath,
     cachedByRelativePath,
     cachedByNameAndSize,
     progressIndex,
@@ -1277,10 +1300,14 @@ export function CloudBrowserView({
             author: sizeBook.authors[0],
           })
         : null);
+    const sourcePathRec = thumbRecordsBySourcePath.get(
+      buildCloudSourcePathKey(sourceProvider.sourceId, entry.relativePath)
+    );
     const matchedBookId =
       cachedMeta?.syncBookId ??
       progressMatch?.entry.bookId ??
-      (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined);
+      (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined) ??
+      sourcePathRec?.bookId;
     const thumbUrl = matchedBookId ? thumbUrlsById[matchedBookId] : undefined;
     const pct = progressMatch ? Math.round(progressMatch.entry.p * 10) / 10 : null;
     return {
@@ -1405,17 +1432,16 @@ export function CloudBrowserView({
           historyMode: 'none',
         });
 
-        let refreshedAnyCachedBook = false;
+        let refreshedAnyHistoryOrCache = false;
         for (const uploadedFile of uploadedFiles) {
           const validName = validateCloudEntryName(uploadedFile.name);
-          if (!validName) continue;
+          if (!validName || !isSupportedCloudBookFileName(validName)) continue;
           const relPath = joinRelativePosixPath(currentPath, validName);
           const expectedLocalPath = `cloud/${sourceProvider.sourceId}/${relPath.replace(/^\/+/, '')}`;
           const pathHash = await computePathHash(expectedLocalPath);
           const existingCached =
             cachedByRelativePath.get(relPath.toLowerCase()) ??
             (await getBookMetadata(pathHash));
-          if (!existingCached) continue;
 
           const liveEntry: CloudFileEntry = refreshedEntries?.find(
             (item) => !item.isFolder && item.relativePath.toLowerCase() === relPath.toLowerCase()
@@ -1427,16 +1453,20 @@ export function CloudBrowserView({
             size: uploadedFile.size,
             mtime: uploadedFile.lastModified || Date.now(),
           };
-          await refreshCachedCloudBookFromFile({
+          const uploadOutcome = await handleUploadedCloudBookFile({
             sourceProvider,
             entry: liveEntry,
             file: uploadedFile,
-            existingMeta: existingCached,
+            existingCachedMeta: existingCached,
+            progressIndex,
+            zipCodepage: loadSavedZipCodepage(),
             syncEngine: getCloudSyncEngine(),
-          }).catch(() => {});
-          refreshedAnyCachedBook = true;
+          }).catch(() => null);
+          if (uploadOutcome?.updatedHistoryOrCache) {
+            refreshedAnyHistoryOrCache = true;
+          }
         }
-        if (refreshedAnyCachedBook) {
+        if (refreshedAnyHistoryOrCache) {
           onLibraryRefresh?.();
         }
       }

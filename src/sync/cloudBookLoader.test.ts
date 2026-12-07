@@ -4,14 +4,18 @@ import { setPlatformFileStore } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import {
   clearFolioDBDataForTests,
+  getAllCoverThumbnails,
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
   putBookState,
+  putPersistedProgressIndex,
   resetFolioDBForTests,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
+  buildCloudSourcePathKey,
+  handleUploadedCloudBookFile,
   hasRemoteBookVersionChanged,
   openOrCacheCloudBook,
   refreshCachedCloudBookFromFile,
@@ -192,7 +196,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
         chapterId: first.metadata.chapterIds?.[0] ?? 'ch-0',
         chapterIndex: 0,
         blockIndex: 1,
-        charOffset: 100,
+        charOffset: 500,
         contextBefore: 'AAA',
         contextAfter: 'AAA',
         globalPercent: 50,
@@ -268,5 +272,255 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     expect(v3Res?.metadata.chapterCount).toBe(1);
     const reloadedState = await getBookState(first.metadata.pathHash);
     expect(reloadedState?.percent).toBeGreaterThan(40);
+  });
+
+  it('handleUploadedCloudBookFile recalculates % by anchor resolution for progressIndex match and preserves missing chapter anchor', async () => {
+    setPlatformFileStore(createMemoryFileStore());
+    const provider: BookSourceProvider = {
+      sourceId: 'webdav:nas',
+      providerType: 'webdav',
+      displayName: 'Home NAS',
+      canWrite: true,
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory: async () => [],
+      getFileMeta: async () => null,
+      downloadFileStream: async () => new ReadableStream(),
+    };
+
+    const fb2V2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><first-name>A</first-name><last-name>B</last-name></author>
+      <book-title>Serial Story</book-title>
+    </title-info>
+  </description>
+  <body>
+    <section id="ch0"><title><p>Ch1</p></title><p>${'A'.repeat(500)}</p></section>
+    <section id="ch1"><title><p>Ch2</p></title><p>${'B'.repeat(1500)}</p></section>
+  </body>
+</FictionBook>`;
+    const v2File = new File([new TextEncoder().encode(fb2V2)], 'SerialStory.fb2', {
+      type: 'text/xml',
+      lastModified: 10_000,
+    });
+
+    const seededEntry = {
+      bookId: 'bid-serial',
+      contentHash: 'old-hash',
+      pathSuffix: 'books/serialstory.fb2',
+      fileName: 'SerialStory.fb2',
+      sourceId: 'webdav:nas',
+      sourceUri: 'Home NAS@webdav:/Books/SerialStory.fb2',
+      format: 'fb2',
+      title: 'Serial Story',
+      author: 'A B',
+      fileSize: 550,
+      p: 80,
+      t: 5_000,
+      anchor: {
+        chapterId: 'ch0',
+        chapterIndex: 0,
+        blockIndex: 1,
+        charOffset: 400,
+        contextBefore: 'AAAA',
+        contextAfter: 'AAAA',
+        globalPercent: 80,
+        updatedAt: 5_000,
+      },
+    };
+    await putPersistedProgressIndex([seededEntry]);
+
+    const res = await handleUploadedCloudBookFile({
+      sourceProvider: provider,
+      entry: {
+        id: 'Books/SerialStory.fb2',
+        name: 'SerialStory.fb2',
+        relativePath: 'Books/SerialStory.fb2',
+        isFolder: false,
+        size: v2File.size,
+        mtime: 10_000,
+        eTag: 'rev-v2',
+      },
+      file: v2File,
+      progressIndex: [seededEntry],
+    });
+    expect(res.updatedHistoryOrCache).toBe(true);
+
+    const updatedIdx = await getPersistedProgressIndex();
+    const matched = updatedIdx.find((e) => e.bookId === 'bid-serial');
+    expect(matched).toBeDefined();
+    expect(matched?.fileSize).toBe(v2File.size);
+    // charOffset 400 in ch0 (~403 / 2006) => ~20.1%
+    expect(matched?.p ?? 0).toBeLessThan(30);
+    expect(matched?.p ?? 0).toBeGreaterThan(15);
+
+    // Now test upload where saved anchor's chapter does not exist in the uploaded edition -> preserve anchor untouched
+    const openRes = await openOrCacheCloudBook({
+      sourceProvider: {
+        ...provider,
+        getFileMeta: async () => ({
+          id: 'Books/SerialStory.fb2',
+          name: 'SerialStory.fb2',
+          relativePath: 'Books/SerialStory.fb2',
+          isFolder: false,
+          size: v2File.size,
+          mtime: 10_000,
+          eTag: 'rev-v2',
+        }),
+        downloadFileStream: async () => new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(fb2V2));
+            c.close();
+          },
+        }),
+      },
+      entry: {
+        id: 'Books/SerialStory.fb2',
+        name: 'SerialStory.fb2',
+        relativePath: 'Books/SerialStory.fb2',
+        isFolder: false,
+        size: v2File.size,
+        mtime: 10_000,
+        eTag: 'rev-v2',
+      },
+    });
+    if (openRes.kind !== 'book') throw new Error('Expected openOrCacheCloudBook to return book');
+    const cachedMeta = openRes.metadata;
+
+    await putBookState({
+      pathHash: cachedMeta.pathHash,
+      updatedAt: 9_000,
+      percent: 64.5,
+      anchor: {
+        chapterId: 'missing-chapter-99',
+        chapterIndex: 9,
+        blockIndex: 2,
+        charOffset: 120,
+        contextBefore: 'MissingBefore',
+        contextAfter: 'MissingAfter',
+        globalPercent: 64.5,
+        updatedAt: 9_000,
+      },
+    });
+
+    const v3File = new File([new TextEncoder().encode(fb2V2)], 'SerialStory.fb2', {
+      type: 'text/xml',
+      lastModified: 15_000,
+    });
+    await handleUploadedCloudBookFile({
+      sourceProvider: provider,
+      entry: {
+        id: 'Books/SerialStory.fb2',
+        name: 'SerialStory.fb2',
+        relativePath: 'Books/SerialStory.fb2',
+        isFolder: false,
+        size: v3File.size,
+        mtime: 15_000,
+        eTag: 'rev-v3',
+      },
+      file: v3File,
+      existingCachedMeta: cachedMeta,
+    });
+
+    const preservedState = await getBookState(cachedMeta.pathHash);
+    expect(preservedState?.percent).toBe(64.5);
+    expect(preservedState?.anchor?.chapterId).toBe('missing-chapter-99');
+    expect(preservedState?.anchor?.chapterIndex).toBe(9);
+  });
+
+  it('handleUploadedCloudBookFile extracts and caches lossy cover thumbnail on brand-new upload', async () => {
+    setPlatformFileStore(createMemoryFileStore());
+    const origCreateImageBitmap = globalThis.createImageBitmap;
+    const origCreateElement = document.createElement.bind(document);
+    const origOffscreenCanvas = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas;
+
+    (globalThis as { createImageBitmap: unknown }).createImageBitmap = async () => ({
+      width: 240,
+      height: 360,
+      close: () => {},
+    });
+    (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = undefined;
+    document.createElement = ((tag: string) => {
+      if (tag === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            fillStyle: '',
+            fillRect: () => {},
+            drawImage: () => {},
+          }),
+          toBlob: (cb: (b: Blob | null) => void, mime = 'image/webp') => {
+            cb(new Blob([new Uint8Array([82, 73, 70, 70])], { type: mime }));
+          },
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tag);
+    }) as typeof document.createElement;
+
+    try {
+      const provider: BookSourceProvider = {
+        sourceId: 'webdav:nas',
+        providerType: 'webdav',
+        displayName: 'Home NAS',
+        canWrite: true,
+        isAuthenticated: async () => true,
+        authenticate: async () => {},
+        logout: async () => {},
+        listDirectory: async () => [],
+        getFileMeta: async () => null,
+        downloadFileStream: async () => new ReadableStream(),
+      };
+
+      const fb2WithCover = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <author><first-name>Cover</first-name><last-name>Author</last-name></author>
+      <book-title>Illustrated Book</book-title>
+      <coverpage><image l:href="#cover.png"/></coverpage>
+    </title-info>
+  </description>
+  <body><section><title><p>One</p></title><p>Hello</p></section></body>
+  <binary id="cover.png" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==</binary>
+</FictionBook>`;
+
+      const file = new File([new TextEncoder().encode(fb2WithCover)], 'Illustrated.fb2', {
+        type: 'text/xml',
+        lastModified: 20_000,
+      });
+
+      const res = await handleUploadedCloudBookFile({
+        sourceProvider: provider,
+        entry: {
+          id: 'Books/Illustrated.fb2',
+          name: 'Illustrated.fb2',
+          relativePath: 'Books/Illustrated.fb2',
+          isFolder: false,
+          size: file.size,
+          mtime: 20_000,
+          eTag: 'etag-cover-1',
+        },
+        file,
+        progressIndex: [],
+      });
+
+      expect(res.updatedHistoryOrCache).toBe(false);
+      expect(res.cachedThumbnail).toBe(true);
+
+      const expectedSourceKey = buildCloudSourcePathKey('webdav:nas', 'Books/Illustrated.fb2');
+      const allThumbs = await getAllCoverThumbnails();
+      const matchedThumb = allThumbs.find((t) => t.sourcePathKey === expectedSourceKey);
+      expect(matchedThumb).toBeDefined();
+      expect(['image/webp', 'image/jpeg']).toContain(matchedThumb?.mimeType);
+      expect(matchedThumb?.blob?.size).toBeGreaterThan(0);
+    } finally {
+      (globalThis as { createImageBitmap?: unknown }).createImageBitmap = origCreateImageBitmap;
+      (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = origOffscreenCanvas;
+      document.createElement = origCreateElement;
+    }
   });
 });

@@ -106,12 +106,14 @@ export async function ingestFromOpfs(
     }
 
     const extractedBlob = await extractZipEntryBlob(rawBlob, chosen.entryIndex);
+    const isSingleBookArchive = entries.length === 1;
     const metadata = await parser.ingest({
       blob: extractedBlob,
       pathHash,
       relativePath: virtualPath,
       fileName: chosen.fileName,
-      fileSize: extractedBlob.size,
+      // Single-book archives display/match the outer archive container size (`file.size`), matching OS & cloud listings.
+      fileSize: isSingleBookArchive ? rawBlob.size : extractedBlob.size,
       opfsKey: req.opfsKey,
       archiveInnerPath: chosen.decodedPath,
       zipCodepage: codepage,

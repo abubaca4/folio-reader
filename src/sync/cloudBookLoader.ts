@@ -4,11 +4,15 @@ import { getPlatform } from '@/platform';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import {
   CacheManager,
+  ensureCoverThumbnailForBook,
+  ensureCoverThumbnailFromBlob,
+  getBookChapters,
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
   putBookMetadata,
   putBookState,
+  resolveCanonicalBookThumbnailId,
 } from '@/storage';
 import {
   type BookSourceProvider,
@@ -18,7 +22,12 @@ import {
 } from '@/storage/providers';
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
-import { computeSampledContentHash, matchBookIdentity } from './bookIdentity';
+import {
+  computeSampledContentHash,
+  matchBookIdentity,
+  matchRemoteEntryProgress,
+  type ProgressIndexEntry,
+} from './bookIdentity';
 import {
   recalculateBookStateAfterReplace,
   upsertLocalProgressIndexForBook,
@@ -120,10 +129,16 @@ function withRemoteVersionFields(
   };
 }
 
+export function buildCloudSourcePathKey(sourceId: string, remotePath: string): string {
+  const clean = stripLocalCloudCachePrefix(remotePath).replace(/^\/+/, '').toLowerCase();
+  return `${sourceId}:${clean}`;
+}
+
 /**
  * Immediately refreshes a locally cached book after THIS client replaces its cloud file via
- * `uploadFile`, writing the uploaded `File` into OPFS cleanly (no duplicate download), preserving
- * the reading anchor, and recalculating `%` and `fileSize` in IndexedDB + `progressIndex`.
+ * `uploadFile`, writing the uploaded `File` into OPFS cleanly (no duplicate download), resolving
+ * the saved `ReadingAnchor` against the parsed chapters, recalculating `%` and `fileSize` in
+ * IndexedDB + `progressIndex`, and updating the persisted cover thumbnail.
  */
 export async function refreshCachedCloudBookFromFile(params: {
   sourceProvider: BookSourceProvider;
@@ -132,12 +147,22 @@ export async function refreshCachedCloudBookFromFile(params: {
   existingMeta: BookMetadata;
   zipCodepage?: ZipCodepage;
   syncEngine?: CloudSyncEngine | null;
+  fallbackProgressEntry?: ProgressIndexEntry;
 }): Promise<{ metadata: BookMetadata; state?: BookStateRecord } | null> {
-  const { sourceProvider, entry, file, existingMeta, zipCodepage = 'auto', syncEngine } = params;
+  const {
+    sourceProvider,
+    entry,
+    file,
+    existingMeta,
+    zipCodepage = 'auto',
+    syncEngine,
+    fallbackProgressEntry,
+  } = params;
   const platform = getPlatform();
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
   const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, cleanRemotePath);
   const targetOpfsKey = existingMeta.opfsKey || `raw_${existingMeta.pathHash}_${entry.name}`;
+  const sourcePathKey = buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath);
 
   const bytes = new Uint8Array(await file.arrayBuffer());
   const stream = new ReadableStream<Uint8Array>({
@@ -161,24 +186,171 @@ export async function refreshCachedCloudBookFromFile(params: {
   const blob = await platform.fileStore.getFile(targetOpfsKey);
   const newContentHash = blob ? await computeSampledContentHash(blob) : existingMeta.contentHash;
   const freshMeta = (await getBookMetadata(existingMeta.pathHash)) ?? existingMeta;
+  const resolvedSyncBookId = freshMeta.syncBookId ?? fallbackProgressEntry?.bookId;
   const updatedMeta = withRemoteVersionFields(ingestRes.metadata, sourceProvider, entry, {
     sourceUri: freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
     contentHash: newContentHash,
-    syncBookId: freshMeta.syncBookId,
+    syncBookId: resolvedSyncBookId,
     isPinned: freshMeta.isPinned,
   });
   await putBookMetadata(updatedMeta);
 
-  const prevState = await getBookState(existingMeta.pathHash);
-  const updatedState = recalculateBookStateAfterReplace(existingMeta, updatedMeta, prevState);
+  const [existingLocalState, parsedChapters] = await Promise.all([
+    getBookState(existingMeta.pathHash),
+    getBookChapters(updatedMeta.pathHash).catch(() => []),
+  ]);
+  const prevState: BookStateRecord | undefined =
+    existingLocalState ??
+    (fallbackProgressEntry
+      ? {
+          pathHash: updatedMeta.pathHash,
+          updatedAt: fallbackProgressEntry.t,
+          percent: fallbackProgressEntry.p,
+          anchor: fallbackProgressEntry.anchor,
+          bookmarks: fallbackProgressEntry.bookmarks,
+          syncBookId: fallbackProgressEntry.bookId,
+          perBookOverrides: fallbackProgressEntry.perBookOverrides,
+        }
+      : undefined);
+
+  const updatedState = recalculateBookStateAfterReplace(
+    existingMeta,
+    updatedMeta,
+    prevState,
+    Date.now(),
+    parsedChapters
+  );
   if (updatedState) {
     await putBookState(updatedState);
   }
   await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
+
+  const coverBookId = resolveCanonicalBookThumbnailId(updatedMeta);
+  if (updatedMeta.coverAssetId) {
+    await ensureCoverThumbnailForBook(updatedMeta, coverBookId, {
+      force: true,
+      sourcePathKey,
+    }).catch(() => {});
+  } else {
+    const { extractCoverBlobFromFile } = await import('@/parsers/coverExtractor');
+    const fallbackCoverBlob = await extractCoverBlobFromFile(file, zipCodepage).catch(() => null);
+    if (fallbackCoverBlob) {
+      await ensureCoverThumbnailFromBlob(coverBookId, fallbackCoverBlob, {
+        force: true,
+        sourcePathKey,
+      }).catch(() => {});
+    }
+  }
+
   if (syncEngine) {
     await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
   }
   return { metadata: updatedMeta, state: updatedState };
+}
+
+/**
+ * Handles post-upload local processing in `CloudBrowserView` for any supported book file:
+ * - If an existing cached book OR `progressIndex` reading history entry matches `(account, path)`,
+ *   parses the uploaded `File` in the background parser worker, resolves its saved anchor/% and
+ *   updates `BookState` + `progressIndex` + cached metadata + cover thumbnail.
+ * - For brand-new uploaded books with no history/cache yet, extracts only the cover image directly
+ *   from the already-local `File` and caches its downscaled WebP/JPEG thumbnail in `coverThumbnails`.
+ */
+export async function handleUploadedCloudBookFile(params: {
+  sourceProvider: BookSourceProvider;
+  entry: CloudFileEntry;
+  file: File;
+  existingCachedMeta?: BookMetadata;
+  progressIndex?: readonly ProgressIndexEntry[];
+  zipCodepage?: ZipCodepage;
+  syncEngine?: CloudSyncEngine | null;
+}): Promise<{ updatedHistoryOrCache: boolean; cachedThumbnail: boolean }> {
+  const {
+    sourceProvider,
+    entry,
+    file,
+    existingCachedMeta,
+    progressIndex = [],
+    zipCodepage = 'auto',
+    syncEngine,
+  } = params;
+  const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
+  const sourcePathKey = buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath);
+
+  const matchedProgress =
+    matchRemoteEntryProgress(progressIndex, {
+      relativePath: cleanRemotePath,
+      name: entry.name,
+      size: entry.size || file.size,
+      providerHash: entry.providerHash,
+      providerHashKey: sourceProvider.sourceId,
+    }) ?? null;
+
+  if (existingCachedMeta) {
+    const res = await refreshCachedCloudBookFromFile({
+      sourceProvider,
+      entry,
+      file,
+      existingMeta: existingCachedMeta,
+      zipCodepage,
+      syncEngine,
+      fallbackProgressEntry: matchedProgress?.entry,
+    });
+    return { updatedHistoryOrCache: Boolean(res), cachedThumbnail: Boolean(res) };
+  }
+
+  if (matchedProgress) {
+    const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, cleanRemotePath);
+    const expectedHash = await computePathHash(localRelPath);
+    const nowMs = Date.now();
+    const syntheticExisting: BookMetadata = {
+      pathHash: expectedHash,
+      opfsKey: `raw_${expectedHash}_${entry.name}`,
+      relativePath: localRelPath,
+      fileName: entry.name,
+      format: entry.name.toLowerCase().endsWith('.epub') ? 'epub' : 'fb2',
+      title: matchedProgress.entry.title || entry.name,
+      authors: matchedProgress.entry.author ? [matchedProgress.entry.author] : [],
+      genres: [],
+      toc: [],
+      chapterCount: Math.max(1, (matchedProgress.entry.anchor?.chapterIndex ?? 0) + 1),
+      totalChars: Math.max(1000, matchedProgress.entry.fileSize ?? file.size),
+      fileSize: matchedProgress.entry.fileSize ?? file.size,
+      parserVersion: 1,
+      isPinned: false,
+      lastOpenedAt: matchedProgress.entry.t || nowMs,
+      addedAt: nowMs,
+      sourceId: sourceProvider.sourceId,
+      sourceUri: matchedProgress.entry.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+      syncBookId: matchedProgress.entry.bookId,
+      contentHash: matchedProgress.entry.contentHash,
+    };
+
+    const res = await refreshCachedCloudBookFromFile({
+      sourceProvider,
+      entry,
+      file,
+      existingMeta: syntheticExisting,
+      zipCodepage,
+      syncEngine,
+      fallbackProgressEntry: matchedProgress.entry,
+    });
+    return { updatedHistoryOrCache: Boolean(res), cachedThumbnail: Boolean(res) };
+  }
+
+  // Brand-new uploaded book: extract & cache cover thumbnail directly from the local `File`
+  const { extractCoverBlobFromFile } = await import('@/parsers/coverExtractor');
+  const coverBlob = await extractCoverBlobFromFile(file, zipCodepage).catch(() => null);
+  if (!coverBlob) {
+    return { updatedHistoryOrCache: false, cachedThumbnail: false };
+  }
+  const contentHash = await computeSampledContentHash(file);
+  const bookId = `bk_${contentHash.slice(0, 24)}`;
+  const stored = await ensureCoverThumbnailFromBlob(bookId, coverBlob, {
+    force: true,
+    sourcePathKey,
+  }).catch(() => null);
+  return { updatedHistoryOrCache: false, cachedThumbnail: Boolean(stored) };
 }
 
 /**
@@ -273,11 +445,28 @@ export async function openOrCacheCloudBook(
         });
         await putBookMetadata(updatedMeta);
 
-        const updatedState = recalculateBookStateAfterReplace(latestMeta, updatedMeta, existingState);
+        const parsedChapters = await getBookChapters(updatedMeta.pathHash).catch(() => []);
+        const updatedState = recalculateBookStateAfterReplace(
+          latestMeta,
+          updatedMeta,
+          existingState,
+          Date.now(),
+          parsedChapters
+        );
         if (updatedState) {
           await putBookState(updatedState);
         }
         await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
+        if (updatedMeta.coverAssetId) {
+          await ensureCoverThumbnailForBook(
+            updatedMeta,
+            resolveCanonicalBookThumbnailId(updatedMeta),
+            {
+              force: true,
+              sourcePathKey: buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath),
+            }
+          ).catch(() => {});
+        }
         if (syncEngine) {
           await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
         }

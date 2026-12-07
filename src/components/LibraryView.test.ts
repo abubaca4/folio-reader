@@ -2789,7 +2789,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         chapterId: 'ch0',
         chapterIndex: 0,
         blockIndex: 1,
-        charOffset: 50,
+        charOffset: 400,
         contextBefore: 'XX',
         contextAfter: 'XX',
         globalPercent: 50,

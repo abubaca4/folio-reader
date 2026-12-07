@@ -10,11 +10,13 @@ import {
   getBookMetadata,
   getBookState,
   getChapter,
+  getPersistedProgressIndex,
   IndexedDBFallbackFileStore,
   putBookMetadata,
   putBookState,
   resetFolioDBForTests,
 } from '@/storage/db';
+import { upsertLocalProgressIndexForBook } from '@/sync';
 import { getPlatform } from '@/platform';
 import type { ReadingAnchor, TocItem } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
@@ -778,6 +780,47 @@ describe('parsers & archive pipeline', () => {
           'Нестор Онуфриевич Бегемотов',
         ]);
       }
+    }
+  });
+
+  it('stores compressed archive container size for single-book .fb2.zip in BookMetadata and progressIndex', async () => {
+    const store = new IndexedDBFallbackFileStore();
+    // Repeating text compresses dramatically smaller than raw XML bytes
+    const innerXml = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><first-name>Zip</first-name><last-name>Tester</last-name></author>
+      <book-title>Compressed Size Book</book-title>
+    </title-info>
+  </description>
+  <body><section><title><p>One</p></title><p>${'Compressed archive test paragraph. '.repeat(250)}</p></section></body>
+</FictionBook>`;
+    const innerBytes = new TextEncoder().encode(innerXml);
+
+    const writer = new ZipWriter(new BlobWriter('application/zip'));
+    await writer.add('inner_book.fb2', new Uint8ArrayReader(innerBytes), { level: 9 });
+    const zipBlob = await writer.close();
+    const zipBytes = new Uint8Array(await zipBlob.arrayBuffer());
+    expect(zipBytes.byteLength).toBeLessThan(innerBytes.byteLength);
+
+    await store.writeBytes('raw_compressed_fb2zip', zipBytes);
+    const res = await ingestFromOpfs(
+      {
+        opfsKey: 'raw_compressed_fb2zip',
+        relativePath: 'local/compressed.fb2.zip',
+        fileName: 'compressed.fb2.zip',
+      },
+      store
+    );
+    expect(res.kind).toBe('book');
+    if (res.kind === 'book') {
+      expect(res.metadata.fileSize).toBe(zipBytes.byteLength);
+      expect(res.metadata.fileSize).not.toBe(innerBytes.byteLength);
+      await upsertLocalProgressIndexForBook(res.metadata, undefined);
+      const idx = await getPersistedProgressIndex();
+      const entry = idx.find((e) => e.pathSuffix.includes('compressed.fb2.zip'));
+      expect(entry?.fileSize).toBe(zipBytes.byteLength);
     }
   });
 });

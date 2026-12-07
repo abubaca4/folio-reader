@@ -6,6 +6,21 @@ import {
   putCoverThumbnail,
 } from './db';
 
+const coverThumbnailListeners = new Set<() => void>();
+
+export function subscribeCoverThumbnailsUpdated(listener: () => void): () => void {
+  coverThumbnailListeners.add(listener);
+  return () => {
+    coverThumbnailListeners.delete(listener);
+  };
+}
+
+export function notifyCoverThumbnailsUpdated(): void {
+  for (const listener of coverThumbnailListeners) {
+    listener();
+  }
+}
+
 export const MAX_COVER_THUMB_WIDTH = 160;
 export const MAX_COVER_THUMB_HEIGHT = 240;
 export const WEBP_THUMB_QUALITY = 0.78;
@@ -239,32 +254,45 @@ export function resolveCanonicalBookThumbnailId(
   );
 }
 
-/**
- * Generates and stores a persistent lossy cover thumbnail under `canonicalBookId`
- * from the book's extracted cover asset if one is not already stored.
- */
-export async function ensureCoverThumbnailForBook(
-  meta: Pick<BookMetadata, 'pathHash' | 'coverAssetId' | 'syncBookId' | 'contentHash'>,
-  canonicalBookId?: string,
-  options?: { force?: boolean }
+export async function ensureCoverThumbnailFromBlob(
+  bookId: string,
+  sourceBlob: Blob,
+  options?: {
+    force?: boolean;
+    sourcePathKey?: string;
+    decode?: (blob: Blob) => Promise<DecodedCoverSource | null>;
+  }
 ): Promise<CoverThumbnailRecord | null> {
-  if (!meta.coverAssetId) return null;
-  const bookId = canonicalBookId?.trim() || resolveCanonicalBookThumbnailId(meta);
-  if (!bookId) return null;
+  const id = bookId.trim();
+  if (!id) return null;
+
+  const normalizedSourcePathKey = options?.sourcePathKey?.trim().toLowerCase() || undefined;
 
   if (!options?.force) {
-    const existing = await getCoverThumbnail(bookId);
-    if (existing) return existing;
+    const existing = await getCoverThumbnail(id);
+    if (existing) {
+      if (normalizedSourcePathKey && existing.sourcePathKey !== normalizedSourcePathKey) {
+        const patched: CoverThumbnailRecord = {
+          ...existing,
+          sourcePathKey: normalizedSourcePathKey,
+        };
+        await putCoverThumbnail(patched);
+        notifyCoverThumbnailsUpdated();
+        return patched;
+      }
+      return existing;
+    }
   }
 
-  const asset = await getAsset(meta.pathHash, meta.coverAssetId);
-  if (!asset?.blob) return null;
-
-  const generated = await generateCoverThumbnailBlob(asset.blob);
+  const generated = await generateCoverThumbnailBlob(
+    sourceBlob,
+    options?.decode ? { decode: options.decode } : undefined
+  );
   if (!generated) return null;
 
   const record: CoverThumbnailRecord = {
-    bookId,
+    bookId: id,
+    ...(normalizedSourcePathKey ? { sourcePathKey: normalizedSourcePathKey } : {}),
     blob: generated.blob,
     mimeType: generated.mimeType,
     width: generated.width,
@@ -272,5 +300,25 @@ export async function ensureCoverThumbnailForBook(
     updatedAt: Date.now(),
   };
   await putCoverThumbnail(record);
+  notifyCoverThumbnailsUpdated();
   return record;
+}
+
+/**
+ * Generates and stores a persistent lossy cover thumbnail under `canonicalBookId`
+ * from the book's extracted cover asset if one is not already stored.
+ */
+export async function ensureCoverThumbnailForBook(
+  meta: Pick<BookMetadata, 'pathHash' | 'coverAssetId' | 'syncBookId' | 'contentHash'>,
+  canonicalBookId?: string,
+  options?: { force?: boolean; sourcePathKey?: string }
+): Promise<CoverThumbnailRecord | null> {
+  if (!meta.coverAssetId) return null;
+  const bookId = canonicalBookId?.trim() || resolveCanonicalBookThumbnailId(meta);
+  if (!bookId) return null;
+
+  const asset = await getAsset(meta.pathHash, meta.coverAssetId);
+  if (!asset?.blob) return null;
+
+  return ensureCoverThumbnailFromBlob(bookId, asset.blob, options);
 }
