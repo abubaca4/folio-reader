@@ -1,7 +1,8 @@
 import { type CatalogSourceIdentity, normalizeRelativePosixPath } from './providers';
 
 export const CLOUD_CONFIG_SCHEMA_VERSION = 1 as const;
-export const DROPBOX_CLOUD_CONFIG_PATH = '/cloud-config.json';
+export const DROPBOX_CLOUD_CONFIG_PATH = '/.cloudreader/cloud-config.json';
+export const DROPBOX_LEGACY_CLOUD_CONFIG_PATH = '/cloud-config.json';
 export const WEBDAV_CLOUD_CONFIG_PATH = '.cloudreader/cloud-config.json';
 export const WEBDAV_LEGACY_CLOUD_CONFIG_PATH = '.folio-reader/cloud-config.json';
 

@@ -64,7 +64,8 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     expect(parseCloudConfigJson(new TextEncoder().encode('{"schemaVersion":99}'))).toBeNull();
   });
 
-  it('auto-applies Dropbox /cloud-config.json subfolder & catalog toggle on OAuth callback only when user left subfolder empty', async () => {
+  it('auto-applies Dropbox /.cloudreader/cloud-config.json subfolder & catalog toggle on OAuth callback only when user left subfolder empty', async () => {
+    expect(DROPBOX_CLOUD_CONFIG_PATH).toBe('/.cloudreader/cloud-config.json');
     const remoteConfigBytes = serializeCloudConfigJson({
       schemaVersion: 1,
       booksSubfolder: 'SharedLibrary/Books',
@@ -95,6 +96,35 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
           }
           if (url === 'https://api.dropboxapi.com/2/users/get_current_account') {
             return new Response(JSON.stringify({ email: 'reader@example.com' }), { status: 200 });
+          }
+          if (url === 'https://api.dropboxapi.com/2/files/list_folder') {
+            const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+            if (body.path === '') {
+              return new Response(
+                JSON.stringify({
+                  entries: [{ '.tag': 'folder', id: 'f-cr', name: '.cloudreader', path_display: '/.cloudreader' }],
+                  has_more: false,
+                }),
+                { status: 200 }
+              );
+            }
+            if (body.path === '/.cloudreader') {
+              return new Response(
+                JSON.stringify({
+                  entries: [
+                    {
+                      '.tag': 'file',
+                      id: 'f-cfg',
+                      name: 'cloud-config.json',
+                      path_display: '/.cloudreader/cloud-config.json',
+                      size: remoteConfigBytes.byteLength,
+                    },
+                  ],
+                  has_more: false,
+                }),
+                { status: 200 }
+              );
+            }
           }
           if (url === 'https://content.dropboxapi.com/2/files/download') {
             const arg = JSON.parse(
@@ -137,7 +167,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     }
   });
 
-  it('preserves user-chosen subfolder when connecting even if /cloud-config.json specifies another', async () => {
+  it('preserves user-chosen subfolder when connecting even if /.cloudreader/cloud-config.json specifies another', async () => {
     const remoteConfigBytes = serializeCloudConfigJson({
       schemaVersion: 1,
       booksSubfolder: 'RemoteDefault',
@@ -153,7 +183,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
       providerFactoryOptions: {
         tokenStorage: tokenKv,
         pkceStorage: pkceKv,
-        fetchFn: async (input) => {
+        fetchFn: async (input, init) => {
           const url = String(input);
           if (url === 'https://api.dropboxapi.com/oauth2/token') {
             return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), {
@@ -162,6 +192,35 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
           }
           if (url === 'https://api.dropboxapi.com/2/users/get_current_account') {
             return new Response(JSON.stringify({ email: 'reader@example.com' }), { status: 200 });
+          }
+          if (url === 'https://api.dropboxapi.com/2/files/list_folder') {
+            const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+            if (body.path === '') {
+              return new Response(
+                JSON.stringify({
+                  entries: [{ '.tag': 'folder', id: 'f-cr', name: '.cloudreader', path_display: '/.cloudreader' }],
+                  has_more: false,
+                }),
+                { status: 200 }
+              );
+            }
+            if (body.path === '/.cloudreader') {
+              return new Response(
+                JSON.stringify({
+                  entries: [
+                    {
+                      '.tag': 'file',
+                      id: 'f-cfg',
+                      name: 'cloud-config.json',
+                      path_display: '/.cloudreader/cloud-config.json',
+                      size: remoteConfigBytes.byteLength,
+                    },
+                  ],
+                  has_more: false,
+                }),
+                { status: 200 }
+              );
+            }
           }
           if (url === 'https://content.dropboxapi.com/2/files/download') {
             return new Response(new Uint8Array(remoteConfigBytes), { status: 200 });

@@ -2,16 +2,15 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — CloudBrowserView Request-Loop Fix & Read-Only Catalog SyncProvider Fallback
-- **Active Task**: Eliminating the infinite `CloudBrowserView` network request loop (`GET cloud-config.json`, `HEAD`/`GET catalogs/metadata-*.json.gz`, `PROPFIND`) by keying effects strictly on primitive identifiers (`sourceId`, `currentPath`, refresh nonces), stabilizing `ConnectionStore` updates & parent memoization, guarding per-account config/catalog checks to run at most once, and adding automatic `SyncProvider` / local IndexedDB fallback for read-only book sources.
+- **Current Phase**: Phase 4.3a+ — Unified Dropbox `cloud-config.json` & Zero-409 Listing/Config Probing
+- **Active Task**: Unified Dropbox `cloud-config.json` under `/.cloudreader/cloud-config.json` (with legacy `/cloud-config.json` read fallback and automatic migration on write) and eliminated speculative `/2/files/create_folder_v2` and `/2/files/download` `409` console errors when opening Dropbox (`list_folder`-first root probe + lazy creation on `path/not_found` + session caching).
 
 ## Active Work Plan (File-Level)
 
-Goal: Stop continuous background WebDAV requests in `CloudBrowserView` and enable cross-device metadata catalog storage via the active `SyncProvider` (or local-only IndexedDB) for read-only book sources.
+Goal: Store all Dropbox sync/config files cleanly inside `/.cloudreader/` and eliminate spurious `409` responses in browser devtools on Dropbox open.
 
-- [x] `src/storage/connectionStore.ts`, `src/components/LibraryView.tsx`, `src/components/library/CloudBrowserView.tsx` — prevent redundant `upsert*`/`providerCache.delete`/`saveState` in `applyRemoteCloudConfig` when fetched values already match local state, memoize `activeCloudProvider` & callbacks in `LibraryView`, key `CloudBrowserView` effects strictly on primitive `sourceId` / `initialPath` using refs for provider/callbacks, and guard `readCloudConfigFile` + `syncRemoteMetadataCatalogIfNeeded` to run at most once per account open/switch
-- [x] `src/sync/metadataCatalog.ts`, `src/components/library/MetadataCatalogScanControl.tsx`, `src/components/library/CloudBrowserView.tsx`, `src/i18n/en.ts`, `src/i18n/ru.ts` — route metadata catalog read/write/sync cleanly through active `SyncProvider` fallback when a book source is read-only (`canWrite === false` or HTTP `403`/`405` permission failure), or save locally in IndexedDB with a clear localized notice when no `SyncProvider` is active
-- [x] `src/components/LibraryView.test.ts`, `src/sync/metadataCatalog.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — add regression test confirming `readCloudConfigFile`, `getSyncFileMeta`, `readSyncFile`, and `listDirectory` run at most once across re-renders plus read-only `SyncProvider` & local-only fallback tests; update docs, bump patch (`0.34.1`), run `npm test` & `npm run build`, and commit
+- [x] `src/storage/cloudConfig.ts`, `src/storage/providers.ts`, `src/storage/dropbox/DropboxProvider.ts` — unify `DROPBOX_CLOUD_CONFIG_PATH` to `/.cloudreader/cloud-config.json` (with legacy `/cloud-config.json` read fallback), list `/2/files/list_folder` before lazy `create_folder_v2` on `path/not_found`, and check `list_folder` root + `/.cloudreader` before downloading `cloud-config.json` with session caching
+- [x] `src/storage/dropbox/DropboxProvider.test.ts`, `src/storage/cloudConfig.test.ts`, `AGENTS.md`, `PROGRESS.md`, `package.json`, `package-lock.json` — verify zero speculative `create_folder_v2` when `/Books` exists, zero `409` downloads when `cloud-config.json` is absent, and legacy `/cloud-config.json` fallback/migration; bump patch (`0.34.2`), run `npm test` & `npm run build`, and commit
 
 ## Phase Checklist
 
@@ -46,8 +45,8 @@ Goal: Stop continuous background WebDAV requests in `CloudBrowserView` and enabl
 
 ## Last Verified State
 
-- **Last Commit**: pending commit of `0.34.1` (`CloudBrowserView` infinite request-loop fix + read-only book source metadata catalog fallback to active `SyncProvider` / local IndexedDB, on top of `7609213`)
-- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 17 files, 152 tests passed in 8.26s), `npm run build` (0 warnings; `folio-reader@0.34.1`, lazy `dist/assets/CloudBrowserView-KIabHmHX.js` `37.78 kB`, lazy `dist/assets/MetadataCatalogScanControl-CWmsmokR.js` `11.32 kB`, main entry `dist/assets/index-Ll5rjJNo.js` `214.44 kB` / `59.73 kB` gzip, 150 modules, `PWA v2.0.0` `dist/sw.js` precaching 44 entries / `926.75 KiB`)
+- **Last Commit**: pending commit of `0.34.2` (unified Dropbox `/.cloudreader/cloud-config.json` path + eliminated redundant `create_folder_v2` and `readCloudConfigFile` `409` calls, on top of `a3cda5a`)
+- **Passing Commands**: `npm run typecheck`, `npm test` (`node scripts/run-tests-with-timeout.mjs`, 17 files, 153 tests passed in 8.42s), `npm run build` (0 warnings; `folio-reader@0.34.2`, lazy `dist/assets/cloud-dropbox-Cup06O2G.js` `29.34 kB`, lazy `dist/assets/CloudBrowserView-CMlQcKTJ.js` `37.78 kB`, main entry `dist/assets/index-BFsqc0fV.js` `214.44 kB` / `59.74 kB` gzip, 150 modules, `PWA v2.0.0` `dist/sw.js` precaching 44 entries / `928.97 KiB`)
 - **Verified Browsers**:
   - **Microsoft Edge** (`playwright-edge`, `1280x800` & `390x844`): 0 console errors; verified desktop & mobile Recent-First Library (`Book Cache: 31.8 MB`, tap-to-open rows with `Cached` green badge, Pin icon, `⋮` Context Menu with `Book Properties` / `Remove from cache` / `Remove from history`), bottom-bar `[Menu]` opening Library Side Drawer (`Open from file`, `Open from cloud`, `ZIP Filename Encoding`, `Cloud Connections` with `Books + Sync` & `Sync only` badges), and mobile Settings `touch-action: pan-y` (`scrollWidth === 375` / zero horizontal overflow).
   - **Mozilla Firefox** (`playwright-firefox`, `390x844`): 0 console errors; verified localized Russian (`ru`) mobile Library (`scrollWidth === 390`, slim `Кэш книг` bar, bottom-bar Menu opening Library Side Drawer with `Открыть с устройства`, `Открыть из облака`, and cloud connections).

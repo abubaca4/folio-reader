@@ -184,11 +184,12 @@ describe('DropboxProvider', () => {
       }),
     });
 
+    const createdFolderCalls: string[] = [];
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       if (url.endsWith('/2/files/create_folder_v2')) {
-        expect(body.path).toBe('/Library');
+        createdFolderCalls.push(String(body.path ?? ''));
         return jsonResponse({ error_summary: 'path/conflict/folder/' }, 409);
       }
       if (url.endsWith('/2/files/list_folder')) {
@@ -258,6 +259,7 @@ describe('DropboxProvider', () => {
     });
 
     const entries = await provider.listDirectory('SciFi');
+    expect(createdFolderCalls).toHaveLength(0);
     expect(entries).toHaveLength(2);
     expect(entries[0]).toEqual({
       id: 'id:fld1',
@@ -285,7 +287,7 @@ describe('DropboxProvider', () => {
     expect(await provider.getFileMeta('Missing.fb2')).toBeNull();
   });
 
-  it('auto-creates configured Dropbox booksSubfolder via create_folder_v2 before listing', async () => {
+  it('does not call create_folder_v2 when /Books already exists, and creates it lazily only on path/not_found', async () => {
     const tokenStorage = createMockStorage({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'valid-token',
@@ -293,33 +295,135 @@ describe('DropboxProvider', () => {
       }),
     });
 
-    const calls: string[] = [];
-    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      const url = String(input);
-      calls.push(url);
-      if (url.endsWith('/2/files/create_folder_v2')) {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
-        expect(body.path).toBe('/Books');
-        return jsonResponse({ metadata: { name: 'Books', path_display: '/Books' } });
-      }
-      if (url.endsWith('/2/files/list_folder')) {
-        return jsonResponse({ entries: [], cursor: 'c1', has_more: false });
-      }
-      throw new Error(`Unexpected URL: ${url}`);
-    });
-
-    const provider = new DropboxProvider({
+    // 1. Existing /Books -> zero create_folder_v2 calls!
+    const existingCalls: string[] = [];
+    const existingProvider = new DropboxProvider({
       appKey: 'app-key',
       booksSubfolder: '/Books',
-      fetchFn: fetchMock,
+      fetchFn: vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        existingCalls.push(url);
+        if (url.endsWith('/2/files/list_folder')) {
+          return jsonResponse({ entries: [], cursor: 'c1', has_more: false });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }),
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+    });
+    await existingProvider.listDirectory('');
+    await existingProvider.listDirectory('Sub');
+    expect(existingCalls.filter((u) => u.endsWith('/2/files/create_folder_v2'))).toHaveLength(0);
+
+    // 2. Missing /Books -> list_folder returns 409 path/not_found once, creates /Books once, and caches existence
+    let booksFolderExists = false;
+    const lazyCalls: string[] = [];
+    const lazyProvider = new DropboxProvider({
+      appKey: 'app-key',
+      booksSubfolder: '/Books',
+      fetchFn: vi.fn<typeof fetch>(async (input, init) => {
+        const url = String(input);
+        lazyCalls.push(url);
+        if (url.endsWith('/2/files/list_folder')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+          if (body.path === '/Books' && !booksFolderExists) {
+            return jsonResponse({ error_summary: 'path/not_found/..' }, 409);
+          }
+          return jsonResponse({ entries: [], cursor: 'c1', has_more: false });
+        }
+        if (url.endsWith('/2/files/create_folder_v2')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+          expect(body.path).toBe('/Books');
+          booksFolderExists = true;
+          return jsonResponse({ metadata: { name: 'Books', path_display: '/Books' } });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }),
       tokenStorage,
       pkceStorage: createMockStorage(),
       now: () => 1_000,
     });
 
-    await provider.listDirectory('');
-    await provider.listDirectory('Sub');
-    expect(calls.filter((u) => u.endsWith('/2/files/create_folder_v2'))).toHaveLength(1);
+    await lazyProvider.listDirectory('');
+    await lazyProvider.listDirectory('Sub');
+    expect(lazyCalls.filter((u) => u.endsWith('/2/files/create_folder_v2'))).toHaveLength(1);
+  });
+
+  it('stores cloud-config.json in /.cloudreader/cloud-config.json, falls back to legacy /cloud-config.json, and avoids 409 download when absent', async () => {
+    const tokenStorage = createMockStorage({
+      'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+        accessToken: 'valid-token',
+        expiresAt: 9_999_999_999,
+      }),
+    });
+
+    // 1. Fresh empty App Folder (no .cloudreader folder, no cloud-config.json) -> ZERO /files/download calls and ZERO 409s
+    const calls1: Array<{ url: string; status: number }> = [];
+    const emptyProvider = new DropboxProvider({
+      appKey: 'app-key',
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+      fetchFn: vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith('/2/files/list_folder')) {
+          calls1.push({ url, status: 200 });
+          return jsonResponse({ entries: [], cursor: 'c1', has_more: false });
+        }
+        throw new Error(`Should never call ${url} when cloud-config.json is absent`);
+      }),
+    });
+    expect(await emptyProvider.readCloudConfigFile()).toBeNull();
+    // Second read uses session cache -> zero extra network calls
+    expect(await emptyProvider.readCloudConfigFile()).toBeNull();
+    expect(calls1).toHaveLength(1);
+    expect(calls1.every((c) => c.status === 200)).toBe(true);
+
+    // 2. Legacy /cloud-config.json present at root while /.cloudreader exists without config -> migrates on write to /.cloudreader/cloud-config.json
+    const uploadedPaths: string[] = [];
+    const legacyBytes = new TextEncoder().encode('{"schemaVersion":1,"booksSubfolder":"Legacy"}');
+    const legacyProvider = new DropboxProvider({
+      appKey: 'app-key',
+      tokenStorage,
+      pkceStorage: createMockStorage(),
+      now: () => 1_000,
+      fetchFn: vi.fn<typeof fetch>(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/2/files/list_folder')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+          if (body.path === '') {
+            return jsonResponse({
+              entries: [
+                { '.tag': 'folder', id: 'f1', name: '.cloudreader', path_display: '/.cloudreader' },
+                { '.tag': 'file', id: 'c1', name: 'cloud-config.json', path_display: '/cloud-config.json', size: legacyBytes.byteLength },
+              ],
+              has_more: false,
+            });
+          }
+          if (body.path === '/.cloudreader') {
+            return jsonResponse({ entries: [], has_more: false });
+          }
+        }
+        if (url === 'https://content.dropboxapi.com/2/files/download') {
+          const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as { path: string };
+          expect(arg.path).toBe('/cloud-config.json');
+          return new Response(new Uint8Array(legacyBytes), { status: 200 });
+        }
+        if (url === 'https://content.dropboxapi.com/2/files/upload') {
+          const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as { path: string };
+          uploadedPaths.push(arg.path);
+          return jsonResponse({ name: arg.path });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }),
+    });
+
+    const readLegacy = await legacyProvider.readCloudConfigFile();
+    expect(new TextDecoder().decode(readLegacy!)).toBe('{"schemaVersion":1,"booksSubfolder":"Legacy"}');
+    const unifiedBytes = new TextEncoder().encode('{"schemaVersion":1,"booksSubfolder":"New"}');
+    await legacyProvider.writeCloudConfigFile(unifiedBytes);
+    expect(uploadedPaths).toEqual(['/.cloudreader/cloud-config.json']);
   });
 
   it('streams downloads and implements SyncProvider read/write/delete under /.cloudreader/', async () => {

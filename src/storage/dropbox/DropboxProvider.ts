@@ -368,6 +368,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   private cachedTokens: DropboxAuthTokens | null | undefined = undefined;
   private refreshPromise: Promise<DropboxAuthTokens> | null = null;
   private readonly ensuredFolders = new Set<string>();
+  private cloudConfigChecked = false;
+  private cachedCloudConfigBytes: Uint8Array | null = null;
 
   constructor(options: DropboxProviderOptions = {}) {
     this.sourceId = options.sourceId?.trim() || 'dropbox:default';
@@ -748,6 +750,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     const tokens = this.readTokens();
     this.writePendingPkce(null);
     this.ensuredFolders.clear();
+    this.cloudConfigChecked = false;
+    this.cachedCloudConfigBytes = null;
     if (tokens?.accessToken) {
       try {
         await this.fetchFn(`${DROPBOX_API_BASE}/auth/token/revoke`, {
@@ -925,6 +929,56 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     return (await response.json()) as T;
   }
 
+  private async apiRpcNoThrow<T>(
+    endpoint: string,
+    payload: Record<string, unknown>
+  ): Promise<{ ok: true; data: T } | { ok: false; err: DropboxApiError }> {
+    const response = await this.authorizedFetch((token) =>
+      this.performFetch(`${DROPBOX_API_BASE}${endpoint}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      })
+    );
+
+    if (!response.ok) {
+      const err = await this.buildApiError(response, `Dropbox API ${endpoint} failed`);
+      return { ok: false, err };
+    }
+    return { ok: true, data: (await response.json()) as T };
+  }
+
+  private async collectListFolderEntries(
+    apiPath: string
+  ): Promise<
+    { ok: true; entries: DropboxMetadataItem[] } | { ok: false; err: DropboxApiError }
+  > {
+    const items: DropboxMetadataItem[] = [];
+    const firstRes = await this.apiRpcNoThrow<DropboxListFolderResponse>('/files/list_folder', {
+      path: apiPath,
+      recursive: false,
+      include_deleted: false,
+    });
+    if (!firstRes.ok) {
+      return firstRes;
+    }
+
+    let page = firstRes.data;
+    items.push(...page.entries);
+
+    while (page.has_more) {
+      page = await this.apiRpc<DropboxListFolderResponse>('/files/list_folder/continue', {
+        cursor: page.cursor,
+      });
+      items.push(...page.entries);
+    }
+
+    return { ok: true, entries: items };
+  }
+
   // -------------------- BookSourceProvider --------------------
 
   async ensureFolderExists(apiFolderPath: string): Promise<void> {
@@ -961,27 +1015,31 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   }
 
   async listDirectory(relativePath: string): Promise<CloudFileEntry[]> {
-    if (this.booksSubfolder) {
+    const normRelative = normalizeRelativePosixPath(relativePath);
+    const apiPath = this.toBooksApiPath(normRelative);
+    let result = await this.collectListFolderEntries(apiPath);
+
+    if (
+      !result.ok &&
+      !normRelative &&
+      this.booksSubfolder &&
+      !this.ensuredFolders.has(`/${this.booksSubfolder}`) &&
+      result.err.status === 409 &&
+      isNotFoundSummary(result.err.summary)
+    ) {
       await this.ensureFolderExists(`/${this.booksSubfolder}`);
-    }
-    const apiPath = this.toBooksApiPath(relativePath);
-    const items: DropboxMetadataItem[] = [];
-
-    let page = await this.apiRpc<DropboxListFolderResponse>('/files/list_folder', {
-      path: apiPath,
-      recursive: false,
-      include_deleted: false,
-    });
-    items.push(...page.entries);
-
-    while (page.has_more) {
-      page = await this.apiRpc<DropboxListFolderResponse>('/files/list_folder/continue', {
-        cursor: page.cursor,
-      });
-      items.push(...page.entries);
+      result = await this.collectListFolderEntries(apiPath);
     }
 
-    return items
+    if (!result.ok) {
+      this.throwLoggedError(result.err, '/files/list_folder');
+    }
+
+    if (this.booksSubfolder) {
+      this.ensuredFolders.add(`/${this.booksSubfolder}`);
+    }
+
+    return result.entries
       .filter((item) => item['.tag'] === 'file' || item['.tag'] === 'folder')
       .map((item) => this.mapMetadataToCloudEntry(item));
   }
@@ -990,11 +1048,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     const trimmed = query.trim();
     if (!trimmed) return [];
 
-    if (this.booksSubfolder) {
-      await this.ensureFolderExists(`/${this.booksSubfolder}`);
-    }
-
-    const apiPath = this.toBooksApiPath(basePath);
+    const normBase = normalizeRelativePosixPath(basePath);
+    const apiPath = this.toBooksApiPath(normBase);
     const options: Record<string, unknown> = {
       max_results: 100,
       file_status: 'active',
@@ -1005,10 +1060,32 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     }
 
     const matches: DropboxSearchMatchV2[] = [];
-    let page = await this.apiRpc<DropboxSearchV2Response>('/files/search_v2', {
+    let firstRes = await this.apiRpcNoThrow<DropboxSearchV2Response>('/files/search_v2', {
       query: trimmed,
       options,
     });
+    if (
+      !firstRes.ok &&
+      !normBase &&
+      this.booksSubfolder &&
+      !this.ensuredFolders.has(`/${this.booksSubfolder}`) &&
+      firstRes.err.status === 409 &&
+      isNotFoundSummary(firstRes.err.summary)
+    ) {
+      await this.ensureFolderExists(`/${this.booksSubfolder}`);
+      firstRes = await this.apiRpcNoThrow<DropboxSearchV2Response>('/files/search_v2', {
+        query: trimmed,
+        options,
+      });
+    }
+    if (!firstRes.ok) {
+      this.throwLoggedError(firstRes.err, '/files/search_v2');
+    }
+    if (this.booksSubfolder) {
+      this.ensuredFolders.add(`/${this.booksSubfolder}`);
+    }
+
+    let page = firstRes.data;
     if (Array.isArray(page.matches)) {
       matches.push(...page.matches);
     }
@@ -1456,11 +1533,68 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   }
 
   async readCloudConfigFile(): Promise<Uint8Array | null> {
-    return this.readRawApiPath('/cloud-config.json', 'readCloudConfigFile');
+    if (this.cloudConfigChecked) {
+      return this.cachedCloudConfigBytes ? new Uint8Array(this.cachedCloudConfigBytes) : null;
+    }
+
+    // Check root listing first (`200 OK`) so absent `/.cloudreader` or `cloud-config.json`
+    // never triggers speculative `/2/files/download` or `/2/files/list_folder` 409 errors.
+    const rootRes = await this.collectListFolderEntries('').catch(() => null);
+    if (!rootRes || !rootRes.ok) {
+      return null;
+    }
+
+    const syncTopSegment = this.syncFolder.split('/')[0]?.toLowerCase() ?? '.cloudreader';
+    const hasSyncRootFolder = rootRes.entries.some(
+      (item) => item['.tag'] === 'folder' && item.name.toLowerCase() === syncTopSegment
+    );
+
+    if (hasSyncRootFolder) {
+      const syncFolderApiPath = `/${this.syncFolder}`.replace(/\/+/g, '/');
+      const syncFolderRes = await this.collectListFolderEntries(syncFolderApiPath).catch(
+        () => null
+      );
+      const hasUnifiedConfig = Boolean(
+        syncFolderRes?.ok &&
+          syncFolderRes.entries.some(
+            (item) => item['.tag'] === 'file' && item.name.toLowerCase() === 'cloud-config.json'
+          )
+      );
+      if (hasUnifiedConfig) {
+        const bytes = await this.readRawApiPath(
+          this.toSyncApiPath('cloud-config.json'),
+          'readCloudConfigFile'
+        );
+        this.cloudConfigChecked = true;
+        this.cachedCloudConfigBytes = bytes ? new Uint8Array(bytes) : null;
+        return bytes;
+      }
+    }
+
+    // Graceful legacy fallback: check root `/cloud-config.json` only if present in root listing.
+    const hasLegacyRootConfig = rootRes.entries.some(
+      (item) => item['.tag'] === 'file' && item.name.toLowerCase() === 'cloud-config.json'
+    );
+    if (hasLegacyRootConfig) {
+      const legacyBytes = await this.readRawApiPath('/cloud-config.json', 'readCloudConfigFile');
+      this.cloudConfigChecked = true;
+      this.cachedCloudConfigBytes = legacyBytes ? new Uint8Array(legacyBytes) : null;
+      return legacyBytes;
+    }
+
+    this.cloudConfigChecked = true;
+    this.cachedCloudConfigBytes = null;
+    return null;
   }
 
   async writeCloudConfigFile(data: Uint8Array): Promise<void> {
-    await this.writeRawApiPath('/cloud-config.json', data, 'writeCloudConfigFile');
+    await this.writeRawApiPath(
+      this.toSyncApiPath('cloud-config.json'),
+      data,
+      'writeCloudConfigFile'
+    );
+    this.cloudConfigChecked = true;
+    this.cachedCloudConfigBytes = new Uint8Array(data);
   }
 
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
