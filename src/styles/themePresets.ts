@@ -1,4 +1,5 @@
 import type {
+  DeviceLocalSettings,
   FontStyleSettings,
   ReaderSettings,
   ThemeMode,
@@ -101,13 +102,38 @@ export const DEFAULT_BODY_FONT: FontStyleSettings = {
 };
 
 export const MOBILE_HEADING_DEFAULT_PX = 22;
-export const HEADING_MIN_PX = 14;
-export const MOBILE_HEADING_MAX_PX = 32;
-export const DESKTOP_HEADING_MAX_PX = 48;
 export const DESKTOP_READER_MIN_WIDTH_PX = 768;
+export const FONT_SIZE_LIMITS = {
+  body: { min: 12, mobileMax: 36, desktopMax: 56 },
+  heading: { min: 14, mobileMax: 40, desktopMax: 64 },
+  status: { min: 10, mobileMax: 26, desktopMax: 32 },
+} as const;
 
-export function maxMobileHeadingSize(bodySizePx: number): number {
-  return Math.min(MOBILE_HEADING_MAX_PX, Math.floor(bodySizePx * 1.3));
+export function getReaderViewportWidth(): number {
+  return typeof window === 'undefined' ? DESKTOP_READER_MIN_WIDTH_PX : window.innerWidth;
+}
+
+export function resolveReaderFontSizes(settings: DeviceLocalSettings, viewportWidth = getReaderViewportWidth()) {
+  const mobile = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
+  const resolve = <K extends keyof DeviceLocalSettings>(key: K, min: number, max: number) => ({
+    key, min, max, size: Math.max(min, Math.min(max, Number(settings[key]))),
+  });
+  const body = resolve(mobile ? 'mobileBodySizePx' : 'desktopBodySizePx', FONT_SIZE_LIMITS.body.min,
+    mobile ? Math.min(FONT_SIZE_LIMITS.body.mobileMax, Math.max(24, Math.floor(viewportWidth / 11))) : FONT_SIZE_LIMITS.body.desktopMax);
+  const heading = resolve(mobile ? 'mobileHeadingSizePx' : 'desktopHeadingSizePx', FONT_SIZE_LIMITS.heading.min,
+    mobile ? Math.min(FONT_SIZE_LIMITS.heading.mobileMax, Math.floor(body.size * 1.3)) : FONT_SIZE_LIMITS.heading.desktopMax);
+  const status = resolve(mobile ? 'mobileStatusSizePx' : 'desktopStatusSizePx', FONT_SIZE_LIMITS.status.min,
+    mobile ? Math.min(FONT_SIZE_LIMITS.status.mobileMax, Math.max(18, Math.floor(viewportWidth / 14))) : FONT_SIZE_LIMITS.status.desktopMax);
+  return { body, heading, status };
+}
+
+export function applyReaderFontSizeTokens(settings: DeviceLocalSettings, viewportWidth = getReaderViewportWidth()): void {
+  if (typeof document === 'undefined') return;
+  const sizes = resolveReaderFontSizes(settings, viewportWidth);
+  const style = document.documentElement.style;
+  style.setProperty('--reader-font-size', `${sizes.body.size}px`);
+  style.setProperty('--reader-heading-size', `${sizes.heading.size}px`);
+  style.setProperty('--reader-status-size', `${sizes.status.size}px`);
 }
 
 export const DEFAULT_HEADING_FONT: FontStyleSettings = {
@@ -167,7 +193,8 @@ function hexToRgba(hex: string, alpha: number): string | null {
 export function applyReaderVisualTokens(
   settings: ReaderSettings,
   resolvedTheme: 'light' | 'dark',
-  backgroundBlobUrl?: string | null
+  backgroundBlobUrl?: string | null,
+  viewportWidth = getReaderViewportWidth()
 ): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -195,23 +222,22 @@ export function applyReaderVisualTokens(
     s.setProperty('--reader-bg-image', 'none');
   }
 
+  applyReaderFontSizeTokens(settings, viewportWidth);
   s.setProperty('--font-body', typo.body.fontFamily);
-  s.setProperty('--reader-font-size', `${typo.body.sizePx}px`);
   s.setProperty('--reader-body-weight', typo.body.bold ? '700' : '400');
   s.setProperty('--reader-body-style', typo.body.italic ? 'italic' : 'normal');
   s.setProperty('--reader-body-spacing', `${typo.body.letterSpacingEm}em`);
   s.setProperty('--reader-line-height', String(typo.body.lineHeight));
 
   s.setProperty('--font-heading', typo.heading.fontFamily);
-  s.setProperty('--reader-heading-size', `${settings.desktopHeadingSizePx}px`);
-  s.setProperty('--reader-mobile-heading-size', `${Math.min(settings.mobileHeadingSizePx, maxMobileHeadingSize(typo.body.sizePx))}px`);
+
   s.setProperty('--reader-heading-weight', typo.heading.bold ? '700' : '400');
   s.setProperty('--reader-heading-style', typo.heading.italic ? 'italic' : 'normal');
   s.setProperty('--reader-heading-spacing', `${typo.heading.letterSpacingEm}em`);
   s.setProperty('--reader-heading-line-height', String(typo.heading.lineHeight));
 
   s.setProperty('--font-status', typo.statusAndNotes.fontFamily);
-  s.setProperty('--reader-status-size', `${typo.statusAndNotes.sizePx}px`);
+
   s.setProperty('--reader-status-weight', typo.statusAndNotes.bold ? '700' : '400');
   s.setProperty('--reader-status-style', typo.statusAndNotes.italic ? 'italic' : 'normal');
   s.setProperty('--reader-status-spacing', `${typo.statusAndNotes.letterSpacingEm}em`);

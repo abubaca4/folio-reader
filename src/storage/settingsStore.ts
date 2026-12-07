@@ -4,10 +4,8 @@ import {
   DEFAULT_HEADING_FONT,
   DEFAULT_STATUS_FONT,
   DEFAULT_TYPOGRAPHY,
-  DESKTOP_HEADING_MAX_PX,
-  HEADING_MIN_PX,
+  FONT_SIZE_LIMITS,
   MOBILE_HEADING_DEFAULT_PX,
-  MOBILE_HEADING_MAX_PX,
   THEME_PRESETS,
 } from '@/styles/themePresets';
 import type {
@@ -132,7 +130,9 @@ export const DEFAULT_TAP_ZONES: TapZoneGrid = {
   bottomRight: 'nextPage',
 };
 
-const { sizePx: defaultDesktopHeadingSize, ...defaultSyncedHeading } = DEFAULT_HEADING_FONT;
+function syncedFont({ sizePx: _sizePx, ...font }: FontStyleSettings): Omit<FontStyleSettings, 'sizePx'> {
+  return font;
+}
 
 export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   readingMode: 'paginated',
@@ -140,15 +140,14 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   showProgressBarInFullscreen: true,
   showHeaderInFullscreen: false,
   charsPerPage: 1024,
-  fontSize: DEFAULT_BODY_FONT.sizePx,
   tapZones: { ...DEFAULT_TAP_ZONES },
   themeMode: 'auto',
   lightProfile: { ...THEME_PRESETS.day },
   darkProfile: { ...THEME_PRESETS.night },
   typography: {
-    body: { ...DEFAULT_BODY_FONT },
-    heading: { ...defaultSyncedHeading },
-    statusAndNotes: { ...DEFAULT_STATUS_FONT },
+    body: syncedFont(DEFAULT_BODY_FONT),
+    heading: syncedFont(DEFAULT_HEADING_FONT),
+    statusAndNotes: syncedFont(DEFAULT_STATUS_FONT),
     paragraphIndentEm: DEFAULT_TYPOGRAPHY.paragraphIndentEm,
     paragraphSpacing: DEFAULT_TYPOGRAPHY.paragraphSpacing,
     textAlign: DEFAULT_TYPOGRAPHY.textAlign,
@@ -157,8 +156,12 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
 };
 
 export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
+  mobileBodySizePx: DEFAULT_BODY_FONT.sizePx,
+  desktopBodySizePx: DEFAULT_BODY_FONT.sizePx,
   mobileHeadingSizePx: MOBILE_HEADING_DEFAULT_PX,
-  desktopHeadingSizePx: defaultDesktopHeadingSize,
+  desktopHeadingSizePx: DEFAULT_HEADING_FONT.sizePx,
+  mobileStatusSizePx: DEFAULT_STATUS_FONT.sizePx,
+  desktopStatusSizePx: DEFAULT_STATUS_FONT.sizePx,
   desktopMaxWidthMode: 'auto',
   desktopMaxWidthPx: DEFAULT_TYPOGRAPHY.maxWidthPx,
   cacheLimitPreset: 'auto',
@@ -174,6 +177,7 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   ...DEFAULT_SYNCED_SETTINGS,
   ...DEFAULT_DEVICE_SETTINGS,
+  fontSize: DEFAULT_BODY_FONT.sizePx,
   typography: {
     ...DEFAULT_TYPOGRAPHY,
     body: { ...DEFAULT_BODY_FONT },
@@ -233,17 +237,12 @@ function sanitizeProfile(raw: Partial<ThemeProfile> | undefined, fallback: Theme
 
 function sanitizeFontStyle(
   raw: Partial<FontStyleSettings> | undefined,
-  fallback: FontStyleSettings,
-  minSize: number,
-  maxSize: number
-): FontStyleSettings {
-  if (!raw) return { ...fallback };
+  fallback: FontStyleSettings
+): Omit<FontStyleSettings, 'sizePx'> {
+  if (!raw) return syncedFont(fallback);
   return {
     fontFamily: typeof raw.fontFamily === 'string' && raw.fontFamily ? raw.fontFamily : fallback.fontFamily,
-    sizePx:
-      typeof raw.sizePx === 'number' && Number.isFinite(raw.sizePx)
-        ? Math.max(minSize, Math.min(maxSize, Math.round(raw.sizePx)))
-        : fallback.sizePx,
+
     bold: typeof raw.bold === 'boolean' ? raw.bold : fallback.bold,
     italic: typeof raw.italic === 'boolean' ? raw.italic : fallback.italic,
     letterSpacingEm:
@@ -258,23 +257,12 @@ function sanitizeFontStyle(
 }
 
 function sanitizeSyncedTypography(
-  raw: Partial<SyncedTypographySettings> | undefined,
-  legacyFontSize?: number
+  raw: Partial<SyncedTypographySettings> | undefined
 ): SyncedTypographySettings {
-  const body = sanitizeFontStyle(raw?.body, DEFAULT_BODY_FONT, 12, 36);
-  if (
-    !raw?.body?.sizePx &&
-    typeof legacyFontSize === 'number' &&
-    Number.isFinite(legacyFontSize)
-  ) {
-    body.sizePx = Math.max(12, Math.min(36, Math.round(legacyFontSize)));
-  }
-
-  const { sizePx: _sizePx, ...heading } = sanitizeFontStyle(raw?.heading, DEFAULT_HEADING_FONT, HEADING_MIN_PX, DESKTOP_HEADING_MAX_PX);
   return {
-    body,
-    heading,
-    statusAndNotes: sanitizeFontStyle(raw?.statusAndNotes, DEFAULT_STATUS_FONT, 10, 22),
+    body: sanitizeFontStyle(raw?.body, DEFAULT_BODY_FONT),
+    heading: sanitizeFontStyle(raw?.heading, DEFAULT_HEADING_FONT),
+    statusAndNotes: sanitizeFontStyle(raw?.statusAndNotes, DEFAULT_STATUS_FONT),
     paragraphIndentEm:
       typeof raw?.paragraphIndentEm === 'number' && Number.isFinite(raw.paragraphIndentEm)
         ? Math.max(0, Math.min(3.5, Math.round(raw.paragraphIndentEm * 10) / 10))
@@ -299,7 +287,7 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
       typography: sanitizeSyncedTypography(undefined),
     };
   }
-  const typography = sanitizeSyncedTypography(raw.typography, raw.fontSize);
+  const typography = sanitizeSyncedTypography(raw.typography);
   return {
     readingMode:
       raw.readingMode === 'paginated' ||
@@ -326,7 +314,7 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
       typeof raw.charsPerPage === 'number'
         ? clampCharsPerPage(raw.charsPerPage, DEFAULT_SYNCED_SETTINGS.charsPerPage)
         : DEFAULT_SYNCED_SETTINGS.charsPerPage,
-    fontSize: typography.body.sizePx,
+
     tapZones: {
       ...DEFAULT_TAP_ZONES,
       ...(raw.tapZones ?? {}),
@@ -352,9 +340,9 @@ function sanitizeDesktopWidthMode(val: unknown): DesktopMaxWidthMode {
   return val === 'custom' || val === 'auto' ? val : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
 }
 
-function sanitizeHeadingSize(value: unknown, fallback: number, max: number): number {
+function sanitizeFontSize(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === 'number' && Number.isFinite(value)
-    ? Math.max(HEADING_MIN_PX, Math.min(max, Math.round(value)))
+    ? Math.max(min, Math.min(max, Math.round(value)))
     : fallback;
 }
 
@@ -379,8 +367,12 @@ function sanitizeDeviceSettings(
         : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
 
   return {
-    mobileHeadingSizePx: sanitizeHeadingSize(raw?.mobileHeadingSizePx, MOBILE_HEADING_DEFAULT_PX, MOBILE_HEADING_MAX_PX),
-    desktopHeadingSizePx: sanitizeHeadingSize(raw?.desktopHeadingSizePx, defaultDesktopHeadingSize, DESKTOP_HEADING_MAX_PX),
+    mobileBodySizePx: sanitizeFontSize(raw?.mobileBodySizePx, DEFAULT_BODY_FONT.sizePx, FONT_SIZE_LIMITS.body.min, FONT_SIZE_LIMITS.body.mobileMax),
+    desktopBodySizePx: sanitizeFontSize(raw?.desktopBodySizePx, DEFAULT_BODY_FONT.sizePx, FONT_SIZE_LIMITS.body.min, FONT_SIZE_LIMITS.body.desktopMax),
+    mobileHeadingSizePx: sanitizeFontSize(raw?.mobileHeadingSizePx, MOBILE_HEADING_DEFAULT_PX, FONT_SIZE_LIMITS.heading.min, FONT_SIZE_LIMITS.heading.mobileMax),
+    desktopHeadingSizePx: sanitizeFontSize(raw?.desktopHeadingSizePx, DEFAULT_HEADING_FONT.sizePx, FONT_SIZE_LIMITS.heading.min, FONT_SIZE_LIMITS.heading.desktopMax),
+    mobileStatusSizePx: sanitizeFontSize(raw?.mobileStatusSizePx, DEFAULT_STATUS_FONT.sizePx, FONT_SIZE_LIMITS.status.min, FONT_SIZE_LIMITS.status.mobileMax),
+    desktopStatusSizePx: sanitizeFontSize(raw?.desktopStatusSizePx, DEFAULT_STATUS_FONT.sizePx, FONT_SIZE_LIMITS.status.min, FONT_SIZE_LIMITS.status.desktopMax),
     desktopMaxWidthMode: mode,
     desktopMaxWidthPx: Math.max(400, Math.min(8192, Math.round(rawMaxWidthPx))),
     cacheLimitPreset: sanitizeCacheLimitPreset(raw?.cacheLimitPreset),
@@ -436,9 +428,12 @@ function composeReaderSettings(
   return {
     ...synced,
     ...device,
+    fontSize: device.desktopBodySizePx,
     typography: {
       ...synced.typography,
+      body: { ...synced.typography.body, sizePx: device.desktopBodySizePx },
       heading: { ...synced.typography.heading, sizePx: device.desktopHeadingSizePx },
+      statusAndNotes: { ...synced.typography.statusAndNotes, sizePx: device.desktopStatusSizePx },
       marginHorizontalPx: device.marginHorizontalPx,
       marginVerticalPx: device.marginVerticalPx,
       maxWidthPx: device.desktopMaxWidthPx,
@@ -532,13 +527,24 @@ export function loadDeviceSettings(): DeviceLocalSettings {
   try {
     const rawDevice = readRawFromStorage(DEVICE_SETTINGS_STORAGE_KEY, deviceMemoryFallbackJson);
     const raw = rawDevice ? JSON.parse(rawDevice) as Partial<DeviceLocalSettings> : undefined;
-    if (raw?.desktopHeadingSizePx !== undefined) return sanitizeDeviceSettings(raw);
+    if (raw?.desktopHeadingSizePx !== undefined && raw.desktopBodySizePx !== undefined && raw.desktopStatusSizePx !== undefined) {
+      return sanitizeDeviceSettings(raw);
+    }
 
     const rawLegacy = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
     const legacy = rawLegacy ? JSON.parse(rawLegacy) as Partial<ReaderSettings> : undefined;
-    const previousSize = legacy?.typography?.heading?.sizePx;
-    const device = sanitizeDeviceSettings({ ...raw, desktopHeadingSizePx: previousSize }, raw ? undefined : legacy);
-    if (previousSize !== undefined) {
+    const previousBody = legacy?.typography?.body?.sizePx ?? legacy?.fontSize;
+    const previousHeading = legacy?.typography?.heading?.sizePx;
+    const previousStatus = legacy?.typography?.statusAndNotes?.sizePx;
+    const device = sanitizeDeviceSettings({
+      ...raw,
+      mobileBodySizePx: raw?.mobileBodySizePx ?? previousBody,
+      desktopBodySizePx: raw?.desktopBodySizePx ?? previousBody,
+      desktopHeadingSizePx: raw?.desktopHeadingSizePx ?? previousHeading,
+      mobileStatusSizePx: raw?.mobileStatusSizePx ?? previousStatus,
+      desktopStatusSizePx: raw?.desktopStatusSizePx ?? previousStatus,
+    }, raw ? undefined : legacy);
+    if (previousBody !== undefined || previousHeading !== undefined || previousStatus !== undefined) {
       // Migrate only the pre-existing local copy, before a remote settings pull can replace it.
       writeRawToStorage(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(device), (v) => {
         deviceMemoryFallbackJson = v;
@@ -574,12 +580,6 @@ export function saveReaderSettings(settings: ReaderSettings): void {
   const prevSynced = loadSyncedSettings();
   const prevDevice = loadDeviceSettings();
 
-  let effectiveBodySize = settings.typography.body.sizePx;
-  if (settings.fontSize !== settings.typography.body.sizePx) {
-    if (settings.typography.body.sizePx === prevSynced.typography.body.sizePx) {
-      effectiveBodySize = Math.max(12, Math.min(36, Math.round(settings.fontSize)));
-    }
-  }
 
   const nextSynced = sanitizeSyncedSettings({
     readingMode: settings.readingMode,
@@ -587,18 +587,12 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     showProgressBarInFullscreen: settings.showProgressBarInFullscreen,
     showHeaderInFullscreen: settings.showHeaderInFullscreen,
     charsPerPage: settings.charsPerPage,
-    fontSize: effectiveBodySize,
+
     tapZones: settings.tapZones,
     themeMode: settings.themeMode,
     lightProfile: settings.lightProfile,
     darkProfile: settings.darkProfile,
-    typography: {
-      ...settings.typography,
-      body: {
-        ...settings.typography.body,
-        sizePx: effectiveBodySize,
-      },
-    },
+    typography: settings.typography,
   });
 
   // Support callers updating either top-level DeviceLocalSettings fields or legacy typography.* mirrors.
@@ -633,6 +627,14 @@ export function saveReaderSettings(settings: ReaderSettings): void {
       : settings.typography.wakeLock;
 
   const nextDevice = sanitizeDeviceSettings({
+    mobileBodySizePx: settings.mobileBodySizePx,
+    desktopBodySizePx: settings.desktopBodySizePx !== prevDevice.desktopBodySizePx
+      ? settings.desktopBodySizePx
+      : settings.typography.body.sizePx !== prevDevice.desktopBodySizePx ? settings.typography.body.sizePx : settings.fontSize,
+    mobileStatusSizePx: settings.mobileStatusSizePx,
+    desktopStatusSizePx: settings.desktopStatusSizePx !== prevDevice.desktopStatusSizePx
+      ? settings.desktopStatusSizePx
+      : settings.typography.statusAndNotes.sizePx,
     mobileHeadingSizePx: settings.mobileHeadingSizePx,
     desktopHeadingSizePx: settings.desktopHeadingSizePx !== prevDevice.desktopHeadingSizePx
       ? settings.desktopHeadingSizePx

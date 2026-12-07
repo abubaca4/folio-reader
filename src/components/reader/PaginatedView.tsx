@@ -565,7 +565,7 @@ export function PaginatedView({
       const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
       const ratio = dist / touchStateRef.current.pinchDist;
       if (Math.abs(ratio - 1) > 0.08) {
-        const next = Math.max(12, Math.min(36, Math.round(touchStateRef.current.pinchFont * ratio)));
+        const next = Math.round(touchStateRef.current.pinchFont * ratio);
         if (next !== fontSize) {
           onFontSizeChange(next);
         }

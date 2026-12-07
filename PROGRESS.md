@@ -3,11 +3,18 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Separate mobile and desktop heading sizes into local preferences, with responsive slider limits and legacy migration.
+- **Active Task**: Extend device-local font sizes to body and notes; resolve all viewport-dependent size limits in TypeScript.
 
 ## Active Work Plan (File-Level)
 
-Device-local heading sizes (baseline `bec2a02`, 0.36.1):
+All local typography sizes (baseline `1bcdcef`, 0.37.0):
+
+- [x] `src/types/reader.ts`, `src/storage/settingsStore.ts`, `src/styles/themePresets.ts` — body/notes local sizes and migration, one JS resolver for profiles and pixel caps.
+- [x] `src/App.tsx`, `src/components/SettingsView.tsx`, `src/components/reader/{ReaderView,PaginatedView}.tsx`, `src/styles/{app,tokens}.css`, `src/i18n/{en,ru}.ts` — Apply caps on resize, wire all controls and layout, remove CSS size limiting.
+- [x] `src/styles/themeAndAssets.test.ts`, `src/components/SettingsView.test.ts`, `src/sync/syncEngine.test.ts` — migration, responsive limit and no sync payload regressions.
+- [x] `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — document, bump minor and verify UTF-8 browser checks, then close test sessions.
+
+Previous milestone: Device-local heading sizes (baseline `bec2a02`, 0.36.1):
 
 - [x] `src/types/reader.ts`, `src/storage/settingsStore.ts`, `src/styles/themePresets.ts` — exclude heading size from synced shape, preserve previous on-disk value for wide screens, independent local defaults and clamps.
 - [x] `src/components/SettingsView.tsx`, `src/components/reader/ReaderView.tsx`, `src/styles/{app,tokens}.css`, `src/i18n/{en,ru}.ts` — viewport-aware editor, runtime styling and reset.
@@ -88,6 +95,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **All local typography sizes (`0.38.0`, baseline `1bcdcef`)**: `npm test` (227/227), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Edge/Firefox exercised the production Settings sliders and actual UTF-8 FB2 chapter/footnote layout: 56/64/32 px at 1280 px and 35/40/26 px at 390 px with maximum preferences. Both browser sessions were closed.
 
 - **Local heading size profiles (`0.37.0`, baseline `bec2a02`)**: `npm test` (225/225), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Actual Settings screen in Edge/Firefox used UTF-8 and displayed Russian labels correctly. A legacy 47 px size appeared only at 1280 px; the 390 px slider started at 22 px (max 23 with 18 px body) and saved 20 px independently. Both Playwright sessions were closed.
 

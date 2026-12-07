@@ -37,6 +37,7 @@ import {
   putSyncBackendBaseline,
   evictDirectoryCachePrefix,
   purgeAccountDirectoryCache,
+  resetAllSettingsToDefaults,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
   saveDeviceSettings,
@@ -685,22 +686,25 @@ describe('CloudSyncEngine', () => {
       ...loadDeviceSettings(),
       desktopMaxWidthMode: 'custom',
       desktopMaxWidthPx: 940,
+      mobileBodySizePx: 21,
+      desktopBodySizePx: 40,
       mobileHeadingSizePx: 22,
       desktopHeadingSizePx: 47,
+      mobileStatusSizePx: 16,
+      desktopStatusSizePx: 27,
       cacheLimitPreset: '2gb',
       extendedReadingArea: true,
     });
+    const deviceBeforeSync = loadDeviceSettings();
     const baseSynced = loadSyncedSettings();
     saveSyncedSettings({
       ...baseSynced,
-      fontSize: 22,
       themeMode: 'dark',
       typography: {
         ...baseSynced.typography,
-        body: {
-          ...baseSynced.typography.body,
-          sizePx: 22,
-        },
+        body: { ...baseSynced.typography.body, lineHeight: 1.6 },
+        heading: { ...baseSynced.typography.heading, italic: true },
+        statusAndNotes: { ...baseSynced.typography.statusAndNotes, lineHeight: 1.5 },
       },
     });
 
@@ -715,31 +719,41 @@ describe('CloudSyncEngine', () => {
 
     const uploaded = JSON.parse(
       new TextDecoder().decode(syncProvider.files.get(SYNC_SETTINGS_PATH)!)
-    ) as RemoteSettingsFile & { settings: Record<string, unknown> };
-    expect(uploaded.settings.fontSize).toBe(22);
-    expect(uploaded.settings.desktopMaxWidthPx).toBeUndefined();
-    expect(uploaded.settings.cacheLimitPreset).toBeUndefined();
-    expect(uploaded.settings.extendedReadingArea).toBeUndefined();
-    expect(uploaded.settings).not.toHaveProperty('mobileHeadingSizePx');
-    expect(uploaded.settings).not.toHaveProperty('desktopHeadingSizePx');
-    expect(uploaded.settings.typography.heading).not.toHaveProperty('sizePx');
+    ) as RemoteSettingsFile;
+    expect(uploaded.settings.typography).toMatchObject({
+      body: { lineHeight: 1.6 },
+      heading: { italic: true },
+      statusAndNotes: { lineHeight: 1.5 },
+    });
+    const expectNoDeviceSettings = (settings: RemoteSettingsFile['settings']) => {
+      expect(settings).not.toHaveProperty('fontSize');
+      for (const key of Object.keys(deviceBeforeSync)) {
+        expect(settings).not.toHaveProperty(key);
+      }
+      for (const group of ['body', 'heading', 'statusAndNotes'] as const) {
+        expect(settings.typography[group]).not.toHaveProperty('sizePx');
+      }
+    };
+    expectNoDeviceSettings(uploaded.settings);
 
-    // Simulate remote update with newer timestamp + rogue device-local fields
+    // A newer cloud payload can still contain legacy sizes and stray device-local fields.
     const rogueRemote = {
       updatedAt: uploaded.updatedAt + 10_000,
       settings: {
         ...uploaded.settings,
         fontSize: 26,
         typography: {
-          ...baseSynced.typography,
-          body: {
-            ...baseSynced.typography.body,
-            sizePx: 26,
-          },
-          heading: { ...baseSynced.typography.heading, sizePx: 30 },
+          ...uploaded.settings.typography,
+          body: { ...uploaded.settings.typography.body, sizePx: 26, lineHeight: 1.8 },
+          heading: { ...uploaded.settings.typography.heading, sizePx: 30, italic: false },
+          statusAndNotes: { ...uploaded.settings.typography.statusAndNotes, sizePx: 19, lineHeight: 1.7 },
         },
+        mobileBodySizePx: 27,
+        desktopBodySizePx: 28,
         mobileHeadingSizePx: 28,
         desktopHeadingSizePx: 30,
+        mobileStatusSizePx: 18,
+        desktopStatusSizePx: 20,
         desktopMaxWidthPx: 600,
         extendedReadingArea: false,
       },
@@ -749,13 +763,15 @@ describe('CloudSyncEngine', () => {
       new TextEncoder().encode(JSON.stringify(rogueRemote))
     );
 
-    await engine.syncNow({ forcePull: true });
-    expect(loadSyncedSettings().fontSize).toBe(26);
-    expect(loadDeviceSettings()).toMatchObject({ mobileHeadingSizePx: 22, desktopHeadingSizePx: 47 });
-    expect(loadSyncedSettings().typography.heading).not.toHaveProperty('sizePx');
-    expect(loadDeviceSettings().desktopMaxWidthPx).toBe(940);
-    expect(loadDeviceSettings().cacheLimitPreset).toBe('2gb');
-    expect(loadDeviceSettings().extendedReadingArea).toBe(true);
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+    const pulled = loadSyncedSettings();
+    expect(pulled.typography).toMatchObject({
+      body: { lineHeight: 1.8 },
+      heading: { italic: false },
+      statusAndNotes: { lineHeight: 1.7 },
+    });
+    expectNoDeviceSettings(pulled);
+    expect(loadDeviceSettings()).toEqual(deviceBeforeSync);
   });
 
   it('detects remote book updates via getFileMeta, streams new file, re-parses, and re-resolves ReadingAnchor', async () => {
@@ -993,9 +1009,10 @@ describe('CloudSyncEngine', () => {
     await putBookState({ pathHash: preCloudBook.pathHash, updatedAt: 6_500, percent: 61.2 });
     await clearSyncQueue();
 
+    const synced = loadSyncedSettings();
     saveSyncedSettings({
-      ...loadSyncedSettings(),
-      fontSize: 21,
+      ...synced,
+      typography: { ...synced.typography, body: { ...synced.typography.body, italic: true } },
     });
 
     const engineA = new CloudSyncEngine({
@@ -1009,7 +1026,10 @@ describe('CloudSyncEngine', () => {
     expect(pushRes.outcome).toBe('synced');
     expect(pushRes.syncedBooks).toBe(2);
     expect(pushRes.conflicts).toBe(0);
-    expect(syncProvider.files.has(SYNC_SETTINGS_PATH)).toBe(true);
+    const uploaded = JSON.parse(
+      new TextDecoder().decode(syncProvider.files.get(SYNC_SETTINGS_PATH)!)
+    ) as RemoteSettingsFile;
+    expect(uploaded.settings.typography.body.italic).toBe(true);
 
     const rawIdx = syncProvider.files.get(PROGRESS_INDEX_PATH)!;
     const idxPayload = JSON.parse(
@@ -1022,9 +1042,10 @@ describe('CloudSyncEngine', () => {
     expect(syncedCloudEntry!.pathSuffix).toBe('scifi/casesensitive book.fb2');
     expect(syncedCloudEntry!.sourceUri).not.toContain('cloud/dropbox:default');
 
-    // Second device with empty local DB pulls both entries
+    // Second device with empty local DB pulls both entries and the synced font style.
     await clearFolioDBDataForTests();
     resetFolioDBForTests();
+    resetAllSettingsToDefaults();
     await clearSyncQueue();
     const engineB = new CloudSyncEngine({
       getSyncProvider: () => syncProvider,
@@ -1035,6 +1056,7 @@ describe('CloudSyncEngine', () => {
     const pullRes = await engineB.syncNow({ forcePull: true, fullPush: true });
     expect(pullRes.outcome).toBe('synced');
     expect(pullRes.pulledBooks).toBe(2);
+    expect(loadSyncedSettings().typography.body.italic).toBe(true);
     const pulledIndex = await engineB.getCachedOrLoadProgressIndex();
     expect(pulledIndex).toHaveLength(2);
     expect(pulledIndex[0]!.sourceUri).toBe('dropbox:/SciFi/CaseSensitive Book.fb2');
@@ -1369,10 +1391,9 @@ describe('CloudSyncEngine', () => {
     const curSynced = loadSyncedSettings();
     saveSyncedSettings({
       ...curSynced,
-      fontSize: 23,
       typography: {
         ...curSynced.typography,
-        body: { ...curSynced.typography.body, sizePx: 23 },
+        body: { ...curSynced.typography.body, lineHeight: 1.55 },
       },
     });
 
@@ -1400,7 +1421,7 @@ describe('CloudSyncEngine', () => {
     const uploadedSettings = JSON.parse(
       new TextDecoder().decode(providerB.files.get(SYNC_SETTINGS_PATH)!)
     ) as RemoteSettingsFile;
-    expect(uploadedSettings.settings.fontSize).toBe(23);
+    expect(uploadedSettings.settings.typography.body.lineHeight).toBe(1.55);
     expect((await getSyncBackendBaseline('webdav:acctB'))?.lastSyncAt).toBe(30_000);
 
     // 2. start-empty on fresh empty C clears remote-only entries locally while preserving cached books and leaving C empty
@@ -1493,10 +1514,9 @@ describe('CloudSyncEngine', () => {
       updatedAt: 2_000,
       settings: {
         ...curRemoteBase,
-        fontSize: 19,
         typography: {
           ...curRemoteBase.typography,
-          body: { ...curRemoteBase.typography.body, sizePx: 19 },
+          body: { ...curRemoteBase.typography.body, lineHeight: 1.45 },
         },
       },
     };
@@ -1506,10 +1526,9 @@ describe('CloudSyncEngine', () => {
     );
     saveSyncedSettings({
       ...curRemoteBase,
-      fontSize: 27,
       typography: {
         ...curRemoteBase.typography,
-        body: { ...curRemoteBase.typography.body, sizePx: 27 },
+        body: { ...curRemoteBase.typography.body, lineHeight: 1.65 },
       },
     });
 
@@ -1536,7 +1555,7 @@ describe('CloudSyncEngine', () => {
     expect(afterCloudIds).toContain('bk_from_b');
     expect(afterCloudIds).toContain('bk_physically_cached');
     expect(await getBookMetadata(cachedBook.pathHash)).toBeDefined();
-    expect(loadSyncedSettings().fontSize).toBe(19);
+    expect(loadSyncedSettings().typography.body.lineHeight).toBe(1.45);
 
     // 2. merge unions local + remote and uploads merged result
     await putPersistedProgressIndex([
@@ -1569,10 +1588,9 @@ describe('CloudSyncEngine', () => {
     await putPersistedProgressIndex(initialLocal);
     saveSyncedSettings({
       ...curRemoteBase,
-      fontSize: 29,
       typography: {
         ...curRemoteBase.typography,
-        body: { ...curRemoteBase.typography.body, sizePx: 29 },
+        body: { ...curRemoteBase.typography.body, lineHeight: 1.75 },
       },
     });
     const useLocalRes = await engine.switchSyncBackend(providerB, 'use-local', {
@@ -1584,7 +1602,7 @@ describe('CloudSyncEngine', () => {
     const overwrittenSettings = JSON.parse(
       new TextDecoder().decode(providerB.files.get(SYNC_SETTINGS_PATH)!)
     ) as RemoteSettingsFile;
-    expect(overwrittenSettings.settings.fontSize).toBe(29);
+    expect(overwrittenSettings.settings.typography.body.lineHeight).toBe(1.75);
   });
 
   it('isolates baselines across A -> Local -> A and A -> B -> A, and cleans only removed account baseline', async () => {

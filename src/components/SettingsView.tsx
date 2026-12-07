@@ -34,10 +34,9 @@ import {
   DEFAULT_HEADING_FONT,
   DEFAULT_STATUS_FONT,
   DEFAULT_TYPOGRAPHY,
-  DESKTOP_HEADING_MAX_PX,
   DESKTOP_READER_MIN_WIDTH_PX,
-  HEADING_MIN_PX,
-  maxMobileHeadingSize,
+  getReaderViewportWidth,
+  resolveReaderFontSizes,
   THEME_PRESETS,
 } from '@/styles/themePresets';
 import type {
@@ -143,7 +142,7 @@ function FontGroupEditor({
   maxSize,
   customFonts,
   onChange,
-  sizeLabelKey = 'settings.fontSizePx',
+  sizeLabelKey,
   onSizeChange,
 }: {
   title: string;
@@ -153,8 +152,8 @@ function FontGroupEditor({
   maxSize: number;
   customFonts: CustomAssetRecord[];
   onChange: (next: FontStyleSettings) => void;
-  sizeLabelKey?: 'settings.fontSizePx' | 'settings.mobileHeadingSizePx' | 'settings.desktopHeadingSizePx';
-  onSizeChange?: (sizePx: number) => void;
+  sizeLabelKey: 'settings.mobileFontSizePx' | 'settings.desktopFontSizePx';
+  onSizeChange: (sizePx: number) => void;
 }) {
   const { t } = useI18n();
 
@@ -195,11 +194,7 @@ function FontGroupEditor({
             step={1}
             data-testid={`${testIdPrefix}-font-size`}
             value={value.sizePx}
-            onInput={(e) => {
-              const sizePx = Number(e.currentTarget.value);
-              if (onSizeChange) onSizeChange(sizePx);
-              else onChange({ ...value, sizePx });
-            }}
+            onInput={(e) => onSizeChange(Number(e.currentTarget.value))}
           />
         </label>
 
@@ -295,9 +290,8 @@ export function SettingsView() {
   const [showResetServiceConfirm, setShowResetServiceConfirm] = useState(false);
   const [showPruneHistoryConfirm, setShowPruneHistoryConfirm] = useState(false);
   const [pruneHistoryMsg, setPruneHistoryMsg] = useState<string | null>(null);
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? Math.max(480, Math.floor(window.innerWidth)) : 1280
-  );
+  const [viewportWidth, setViewportWidth] = useState(getReaderViewportWidth);
+  const widthSliderMax = Math.max(480, viewportWidth);
   const [charsDraft, setCharsDraft] = useState<string>(() => String(settings.charsPerPage));
 
   useEffect(() => {
@@ -325,7 +319,7 @@ export function SettingsView() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onResize = () => {
-      setViewportWidth(Math.max(480, Math.floor(window.innerWidth)));
+      setViewportWidth(getReaderViewportWidth());
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -335,9 +329,19 @@ export function SettingsView() {
   const bgInputRef = useRef<HTMLInputElement>(null);
   const columnsContainerRef = useRef<HTMLDivElement>(null);
   const isDesktopWide = viewportWidth >= 1024;
-  const mobileHeading = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
-  const headingMax = mobileHeading ? maxMobileHeadingSize(settings.typography.body.sizePx) : DESKTOP_HEADING_MAX_PX;
-  const headingSizeKey = mobileHeading ? 'mobileHeadingSizePx' : 'desktopHeadingSizePx';
+  const fontSizes = resolveReaderFontSizes(deviceSettings, viewportWidth);
+  const sizeLabelKey = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX ? 'settings.mobileFontSizePx' : 'settings.desktopFontSizePx';
+  const fontSizeControl = (group: keyof typeof fontSizes) => {
+    const { key, min, max, size } = fontSizes[group];
+    return {
+      minSize: min, maxSize: max, sizeLabelKey,
+      onSizeChange: (sizePx: number) => updateDeviceSettings((prev) => ({ ...prev, [key]: sizePx })),
+      size,
+    } as const;
+  };
+  const { size: bodySize, ...bodySizeControl } = fontSizeControl('body');
+  const { size: headingSize, ...headingSizeControl } = fontSizeControl('heading');
+  const { size: statusSize, ...statusSizeControl } = fontSizeControl('status');
   const [balancedLayout, setBalancedLayout] = useState<
     (BalancedSettingsColumns & { hasMeasuredHeights: boolean }) | null
   >(null);
@@ -737,6 +741,10 @@ export function SettingsView() {
               }));
               updateDeviceSettings((prev) => ({
                 ...prev,
+                mobileBodySizePx: DEFAULT_DEVICE_SETTINGS.mobileBodySizePx,
+                desktopBodySizePx: DEFAULT_DEVICE_SETTINGS.desktopBodySizePx,
+                mobileStatusSizePx: DEFAULT_DEVICE_SETTINGS.mobileStatusSizePx,
+                desktopStatusSizePx: DEFAULT_DEVICE_SETTINGS.desktopStatusSizePx,
                 mobileHeadingSizePx: DEFAULT_DEVICE_SETTINGS.mobileHeadingSizePx,
                 desktopHeadingSizePx: DEFAULT_DEVICE_SETTINGS.desktopHeadingSizePx,
                 desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
@@ -753,15 +761,13 @@ export function SettingsView() {
         <FontGroupEditor
           title={t('settings.fontGroupBody')}
           testIdPrefix="body"
-          value={settings.typography.body}
-          minSize={12}
-          maxSize={36}
+          value={{ ...settings.typography.body, sizePx: bodySize }}
+          {...bodySizeControl}
           customFonts={customFonts}
           onChange={(body) =>
             updateSettings((prev) => ({
               ...prev,
-              fontSize: body.sizePx,
-              typography: { ...prev.typography, body },
+              typography: { ...prev.typography, body: { ...body, sizePx: prev.desktopBodySizePx } },
             }))
           }
         />
@@ -769,12 +775,9 @@ export function SettingsView() {
         <FontGroupEditor
           title={t('settings.fontGroupHeading')}
           testIdPrefix="heading"
-          value={{ ...settings.typography.heading, sizePx: Math.min(deviceSettings[headingSizeKey], headingMax) }}
-          minSize={HEADING_MIN_PX}
-          maxSize={headingMax}
-          sizeLabelKey={mobileHeading ? 'settings.mobileHeadingSizePx' : 'settings.desktopHeadingSizePx'}
+          value={{ ...settings.typography.heading, sizePx: headingSize }}
+          {...headingSizeControl}
           customFonts={customFonts}
-          onSizeChange={(sizePx) => updateDeviceSettings((prev) => ({ ...prev, [headingSizeKey]: sizePx }))}
           onChange={(heading) =>
             updateSettings((prev) => ({
               ...prev,
@@ -786,14 +789,13 @@ export function SettingsView() {
         <FontGroupEditor
           title={t('settings.fontGroupStatus')}
           testIdPrefix="status"
-          value={settings.typography.statusAndNotes}
-          minSize={10}
-          maxSize={22}
+          value={{ ...settings.typography.statusAndNotes, sizePx: statusSize }}
+          {...statusSizeControl}
           customFonts={customFonts}
           onChange={(statusAndNotes) =>
             updateSettings((prev) => ({
               ...prev,
-              typography: { ...prev.typography, statusAndNotes },
+              typography: { ...prev.typography, statusAndNotes: { ...statusAndNotes, sizePx: prev.desktopStatusSizePx } },
             }))
           }
         />
@@ -1061,7 +1063,7 @@ export function SettingsView() {
                 {deviceSettings.desktopMaxWidthMode === 'auto'
                   ? `${t('settings.desktopWidthMode')}: ${t('settings.desktopWidthAuto')}`
                   : t('settings.maxWidthPx', {
-                      value: clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, viewportWidth),
+                      value: clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, widthSliderMax),
                     })}
               </span>
               <label class="checkbox-row">
@@ -1076,7 +1078,7 @@ export function SettingsView() {
                       desktopMaxWidthMode: isAuto ? 'auto' : 'custom',
                       desktopMaxWidthPx: isAuto
                         ? prev.desktopMaxWidthPx
-                        : clampColumnWidthPx(prev.desktopMaxWidthPx, viewportWidth),
+                        : clampColumnWidthPx(prev.desktopMaxWidthPx, widthSliderMax),
                     }));
                   }}
                 />
@@ -1086,18 +1088,18 @@ export function SettingsView() {
             <input
               type="range"
               min={400}
-              max={viewportWidth}
+              max={widthSliderMax}
               step={10}
               disabled={deviceSettings.desktopMaxWidthMode === 'auto'}
               data-testid="typography-max-width"
-              value={clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, viewportWidth)}
+              value={clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, widthSliderMax)}
               onInput={(e) =>
                 updateDeviceSettings((prev) => ({
                   ...prev,
                   desktopMaxWidthMode: 'custom',
                   desktopMaxWidthPx: clampColumnWidthPx(
                     Number((e.target as HTMLInputElement).value),
-                    viewportWidth
+                    widthSliderMax
                   ),
                 }))
               }

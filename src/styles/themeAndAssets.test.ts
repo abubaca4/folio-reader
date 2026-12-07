@@ -19,7 +19,7 @@ import {
   saveReaderSettings,
   subscribeSyncedSettingsDirty,
 } from '@/storage';
-import { applyReaderVisualTokens, THEME_PRESETS } from './themePresets';
+import { applyReaderVisualTokens, resolveReaderFontSizes, THEME_PRESETS } from './themePresets';
 
 describe('theme profiles, typography tokens, wake lock & custom assets', () => {
   beforeEach(async () => {
@@ -63,6 +63,14 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(loaded.lightProfile.bgColor).toBe('#f6eedb');
     expect(loaded.darkProfile.presetId).toBe('amoled');
     expect(loaded.darkProfile.bgColor).toBe('#000000');
+    expect(loaded).toMatchObject({
+      mobileBodySizePx: 18,
+      desktopBodySizePx: 21,
+      mobileHeadingSizePx: 22,
+      desktopHeadingSizePx: 28,
+      mobileStatusSizePx: 12,
+      desktopStatusSizePx: 14,
+    });
     expect(loaded.fontSize).toBe(21);
     expect(loaded.typography.body.bold).toBe(true);
     expect(loaded.typography.heading.italic).toBe(true);
@@ -72,7 +80,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(loaded.typography.textAlign).toBe('justify');
 
     // Apply dark AMOLED tokens and verify CSS custom properties
-    applyReaderVisualTokens(loaded, 'dark', 'blob:bg-1');
+    applyReaderVisualTokens(loaded, 'dark', 'blob:bg-1', 1280);
     const st = document.documentElement.style;
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(st.getPropertyValue('--color-surface')).toBe('#000000');
@@ -89,34 +97,88 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(st.getPropertyValue('--reader-bg-image')).toBe('none');
   });
 
-  it('caps reading headings only on narrow screens without changing saved typography', () => {
-    const settings = loadReaderSettings();
-    settings.desktopHeadingSizePx = 48;
-    settings.mobileHeadingSizePx = 32;
-    settings.typography.body.sizePx = 18;
-    applyReaderVisualTokens(settings, 'light');
-    expect(document.documentElement.style.getPropertyValue('--reader-heading-size')).toBe('48px');
-    expect(document.documentElement.style.getPropertyValue('--reader-mobile-heading-size')).toBe('23px');
+  it('resolves all typography limits from the active viewport without rewriting the profiles', () => {
+    const profiles = {
+      mobileBodySizePx: 36,
+      desktopBodySizePx: 56,
+      mobileHeadingSizePx: 40,
+      desktopHeadingSizePx: 64,
+      mobileStatusSizePx: 26,
+      desktopStatusSizePx: 32,
+    };
+    const settings = { ...loadReaderSettings(), ...profiles };
 
-    const css = fs.readFileSync(path.resolve(__dirname, 'app.css'), 'utf8').replace(/\r\n/g, '\n');
-    expect(css).toMatch(/\.reader-prose\s*\{\s*--reader-heading-effective-size: var\(--reader-heading-size\);/);
-    expect(css).toMatch(/@media \(width < 768px\)\s*\{\s*\.reader-prose\s*\{\s*--reader-heading-effective-size: min\(var\(--reader-mobile-heading-size\), calc\(var\(--reader-font-size\) \* 1\.3\)\);/);
-    const sizes = [
-      'calc(var(--reader-heading-effective-size) * 1.15)',
-      'var(--reader-heading-effective-size)',
-      'calc(var(--reader-heading-effective-size) * 0.9)',
-    ];
-    for (const [index, size] of sizes.entries()) {
-      expect(css).toContain(`.reader-prose h${index + 1} {\n  font-size: ${size};`);
+    const mobileLimits = [[220, 24, 31, 18], [320, 29, 37, 22], [767, 36, 40, 26]] as const;
+    for (const [width, body, heading, status] of mobileLimits) {
+      expect(resolveReaderFontSizes(settings, width)).toEqual({
+        body: { key: 'mobileBodySizePx', min: 12, max: body, size: body },
+        heading: { key: 'mobileHeadingSizePx', min: 14, max: heading, size: heading },
+        status: { key: 'mobileStatusSizePx', min: 10, max: status, size: status },
+      });
     }
+    expect(resolveReaderFontSizes(settings, 768)).toEqual({
+      body: { key: 'desktopBodySizePx', min: 12, max: 56, size: 56 },
+      heading: { key: 'desktopHeadingSizePx', min: 14, max: 64, size: 64 },
+      status: { key: 'desktopStatusSizePx', min: 10, max: 32, size: 32 },
+    });
+    const small = resolveReaderFontSizes({ ...settings, mobileBodySizePx: 12 }, 390);
+    expect(small.body.size).toBe(12);
+    expect(small.heading).toMatchObject({ max: 15, size: 15 });
+    expect(settings).toMatchObject(profiles);
   });
 
-  it('migrates only the locally stored legacy size, then ignores legacy sizes from the cloud', () => {
+  it('applies the resolved pixel sizes through the generic reader tokens on both profiles', () => {
+    const settings = {
+      ...loadReaderSettings(),
+      mobileBodySizePx: 36,
+      desktopBodySizePx: 44,
+      mobileHeadingSizePx: 40,
+      desktopHeadingSizePx: 51,
+      mobileStatusSizePx: 26,
+      desktopStatusSizePx: 29,
+    };
+    const style = document.documentElement.style;
+    const sizes = () => ['font', 'heading', 'status'].map((group) =>
+      style.getPropertyValue(`--reader-${group}-size`)
+    );
+    applyReaderVisualTokens(settings, 'light', null, 320);
+    expect(sizes()).toEqual(['29px', '37px', '22px']);
+    applyReaderVisualTokens(settings, 'light', null, 768);
+    expect(sizes()).toEqual(['44px', '51px', '29px']);
+
+    const css = ['app.css', 'tokens.css']
+      .map((file) => fs.readFileSync(path.resolve(__dirname, file), 'utf8')).join('\n');
+    expect(css).not.toMatch(/\b(?:clamp|min|max)\([^;{}]*var\(--reader-(?:font|heading|status|mobile-heading)-size\)/);
+  });
+
+  it.each([
+    {
+      scenario: 'legacy scalar body size and desktop-only heading migration',
+      legacyBodySize: undefined,
+      localHeadings: {},
+      headingSizes: { mobileHeadingSizePx: 22, desktopHeadingSizePx: 47 },
+    },
+    {
+      scenario: 'nested body size and existing heading profiles',
+      legacyBodySize: 24,
+      localHeadings: { mobileHeadingSizePx: 24, desktopHeadingSizePx: 43 },
+      headingSizes: { mobileHeadingSizePx: 24, desktopHeadingSizePx: 43 },
+    },
+  ])('migrates local body and notes sizes: $scenario', ({ legacyBodySize, localHeadings, headingSizes }) => {
     const synced = loadSyncedSettings();
-    const legacy = { ...synced, typography: { ...synced.typography, heading: { ...synced.typography.heading, sizePx: 47 } } };
+    const legacy = {
+      ...synced,
+      fontSize: 24,
+      typography: {
+        ...synced.typography,
+        body: { ...synced.typography.body, sizePx: legacyBodySize, lineHeight: 1.3 },
+        heading: { ...synced.typography.heading, sizePx: 47, italic: false },
+        statusAndNotes: { ...synced.typography.statusAndNotes, sizePx: 16, italic: false },
+      },
+    };
     const memory = new Map([
       ['folio-reader-settings-v1', JSON.stringify(legacy)],
-      ['folio-reader-device-settings-v1', JSON.stringify({ desktopMaxWidthPx: 900 })],
+      ['folio-reader-device-settings-v1', JSON.stringify({ ...localHeadings, desktopMaxWidthPx: 900 })],
     ]);
     const storage = vi.spyOn(window, 'localStorage', 'get').mockReturnValue({
       get length() { return memory.size; },
@@ -126,25 +188,55 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       removeItem: (key: string) => { memory.delete(key); },
       clear: () => memory.clear(),
     });
-    const remote = { ...legacy, typography: { ...legacy.typography, heading: { ...legacy.typography.heading, sizePx: 30, italic: true } } };
+    const remote = {
+      ...legacy,
+      fontSize: 34,
+      typography: {
+        ...legacy.typography,
+        body: { ...legacy.typography.body, sizePx: 34, lineHeight: 1.6 },
+        heading: { ...legacy.typography.heading, sizePx: 30, italic: true },
+        statusAndNotes: { ...legacy.typography.statusAndNotes, sizePx: 21, italic: true },
+      },
+    };
+    const localSizes = {
+      mobileBodySizePx: 24,
+      desktopBodySizePx: 24,
+      ...headingSizes,
+      mobileStatusSizePx: 16,
+      desktopStatusSizePx: 16,
+    };
     try {
       const updated = applyRemoteSyncedSettings(remote);
-      expect(updated).toMatchObject({ desktopHeadingSizePx: 47, mobileHeadingSizePx: 22, desktopMaxWidthPx: 900 });
+      expect(updated).toMatchObject({ ...localSizes, desktopMaxWidthPx: 900 });
+      expect(updated.typography.body.lineHeight).toBe(1.6);
       expect(updated.typography.heading.italic).toBe(true);
-      expect(loadSyncedSettings().typography.heading).not.toHaveProperty('sizePx');
-      expect(loadDeviceSettings()).toMatchObject({ desktopHeadingSizePx: 47, mobileHeadingSizePx: 22 });
+      expect(updated.typography.statusAndNotes.italic).toBe(true);
+      expect(loadDeviceSettings()).toMatchObject({ ...localSizes, desktopMaxWidthPx: 900 });
+      const syncedAfterPull = loadSyncedSettings();
+      expect(syncedAfterPull).not.toHaveProperty('fontSize');
+      for (const group of ['body', 'heading', 'statusAndNotes'] as const) {
+        expect(syncedAfterPull.typography[group]).not.toHaveProperty('sizePx');
+      }
     } finally {
       storage.mockRestore();
       resetSettingsMemoryFallbackForTests();
     }
   });
 
-  it('does not mark synced settings dirty when only local heading sizes change', () => {
+  it('does not mark synced settings dirty when only local font sizes change', () => {
+    const profiles = {
+      mobileBodySizePx: 20,
+      desktopBodySizePx: 41,
+      mobileHeadingSizePx: 21,
+      desktopHeadingSizePx: 35,
+      mobileStatusSizePx: 17,
+      desktopStatusSizePx: 27,
+    };
     const changes: number[] = [];
     const unsubscribe = subscribeSyncedSettingsDirty((ts) => changes.push(ts));
     try {
-      saveReaderSettings({ ...loadReaderSettings(), desktopHeadingSizePx: 35, mobileHeadingSizePx: 21 });
-      expect(loadDeviceSettings()).toMatchObject({ desktopHeadingSizePx: 35, mobileHeadingSizePx: 21 });
+      saveReaderSettings({ ...loadReaderSettings(), ...profiles });
+      expect(loadDeviceSettings()).toMatchObject(profiles);
       expect(changes).toEqual([]);
     } finally {
       unsubscribe();
@@ -194,6 +286,12 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(defaults.cacheLimitPreset).toBe('auto');
     expect(defaults.extendedReadingArea).toBe(false);
     expect(defaults.showHeaderInFullscreen).toBe(false);
+    expect(defaults).toMatchObject({
+      mobileBodySizePx: 18,
+      desktopBodySizePx: 18,
+      mobileStatusSizePx: 12,
+      desktopStatusSizePx: 12,
+    });
     expect(defaults.typography.body.lineHeight).toBe(1.3);
     expect(defaults.typography.paragraphSpacing).toBe(0.2);
     expect(defaults.typography.paragraphIndentEm).toBe(1.0);

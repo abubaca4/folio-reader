@@ -48,6 +48,7 @@ import {
   getFootnote,
   listBooks,
   putBookState,
+  updateDeviceSettings,
   useReaderSettings,
 } from '@/storage';
 import {
@@ -57,6 +58,7 @@ import {
 } from '@/sync';
 import { mergeBookmarks, samePosition } from '@/sync/conflictResolution';
 import { getFolioDB } from '@/storage/db';
+import { getReaderViewportWidth, resolveReaderFontSizes } from '@/styles/themePresets';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import type {
   BookmarkItem,
@@ -159,6 +161,17 @@ export function ReaderView({
   const { t, preference, setPreference } = useI18n();
 
   const [settings, updateSettings] = useReaderSettings();
+  const [viewportWidth, setViewportWidth] = useState(getReaderViewportWidth);
+  const fontSizes = resolveReaderFontSizes(settings, viewportWidth);
+  useLayoutEffect(() => {
+    const onResize = () => setViewportWidth(getReaderViewportWidth());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const changeBodySize = (update: (size: number) => number) => updateDeviceSettings((prev) => {
+    const { key, size, min, max } = resolveReaderFontSizes(prev).body;
+    return { ...prev, [key]: Math.max(min, Math.min(max, update(size))) };
+  });
   const [book, setBook] = useState<BookMetadata | null>(null);
   const [metricsChapters, setMetricsChapters] = useState<ChapterRecord[] | undefined>(undefined);
   const [chapterIndex, setChapterIndex] = useState(0);
@@ -1098,8 +1111,8 @@ export function ReaderView({
     settings.typography.body.letterSpacingEm,
     settings.typography.body.lineHeight,
     settings.typography.heading.fontFamily,
-    settings.desktopHeadingSizePx,
-    settings.mobileHeadingSizePx,
+    fontSizes.heading.size,
+    fontSizes.status.size,
     settings.typography.marginHorizontalPx,
     settings.typography.marginVerticalPx,
     settings.typography.paragraphIndentEm,
@@ -1177,7 +1190,7 @@ export function ReaderView({
             chapter={chapter}
             metrics={metrics}
             animation={settings.pageTurnAnimation}
-            fontSize={settings.typography.body.sizePx}
+            fontSize={fontSizes.body.size}
             layoutSignature={layoutSignature}
             initialTarget={navTarget}
             turnRequest={turnRequest}
@@ -1188,16 +1201,7 @@ export function ReaderView({
             onLocationChange={handleLocationChange}
             onOpenFootnote={(id) => void handleOpenFootnote(id)}
             onTapZone={handleTapZone}
-            onFontSizeChange={(nextSize) =>
-              updateSettings((prev) => ({
-                ...prev,
-                fontSize: nextSize,
-                typography: {
-                  ...prev.typography,
-                  body: { ...prev.typography.body, sizePx: nextSize },
-                },
-              }))
-            }
+            onFontSizeChange={(nextSize) => changeBodySize(() => nextSize)}
             anchorCaptureRef={anchorCaptureRef}
           />
         )}
@@ -1207,7 +1211,7 @@ export function ReaderView({
             book={book}
             chapter={chapter}
             metrics={metrics}
-            fontSize={settings.typography.body.sizePx}
+            fontSize={fontSizes.body.size}
             animation={settings.pageTurnAnimation}
             enableTapZones={settings.enableTapZones}
             initialTarget={navTarget}
@@ -1228,7 +1232,7 @@ export function ReaderView({
             book={book}
             initialChapterIndex={continuousBaseChapter}
             metrics={metrics}
-            fontSize={settings.typography.body.sizePx}
+            fontSize={fontSizes.body.size}
             animation={settings.pageTurnAnimation}
             enableTapZones={settings.enableTapZones}
             initialTarget={navTarget}
@@ -1558,26 +1562,15 @@ export function ReaderView({
               <div class="drawer-inline-row">
                 <span class="drawer-control-label">
                   <FontSizeIcon className="bar-icon" />
-                  <span>{t('reader.fontSizeLabel')}: {settings.typography.body.sizePx}px</span>
+                  <span>{t('reader.fontSizeLabel')}: {fontSizes.body.size}px</span>
                 </span>
                 <div class="search-nav-btns">
                   <button
                     type="button"
                     class="nav-btn"
                     data-testid="drawer-font-dec-btn"
-                    onClick={() =>
-                      updateSettings((prev) => {
-                        const nextSize = Math.max(12, prev.typography.body.sizePx - 1);
-                        return {
-                          ...prev,
-                          fontSize: nextSize,
-                          typography: {
-                            ...prev.typography,
-                            body: { ...prev.typography.body, sizePx: nextSize },
-                          },
-                        };
-                      })
-                    }
+                    disabled={fontSizes.body.size <= fontSizes.body.min}
+                    onClick={() => changeBodySize((size) => size - 1)}
                   >
                     A-
                   </button>
@@ -1585,19 +1578,8 @@ export function ReaderView({
                     type="button"
                     class="nav-btn"
                     data-testid="drawer-font-inc-btn"
-                    onClick={() =>
-                      updateSettings((prev) => {
-                        const nextSize = Math.min(36, prev.typography.body.sizePx + 1);
-                        return {
-                          ...prev,
-                          fontSize: nextSize,
-                          typography: {
-                            ...prev.typography,
-                            body: { ...prev.typography.body, sizePx: nextSize },
-                          },
-                        };
-                      })
-                    }
+                    disabled={fontSizes.body.size >= fontSizes.body.max}
+                    onClick={() => changeBodySize((size) => size + 1)}
                   >
                     A+
                   </button>

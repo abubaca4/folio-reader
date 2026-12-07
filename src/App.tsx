@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   GlobeIcon,
   LibraryIcon,
@@ -39,7 +39,7 @@ import {
   subscribeCustomAssetsChanged,
   useReaderSettings,
 } from './storage';
-import { applyReaderVisualTokens, resolveEffectiveThemeMode } from './styles/themePresets';
+import { applyReaderFontSizeTokens, applyReaderVisualTokens, resolveEffectiveThemeMode } from './styles/themePresets';
 import { configureCloudSyncEngine, subscribeSyncUpdated } from './sync';
 import type { ThemeMode } from './types/reader';
 
@@ -493,6 +493,13 @@ export function App({
 
   const activeProfile =
     resolvedTheme === 'dark' ? settings.darkProfile : settings.lightProfile;
+
+  useLayoutEffect(() => {
+    const applySizes = () => applyReaderFontSizeTokens(settings);
+    applySizes();
+    window.addEventListener('resize', applySizes);
+    return () => window.removeEventListener('resize', applySizes);
+  }, [settings]);
 
   useEffect(() => {
     let active = true;

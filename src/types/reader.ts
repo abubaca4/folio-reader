@@ -37,9 +37,9 @@ export interface FontStyleSettings {
 }
 
 export interface SyncedTypographySettings {
-  body: FontStyleSettings;
+  body: Omit<FontStyleSettings, 'sizePx'>;
   heading: Omit<FontStyleSettings, 'sizePx'>;
-  statusAndNotes: FontStyleSettings;
+  statusAndNotes: Omit<FontStyleSettings, 'sizePx'>;
   paragraphIndentEm: number;
   paragraphSpacing: number;
   textAlign: 'justify' | 'left';
@@ -47,7 +47,9 @@ export interface SyncedTypographySettings {
 }
 
 export interface TypographySettings extends SyncedTypographySettings {
+  body: FontStyleSettings;
   heading: FontStyleSettings;
+  statusAndNotes: FontStyleSettings;
   marginHorizontalPx: number;
   marginVerticalPx: number;
   maxWidthPx: number;
@@ -60,7 +62,6 @@ export interface SyncedReaderSettings {
   showProgressBarInFullscreen: boolean;
   showHeaderInFullscreen: boolean;
   charsPerPage: number;
-  fontSize: number;
   tapZones: TapZoneGrid;
   themeMode: ThemeMode;
   lightProfile: ThemeProfile;
@@ -69,6 +70,10 @@ export interface SyncedReaderSettings {
 }
 
 export interface DeviceLocalSettings {
+  mobileBodySizePx: number;
+  desktopBodySizePx: number;
+  mobileStatusSizePx: number;
+  desktopStatusSizePx: number;
   mobileHeadingSizePx: number;
   desktopHeadingSizePx: number;
   desktopMaxWidthMode: DesktopMaxWidthMode;
@@ -84,6 +89,8 @@ export interface DeviceLocalSettings {
 }
 
 export interface ReaderSettings extends SyncedReaderSettings, DeviceLocalSettings {
+  /** Legacy mirror of the stored desktop body size. Runtime UI uses the viewport resolver. */
+  fontSize: number;
   typography: TypographySettings;
 }
 

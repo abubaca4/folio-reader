@@ -23,7 +23,7 @@ afterEach(async () => {
   await resetFolioDBForTests();
 });
 
-it('shows and edits the current heading size profile with its own limit', async () => {
+it('shows and edits all three font sizes in the active viewport profile', async () => {
   const width = window.innerWidth;
   const resize = (next: number) => {
     Object.defineProperty(window, 'innerWidth', { value: next, configurable: true });
@@ -32,19 +32,49 @@ it('shows and edits the current heading size profile with its own limit', async 
   const host = document.createElement('div');
   document.body.appendChild(host);
   resetAllSettingsToDefaults();
-  saveDeviceSettings({ ...loadDeviceSettings(), desktopHeadingSizePx: 47 });
+  const desktopSizes = { desktopBodySizePx: 42, desktopHeadingSizePx: 47, desktopStatusSizePx: 28 };
+  saveDeviceSettings({ ...loadDeviceSettings(), ...desktopSizes });
+  const groups = ['body', 'heading', 'status'] as const;
+  const slider = (group: typeof groups[number]) =>
+    host.querySelector<HTMLInputElement>(`[data-testid="${group}-font-size"]`)!;
+  const readSizes = () => groups.map((group) => {
+    const { min, max, value } = slider(group);
+    return [Number(min), Number(max), Number(value)];
+  });
+  const setSize = async (group: typeof groups[number], value: number) => {
+    const input = slider(group);
+    input.value = String(value);
+    await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })); });
+  };
   try {
     resize(390);
     await act(() => render(h(SettingsView, {}), host));
-    const size = () => host.querySelector<HTMLInputElement>('[data-testid="heading-font-size"]')!;
-    expect([size().min, size().max, size().value]).toEqual(['14', '23', '22']);
-    size().value = '20';
-    await act(() => { size().dispatchEvent(new Event('input', { bubbles: true })); });
-    await act(() => resize(1280));
-    await vi.waitFor(() => expect([size().max, size().value]).toEqual(['48', '47']));
-    expect(loadDeviceSettings()).toMatchObject({ mobileHeadingSizePx: 20, desktopHeadingSizePx: 47 });
-    resize(390);
-    await vi.waitFor(() => expect(size().value).toBe('20'));
+    expect(readSizes()).toEqual([[12, 35, 18], [14, 23, 22], [10, 26, 12]]);
+    await setSize('body', 34);
+    expect(slider('heading').max).toBe('40');
+    await setSize('heading', 39);
+    await setSize('status', 25);
+    const mobileSizes = { mobileBodySizePx: 34, mobileHeadingSizePx: 39, mobileStatusSizePx: 25 };
+    expect(loadDeviceSettings()).toMatchObject({ ...mobileSizes, ...desktopSizes });
+
+    await act(() => resize(320));
+    await vi.waitFor(() => expect(readSizes()).toEqual([[12, 29, 29], [14, 37, 37], [10, 22, 22]]));
+    expect(loadDeviceSettings()).toMatchObject(mobileSizes);
+
+    await act(() => resize(768));
+    await vi.waitFor(() => expect(readSizes()).toEqual([[12, 56, 42], [14, 64, 47], [10, 32, 28]]));
+    await setSize('body', 53);
+    await setSize('heading', 62);
+    await setSize('status', 31);
+    expect(loadDeviceSettings()).toMatchObject({
+      ...mobileSizes,
+      desktopBodySizePx: 53,
+      desktopHeadingSizePx: 62,
+      desktopStatusSizePx: 31,
+    });
+
+    await act(() => resize(390));
+    await vi.waitFor(() => expect(readSizes()).toEqual([[12, 35, 34], [14, 40, 39], [10, 26, 25]]));
   } finally {
     render(null, host);
     resize(width);
