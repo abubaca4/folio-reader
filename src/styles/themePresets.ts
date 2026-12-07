@@ -100,6 +100,16 @@ export const DEFAULT_BODY_FONT: FontStyleSettings = {
   lineHeight: 1.3,
 };
 
+export const MOBILE_HEADING_DEFAULT_PX = 22;
+export const HEADING_MIN_PX = 14;
+export const MOBILE_HEADING_MAX_PX = 32;
+export const DESKTOP_HEADING_MAX_PX = 48;
+export const DESKTOP_READER_MIN_WIDTH_PX = 768;
+
+export function maxMobileHeadingSize(bodySizePx: number): number {
+  return Math.min(MOBILE_HEADING_MAX_PX, Math.floor(bodySizePx * 1.3));
+}
+
 export const DEFAULT_HEADING_FONT: FontStyleSettings = {
   fontFamily: BUILTIN_FONT_OPTIONS[1]!.cssValue,
   sizePx: 23,
@@ -193,7 +203,8 @@ export function applyReaderVisualTokens(
   s.setProperty('--reader-line-height', String(typo.body.lineHeight));
 
   s.setProperty('--font-heading', typo.heading.fontFamily);
-  s.setProperty('--reader-heading-size', `${typo.heading.sizePx}px`);
+  s.setProperty('--reader-heading-size', `${settings.desktopHeadingSizePx}px`);
+  s.setProperty('--reader-mobile-heading-size', `${Math.min(settings.mobileHeadingSizePx, maxMobileHeadingSize(typo.body.sizePx))}px`);
   s.setProperty('--reader-heading-weight', typo.heading.bold ? '700' : '400');
   s.setProperty('--reader-heading-style', typo.heading.italic ? 'italic' : 'normal');
   s.setProperty('--reader-heading-spacing', `${typo.heading.letterSpacingEm}em`);

@@ -38,7 +38,7 @@ export interface FontStyleSettings {
 
 export interface SyncedTypographySettings {
   body: FontStyleSettings;
-  heading: FontStyleSettings;
+  heading: Omit<FontStyleSettings, 'sizePx'>;
   statusAndNotes: FontStyleSettings;
   paragraphIndentEm: number;
   paragraphSpacing: number;
@@ -47,6 +47,7 @@ export interface SyncedTypographySettings {
 }
 
 export interface TypographySettings extends SyncedTypographySettings {
+  heading: FontStyleSettings;
   marginHorizontalPx: number;
   marginVerticalPx: number;
   maxWidthPx: number;
@@ -68,6 +69,8 @@ export interface SyncedReaderSettings {
 }
 
 export interface DeviceLocalSettings {
+  mobileHeadingSizePx: number;
+  desktopHeadingSizePx: number;
   desktopMaxWidthMode: DesktopMaxWidthMode;
   desktopMaxWidthPx: number;
   cacheLimitPreset: CacheLimitPreset;

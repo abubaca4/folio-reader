@@ -3,11 +3,18 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Keep long book headings compact on narrow reading viewports without changing persisted typography or desktop rendering.
+- **Active Task**: Separate mobile and desktop heading sizes into local preferences, with responsive slider limits and legacy migration.
 
 ## Active Work Plan (File-Level)
 
-Mobile headings (baseline `c00654b`, 0.36.0):
+Device-local heading sizes (baseline `bec2a02`, 0.36.1):
+
+- [x] `src/types/reader.ts`, `src/storage/settingsStore.ts`, `src/styles/themePresets.ts` — exclude heading size from synced shape, preserve previous on-disk value for wide screens, independent local defaults and clamps.
+- [x] `src/components/SettingsView.tsx`, `src/components/reader/ReaderView.tsx`, `src/styles/{app,tokens}.css`, `src/i18n/{en,ru}.ts` — viewport-aware editor, runtime styling and reset.
+- [x] `src/styles/themeAndAssets.test.ts`, `src/components/SettingsView.test.ts`, `src/sync/syncEngine.test.ts` — migration, profile switch and payload regressions. Use UTF-8 test fixtures; close Playwright browser sessions after checking.
+- [x] `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — spec, minor bump and verification.
+
+Previous milestone: Mobile headings (baseline `c00654b`, 0.36.0):
 
 - [x] `src/styles/app.css` — resolve an effective heading size inside reader prose, cap it relative to the body only below 768 px, avoid justified title gaps and preserve centered FB2 titles.
 - [x] `src/styles/themeAndAssets.test.ts` — regression covering breakpoint/scope and unchanged typography tokens; confirm computed layout in browsers.
@@ -81,6 +88,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Local heading size profiles (`0.37.0`, baseline `bec2a02`)**: `npm test` (225/225), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Actual Settings screen in Edge/Firefox used UTF-8 and displayed Russian labels correctly. A legacy 47 px size appeared only at 1280 px; the 390 px slider started at 22 px (max 23 with 18 px body) and saved 20 px independently. Both Playwright sessions were closed.
 
 - **Mobile headings (`0.36.1`)**: `npm test` (222/222), `npm run typecheck`, `npm run build`, `git diff --check` passed. Edge and Firefox rendered a long Cyrillic title on a fixture using the reader CSS at 320, 390, 767, 768 and 1280 px. At 390 px, configured 48px / body 18px resolved to 26.91px for h1 and 23.4px for centered FB2 h2; desktop sizing and justified body text were unchanged.
 

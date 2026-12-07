@@ -4,6 +4,10 @@ import {
   DEFAULT_HEADING_FONT,
   DEFAULT_STATUS_FONT,
   DEFAULT_TYPOGRAPHY,
+  DESKTOP_HEADING_MAX_PX,
+  HEADING_MIN_PX,
+  MOBILE_HEADING_DEFAULT_PX,
+  MOBILE_HEADING_MAX_PX,
   THEME_PRESETS,
 } from '@/styles/themePresets';
 import type {
@@ -128,6 +132,8 @@ export const DEFAULT_TAP_ZONES: TapZoneGrid = {
   bottomRight: 'nextPage',
 };
 
+const { sizePx: defaultDesktopHeadingSize, ...defaultSyncedHeading } = DEFAULT_HEADING_FONT;
+
 export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   readingMode: 'paginated',
   pageTurnAnimation: 'slide',
@@ -141,7 +147,7 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   darkProfile: { ...THEME_PRESETS.night },
   typography: {
     body: { ...DEFAULT_BODY_FONT },
-    heading: { ...DEFAULT_HEADING_FONT },
+    heading: { ...defaultSyncedHeading },
     statusAndNotes: { ...DEFAULT_STATUS_FONT },
     paragraphIndentEm: DEFAULT_TYPOGRAPHY.paragraphIndentEm,
     paragraphSpacing: DEFAULT_TYPOGRAPHY.paragraphSpacing,
@@ -151,6 +157,8 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
 };
 
 export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
+  mobileHeadingSizePx: MOBILE_HEADING_DEFAULT_PX,
+  desktopHeadingSizePx: defaultDesktopHeadingSize,
   desktopMaxWidthMode: 'auto',
   desktopMaxWidthPx: DEFAULT_TYPOGRAPHY.maxWidthPx,
   cacheLimitPreset: 'auto',
@@ -262,9 +270,10 @@ function sanitizeSyncedTypography(
     body.sizePx = Math.max(12, Math.min(36, Math.round(legacyFontSize)));
   }
 
+  const { sizePx: _sizePx, ...heading } = sanitizeFontStyle(raw?.heading, DEFAULT_HEADING_FONT, HEADING_MIN_PX, DESKTOP_HEADING_MAX_PX);
   return {
     body,
-    heading: sanitizeFontStyle(raw?.heading, DEFAULT_HEADING_FONT, 14, 48),
+    heading,
     statusAndNotes: sanitizeFontStyle(raw?.statusAndNotes, DEFAULT_STATUS_FONT, 10, 22),
     paragraphIndentEm:
       typeof raw?.paragraphIndentEm === 'number' && Number.isFinite(raw.paragraphIndentEm)
@@ -343,6 +352,12 @@ function sanitizeDesktopWidthMode(val: unknown): DesktopMaxWidthMode {
   return val === 'custom' || val === 'auto' ? val : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
 }
 
+function sanitizeHeadingSize(value: unknown, fallback: number, max: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(HEADING_MIN_PX, Math.min(max, Math.round(value)))
+    : fallback;
+}
+
 function sanitizeDeviceSettings(
   raw: Partial<DeviceLocalSettings> | undefined,
   legacyCombined?: Partial<ReaderSettings>
@@ -364,6 +379,8 @@ function sanitizeDeviceSettings(
         : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
 
   return {
+    mobileHeadingSizePx: sanitizeHeadingSize(raw?.mobileHeadingSizePx, MOBILE_HEADING_DEFAULT_PX, MOBILE_HEADING_MAX_PX),
+    desktopHeadingSizePx: sanitizeHeadingSize(raw?.desktopHeadingSizePx, defaultDesktopHeadingSize, DESKTOP_HEADING_MAX_PX),
     desktopMaxWidthMode: mode,
     desktopMaxWidthPx: Math.max(400, Math.min(8192, Math.round(rawMaxWidthPx))),
     cacheLimitPreset: sanitizeCacheLimitPreset(raw?.cacheLimitPreset),
@@ -421,6 +438,7 @@ function composeReaderSettings(
     ...device,
     typography: {
       ...synced.typography,
+      heading: { ...synced.typography.heading, sizePx: device.desktopHeadingSizePx },
       marginHorizontalPx: device.marginHorizontalPx,
       marginVerticalPx: device.marginVerticalPx,
       maxWidthPx: device.desktopMaxWidthPx,
@@ -452,6 +470,7 @@ export function loadSyncedSettings(): SyncedReaderSettings {
 }
 
 export function saveSyncedSettings(synced: SyncedReaderSettings): void {
+  const device = loadDeviceSettings();
   const prevRaw = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
   const normalized = sanitizeSyncedSettings(synced);
   const nextRaw = JSON.stringify(normalized);
@@ -459,7 +478,7 @@ export function saveSyncedSettings(synced: SyncedReaderSettings): void {
     syncedMemoryFallbackJson = v;
   });
   recordLocalSyncedSettingsMutation(prevRaw, nextRaw);
-  notifyAllListeners(normalized, loadDeviceSettings());
+  notifyAllListeners(normalized, device);
 }
 
 /**
@@ -471,6 +490,7 @@ export function applyRemoteSyncedSettings(
   remote: Partial<SyncedReaderSettings>,
   remoteUpdatedAt?: number
 ): ReaderSettings {
+  const device = loadDeviceSettings();
   const current = loadSyncedSettings();
   const merged = sanitizeSyncedSettings({
     ...current,
@@ -504,7 +524,6 @@ export function applyRemoteSyncedSettings(
   if (typeof remoteUpdatedAt === 'number' && remoteUpdatedAt > 0) {
     setSyncedSettingsUpdatedAt(remoteUpdatedAt);
   }
-  const device = loadDeviceSettings();
   notifyAllListeners(merged, device);
   return composeReaderSettings(merged, device);
 }
@@ -512,17 +531,20 @@ export function applyRemoteSyncedSettings(
 export function loadDeviceSettings(): DeviceLocalSettings {
   try {
     const rawDevice = readRawFromStorage(DEVICE_SETTINGS_STORAGE_KEY, deviceMemoryFallbackJson);
-    if (rawDevice) {
-      return sanitizeDeviceSettings(JSON.parse(rawDevice) as Partial<DeviceLocalSettings>);
-    }
+    const raw = rawDevice ? JSON.parse(rawDevice) as Partial<DeviceLocalSettings> : undefined;
+    if (raw?.desktopHeadingSizePx !== undefined) return sanitizeDeviceSettings(raw);
+
     const rawLegacy = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
-    if (rawLegacy) {
-      return sanitizeDeviceSettings(
-        undefined,
-        JSON.parse(rawLegacy) as Partial<ReaderSettings>
-      );
+    const legacy = rawLegacy ? JSON.parse(rawLegacy) as Partial<ReaderSettings> : undefined;
+    const previousSize = legacy?.typography?.heading?.sizePx;
+    const device = sanitizeDeviceSettings({ ...raw, desktopHeadingSizePx: previousSize }, raw ? undefined : legacy);
+    if (previousSize !== undefined) {
+      // Migrate only the pre-existing local copy, before a remote settings pull can replace it.
+      writeRawToStorage(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(device), (v) => {
+        deviceMemoryFallbackJson = v;
+      });
     }
-    return { ...DEFAULT_DEVICE_SETTINGS };
+    return device;
   } catch {
     return { ...DEFAULT_DEVICE_SETTINGS };
   }
@@ -611,6 +633,10 @@ export function saveReaderSettings(settings: ReaderSettings): void {
       : settings.typography.wakeLock;
 
   const nextDevice = sanitizeDeviceSettings({
+    mobileHeadingSizePx: settings.mobileHeadingSizePx,
+    desktopHeadingSizePx: settings.desktopHeadingSizePx !== prevDevice.desktopHeadingSizePx
+      ? settings.desktopHeadingSizePx
+      : settings.typography.heading.sizePx,
     desktopMaxWidthMode: resolvedWidthMode,
     desktopMaxWidthPx: resolvedWidthPx,
     cacheLimitPreset: settings.cacheLimitPreset,
@@ -623,7 +649,7 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     extendedReadingArea: settings.extendedReadingArea,
   });
 
-  const prevSyncedRaw = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
+  const prevSyncedRaw = JSON.stringify(prevSynced);
   const nextSyncedRaw = JSON.stringify(nextSynced);
   writeRawToStorage(SETTINGS_STORAGE_KEY, nextSyncedRaw, (v) => {
     syncedMemoryFallbackJson = v;

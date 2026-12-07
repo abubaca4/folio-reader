@@ -685,6 +685,8 @@ describe('CloudSyncEngine', () => {
       ...loadDeviceSettings(),
       desktopMaxWidthMode: 'custom',
       desktopMaxWidthPx: 940,
+      mobileHeadingSizePx: 22,
+      desktopHeadingSizePx: 47,
       cacheLimitPreset: '2gb',
       extendedReadingArea: true,
     });
@@ -718,6 +720,9 @@ describe('CloudSyncEngine', () => {
     expect(uploaded.settings.desktopMaxWidthPx).toBeUndefined();
     expect(uploaded.settings.cacheLimitPreset).toBeUndefined();
     expect(uploaded.settings.extendedReadingArea).toBeUndefined();
+    expect(uploaded.settings).not.toHaveProperty('mobileHeadingSizePx');
+    expect(uploaded.settings).not.toHaveProperty('desktopHeadingSizePx');
+    expect(uploaded.settings.typography.heading).not.toHaveProperty('sizePx');
 
     // Simulate remote update with newer timestamp + rogue device-local fields
     const rogueRemote = {
@@ -731,7 +736,10 @@ describe('CloudSyncEngine', () => {
             ...baseSynced.typography.body,
             sizePx: 26,
           },
+          heading: { ...baseSynced.typography.heading, sizePx: 30 },
         },
+        mobileHeadingSizePx: 28,
+        desktopHeadingSizePx: 30,
         desktopMaxWidthPx: 600,
         extendedReadingArea: false,
       },
@@ -743,6 +751,8 @@ describe('CloudSyncEngine', () => {
 
     await engine.syncNow({ forcePull: true });
     expect(loadSyncedSettings().fontSize).toBe(26);
+    expect(loadDeviceSettings()).toMatchObject({ mobileHeadingSizePx: 22, desktopHeadingSizePx: 47 });
+    expect(loadSyncedSettings().typography.heading).not.toHaveProperty('sizePx');
     expect(loadDeviceSettings().desktopMaxWidthPx).toBe(940);
     expect(loadDeviceSettings().cacheLimitPreset).toBe('2gb');
     expect(loadDeviceSettings().extendedReadingArea).toBe(true);

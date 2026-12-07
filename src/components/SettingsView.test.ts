@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
+import { act } from 'preact/test-utils';
 import {
   clearFolioDBDataForTests,
   putCoverThumbnail,
@@ -9,6 +10,7 @@ import {
   putPersistedTombstones,
   resetFolioDBForTests,
 } from '@/storage/db';
+import { loadDeviceSettings, resetAllSettingsToDefaults, saveDeviceSettings } from '@/storage/settingsStore';
 import type { ProgressIndexEntry } from '@/sync/bookIdentity';
 import {
   balanceSettingsColumns,
@@ -19,6 +21,36 @@ import {
 afterEach(async () => {
   await clearFolioDBDataForTests();
   await resetFolioDBForTests();
+});
+
+it('shows and edits the current heading size profile with its own limit', async () => {
+  const width = window.innerWidth;
+  const resize = (next: number) => {
+    Object.defineProperty(window, 'innerWidth', { value: next, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+  };
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  saveDeviceSettings({ ...loadDeviceSettings(), desktopHeadingSizePx: 47 });
+  try {
+    resize(390);
+    await act(() => render(h(SettingsView, {}), host));
+    const size = () => host.querySelector<HTMLInputElement>('[data-testid="heading-font-size"]')!;
+    expect([size().min, size().max, size().value]).toEqual(['14', '23', '22']);
+    size().value = '20';
+    await act(() => { size().dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(() => resize(1280));
+    await vi.waitFor(() => expect([size().max, size().value]).toEqual(['48', '47']));
+    expect(loadDeviceSettings()).toMatchObject({ mobileHeadingSizePx: 20, desktopHeadingSizePx: 47 });
+    resize(390);
+    await vi.waitFor(() => expect(size().value).toBe('20'));
+  } finally {
+    render(null, host);
+    resize(width);
+    host.remove();
+    resetAllSettingsToDefaults();
+  }
 });
 
 describe('SettingsView 2-column height balancing', () => {

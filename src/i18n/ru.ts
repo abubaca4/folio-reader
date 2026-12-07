@@ -323,6 +323,8 @@ export const ru: Record<TranslationKey, string> = {
   'settings.fontGroupStatus': 'Строка состояния и сноски',
   'settings.fontFamily': 'Шрифт',
   'settings.fontSizePx': 'Размер ({value} px)',
+  'settings.mobileHeadingSizePx': 'Размер на телефоне ({value} px, локально)',
+  'settings.desktopHeadingSizePx': 'Размер на ПК ({value} px, локально)',
   'settings.lineHeight': 'Межстрочный интервал ({value})',
   'settings.letterSpacing': 'Межбуквенный интервал ({value} em)',
   'settings.fontBold': 'Жирный',

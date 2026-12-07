@@ -34,6 +34,10 @@ import {
   DEFAULT_HEADING_FONT,
   DEFAULT_STATUS_FONT,
   DEFAULT_TYPOGRAPHY,
+  DESKTOP_HEADING_MAX_PX,
+  DESKTOP_READER_MIN_WIDTH_PX,
+  HEADING_MIN_PX,
+  maxMobileHeadingSize,
   THEME_PRESETS,
 } from '@/styles/themePresets';
 import type {
@@ -139,6 +143,8 @@ function FontGroupEditor({
   maxSize,
   customFonts,
   onChange,
+  sizeLabelKey = 'settings.fontSizePx',
+  onSizeChange,
 }: {
   title: string;
   testIdPrefix: string;
@@ -147,6 +153,8 @@ function FontGroupEditor({
   maxSize: number;
   customFonts: CustomAssetRecord[];
   onChange: (next: FontStyleSettings) => void;
+  sizeLabelKey?: 'settings.fontSizePx' | 'settings.mobileHeadingSizePx' | 'settings.desktopHeadingSizePx';
+  onSizeChange?: (sizePx: number) => void;
 }) {
   const { t } = useI18n();
 
@@ -179,7 +187,7 @@ function FontGroupEditor({
         </label>
 
         <label class="settings-field">
-          <span>{t('settings.fontSizePx', { value: value.sizePx })}</span>
+          <span>{t(sizeLabelKey, { value: value.sizePx })}</span>
           <input
             type="range"
             min={minSize}
@@ -187,9 +195,11 @@ function FontGroupEditor({
             step={1}
             data-testid={`${testIdPrefix}-font-size`}
             value={value.sizePx}
-            onInput={(e) =>
-              onChange({ ...value, sizePx: Number((e.target as HTMLInputElement).value) })
-            }
+            onInput={(e) => {
+              const sizePx = Number(e.currentTarget.value);
+              if (onSizeChange) onSizeChange(sizePx);
+              else onChange({ ...value, sizePx });
+            }}
           />
         </label>
 
@@ -325,6 +335,9 @@ export function SettingsView() {
   const bgInputRef = useRef<HTMLInputElement>(null);
   const columnsContainerRef = useRef<HTMLDivElement>(null);
   const isDesktopWide = viewportWidth >= 1024;
+  const mobileHeading = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
+  const headingMax = mobileHeading ? maxMobileHeadingSize(settings.typography.body.sizePx) : DESKTOP_HEADING_MAX_PX;
+  const headingSizeKey = mobileHeading ? 'mobileHeadingSizePx' : 'desktopHeadingSizePx';
   const [balancedLayout, setBalancedLayout] = useState<
     (BalancedSettingsColumns & { hasMeasuredHeights: boolean }) | null
   >(null);
@@ -724,6 +737,8 @@ export function SettingsView() {
               }));
               updateDeviceSettings((prev) => ({
                 ...prev,
+                mobileHeadingSizePx: DEFAULT_DEVICE_SETTINGS.mobileHeadingSizePx,
+                desktopHeadingSizePx: DEFAULT_DEVICE_SETTINGS.desktopHeadingSizePx,
                 desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
                 desktopMaxWidthPx: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx,
                 marginHorizontalPx: DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
@@ -754,14 +769,16 @@ export function SettingsView() {
         <FontGroupEditor
           title={t('settings.fontGroupHeading')}
           testIdPrefix="heading"
-          value={settings.typography.heading}
-          minSize={14}
-          maxSize={48}
+          value={{ ...settings.typography.heading, sizePx: Math.min(deviceSettings[headingSizeKey], headingMax) }}
+          minSize={HEADING_MIN_PX}
+          maxSize={headingMax}
+          sizeLabelKey={mobileHeading ? 'settings.mobileHeadingSizePx' : 'settings.desktopHeadingSizePx'}
           customFonts={customFonts}
+          onSizeChange={(sizePx) => updateDeviceSettings((prev) => ({ ...prev, [headingSizeKey]: sizePx }))}
           onChange={(heading) =>
             updateSettings((prev) => ({
               ...prev,
-              typography: { ...prev.typography, heading },
+              typography: { ...prev.typography, heading: { ...heading, sizePx: prev.desktopHeadingSizePx } },
             }))
           }
         />

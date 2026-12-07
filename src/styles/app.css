@@ -1145,7 +1145,7 @@
 
 @media (width < 768px) {
   .reader-prose {
-    --reader-heading-effective-size: min(var(--reader-heading-size), calc(var(--reader-font-size) * 1.3));
+    --reader-heading-effective-size: min(var(--reader-mobile-heading-size), calc(var(--reader-font-size) * 1.3));
   }
 
   .reader-prose :where(h1, h2, h3, h4, h5, h6) {

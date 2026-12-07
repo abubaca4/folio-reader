@@ -319,6 +319,8 @@ export const en = {
   'settings.fontGroupStatus': 'Status Bar & Footnotes',
   'settings.fontFamily': 'Font Family',
   'settings.fontSizePx': 'Size ({value} px)',
+  'settings.mobileHeadingSizePx': 'Phone size ({value} px, local)',
+  'settings.desktopHeadingSizePx': 'Desktop size ({value} px, local)',
   'settings.lineHeight': 'Line Height ({value})',
   'settings.letterSpacing': 'Letter Spacing ({value} em)',
   'settings.fontBold': 'Bold',
