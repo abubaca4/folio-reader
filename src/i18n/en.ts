@@ -348,6 +348,7 @@ export const en = {
   'settings.serviceDataHint': 'Local reading progress, custom assets, and offline app shell storage (separate from cached books).',
   'settings.serviceDataProgress': 'Reading progress & bookmarks: {count} book(s) ({size})',
   'settings.serviceDataAssets': 'Custom fonts & backgrounds: {count} item(s) ({size})',
+  'settings.serviceDataThumbnails': 'Cover thumbnails: {count} ({size})',
   'settings.serviceDataShell': 'App shell & browser cache: {size} ({total} of {quota} total)',
   'settings.clearServiceDataBtn': 'Reset App & Service Data',
   'settings.pruneHistoryBtn': 'Prune Old History (>1 year)',

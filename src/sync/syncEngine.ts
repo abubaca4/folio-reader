@@ -31,6 +31,11 @@ import {
   readPersistedLastSyncAt,
   writePersistedLastSyncAt,
 } from '@/storage/db';
+import {
+  deleteCoverThumbnailForBook,
+  resolveCloudSourcePathKey,
+  syncUpdatedBookCoverThumbnail,
+} from '@/storage/coverThumbnails';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import {
@@ -1925,6 +1930,13 @@ export class CloudSyncEngine {
           if (idxEntry) {
             indexMap.delete(bookId);
             indexChanged = true;
+            await deleteCoverThumbnailForBook({
+              bookId,
+              sourcePathKey: resolveCloudSourcePathKey({
+                sourceId: idxEntry.sourceId,
+                sourceUri: idxEntry.sourceUri,
+              }),
+            }).catch(() => {});
           }
         }
 
@@ -1946,6 +1958,15 @@ export class CloudSyncEngine {
               }
               await deleteBookContentData(meta.pathHash);
               await deleteBookState(meta.pathHash);
+              await deleteCoverThumbnailForBook({
+                bookId: matchedBookId,
+                pathHash: meta.pathHash,
+                sourcePathKey: resolveCloudSourcePathKey({
+                  sourceId: meta.sourceId,
+                  relativePath: meta.relativePath,
+                  sourceUri: meta.sourceUri,
+                }),
+              }).catch(() => {});
               deletedLocally = true;
             } else {
               delete mergedTombstones[matchedBookId];
@@ -2167,6 +2188,15 @@ export class CloudSyncEngine {
     }
 
     await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
+    await syncUpdatedBookCoverThumbnail({
+      meta: updatedMeta,
+      prevMeta: book,
+      sourcePathKey: resolveCloudSourcePathKey({
+        sourceId: updatedMeta.sourceId,
+        relativePath: updatedMeta.relativePath,
+        sourceUri: updatedMeta.sourceUri,
+      }),
+    }).catch(() => {});
     await this.markBookStateDirty(updatedMeta.pathHash);
     this.emitRemoteBookUpdated(updatedMeta, updatedState);
     return { status: 'updated', metadata: updatedMeta, state: updatedState };
@@ -2199,10 +2229,12 @@ export class CloudSyncEngine {
 
     // Update local cached progress index cleanly right away.
     const localIdx = await this.getCachedOrLoadProgressIndex();
+    const matchedEntries: ProgressIndexEntry[] = [];
     const nextIdx: ProgressIndexEntry[] = [];
     for (const entry of localIdx) {
       if (matchesIndex(entry)) {
         deletedBookIds.add(entry.bookId);
+        matchedEntries.push(entry);
       } else {
         nextIdx.push(entry);
       }
@@ -2215,16 +2247,36 @@ export class CloudSyncEngine {
       );
     }
 
-    if (params.pathHash && deletedBookIds.size === 0) {
+    let matchedSourcePathKey: string | undefined;
+    if (params.pathHash) {
       const localMeta = await getBookMetadata(params.pathHash);
       if (localMeta) {
-        const id = localMeta.syncBookId ?? `bk_${(localMeta.contentHash || localMeta.pathHash).slice(0, 24)}`;
-        deletedBookIds.add(id);
+        if (deletedBookIds.size === 0) {
+          const id = localMeta.syncBookId ?? `bk_${(localMeta.contentHash || localMeta.pathHash).slice(0, 24)}`;
+          deletedBookIds.add(id);
+        }
+        matchedSourcePathKey = resolveCloudSourcePathKey({
+          sourceId: localMeta.sourceId,
+          relativePath: localMeta.relativePath,
+          sourceUri: localMeta.sourceUri,
+        });
       }
     }
 
     if (params.pathHash) {
       await deleteCoverThumbnail(params.pathHash).catch(() => {});
+    }
+    if (matchedSourcePathKey) {
+      await deleteCoverThumbnailForBook({ sourcePathKey: matchedSourcePathKey }).catch(() => {});
+    }
+    for (const entry of matchedEntries) {
+      const entrySourceKey = resolveCloudSourcePathKey({
+        sourceId: entry.sourceId,
+        sourceUri: entry.sourceUri,
+      });
+      if (entrySourceKey) {
+        await deleteCoverThumbnailForBook({ sourcePathKey: entrySourceKey }).catch(() => {});
+      }
     }
     const deletedAt = this.now();
     const tombstones = await getPersistedTombstones();
@@ -2293,10 +2345,12 @@ export class CloudSyncEngine {
     }
 
     const removedIds = new Set<string>();
+    const removedEntries: ProgressIndexEntry[] = [];
     const nextIdx: ProgressIndexEntry[] = [];
     for (const entry of localIdx) {
       if (!protectedBookIds.has(entry.bookId) && entry.t > 0 && entry.t < cutoff) {
         removedIds.add(entry.bookId);
+        removedEntries.push(entry);
       } else {
         nextIdx.push(entry);
       }
@@ -2306,7 +2360,7 @@ export class CloudSyncEngine {
       return { removedCount: 0 };
     }
 
-    // Also remove any unpinned cached local copy corresponding to pruned history entries
+    // Also remove any unpinned cached local copy & cover thumbnail corresponding to pruned history entries
     for (const meta of localBooks) {
       if (meta.isPinned) continue;
       const fallbackId = meta.syncBookId ?? `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
@@ -2316,7 +2370,25 @@ export class CloudSyncEngine {
         }
         await deleteBookContentData(meta.pathHash);
         await deleteBookState(meta.pathHash);
+        await deleteCoverThumbnailForBook({
+          bookId: fallbackId,
+          pathHash: meta.pathHash,
+          sourcePathKey: resolveCloudSourcePathKey({
+            sourceId: meta.sourceId,
+            relativePath: meta.relativePath,
+            sourceUri: meta.sourceUri,
+          }),
+        }).catch(() => {});
       }
+    }
+    for (const entry of removedEntries) {
+      await deleteCoverThumbnailForBook({
+        bookId: entry.bookId,
+        sourcePathKey: resolveCloudSourcePathKey({
+          sourceId: entry.sourceId,
+          sourceUri: entry.sourceUri,
+        }),
+      }).catch(() => {});
     }
 
     const sortedNextIdx = await this.persistAndCacheProgressIndex(nextIdx);

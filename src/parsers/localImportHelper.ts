@@ -9,6 +9,7 @@ import {
   getPersistedProgressIndex,
   putBookMetadata,
   putBookState,
+  syncUpdatedBookCoverThumbnail,
 } from '@/storage';
 import {
   computeSampledContentHash,
@@ -61,7 +62,7 @@ export async function linkImportedLocalBook(
 ): Promise<BookMetadata> {
   let meta = initialMeta;
   let contentHash = meta.contentHash ?? '';
-  if (!contentHash && meta.opfsKey) {
+  if (meta.opfsKey) {
     try {
       const blob = await getPlatform().fileStore.getFile(meta.opfsKey);
       if (blob) {
@@ -180,6 +181,7 @@ export async function linkImportedLocalBook(
 
   const latestState = await getBookState(meta.pathHash);
   await upsertLocalProgressIndexForBook(meta, latestState).catch(() => {});
+  await syncUpdatedBookCoverThumbnail({ meta, prevMeta: initialMeta }).catch(() => {});
 
   return meta;
 }

@@ -7,6 +7,7 @@ import {
   generateCoverThumbnailBlob,
 } from './coverThumbnails';
 import {
+  estimateAppServiceData,
   getBookChapters,
   getBookMetadata,
   getBookState,
@@ -165,6 +166,18 @@ describe('storage & LRU cache manager', () => {
         data: new ArrayBuffer(2048),
         addedAt: 1000,
       });
+      await putCoverThumbnail({
+        bookId: 'bk_est_thumb',
+        blob: new Blob([new Uint8Array(512)], { type: 'image/webp' }),
+        mimeType: 'image/webp',
+        width: 120,
+        height: 180,
+        updatedAt: 1000,
+      });
+
+      const serviceEstimate = await estimateAppServiceData();
+      expect(serviceEstimate.coverThumbnailsCount).toBe(1);
+      expect(serviceEstimate.coverThumbnailsBytes).toBe(512);
 
       const emptyBooksBreakdown = await cache.getStorageBreakdown();
       expect(emptyBooksBreakdown.bookCount).toBe(0);
@@ -173,6 +186,8 @@ describe('storage & LRU cache manager', () => {
       expect(emptyBooksBreakdown.readingStatesBytes).toBeGreaterThan(0);
       expect(emptyBooksBreakdown.customAssetsCount).toBe(1);
       expect(emptyBooksBreakdown.customAssetsBytes).toBe(2048);
+      expect(emptyBooksBreakdown.coverThumbnailsCount).toBe(1);
+      expect(emptyBooksBreakdown.coverThumbnailsBytes).toBe(512);
       expect(emptyBooksBreakdown.appShellBytes).toBeGreaterThan(4 * 1024 * 1024);
 
       // Add 1 pinned + 1 unpinned book and verify clearUnpinned() leaves states & customAssets untouched.

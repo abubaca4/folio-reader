@@ -483,16 +483,20 @@ export async function estimateAppServiceData(): Promise<{
   readingStatesBytes: number;
   customAssetsCount: number;
   customAssetsBytes: number;
+  coverThumbnailsCount: number;
+  coverThumbnailsBytes: number;
 }> {
   const db = await getFolioDB();
-  const [states, queue, customAssets, books, progressRow, tombstonesRow] = await Promise.all([
-    db.getAll('states'),
-    db.getAll('syncQueue'),
-    db.getAll('customAssets'),
-    db.getAll('books'),
-    db.get('syncCache', SYNC_CACHE_INDEX_IDB_KEY),
-    db.get('syncCache', SYNC_CACHE_TOMBSTONES_IDB_KEY),
-  ]);
+  const [states, queue, customAssets, coverThumbnails, books, progressRow, tombstonesRow] =
+    await Promise.all([
+      db.getAll('states'),
+      db.getAll('syncQueue'),
+      db.getAll('customAssets'),
+      db.getAll('coverThumbnails'),
+      db.getAll('books'),
+      db.get('syncCache', SYNC_CACHE_INDEX_IDB_KEY),
+      db.get('syncCache', SYNC_CACHE_TOMBSTONES_IDB_KEY),
+    ]);
 
   let readingStatesBytes = 0;
   for (const st of states) {
@@ -562,11 +566,18 @@ export async function estimateAppServiceData(): Promise<{
     customAssetsBytes += ca.data?.byteLength ?? ca.blob?.size ?? 0;
   }
 
+  let coverThumbnailsBytes = 0;
+  for (const ct of coverThumbnails) {
+    coverThumbnailsBytes += ct.blob?.size ?? ct.data?.byteLength ?? 0;
+  }
+
   return {
     readingStatesCount: countedBookIds.size + extraLocalStatesCount,
     readingStatesBytes,
     customAssetsCount: customAssets.length,
     customAssetsBytes,
+    coverThumbnailsCount: coverThumbnails.length,
+    coverThumbnailsBytes,
   };
 }
 
@@ -592,6 +603,22 @@ export async function clearAppServiceData(): Promise<void> {
   ]);
   await tx.done;
   persistedProgressIndexRev += 1;
+  notifyCoverThumbnailsUpdated();
+}
+
+const coverThumbnailListeners = new Set<() => void>();
+
+export function subscribeCoverThumbnailsUpdated(listener: () => void): () => void {
+  coverThumbnailListeners.add(listener);
+  return () => {
+    coverThumbnailListeners.delete(listener);
+  };
+}
+
+export function notifyCoverThumbnailsUpdated(): void {
+  for (const listener of coverThumbnailListeners) {
+    listener();
+  }
 }
 
 export async function putCoverThumbnail(record: CoverThumbnailRecord): Promise<void> {
@@ -611,6 +638,7 @@ export async function putCoverThumbnail(record: CoverThumbnailRecord): Promise<v
     : { ...record, bookId: id };
   const db = await getFolioDB();
   await db.put('coverThumbnails', payload);
+  notifyCoverThumbnailsUpdated();
 }
 
 function hydrateCoverThumbnailRecord(
@@ -650,7 +678,32 @@ export async function deleteCoverThumbnail(bookId: string): Promise<void> {
   const id = bookId.trim();
   if (!id) return;
   const db = await getFolioDB();
+  const existingKey = await db.getKey('coverThumbnails', id);
+  if (existingKey === undefined) return;
   await db.delete('coverThumbnails', id);
+  notifyCoverThumbnailsUpdated();
+}
+
+export async function deleteCoverThumbnailsBySourcePathKey(
+  sourcePathKey: string,
+  exceptBookId?: string
+): Promise<number> {
+  const cleanKey = sourcePathKey.trim().toLowerCase();
+  if (!cleanKey) return 0;
+  const db = await getFolioDB();
+  const rows = await db.getAll('coverThumbnails');
+  const exclude = exceptBookId?.trim();
+  let deleted = 0;
+  for (const row of rows) {
+    if (row.sourcePathKey?.toLowerCase() === cleanKey && (!exclude || row.bookId !== exclude)) {
+      await db.delete('coverThumbnails', row.bookId);
+      deleted += 1;
+    }
+  }
+  if (deleted > 0) {
+    notifyCoverThumbnailsUpdated();
+  }
+  return deleted;
 }
 
 function hydrateCustomAssetRecord(

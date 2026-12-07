@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { h, render } from 'preact';
 import {
   clearFolioDBDataForTests,
+  putCoverThumbnail,
   putPersistedProgressIndex,
   putPersistedTombstones,
   resetFolioDBForTests,
@@ -178,6 +179,22 @@ describe('SettingsView 2-column height balancing', () => {
     });
     await putPersistedTombstones({ bk_deleted: 1000 });
     await putPersistedProgressIndex(entries);
+    await putCoverThumbnail({
+      bookId: 'bk_1',
+      blob: new Blob([new Uint8Array(1024)], { type: 'image/webp' }),
+      mimeType: 'image/webp',
+      width: 120,
+      height: 180,
+      updatedAt: 1_000_000,
+    });
+    await putCoverThumbnail({
+      bookId: 'bk_2',
+      blob: new Blob([new Uint8Array(1024)], { type: 'image/webp' }),
+      mimeType: 'image/webp',
+      width: 120,
+      height: 180,
+      updatedAt: 1_000_000,
+    });
 
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -190,6 +207,9 @@ describe('SettingsView 2-column height balancing', () => {
       // Unpacked JSON for 211 entries is ~35+ KB (must not be 0 B!)
       expect(progressEl?.textContent).not.toContain('(0 B)');
       expect(progressEl?.textContent).toMatch(/\d+(\.\d+)?\s*(KB|MB)/);
+
+      const thumbsEl = host.querySelector('[data-testid="service-data-thumbnails"]');
+      expect(thumbsEl?.textContent).toBe('Cover thumbnails: 2 (2.0 KB)');
     } finally {
       render(null, host);
       host.remove();

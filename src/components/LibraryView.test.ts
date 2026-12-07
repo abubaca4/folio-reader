@@ -1089,8 +1089,35 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         expect(host.querySelector('[data-testid="cloud-thumb-Foundation.fb2"]')).not.toBeNull();
       });
 
-      // 4. Permanent "Remove from history" deletes persisted cover thumbnail too
+      // 4. Updating a cover thumbnail revokes old objectURL and swaps image live; Remove from history deletes it
       render(h(LibraryView, {}), host);
+      await vi.waitFor(() => {
+        expect(
+          host.querySelector(`[data-testid="book-row-cloud:${evictedBookId}"] img.book-cover-img`)
+        ).not.toBeNull();
+      });
+      const prevThumbSrc = (
+        host.querySelector(
+          `[data-testid="book-row-cloud:${evictedBookId}"] img.book-cover-img`
+        ) as HTMLImageElement
+      ).src;
+      await putCoverThumbnail({
+        bookId: evictedBookId,
+        blob: new Blob([new Uint8Array([9, 8, 7, 6])], { type: 'image/webp' }),
+        mimeType: 'image/webp',
+        width: 120,
+        height: 180,
+        updatedAt: 60_000,
+      });
+      await vi.waitFor(() => {
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith(prevThumbSrc);
+        const nextImg = host.querySelector(
+          `[data-testid="book-row-cloud:${evictedBookId}"] img.book-cover-img`
+        ) as HTMLImageElement | null;
+        expect(nextImg?.src).toBeTruthy();
+        expect(nextImg?.src).not.toBe(prevThumbSrc);
+      });
+
       await vi.waitFor(() => {
         expect(host.querySelector(`[data-testid="context-btn-cloud:${evictedBookId}"]`)).not.toBeNull();
       });

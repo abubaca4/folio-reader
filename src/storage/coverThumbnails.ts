@@ -1,25 +1,17 @@
 import type { BookMetadata } from '@/types/book';
 import {
   type CoverThumbnailRecord,
+  deleteCoverThumbnail,
+  deleteCoverThumbnailsBySourcePathKey,
   getAsset,
   getCoverThumbnail,
+  notifyCoverThumbnailsUpdated,
   putCoverThumbnail,
+  subscribeCoverThumbnailsUpdated,
 } from './db';
+import { parseSourceUri, stripLocalCloudCachePrefix } from './providers';
 
-const coverThumbnailListeners = new Set<() => void>();
-
-export function subscribeCoverThumbnailsUpdated(listener: () => void): () => void {
-  coverThumbnailListeners.add(listener);
-  return () => {
-    coverThumbnailListeners.delete(listener);
-  };
-}
-
-export function notifyCoverThumbnailsUpdated(): void {
-  for (const listener of coverThumbnailListeners) {
-    listener();
-  }
-}
+export { notifyCoverThumbnailsUpdated, subscribeCoverThumbnailsUpdated };
 
 export const MAX_COVER_THUMB_WIDTH = 160;
 export const MAX_COVER_THUMB_HEIGHT = 240;
@@ -277,7 +269,6 @@ export async function ensureCoverThumbnailFromBlob(
           sourcePathKey: normalizedSourcePathKey,
         };
         await putCoverThumbnail(patched);
-        notifyCoverThumbnailsUpdated();
         return patched;
       }
       return existing;
@@ -300,8 +291,83 @@ export async function ensureCoverThumbnailFromBlob(
     updatedAt: Date.now(),
   };
   await putCoverThumbnail(record);
-  notifyCoverThumbnailsUpdated();
   return record;
+}
+
+export async function deleteCoverThumbnailForBook(params: {
+  bookId?: string;
+  pathHash?: string;
+  sourcePathKey?: string;
+}): Promise<void> {
+  if (params.bookId) {
+    await deleteCoverThumbnail(params.bookId).catch(() => {});
+  }
+  if (params.pathHash && params.pathHash !== params.bookId) {
+    await deleteCoverThumbnail(params.pathHash).catch(() => {});
+  }
+  if (params.sourcePathKey) {
+    await deleteCoverThumbnailsBySourcePathKey(params.sourcePathKey).catch(() => {});
+  }
+}
+
+export function resolveCloudSourcePathKey(params: {
+  sourceId?: string;
+  relativePath?: string;
+  sourceUri?: string;
+}): string | undefined {
+  const sourceId = params.sourceId?.trim();
+  if (!sourceId) return undefined;
+  let rel = params.relativePath ? stripLocalCloudCachePrefix(params.relativePath) : '';
+  if (!rel && params.sourceUri) {
+    const parsed = parseSourceUri(params.sourceUri);
+    if (parsed?.relativePath) {
+      rel = stripLocalCloudCachePrefix(parsed.relativePath);
+    }
+  }
+  const clean = rel.replace(/^\/+/, '').toLowerCase();
+  return clean ? `${sourceId}:${clean}` : undefined;
+}
+
+export async function syncUpdatedBookCoverThumbnail(params: {
+  meta: Pick<BookMetadata, 'pathHash' | 'coverAssetId' | 'syncBookId' | 'contentHash'>;
+  prevMeta?: Pick<BookMetadata, 'pathHash' | 'syncBookId' | 'contentHash'>;
+  sourcePathKey?: string;
+  fallbackCoverBlob?: Blob | null;
+}): Promise<CoverThumbnailRecord | null> {
+  const coverBookId = resolveCanonicalBookThumbnailId(params.meta);
+  if (params.prevMeta) {
+    const prevBookId = resolveCanonicalBookThumbnailId(params.prevMeta);
+    if (prevBookId && prevBookId !== coverBookId) {
+      await deleteCoverThumbnail(prevBookId).catch(() => {});
+    }
+    if (params.prevMeta.pathHash && params.prevMeta.pathHash !== coverBookId) {
+      await deleteCoverThumbnail(params.prevMeta.pathHash).catch(() => {});
+    }
+  }
+  if (params.sourcePathKey) {
+    await deleteCoverThumbnailsBySourcePathKey(params.sourcePathKey, coverBookId).catch(() => {});
+  }
+
+  if (params.meta.coverAssetId) {
+    return ensureCoverThumbnailForBook(params.meta, coverBookId, {
+      force: true,
+      sourcePathKey: params.sourcePathKey,
+    }).catch(() => null);
+  }
+  if (params.fallbackCoverBlob) {
+    return ensureCoverThumbnailFromBlob(coverBookId, params.fallbackCoverBlob, {
+      force: true,
+      sourcePathKey: params.sourcePathKey,
+    }).catch(() => null);
+  }
+
+  // New version explicitly has no cover -> remove any stale thumbnail from the prior edition
+  await deleteCoverThumbnailForBook({
+    bookId: coverBookId,
+    pathHash: params.meta.pathHash,
+    sourcePathKey: params.sourcePathKey,
+  }).catch(() => {});
+  return null;
 }
 
 /**

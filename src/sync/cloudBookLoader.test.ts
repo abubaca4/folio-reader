@@ -11,6 +11,7 @@ import {
   putBookState,
   putPersistedProgressIndex,
   resetFolioDBForTests,
+  subscribeCoverThumbnailsUpdated,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import {
@@ -517,6 +518,81 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       expect(matchedThumb).toBeDefined();
       expect(['image/webp', 'image/jpeg']).toContain(matchedThumb?.mimeType);
       expect(matchedThumb?.blob?.size).toBeGreaterThan(0);
+
+      // Overwrite brand-new upload with a different cover -> replaces old sourcePathKey thumbnail cleanly (no orphan left behind)
+      let updateNotifications = 0;
+      const unsub = subscribeCoverThumbnailsUpdated(() => {
+        updateNotifications += 1;
+      });
+      try {
+        const fb2CoverV2 = fb2WithCover.replace('<p>Hello</p>', '<p>Hello Edition Two</p>').replace(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mNk+M9QzwAEjDAGACcSAv9hG/3RAAAAAElFTkSuQmCC'
+        );
+        const fileV2 = new File([new TextEncoder().encode(fb2CoverV2)], 'Illustrated.fb2', {
+          type: 'text/xml',
+          lastModified: 25_000,
+        });
+        await handleUploadedCloudBookFile({
+          sourceProvider: provider,
+          entry: {
+            id: 'Books/Illustrated.fb2',
+            name: 'Illustrated.fb2',
+            relativePath: 'Books/Illustrated.fb2',
+            isFolder: false,
+            size: fileV2.size,
+            mtime: 25_000,
+            eTag: 'etag-cover-2',
+          },
+          file: fileV2,
+          progressIndex: [],
+        });
+
+        const v2Thumbs = (await getAllCoverThumbnails()).filter(
+          (t) => t.sourcePathKey === expectedSourceKey
+        );
+        expect(v2Thumbs).toHaveLength(1);
+        expect(v2Thumbs[0]?.bookId).not.toBe(matchedThumb?.bookId);
+        expect(updateNotifications).toBeGreaterThanOrEqual(1);
+
+        // Overwrite with an edition that has NO cover -> deletes stale thumbnail and notifies listeners
+        const notifBeforeDelete = updateNotifications;
+        const fb2NoCover = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><first-name>Cover</first-name><last-name>Author</last-name></author>
+      <book-title>Illustrated Book</book-title>
+    </title-info>
+  </description>
+  <body><section><title><p>One</p></title><p>No cover anymore</p></section></body>
+</FictionBook>`;
+        const fileV3 = new File([new TextEncoder().encode(fb2NoCover)], 'Illustrated.fb2', {
+          type: 'text/xml',
+          lastModified: 30_000,
+        });
+        await handleUploadedCloudBookFile({
+          sourceProvider: provider,
+          entry: {
+            id: 'Books/Illustrated.fb2',
+            name: 'Illustrated.fb2',
+            relativePath: 'Books/Illustrated.fb2',
+            isFolder: false,
+            size: fileV3.size,
+            mtime: 30_000,
+            eTag: 'etag-cover-3',
+          },
+          file: fileV3,
+          progressIndex: [],
+        });
+
+        expect(
+          (await getAllCoverThumbnails()).filter((t) => t.sourcePathKey === expectedSourceKey)
+        ).toHaveLength(0);
+        expect(updateNotifications).toBeGreaterThan(notifBeforeDelete);
+      } finally {
+        unsub();
+      }
     } finally {
       (globalThis as { createImageBitmap?: unknown }).createImageBitmap = origCreateImageBitmap;
       (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = origOffscreenCanvas;

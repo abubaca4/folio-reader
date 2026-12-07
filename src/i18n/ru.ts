@@ -352,6 +352,7 @@ export const ru: Record<TranslationKey, string> = {
   'settings.serviceDataHint': 'Локальный прогресс чтения, пользовательские шрифты/фоны и кэш оболочки PWA (отдельно от кэша книг).',
   'settings.serviceDataProgress': 'Прогресс чтения и закладки: {count} кн. ({size})',
   'settings.serviceDataAssets': 'Пользовательские шрифты и фоны: {count} шт. ({size})',
+  'settings.serviceDataThumbnails': 'Миниатюры обложек: {count} шт. ({size})',
   'settings.serviceDataShell': 'Оболочка приложения и кэш браузера: {size} (всего {total} из {quota})',
   'settings.clearServiceDataBtn': 'Сбросить данные приложения',
   'settings.pruneHistoryBtn': 'Очистить старую историю (>1 года)',

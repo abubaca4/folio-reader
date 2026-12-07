@@ -4,7 +4,8 @@ import { getPlatform } from '@/platform';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import {
   CacheManager,
-  ensureCoverThumbnailForBook,
+  deleteCoverThumbnailForBook,
+  deleteCoverThumbnailsBySourcePathKey,
   ensureCoverThumbnailFromBlob,
   getBookChapters,
   getBookMetadata,
@@ -12,7 +13,7 @@ import {
   getPersistedProgressIndex,
   putBookMetadata,
   putBookState,
-  resolveCanonicalBookThumbnailId,
+  syncUpdatedBookCoverThumbnail,
 } from '@/storage';
 import {
   type BookSourceProvider,
@@ -225,22 +226,17 @@ export async function refreshCachedCloudBookFromFile(params: {
   }
   await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
 
-  const coverBookId = resolveCanonicalBookThumbnailId(updatedMeta);
-  if (updatedMeta.coverAssetId) {
-    await ensureCoverThumbnailForBook(updatedMeta, coverBookId, {
-      force: true,
-      sourcePathKey,
-    }).catch(() => {});
-  } else {
+  let fallbackCoverBlob: Blob | null = null;
+  if (!updatedMeta.coverAssetId) {
     const { extractCoverBlobFromFile } = await import('@/parsers/coverExtractor');
-    const fallbackCoverBlob = await extractCoverBlobFromFile(file, zipCodepage).catch(() => null);
-    if (fallbackCoverBlob) {
-      await ensureCoverThumbnailFromBlob(coverBookId, fallbackCoverBlob, {
-        force: true,
-        sourcePathKey,
-      }).catch(() => {});
-    }
+    fallbackCoverBlob = await extractCoverBlobFromFile(file, zipCodepage).catch(() => null);
   }
+  await syncUpdatedBookCoverThumbnail({
+    meta: updatedMeta,
+    prevMeta: existingMeta,
+    sourcePathKey,
+    fallbackCoverBlob,
+  }).catch(() => {});
 
   if (syncEngine) {
     await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
@@ -341,11 +337,13 @@ export async function handleUploadedCloudBookFile(params: {
   // Brand-new uploaded book: extract & cache cover thumbnail directly from the local `File`
   const { extractCoverBlobFromFile } = await import('@/parsers/coverExtractor');
   const coverBlob = await extractCoverBlobFromFile(file, zipCodepage).catch(() => null);
-  if (!coverBlob) {
-    return { updatedHistoryOrCache: false, cachedThumbnail: false };
-  }
   const contentHash = await computeSampledContentHash(file);
   const bookId = `bk_${contentHash.slice(0, 24)}`;
+  if (!coverBlob) {
+    await deleteCoverThumbnailForBook({ bookId, sourcePathKey }).catch(() => {});
+    return { updatedHistoryOrCache: false, cachedThumbnail: false };
+  }
+  await deleteCoverThumbnailsBySourcePathKey(sourcePathKey, bookId).catch(() => {});
   const stored = await ensureCoverThumbnailFromBlob(bookId, coverBlob, {
     force: true,
     sourcePathKey,
@@ -457,16 +455,11 @@ export async function openOrCacheCloudBook(
           await putBookState(updatedState);
         }
         await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
-        if (updatedMeta.coverAssetId) {
-          await ensureCoverThumbnailForBook(
-            updatedMeta,
-            resolveCanonicalBookThumbnailId(updatedMeta),
-            {
-              force: true,
-              sourcePathKey: buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath),
-            }
-          ).catch(() => {});
-        }
+        await syncUpdatedBookCoverThumbnail({
+          meta: updatedMeta,
+          prevMeta: latestMeta,
+          sourcePathKey: buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath),
+        }).catch(() => {});
         if (syncEngine) {
           await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
         }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { type LanguagePreference, useI18n } from '@/i18n';
+import { getPlatform } from '@/platform';
 import { isTauri } from '@/platform/env';
 import { clampColumnWidthPx } from '@/reader/scrollChrome';
 import { createWakeLockController } from '@/reader/wakeLock';
@@ -19,13 +20,14 @@ import {
   MIN_CHARS_PER_PAGE,
   notifyCustomAssetsChanged,
   type StorageBreakdown,
+  subscribeCoverThumbnailsUpdated,
   subscribeCustomAssetsChanged,
   unregisterFontAssetFromBrowser,
   useDeviceSettings,
   useReaderSettings,
 } from '@/storage';
 import { formatBytes } from '@/utils/formatBytes';
-import { getCloudSyncEngine, subscribeSyncUpdated } from '@/sync';
+import { CloudSyncEngine, getCloudSyncEngine, subscribeSyncUpdated } from '@/sync';
 import {
   BUILTIN_FONT_OPTIONS,
   DEFAULT_BODY_FONT,
@@ -272,6 +274,8 @@ export function SettingsView() {
     readingStatesBytes: 0,
     customAssetsCount: 0,
     customAssetsBytes: 0,
+    coverThumbnailsCount: 0,
+    coverThumbnailsBytes: 0,
     appShellBytes: 0,
     totalBrowserUsageBytes: 0,
     quotaBytes: 0,
@@ -421,11 +425,15 @@ export function SettingsView() {
     const unsubAssets = subscribeCustomAssetsChanged(() => {
       void refreshCustomAssets();
     });
+    const unsubThumbs = subscribeCoverThumbnailsUpdated(() => {
+      void refreshCustomAssets();
+    });
     const unsubSync = subscribeSyncUpdated(() => {
       void refreshCustomAssets();
     });
     return () => {
       unsubAssets();
+      unsubThumbs();
       unsubSync();
     };
   }, [refreshCustomAssets]);
@@ -1238,6 +1246,12 @@ export function SettingsView() {
                 size: formatBytes(storageBreakdown.customAssetsBytes),
               })}
             </li>
+            <li data-testid="service-data-thumbnails">
+              {t('settings.serviceDataThumbnails', {
+                count: storageBreakdown.coverThumbnailsCount,
+                size: formatBytes(storageBreakdown.coverThumbnailsBytes),
+              })}
+            </li>
             <li data-testid="service-data-shell">
               {t('settings.serviceDataShell', {
                 size: formatBytes(storageBreakdown.appShellBytes),
@@ -1281,8 +1295,13 @@ export function SettingsView() {
             onCancel={() => setShowPruneHistoryConfirm(false)}
             onConfirm={async () => {
               setShowPruneHistoryConfirm(false);
-              const engine = getCloudSyncEngine();
-              const res = engine ? await engine.pruneOldHistoryEntries() : { removedCount: 0 };
+              const engine =
+                getCloudSyncEngine() ??
+                new CloudSyncEngine({
+                  getSyncProvider: () => null,
+                  fileStore: getPlatform().fileStore,
+                });
+              const res = await engine.pruneOldHistoryEntries();
               setPruneHistoryMsg(
                 res.removedCount > 0
                   ? t('settings.pruneHistoryResult', { count: res.removedCount })
@@ -1298,7 +1317,9 @@ export function SettingsView() {
             title={t('settings.clearServiceDataConfirmTitle')}
             message={t('settings.clearServiceDataConfirmBody', {
               size: formatBytes(
-                storageBreakdown.readingStatesBytes + storageBreakdown.customAssetsBytes
+                storageBreakdown.readingStatesBytes +
+                  storageBreakdown.customAssetsBytes +
+                  storageBreakdown.coverThumbnailsBytes
               ),
             })}
             confirmLabel={t('common.confirm')}

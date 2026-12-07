@@ -30,7 +30,7 @@ import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
   CloudStorageError,
-  deleteCoverThumbnail,
+  deleteCoverThumbnailForBook,
   ensureCoverThumbnailForBook,
   formatCloudError,
   getAsset,
@@ -40,9 +40,11 @@ import {
   listBooks,
   listBookStates,
   parseSourceUri,
+  resolveCloudSourcePathKey,
   resolveCanonicalBookThumbnailId,
   type StorageBreakdown,
   stripLocalCloudCachePrefix,
+  subscribeCoverThumbnailsUpdated,
   useCloudConnections,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
@@ -264,10 +266,12 @@ function BookCoverThumb({
   book,
   bookId,
   format,
+  thumbRev = 0,
 }: {
   book?: BookMetadata;
   bookId?: string;
   format: string;
+  thumbRev?: number;
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const resolvedBookId =
@@ -310,7 +314,7 @@ function BookCoverThumb({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [book?.pathHash, book?.coverAssetId, resolvedBookId]);
+  }, [book?.pathHash, book?.coverAssetId, resolvedBookId, thumbRev]);
 
   if (!url) {
     return (
@@ -348,6 +352,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const [visibleCount, setVisibleCount] = useState(RECENT_RENDER_BATCH_SIZE);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const [progressIndex, setProgressIndex] = useState<ProgressIndexEntry[]>([]);
+  const [thumbRev, setThumbRev] = useState(0);
   const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown>({
     bookCount: 0,
     pinnedBookCount: 0,
@@ -358,12 +363,20 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     readingStatesBytes: 0,
     customAssetsCount: 0,
     customAssetsBytes: 0,
+    coverThumbnailsCount: 0,
+    coverThumbnailsBytes: 0,
     appShellBytes: 0,
     totalBrowserUsageBytes: 0,
     quotaBytes: 0,
     availableBytes: 0,
     persisted: false,
   });
+
+  useEffect(() => {
+    return subscribeCoverThumbnailsUpdated(() => {
+      setThumbRev((r) => r + 1);
+    });
+  }, []);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
@@ -1377,6 +1390,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                       book={item.localBook}
                       bookId={item.bookId}
                       format={item.format}
+                      thumbRev={thumbRev}
                     />
 
                     <div class="book-row-info">
@@ -1588,9 +1602,15 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                 pathHash: contextItem.localBook?.pathHash,
               });
             } else {
-              if (effectiveBookId) {
-                await deleteCoverThumbnail(effectiveBookId).catch(() => {});
-              }
+              await deleteCoverThumbnailForBook({
+                bookId: effectiveBookId,
+                pathHash: contextItem.localBook?.pathHash,
+                sourcePathKey: resolveCloudSourcePathKey({
+                  sourceId: contextItem.sourceId ?? contextItem.localBook?.sourceId,
+                  relativePath: contextItem.relativePath ?? contextItem.localBook?.relativePath,
+                  sourceUri: contextItem.sourceUri ?? contextItem.localBook?.sourceUri,
+                }),
+              }).catch(() => {});
               await removeLocalProgressIndexEntries({
                 bookId: effectiveBookId,
                 sourceUri: contextItem.sourceUri,

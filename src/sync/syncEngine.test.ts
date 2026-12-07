@@ -15,6 +15,7 @@ import {
   getBookMetadata,
   getBookState,
   getCachedDirectoryListing,
+  getCoverThumbnail,
   getCustomAsset,
   getCustomAssetRaw,
   getPersistedProgressIndex,
@@ -28,6 +29,7 @@ import {
   loadDeviceSettings,
   loadSyncedSettings,
   putBookMetadata,
+  putCoverThumbnail,
   putBookState,
   putCachedDirectoryListing,
   putCustomAsset,
@@ -1016,11 +1018,42 @@ describe('CloudSyncEngine', () => {
     });
     expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
 
+    await putCoverThumbnail({
+      bookId: 'bk_very_old',
+      blob: new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }),
+      mimeType: 'image/webp',
+      width: 100,
+      height: 150,
+      updatedAt: nowTs - oneYearMs - 10_000,
+    });
+    await putCoverThumbnail({
+      bookId: 'bk_recent_keep',
+      blob: new Blob([new Uint8Array([4, 5, 6])], { type: 'image/webp' }),
+      mimeType: 'image/webp',
+      width: 100,
+      height: 150,
+      updatedAt: nowTs - 10_000,
+    });
+
     const pruneRes = await engine.pruneOldHistoryEntries(oneYearMs);
     expect(pruneRes.removedCount).toBe(1);
     const remaining = await engine.getCachedOrLoadProgressIndex();
     expect(remaining.map((r) => r.bookId)).toEqual(['bk_recent_keep']);
     expect(await getPersistedTombstones()).toEqual({ bk_very_old: nowTs });
+    expect(await getCoverThumbnail('bk_very_old')).toBeUndefined();
+    expect(await getCoverThumbnail('bk_recent_keep')).toBeDefined();
+
+    // Tombstone sync propagation on another device also deletes its local thumbnail
+    await putCoverThumbnail({
+      bookId: 'bk_recent_keep',
+      blob: new Blob([new Uint8Array([4, 5, 6])], { type: 'image/webp' }),
+      mimeType: 'image/webp',
+      width: 100,
+      height: 150,
+      updatedAt: nowTs - 10_000,
+    });
+    await engine.removeBookFromHistory({ bookId: 'bk_recent_keep' });
+    expect(await getCoverThumbnail('bk_recent_keep')).toBeUndefined();
   });
 
   it('switchSyncBackend upload-local & start-empty handle empty Cloud B cleanly without false 3-way deletions', async () => {

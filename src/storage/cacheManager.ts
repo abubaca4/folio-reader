@@ -19,6 +19,8 @@ import {
   PARTIAL_DOWNLOAD_MAX_AGE_MS,
   putBookMetadata,
 } from './db';
+import { deleteCoverThumbnailForBook } from './coverThumbnails';
+import { stripLocalCloudCachePrefix } from './providers';
 import { normalizePathSuffix } from '@/sync/bookIdentity';
 import {
   removeLocalProgressIndexEntries,
@@ -81,6 +83,8 @@ export interface StorageBreakdown {
   readingStatesBytes: number;
   customAssetsCount: number;
   customAssetsBytes: number;
+  coverThumbnailsCount: number;
+  coverThumbnailsBytes: number;
   appShellBytes: number;
   totalBrowserUsageBytes: number;
   quotaBytes: number;
@@ -168,8 +172,13 @@ export class CacheManager {
       const canonicalBookId =
         meta.syncBookId ??
         `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
-      await deleteCoverThumbnail(canonicalBookId).catch(() => {});
-      await deleteCoverThumbnail(pathHash).catch(() => {});
+      const cleanRel = meta.relativePath ? stripLocalCloudCachePrefix(meta.relativePath).replace(/^\/+/, '').toLowerCase() : '';
+      const sourcePathKey = meta.sourceId && cleanRel ? `${meta.sourceId}:${cleanRel}` : undefined;
+      await deleteCoverThumbnailForBook({
+        bookId: canonicalBookId,
+        pathHash,
+        sourcePathKey,
+      }).catch(() => {});
       await removeLocalProgressIndexEntries({
         bookId: canonicalBookId,
         sourceUri: meta.sourceUri,
@@ -268,7 +277,10 @@ export class CacheManager {
     const quotaBytes = Math.max(0, estimate.quota);
     const availableBytes = Math.max(0, quotaBytes - totalBrowserUsageBytes);
     const accountedBytes =
-      bookCacheBytes + serviceData.readingStatesBytes + serviceData.customAssetsBytes;
+      bookCacheBytes +
+      serviceData.readingStatesBytes +
+      serviceData.customAssetsBytes +
+      serviceData.coverThumbnailsBytes;
     const appShellBytes = Math.max(0, totalBrowserUsageBytes - accountedBytes);
 
     return {
@@ -281,6 +293,8 @@ export class CacheManager {
       readingStatesBytes: serviceData.readingStatesBytes,
       customAssetsCount: serviceData.customAssetsCount,
       customAssetsBytes: serviceData.customAssetsBytes,
+      coverThumbnailsCount: serviceData.coverThumbnailsCount,
+      coverThumbnailsBytes: serviceData.coverThumbnailsBytes,
       appShellBytes,
       totalBrowserUsageBytes,
       quotaBytes,
