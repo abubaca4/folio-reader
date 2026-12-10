@@ -22,6 +22,15 @@ import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/type
 
 const COLUMN_GAP = 32;
 
+// TEMP-DEBUG: gated paginated-transition tracing (remove after diagnosis).
+function pagedDebug(...args: unknown[]): void {
+  try {
+    if (localStorage.getItem('folio-paged-debug') === '1') console.log('[pagedbg]', ...args);
+  } catch {
+    // ignore
+  }
+}
+
 export interface PaginatedTarget {
   kind: 'start' | 'end' | 'fraction' | 'anchor' | 'fragment';
     anchorId?: string;
@@ -157,12 +166,17 @@ export function PaginatedView({
   fontSizeRef.current = fontSize;
   totalPagesRef.current = totalPages;
 
-  const measureLineHeightPx = useCallback((): number => {
+  // Returns the measured line height, or null when it cannot be read right
+  // now (prose not mounted yet, or a transient non-px computed value during
+  // fullscreen/resize animations). Callers must keep the previously locked
+  // value in that case: treating the font-size fallback as a real measure
+  // would falsely look like a line-height change mid-transition and divert
+  // layout preservation into the anchor path with wrong line counts.
+  const measureLineHeightPx = useCallback((): number | null => {
     const prose = proseRef.current;
-    const fallback = Math.max(1, Math.round((fontSizeRef.current || 18) * 1.55));
-    if (!prose) return fallback;
+    if (!prose) return null;
     const px = Number.parseFloat(getComputedStyle(prose).lineHeight);
-    return Number.isFinite(px) && px > 0 ? Math.max(1, Math.round(px)) : fallback;
+    return Number.isFinite(px) && px > 0 ? Math.max(1, Math.round(px)) : null;
   }, []);
 
   const cancelLayoutSnapshot = useCallback(() => {
@@ -209,6 +223,20 @@ export function PaginatedView({
     // line-height changes, where line coordinates are no longer comparable).
     const sameWidth = Math.abs(finalW - snap.prevWidth) <= 4;
     const sameLineHeight = lh === snap.prevLineHeight;
+    pagedDebug('apply', {
+      contentLines: snap.contentLines,
+      finalW,
+      finalH,
+      finalLines,
+      lh,
+      sameWidth,
+      sameLineHeight,
+      prevLineHeight: snap.prevLineHeight,
+      lastPage,
+      pageIndexRef: pageIndexRef.current,
+      offsetRef: lineOffsetRef.current,
+      anchorBlock: snap.anchor?.blockIndex,
+    });
     if (sameWidth && sameLineHeight) {
       applyLineMath();
       return;
@@ -272,6 +300,7 @@ export function PaginatedView({
       off = Math.round(withinTop / lh);
     }
     off = Math.max(0, Math.min(finalLines - 1, off));
+    pagedDebug('apply-anchor-result', { newIndex, off, rectLeft: rect.left, rectTopStd: rect.top });
     pageIndexRef.current = newIndex;
     setPageIndex(newIndex);
     lineOffsetRef.current = off;
@@ -294,7 +323,7 @@ export function PaginatedView({
     const [rawW, rawH] = clampToScreenSize(fallbackW, fallbackH);
     const nextW = Math.max(240, Math.floor(rawW - padX));
     const nextH = Math.max(180, Math.floor(rawH - padY));
-    const nextLineHeight = measureLineHeightPx();
+    const nextLineHeight = measureLineHeightPx() ?? lineHeightRef.current;
     const prev = layoutRef.current;
     if (prev.measured) {
       const prevLines = Math.max(1, Math.floor(prev.pageHeight / Math.max(1, lineHeightRef.current)));
@@ -314,6 +343,21 @@ export function PaginatedView({
             prevLineHeight: Math.max(1, lineHeightRef.current),
             chapterIndex: chapterIndexRef.current,
           };
+          pagedDebug('snapshot', {
+            contentLines: layoutSnapshotRef.current.contentLines,
+            prevLines,
+            pageIndexRef: pageIndexRef.current,
+            offsetRef: lineOffsetRef.current,
+            prevW: prev.pageWidth,
+            prevH: prev.pageHeight,
+            nextW,
+            nextH,
+            lhRef: lineHeightRef.current,
+            nextLh: nextLineHeight,
+            anchorBlock: layoutSnapshotRef.current.anchor?.blockIndex,
+            anchorChar: layoutSnapshotRef.current.anchor?.charOffset,
+          });
+
         }
         if (layoutSettleTimerRef.current !== null) {
           window.clearTimeout(layoutSettleTimerRef.current);
@@ -678,7 +722,7 @@ export function PaginatedView({
   const stepLine = useCallback(
     (deltaLines: number) => {
       setAnimateSlide(false);
-      const locked = measureLineHeightPx();
+      const locked = measureLineHeightPx() ?? lineHeightRef.current;
       lineHeightRef.current = locked;
       const per = Math.max(1, Math.floor((layoutRef.current.pageHeight || 520) / Math.max(1, locked)));
       applyPagedLines(pageIndexRef.current * per + lineOffsetRef.current + deltaLines);

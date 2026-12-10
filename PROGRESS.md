@@ -12,6 +12,11 @@
 - [x] `src/components/reader/ReaderView.tsx` — ArrowUp/ArrowDown in paginated mode request 1-line steps via turnRequest lines.
 - [x] Tests (`scrollChrome.test.ts`, `reader.test.ts` wheel semantics), `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump minor, run checks and record verification.
 
+Firefox maximized-window fullscreen bug (user screenshots after `0.44.2`): exiting fullscreen jumps ~one screen forward; entering leaves the page shorter than the viewport with empty space below. MCP Firefox (even maximized 2048x1152, stepped resizes, nonzero line offsets) does NOT reproduce — headless transitions are instant, unlike real animated ones. MCP traces did show `lineHeightRef` transiently reverting to the font-size fallback (28) instead of the measured value (23) during transitions, which falsely diverts preservation into the anchor path with wrong line counts.
+
+- [x] `src/components/reader/PaginatedView.tsx` — `measureLineHeightPx` now returns null when unreadable and callers keep the locked value (fallback never overwrites it); gated `[pagedbg]` snapshot/apply logging behind `localStorage['folio-paged-debug']='1'` for user console capture (TEMP-DEBUG, remove after diagnosis). Bump `0.44.3`.
+- [/] Awaiting user console capture (`[pagedbg]` lines after toggling fullscreen in real Firefox) to confirm the mechanism, then fix + remove debug logging + regression test.
+
 Firefox fullscreen preservation rewrite (`0.44.2`, baseline `13fc2ec`):
 
 - [x] `src/components/reader/PaginatedView.tsx` — snapshot captures the anchor synchronously at the first transition measure (DOM still in the old layout); settle timer survives layoutSignature effect cleanup (cleared only on unmount/user navigation/chapter change); anchor-path offset counts whole line boxes above the anchor inside its column (no margin drift); line-height changes route to the anchor path; user navigation cancels a pending snapshot and clears the initial-target pending anchor; applied page clamped to the final page count; re-measure also on window/visualViewport resize and after `fullscreenchange` (Firefox can skip the final ResizeObserver delivery).
