@@ -823,7 +823,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         const conn = connectionsById.get(p.sourceId);
         const providerLabel = p.getAccountLabel?.()?.toLowerCase();
         const connLabel =
-          conn?.providerType === 'dropbox' ? conn.accountLabel?.toLowerCase() : undefined;
+          conn?.providerType === 'dropbox'
+            ? conn.accountLabel?.toLowerCase()
+            : conn?.providerType === 'onedrive'
+              ? conn.accountId.toLowerCase()
+              : undefined;
         const acctMatch =
           providerLabel === targetLabel ||
           connLabel === targetLabel ||
@@ -1300,10 +1304,12 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                     openCloudBrowserForSource(conn.sourceId);
                   }}
                 >
-                  {conn.providerType === 'webdav' ? (
+                  {conn.providerType === 'dropbox' ? (
+                    <DropboxIcon className="ui-icon" />
+                  ) : conn.providerType === 'webdav' ? (
                     <WebDavServerIcon className="ui-icon" />
                   ) : (
-                    <DropboxIcon className="ui-icon" />
+                    <CloudIcon className="ui-icon" />
                   )}
                   <span>{conn.displayName}</span>
                 </button>

@@ -70,6 +70,8 @@ function formatProviderDisplayName(providerType?: string): string {
       return 'Google Drive';
     case 'webdav':
       return 'WebDAV';
+    case 'onedrive':
+      return 'OneDrive';
     default:
       return 'Dropbox';
   }

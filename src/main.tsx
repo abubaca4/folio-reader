@@ -37,7 +37,14 @@ function Root() {
   );
 }
 
+// MSAL may return to the registered SPA URL in a hidden iframe during silent renewal.
+// Leave the OAuth response intact for the parent window to consume.
+const silentOAuthFrame = window.self !== window.top &&
+  [window.location.hash.slice(1), window.location.search].some((value) => {
+    const params = new URLSearchParams(value);
+    return params.has('state') && (params.has('code') || params.has('error'));
+  });
 const container = document.getElementById('app');
-if (container) {
+if (container && !silentOAuthFrame) {
   render(<Root />, container);
 }

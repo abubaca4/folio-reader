@@ -13,6 +13,7 @@ on:
       - 'package-lock.json'
       - 'vite.config.*'
       - 'tsconfig.json'
+      - '.github/workflows/deploy-pages.yml'
   pull_request:
     branches:
       - main
@@ -51,6 +52,7 @@ jobs:
       - name: Build static site
         env:
           VITE_DROPBOX_APP_KEY: ${{ vars.VITE_DROPBOX_APP_KEY }}
+          VITE_ONEDRIVE_CLIENT_ID: ${{ vars.VITE_ONEDRIVE_CLIENT_ID }}
         run: npm run build
 
       - name: Configure GitHub Pages

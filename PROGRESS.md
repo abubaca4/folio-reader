@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Import four font faces as a single family and package the user's inglobal font files locally.
+- **Active Task**: Add personal Microsoft OneDrive as a book source and selectable sync backend (baseline `6fcddc9`, 0.39.0).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/storage/onedrive/{OneDriveProvider,OneDriveProvider.test}.ts` — Graph book browsing, range streaming, sync and provider tests.
+- [x] `src/storage/{onedrive/auth,onedrive/config,onedrive/connection.test,connectionStore,index,providers,errors}.ts`, `src/{App,main}.tsx` — lazy MSAL redirect authentication and provider registration.
+- [x] `src/components/library/{CloudConnectionsModal.tsx,CloudConnectionsModal.test.ts}`, `src/components/LibraryView.tsx`, `src/i18n/{en,ru}.ts` — add, reconnect and display OneDrive.
+- [x] `.github/workflows/deploy-pages.yml`, `AGENTS.md`, `README.md`, `docs/ROADMAP.md`, `package.json`, `package-lock.json` — configure public client ID, document behavior and bump minor.
+- [x] Verify the build, unit tests and mocked browser flow; live Microsoft sign-in requires the registered GitHub Pages URL.
 
 Font family packages (baseline `1324ea1`, 0.38.0):
 
@@ -96,12 +102,15 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [/] **4.3 Phase 4b Follow-Up Providers**:
   - [x] **4.3a WebDAV (NAS/Nextcloud)**: Lazy `WebDavProvider` (`BookSourceProvider` + `SyncProvider`), `CloudConnectionsModal` add/edit/test UI, WebDAV server icon, `nginx` CORS docs in `README.md`, and unit/roundtrip tests
   - [ ] **4.3b Google Drive (`drive.appdata`)**: Dedicated `SyncProvider` + Settings/Connections integration
+  - [x] **4.3c OneDrive Personal**: Lazy read-only book source, opt-in app-folder sync, MSAL SPA authentication, GitHub Pages configuration and mocked tests.
 
 ### Phase 5 — Lazy WASM Archives (`.7z`/`.rar`) & Stress Testing
 - [ ] **5.1 Lazy WASM Archives**: Dynamic `.7z`/`.rar` extractor loaded strictly on demand, single vs. virtual-folder handling
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **OneDrive Personal (`0.40.0`, baseline `6fcddc9`)**: `npm test` (247/247), `npm run typecheck`, and `npm run build` passed. Startup bundle: 236.55 kB raw / 66.88 kB gzip. On the production build, desktop Edge and mobile-width Firefox sent MSAL PKCE/S256 authorize requests to `consumers` with the exact subpath callback; intercepted callbacks displayed localized errors and cleared OAuth data from the URL. Both sessions closed. Edge logged a 404 for the optional local test-books manifest during the loopback smoke. No real Microsoft token or Graph storage was used.
 
 - **Font family packages (`0.39.0`, baseline `1324ea1`)**: `npm test` (228/228), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Edge and Firefox imported the user's `inglobal-family.font.zip` through Settings, selected it for body text, and loaded all four 400/700 normal/italic faces after reload. Both browser sessions closed. Gitignored archive entries were verified byte-for-byte against their original TTFs.
 
@@ -123,4 +132,4 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 ## Known Issues & Exact Next Step
 
 - **Known limitations**: Three Zed buffers showed stale TypeScript diagnostics despite the passing on-disk checks; reload from disk before saving. Versioned WebDAV requires strong ETags exposed to the browser. Physical low-end device benchmarks remain outstanding.
-- **Exact Next Step**: Validate handoff with the user's own two devices and cloud account before beginning **Phase 4.3b** — implement **Google Drive (`drive.appdata`)** dedicated lazy `SyncProvider` and wire it cleanly into `ConnectionStore` & `CloudConnectionsModal`.
+- **Exact Next Step**: Set `VITE_ONEDRIVE_CLIENT_ID` in GitHub Actions Variables and deploy `0.40.0`. At the registered GitHub Pages SPA URL, verify personal Microsoft sign-in, folder listing, opening a book, and opt-in app-folder sync across devices. OneDrive does not guarantee atomic history writes. Google Drive remains pending.

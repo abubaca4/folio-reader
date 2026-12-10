@@ -155,7 +155,9 @@ export interface SyncProvider {
 
   * **Google Drive (`drive.appdata`)** — dedicated `SyncProvider` (non-restricted hidden app data folder, free for unlimited public users without CASA verification, ideal for syncing progress across local/multi-source books).
 
-  * **Future**: **S3-Compatible** (Backblaze B2 / Cloudflare R2 / MinIO), **Microsoft OneDrive** (MSAL PKCE), **pCloud** (OAuth Token Flow), and **Yandex Disk**.
+  * **Microsoft OneDrive Personal** — lazy Microsoft Graph book source (read-only; folder browsing and signed range downloads) and opt-in sync backend (writes only to the app folder). Use MSAL redirect + PKCE (`consumers`, runtime SPA redirect URI), public `VITE_ONEDRIVE_CLIENT_ID`, and delegated `Files.Read` plus `Files.ReadWrite.AppFolder`. The Graph adapter does not advertise atomic history writes; concurrent writes can overwrite each other. Native search, extended metadata catalog, and book file mutations are not part of the initial adapter.
+
+  * **Future**: **S3-Compatible** (Backblaze B2 / Cloudflare R2 / MinIO), **pCloud** (OAuth Token Flow), and **Yandex Disk**.
 
 ### 3.3 Sync Data Schema & 3-Tier Book Identity Matching
 

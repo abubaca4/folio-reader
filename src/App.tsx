@@ -384,11 +384,23 @@ export function App({
       await store.waitForHydration();
       if (!active) return;
 
-      // Handle OAuth 2.0 PKCE redirect callback (`?code=...&state=...`) cleanly before hash routing.
+      // Handle OAuth 2.0 PKCE redirects before restoring the initial route.
       const oauthOutcome = await store.completeOAuthRedirectCallback();
       if (!active) return;
 
-      if (oauthOutcome.handled && !oauthOutcome.error) {
+      if (oauthOutcome.providerType === 'onedrive') {
+        if (oauthOutcome.error) {
+          const code = /^AADSTS\d+$/.test(oauthOutcome.error) ? ` (${oauthOutcome.error})` : '';
+          setCloudConfigNotice(
+            oauthOutcome.error === 'account_mismatch'
+              ? t('library.onedriveAccountMismatch')
+              : t('library.onedriveLoginFailed', { code })
+          );
+        } else {
+          setCloudConfigNotice(t('library.onedriveConnected'));
+        }
+        if (store.getActiveSyncProvider()) void engine.syncIfStale(20_000);
+      } else if (oauthOutcome.handled && !oauthOutcome.error) {
         if (oauthOutcome.appliedCloudConfigSubfolder) {
           setCloudConfigNotice(
             t('library.cloudConfigApplied', {

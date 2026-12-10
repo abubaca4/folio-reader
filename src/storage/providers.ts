@@ -1,5 +1,5 @@
-export type KnownBookProviderType = 'local' | 'dropbox' | 'webdav';
-export type KnownSyncProviderType = 'dropbox' | 'gdrive-appdata' | 'webdav';
+export type KnownBookProviderType = 'local' | 'dropbox' | 'webdav' | 'onedrive';
+export type KnownSyncProviderType = 'dropbox' | 'gdrive-appdata' | 'webdav' | 'onedrive';
 export type ProviderType = KnownBookProviderType | KnownSyncProviderType | (string & {});
 
 export interface CloudFileEntry {

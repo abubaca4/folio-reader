@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { BackHistoryIcon, DropboxIcon, WebDavServerIcon } from '@/components/icons';
+import { BackHistoryIcon, CloudIcon, DropboxIcon, WebDavServerIcon } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CloudStorageError,
   DEFAULT_DROPBOX_APP_KEY,
+  DEFAULT_ONEDRIVE_CLIENT_ID,
   type DropboxConnectionConfig,
   formatCloudError,
   getPersistedProgressIndex,
   isBlockedMixedContentWebDavUrl,
+  isOneDriveClientId,
   listBooks,
   useCloudConnections,
   type WebDavAuthConfig,
@@ -28,7 +30,7 @@ export interface CloudConnectionsModalProps {
 }
 
 type ModalViewMode = 'list' | 'add' | 'edit-webdav' | 'edit-dropbox';
-type AddableProviderType = 'dropbox' | 'webdav';
+type AddableProviderType = 'dropbox' | 'webdav' | 'onedrive';
 
 interface PendingSwitchDialogState {
   targetId: string;
@@ -71,6 +73,8 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
   const localToastTimerRef = useRef<number | null>(null);
 
   const [draftAppKey, setDraftAppKey] = useState(DEFAULT_DROPBOX_APP_KEY);
+  const [draftOneDriveClientId, setDraftOneDriveClientId] = useState(DEFAULT_ONEDRIVE_CLIENT_ID);
+  const [oneDriveAuthBusy, setOneDriveAuthBusy] = useState(false);
   const [draftSubfolder, setDraftSubfolder] = useState('');
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -217,6 +221,34 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
             ? err.message
             : String(err)
       );
+    }
+  };
+
+  const startOneDriveOAuth = async (params: {
+    clientId: string;
+    booksSubfolder: string;
+    sourceId?: string;
+  }) => {
+    if (oneDriveAuthBusy) return;
+    const showError = params.sourceId ? emitToast : setConnectError;
+    setConnectError(null);
+    const clientId = params.clientId.trim();
+    if (!isOneDriveClientId(clientId)) {
+      showError(t('library.onedriveClientIdRequired'));
+      return;
+    }
+
+    setOneDriveAuthBusy(true);
+    try {
+      await connStore.createPendingOneDriveAuth({
+        clientId,
+        booksSubfolder: params.booksSubfolder.trim(),
+        ...(params.sourceId ? { sourceId: params.sourceId } : {}),
+      });
+    } catch (err) {
+      showError(formatCloudError(err, t));
+    } finally {
+      setOneDriveAuthBusy(false);
     }
   };
 
@@ -556,11 +588,12 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                     <option value="">{t('library.syncBackendNone')}</option>
                     {connState.connections.map((conn) => (
                       <option key={conn.sourceId} value={conn.sourceId}>
-                        {conn.displayName} (
+                        {conn.displayName}
                         {conn.providerType === 'dropbox'
-                          ? (conn.accountLabel ?? conn.sourceId)
-                          : getWebDavHostLabel(conn.baseUrl)}
-                        )
+                          ? ` (${conn.accountLabel ?? conn.sourceId})`
+                          : conn.providerType === 'webdav'
+                            ? ` (${getWebDavHostLabel(conn.baseUrl)})`
+                            : ''}
                       </option>
                     ))}
                   </select>
@@ -586,6 +619,8 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                     const isAuthed = authStatusMap[conn.sourceId] ?? false;
                     const isActiveSync = connState.activeSyncSourceId === conn.sourceId;
                     const isWebDav = conn.providerType === 'webdav';
+                    const isDropbox = conn.providerType === 'dropbox';
+                    const isOneDrive = conn.providerType === 'onedrive';
                     return (
                       <li
                         key={conn.sourceId}
@@ -596,8 +631,10 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                           <span class="cloud-conn-name">
                             {isWebDav ? (
                               <WebDavServerIcon className="ui-icon" />
-                            ) : (
+                            ) : isDropbox ? (
                               <DropboxIcon className="ui-icon" />
+                            ) : (
+                              <CloudIcon className="ui-icon" />
                             )}
                             <span>{conn.displayName}</span>
                           </span>
@@ -605,12 +642,12 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             <span class="provider-capability-badge">
                               {t('library.capabilityBooksSync')}
                             </span>
-                            {isWebDav && conn.readOnly && (
+                            {(isOneDrive || (isWebDav && conn.readOnly)) && (
                               <span
                                 class="badge"
                                 data-testid={`conn-readonly-badge-${conn.sourceId}`}
                               >
-                                {t('library.webdavReadOnlyBadge')}
+                                {t(isOneDrive ? 'library.onedriveBooksReadOnly' : 'library.webdavReadOnlyBadge')}
                               </span>
                             )}
                           </span>
@@ -627,7 +664,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                           ) : (
                             <>
                               {isAuthed ? t('library.connected') : t('library.connect')}
-                              {conn.accountLabel ? ` • ${conn.accountLabel}` : ''}
+                              {isDropbox && conn.accountLabel ? ` • ${conn.accountLabel}` : ''}
                               {conn.booksSubfolder ? ` • /${conn.booksSubfolder}` : ''}
                             </>
                           )}
@@ -643,7 +680,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             >
                               {t('library.edit')}
                             </button>
-                          ) : (
+                          ) : isDropbox ? (
                             <>
                               <button
                                 type="button"
@@ -669,7 +706,18 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                                 {isAuthed ? t('library.reconnect') : t('library.connect')}
                               </button>
                             </>
-                          )}
+                          ) : isOneDrive ? (
+                            <button
+                              type="button"
+                              class="nav-btn"
+                              data-testid={`reconnect-onedrive-${conn.sourceId}`}
+                              style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                              disabled={oneDriveAuthBusy}
+                              onClick={() => void startOneDriveOAuth(conn)}
+                            >
+                              {isAuthed ? t('library.reconnect') : t('library.connect')}
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             class={`nav-btn ${isActiveSync ? 'nav-btn-active' : ''}`}
@@ -690,33 +738,35 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             {t('library.disconnect')}
                           </button>
                         </div>
-                        <div class="cloud-conn-catalog-row">
-                          <label class="checkbox-row">
-                            <input
-                              type="checkbox"
-                              data-testid={`catalog-toggle-${conn.sourceId}`}
-                              checked={Boolean(conn.metadataCatalogEnabled)}
-                              onChange={(e) =>
-                                handleToggleMetadataCatalog(
-                                  conn,
-                                  (e.currentTarget as HTMLInputElement).checked
-                                )
-                              }
-                            />
-                            <span>{t('library.metadataCatalogToggle')}</span>
-                          </label>
-                          <div class="muted" style={{ fontSize: '0.75rem' }}>
-                            {t('library.metadataCatalogHint')}
-                          </div>
-                          {conn.metadataCatalogEnabled ? (
-                            <div style={{ marginTop: '6px' }}>
-                              <MetadataCatalogScanControl
-                                sourceId={conn.sourceId}
-                                onStatusMessage={emitToast}
+                        {(isDropbox || isWebDav) && (
+                          <div class="cloud-conn-catalog-row">
+                            <label class="checkbox-row">
+                              <input
+                                type="checkbox"
+                                data-testid={`catalog-toggle-${conn.sourceId}`}
+                                checked={Boolean(conn.metadataCatalogEnabled)}
+                                onChange={(e) =>
+                                  handleToggleMetadataCatalog(
+                                    conn,
+                                    (e.currentTarget as HTMLInputElement).checked
+                                  )
+                                }
                               />
+                              <span>{t('library.metadataCatalogToggle')}</span>
+                            </label>
+                            <div class="muted" style={{ fontSize: '0.75rem' }}>
+                              {t('library.metadataCatalogHint')}
                             </div>
-                          ) : null}
-                        </div>
+                            {conn.metadataCatalogEnabled ? (
+                              <div style={{ marginTop: '6px' }}>
+                                <MetadataCatalogScanControl
+                                  sourceId={conn.sourceId}
+                                  onStatusMessage={emitToast}
+                                />
+                              </div>
+                            ) : null}
+                          </div>
+                        )}
                       </li>
                     );
                   })}
@@ -846,6 +896,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                     >
                       <option value="dropbox">{t('library.providerDropbox')}</option>
                       <option value="webdav">{t('library.providerWebdav')}</option>
+                      <option value="onedrive">{t('library.providerOnedrive')}</option>
                     </select>
                   </label>
                   <div
@@ -855,7 +906,9 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                   >
                     {selectedProviderType === 'dropbox'
                       ? t('library.providerDescDropbox')
-                      : t('library.providerDescWebdav')}
+                      : selectedProviderType === 'webdav'
+                        ? t('library.providerDescWebdav')
+                        : t('library.providerDescOnedrive')}
                   </div>
                 </div>
               )}
@@ -933,6 +986,59 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                     </button>
                   </div>
                 </div>
+              )}
+
+              {viewMode === 'add' && selectedProviderType === 'onedrive' && (
+                <form
+                  class="cloud-conn-card"
+                  data-testid="add-onedrive-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void startOneDriveOAuth({
+                      clientId: draftOneDriveClientId,
+                      booksSubfolder: draftSubfolder,
+                    });
+                  }}
+                >
+                  <label class="settings-field">
+                    <span>{t('library.onedriveClientId')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="onedrive-client-id-input"
+                      value={draftOneDriveClientId}
+                      onInput={(e) => setDraftOneDriveClientId(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label class="settings-field" style={{ marginTop: '6px' }}>
+                    <span>{t('library.dropboxSubfolder')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="onedrive-subfolder-input"
+                      value={draftSubfolder}
+                      onInput={(e) => setDraftSubfolder(e.currentTarget.value)}
+                    />
+                  </label>
+                  {connectError && (
+                    <div class="error-banner" role="alert">
+                      {connectError}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '10px' }}>
+                    <button type="button" class="nav-btn" onClick={() => setViewMode('list')}>
+                      {t('common.cancel')}
+                    </button>
+                    <button
+                      type="submit"
+                      class="primary-btn"
+                      data-testid="onedrive-connect-submit"
+                      disabled={oneDriveAuthBusy}
+                    >
+                      {t('library.connect')}
+                    </button>
+                  </div>
+                </form>
               )}
 
               {showWebDavSection && (

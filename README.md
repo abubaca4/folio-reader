@@ -72,6 +72,16 @@ Open the **Settings** tab in your Dropbox app:
 - **Runtime override**:
   Users can also enter or override the public Dropbox **App key** (and optional books subfolder inside the App Folder) directly inside the app's cloud source settings without rebuilding `dist/`.
 
+## OneDrive Personal Setup (Microsoft Entra / SPA)
+
+1. Register an app in [Microsoft Entra](https://entra.microsoft.com/) with a supported account type that includes **personal Microsoft accounts**. Folio Reader signs in via the `consumers` authority; work or school OneDrive is not supported by this adapter.
+2. Under **Authentication → Single-page application (SPA)**, register each deployment's exact base URL, including the trailing slash but without a query or hash. For this repository: `https://abubaca4.github.io/folio-reader/`. Add `http://localhost:5173/` only if you want to test login locally on that port.
+3. Under **API permissions → Microsoft Graph → Delegated permissions**, configure `Files.Read` and `Files.ReadWrite.AppFolder`. The former allows reading books; the latter allows writing sync files only in the app folder. Sign-in uses Authorization Code with PKCE; no client secret, tenant ID, or object ID is needed in the app.
+4. Use the **Application (client) ID**. For GitHub Pages, set repository **Settings → Secrets and variables → Actions → Variables → `VITE_ONEDRIVE_CLIENT_ID`**, then run the Pages workflow to rebuild. For a local build, set `VITE_ONEDRIVE_CLIENT_ID=<application-client-id>` in `.env.local`. This ID is public; you can also enter it manually in the connection form.
+5. In Folio Reader, choose **Library → Menu → Cloud Connections → Add connection → OneDrive**. Leave the books subfolder blank for the drive root. To sync progress, bookmarks, and settings, select OneDrive separately as the active sync backend; connecting a library alone does not switch sync.
+
+The library is read-only. The adapter browses your own drive folders (not shared shortcuts); books are never written or deleted. Sync uses the Microsoft Graph app folder (`Apps/<app name>`), isolated from the books subfolder. Use the same Entra app registration and Microsoft account on each device. OneDrive sync does not provide atomic history writes, so simultaneous writes can overwrite each other.
+
 ## WebDAV / Self-Hosted NAS Setup (nginx CORS Example)
 
 Folio Reader connects directly from your browser to WebDAV servers (Nextcloud, Synology NAS, dufs, rclone, nginx + `ngx_http_dav_module`) as both a **Book Source** and a **Sync Backend** (`/.cloudreader/`).

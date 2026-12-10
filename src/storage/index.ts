@@ -7,6 +7,7 @@ export * from './db';
 export * from './dropbox/DropboxProvider';
 export * from './errors';
 export * from './opfsStore';
+export * from './onedrive/config';
 export * from './providers';
 export * from './settingsStore';
 export {
