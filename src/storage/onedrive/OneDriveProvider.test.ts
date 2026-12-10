@@ -329,7 +329,7 @@ describe('OneDriveProvider book writes', () => {
       '/root:/Library', '/root:/Library/A%20%23%25.epub:/createUploadSession', '/upload', '/upload',
     ]);
     expect(init(1)).toMatchObject({ method: 'POST', signal });
-    expect(JSON.parse(String(init(1)?.body))).toEqual({ item: { name: file.name, '@microsoft.graph.conflictBehavior': 'fail' } });
+    expect(JSON.parse(String(init(1)?.body))).toEqual({ item: { name: file.name, '@microsoft.graph.conflictBehavior': 'rename' } });
     expect(new Headers(init(1)?.headers).get('Authorization')).toBe('Bearer graph-token');
     expect(urls().slice(2)).toEqual([UPLOAD_URL, UPLOAD_URL]);
     expect([2, 3].map((i) => (init(i)?.body as Blob).size)).toEqual([CHUNK_SIZE, 3]);
@@ -359,7 +359,7 @@ describe('OneDriveProvider book writes', () => {
       '/root:/A%20%23%25.epub:/createUploadSession', '/root:/A%20%23%25.epub:/createUploadSession', '/upload', '/upload',
     ]);
     expect(init(1)?.body).toBe(init(0)?.body);
-    expect(JSON.parse(String(init(1)?.body))).toEqual({ item: { name: file.name, '@microsoft.graph.conflictBehavior': 'fail' } });
+    expect(JSON.parse(String(init(1)?.body))).toEqual({ item: { name: file.name, '@microsoft.graph.conflictBehavior': 'rename' } });
     expect(new Headers(init(1)?.headers).get('Authorization')).toBe('Bearer refreshed-token');
     expect(init(3)?.method).toBe('DELETE');
     expect(warn).toHaveBeenLastCalledWith('[OneDrive] Signed request failed', { operation: 'upload fragment', status: 401 });
@@ -436,6 +436,28 @@ describe('OneDriveProvider book writes', () => {
     ]);
     expect(JSON.parse(String(init(2)?.body))).toEqual({ item: { '@microsoft.graph.conflictBehavior': 'replace' } });
     expect(progress.mock.calls).toEqual([[CHUNK_SIZE, file.size], [file.size, file.size]]);
+  });
+
+  it('deletes a renamed session copy and falls back to replace when Graph renamed the file', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const file = new File([new Uint8Array(CHUNK_SIZE + 1)], book.name, { type: 'application/epub+zip' });
+    const progress = vi.fn();
+    const { provider, urls, init } = setup([
+      Response.json({ uploadUrl: UPLOAD_URL }), new Response(null, { status: 202 }),
+      Response.json({ id: 'renamed-id', name: 'A #%.epub (1)', file: {} }, { status: 201 }),
+      noContent(), Response.json(book),
+      Response.json({ uploadUrl: UPLOAD_URL }), new Response(null, { status: 202 }), Response.json(book, { status: 201 }),
+    ], '', true, undefined, CHUNK_SIZE);
+    await provider.uploadFile('', file, progress);
+    expect(urlPaths(urls())).toEqual([
+      '/root:/A%20%23%25.epub:/createUploadSession', '/upload', '/upload',
+      '/items/renamed-id', '/root:/A%20%23%25.epub', '/items/book-id/createUploadSession', '/upload', '/upload',
+    ]);
+    expect(init(3)).toMatchObject({ method: 'DELETE' });
+    expect(JSON.parse(String(init(5)?.body))).toEqual({ item: { '@microsoft.graph.conflictBehavior': 'replace' } });
+    expect(progress.mock.calls).toEqual([
+      [CHUNK_SIZE, file.size], [file.size, file.size], [CHUNK_SIZE, file.size], [file.size, file.size],
+    ]);
   });
 });
 
@@ -588,7 +610,7 @@ describe('OneDriveProvider app books', () => {
       '/special/approot', '/items/drive!app:/Books', '/special/approot',
       '/root:/Apps/Folio%20Reader/Books/A%20%23%25.epub:/createUploadSession',
     ]);
-    expect(JSON.parse(String(init(3)?.body))).toEqual({ item: { name: file.name, '@microsoft.graph.conflictBehavior': 'fail' } });
+    expect(JSON.parse(String(init(3)?.body))).toEqual({ item: { name: file.name, '@microsoft.graph.conflictBehavior': 'rename' } });
     expect(options.getAccessToken.mock.calls).toEqual([[], [], [], []]);
     expect(options.authenticate).not.toHaveBeenCalled();
   });

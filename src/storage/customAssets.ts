@@ -28,6 +28,42 @@ export function sanitizeFontFamilyName(fileName: string): string {
   return cleaned || 'CustomFont';
 }
 
+/**
+ * Some sfnt fonts ship `maxp.maxZones = 0`, which makes Firefox log
+ * "maxp: Bad maxZones: 0" for every face load (rendering still works).
+ * For plain TTF/OTTO data, patch that one field to 1 in a copy; anything
+ * unrecognized (WOFF/WOFF2, truncated, no maxp) is returned unchanged.
+ */
+export function sanitizeSfntMaxZones(data: ArrayBuffer | Uint8Array): ArrayBuffer {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const unchanged = (): ArrayBuffer => data instanceof Uint8Array
+    ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+    : data;
+  if (bytes.byteLength < 28) return unchanged();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const sfntVersion = view.getUint32(0);
+  const isSfnt = sfntVersion === 0x00010000 || // TrueType
+    sfntVersion === 0x4f54544f || // OTTO (CFF)
+    sfntVersion === 0x74727565 || // 'true'
+    sfntVersion === 0x74797031; // 'typ1'
+  if (!isSfnt) return unchanged();
+  const numTables = view.getUint16(4);
+  for (let i = 0; i < numTables; i++) {
+    const record = 12 + i * 16;
+    if (record + 16 > bytes.byteLength) return unchanged();
+    const tag = String.fromCharCode(bytes[record]!, bytes[record + 1]!, bytes[record + 2]!, bytes[record + 3]!);
+    if (tag !== 'maxp') continue;
+    const offset = view.getUint32(record + 8);
+    const length = view.getUint32(record + 12);
+    if (length < 16 || offset + 16 > bytes.byteLength) return unchanged();
+    if (view.getUint16(offset + 14) !== 0) return unchanged();
+    const copy = bytes.slice();
+    new DataView(copy.buffer).setUint16(offset + 14, 1);
+    return copy.buffer as ArrayBuffer;
+  }
+  return unchanged();
+}
+
 export function sanitizeAssetIdSegment(fileName: string): string {
   const cleaned = fileName
     .trim()
@@ -66,7 +102,7 @@ export async function registerFontAssetInBrowser(asset: CustomAssetRecord): Prom
   try {
     const faces = isFontPackage(asset.fileName)
       ? await loadFontPackageFaces(asset)
-      : [await new FontFace(asset.name, asset.data ?? (await asset.blob.arrayBuffer())).load()];
+      : [await new FontFace(asset.name, sanitizeSfntMaxZones(asset.data ?? (await asset.blob.arrayBuffer()))).load()];
     installFontFaces(asset.id, sig, faces);
     return true;
   } catch {
@@ -78,7 +114,7 @@ async function loadFontPackageFaces(asset: CustomAssetRecord) {
   const { readFontFamilyPackage } = await import('./fontFamilyPackage');
   const parts = await readFontFamilyPackage(asset.blob);
   if (typeof FontFace === 'undefined') return [];
-  return Promise.all(parts.map(({ data, weight, style }) => new FontFace(asset.name, data, { weight, style }).load()));
+  return Promise.all(parts.map(({ data, weight, style }) => new FontFace(asset.name, sanitizeSfntMaxZones(data), { weight, style }).load()));
 }
 
 function installFontFaces(assetId: string, sig: string, faces: FontFace[]): void {

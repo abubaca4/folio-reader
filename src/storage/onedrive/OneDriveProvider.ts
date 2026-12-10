@@ -115,9 +115,9 @@ function isAbortError(err: unknown): boolean {
 
 /**
  * Whether an upload create attempt failed because the name is already taken.
- * Graph reports this as 409 CONFLICT, but session creation with
- * conflictBehavior=fail can also surface as 400 invalidRequest; callers only
- * treat it as a conflict after probing that a file really exists there.
+ * Graph reports this as 409 CONFLICT, but it can also surface as 400
+ * invalidRequest; callers only treat it as a conflict after probing that a
+ * file really exists there.
  */
 function isUploadConflict(err: unknown): boolean {
   return err instanceof CloudStorageError &&
@@ -545,9 +545,12 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   ): Promise<URL> {
     const session = await this.graph('create upload session', `${target}/createUploadSession`, {
       method: 'POST', headers: JSON_HEADERS, signal,
+      // New-file sessions use 'rename' like the Graph SDK: 'fail' is rejected
+      // with 400 invalidRequest on personal drives. If Graph renamed a
+      // conflicting file, uploadInSession deletes the copy and falls back.
       body: JSON.stringify({ item: replacing
         ? { '@microsoft.graph.conflictBehavior': 'replace' }
-        : { name: file.name, '@microsoft.graph.conflictBehavior': 'fail' } }),
+        : { name: file.name, '@microsoft.graph.conflictBehavior': 'rename' } }),
     });
     const { uploadUrl } = await session.json() as { uploadUrl?: string };
     const url = parseAbsoluteUrl(uploadUrl);
@@ -576,6 +579,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   ): Promise<void> {
     let url = await this.createUploadSession(target, file, replacing, signal);
     let completed = false;
+    let completedItem: { id?: string; name?: string } | null = null;
     let start = 0;
     let failures = 0;
     let recreations = 0;
@@ -622,8 +626,13 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
           if (nextOffset !== null && nextOffset < file.size) start = nextOffset;
           continue;
         }
-        discard(response);
         const final = end === file.size;
+        if (final && (response.status === 200 || response.status === 201)) {
+          completedItem = await response.json()
+            .then((v) => v as { id?: string; name?: string })
+            .catch(() => null);
+        }
+        discard(response);
         if (final ? response.status !== 200 && response.status !== 201 : response.status !== 202) {
           throw error('UNKNOWN', response.status, 'Unexpected OneDrive upload fragment status');
         }
@@ -631,6 +640,18 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
         failures = 0;
         start = end;
         onProgress?.(end, file.size);
+      }
+      if (!replacing && completedItem?.name && completedItem.name !== file.name) {
+        // The 'rename' session silently renamed a conflicting file; remove the
+        // copy and let uploadFile fall back to the replace flow.
+        if (completedItem.id) {
+          try {
+            discard(await this.graph('delete renamed upload', itemUrl(completedItem.id), { method: 'DELETE' }));
+          } catch {
+            console.warn('[OneDrive] Could not delete renamed upload copy', { operation: 'delete renamed upload' });
+          }
+        }
+        throw error('CONFLICT', 409);
       }
     } finally {
       if (!completed) {

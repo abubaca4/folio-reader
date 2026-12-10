@@ -3,13 +3,20 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Fix OneDrive `createUploadSession` 400 for >250 MB uploads (baseline `9d842a8`, `0.42.5`).
+- **Active Task**: Fix OneDrive session creation still returning 400 with `fail`, and Firefox `maxZones` font warning (baseline `a5348f3`, `0.42.6`).
 
 ## Active Work Plan (File-Level)
 
+- [x] `src/storage/onedrive/OneDriveProvider.ts` — use the SDK's `rename` conflict behavior for new-file sessions; if the completed item was renamed, delete the copy and fall back to replace.
+- [x] `src/storage/onedrive/OneDriveProvider.test.ts` — cover rename-session creation and renamed-copy cleanup falling back to replace.
+- [x] `src/storage/customAssets.ts`, `src/storage/customAssets.test.ts` — patch sfnt `maxp.maxZones` 0 → 1 in a copy at FontFace registration (plain TTF/OTTO only, bounds-checked).
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification. (Leave the pre-existing unstaged `.gitignore` change untouched.)
+
+Previous milestone: OneDrive root-path upload sessions (`0.42.5`, baseline `9d842a8`):
+
 - [x] `src/storage/onedrive/OneDriveProvider.ts` — create new-file upload sessions via the SDK's root-path form (`root:/{path}:/createUploadSession`, approot path resolved from `parentReference` in app mode), drop `fileSize` from the session body, and upload create-first (conflict → probe existing → replace) to remove the expected-404 probe.
 - [x] `src/storage/onedrive/OneDriveProvider.test.ts` — cover root-path session URLs (drive root, drive subfolder, app folder), create-first small PUT, and conflict-to-replace sessions.
-- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification. (Leave the pre-existing unstaged `.gitignore` change untouched.)
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification.
 
 Previous milestone: OneDrive Books nesting and upload ceiling (`0.42.4`, baseline `6fe1e75`):
 
@@ -165,6 +172,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **OneDrive rename sessions + sfnt maxZones patch (`0.42.6`, baseline `a5348f3`)**: `npm test` (300/300), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Live retest showed root-path session creation still 400 `invalidRequest` with `conflictBehavior: 'fail'` in both modes (the following 404 was our conflict-probe fallback); new-file sessions now use the SDK's `'rename'` and delete/rename-detect via the completed item name before falling back to replace. Verified against the real `inglobalb.ttf`: only it has `maxp.maxZones = 0`, patched to 1 in a copy at FontFace registration. Live retest with the 259 MB file still needed. Startup entry: 244.68 kB raw / 69.51 kB gzip.
 
 - **OneDrive root-path upload sessions (`0.42.5`, baseline `9d842a8`)**: `npm test` (297/297), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Live user report `createUploadSession` 400 `invalidRequest` reproduced by construction: we used `items/{parentId}:/{name}:/createUploadSession`, while the Graph JS SDK creates new-file sessions via `root:/{path}:/createUploadSession` — switched to the root-path form (approot path from `parentReference` in app mode, item form only as fallback), dropped `fileSize` from the body, and made uploads create-first so new files no longer emit the expected-404 existence probe. Still needs live retest with the 259 MB file in both modes. Startup entry: 243.99 kB raw / 69.23 kB gzip.
 
