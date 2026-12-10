@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Remove Yandex Disk from the WebDAV connection description (baseline `5fb50ad`, `0.42.2`).
+- **Active Task**: Check WebDAV parent listings before MKCOL so sync stops emitting 405s (baseline `bfd9012`, `0.42.3`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/storage/webdav/WebDavProvider.ts` — list the parent collection (`PROPFIND Depth: 1`) before every MKCOL; create only when the target is absent from the listing, keep MKCOL 405 race fallback.
+- [x] `src/storage/webdav/WebDavProvider.test.ts` — cover existing-folder (no MKCOL), missing-folder (MKCOL), and indeterminate-listing fallback flows.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification.
+
+Previous milestone: WebDAV description (`0.42.2`, baseline `5fb50ad`):
 
 - [x] `src/i18n/{en,ru}.ts` — drop Yandex Disk from the WebDAV provider description.
 - [x] `docs/ROADMAP.md` — document that Yandex Disk WebDAV requires a paid plan and browser CORS is unsupported; keep it as a future native API provider.
@@ -147,6 +153,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **WebDAV parent-listing MKCOL probe (`0.42.3`, baseline `bfd9012`)**: `npm test` (292/292), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Sync folder ensures, book-root creation in `testConnection`, and user `createFolder` now list the parent (`PROPFIND Depth: 1`) and MKCOL only when the target is absent, so an existing tree no longer emits 405s; sibling folders found in a listing are cached in `ensuredFolders`, keeping it to one listing per parent per provider lifetime. Startup entry: 243.80 kB raw / 69.14 kB gzip.
 
 - **WebDAV description (`0.42.2`, baseline `5fb50ad`)**: `npm test` (292/292), `npm run typecheck`, and `npm run build` passed. The WebDAV provider description no longer mentions Yandex Disk; the roadmap records that its WebDAV requires a paid business plan and does not support browser CORS, keeping Yandex only as a future native API provider. Startup entry: 243.80 kB raw / 69.13 kB gzip.
 

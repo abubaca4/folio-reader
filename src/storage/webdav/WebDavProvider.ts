@@ -153,6 +153,11 @@ function parseTimestampMs(raw: string | null | undefined): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function normalizeDecodedCollectionPath(path: string): string {
+  const trimmed = path.replace(/\/+$/, '');
+  return trimmed || '/';
+}
+
 function parseSizeBytes(raw: string | null | undefined): number {
   if (!raw) return 0;
   const parsed = Number.parseInt(raw.trim(), 10);
@@ -446,6 +451,79 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     return new WebDavApiError(`WebDAV ${context} failed (${response.status})`, response.status, code, rawDetail);
   }
 
+  /**
+   * Lists the parent collection (`PROPFIND Depth: 1`) of `collectionUrl`.
+   * Returns `null` when the listing is indeterminate (non-207 response, network
+   * failure, or unparsable body) so callers can fall back to the legacy MKCOL
+   * attempt, which tolerates an already-existing collection via 405.
+   */
+  private async listParentCollectionEntries(collectionUrl: string): Promise<CloudFileEntry[] | null> {
+    const collUrl = new URL(collectionUrl);
+    const collectionPath = collUrl.pathname.replace(/\/+$/, '');
+    const parentPath = collectionPath.slice(0, collectionPath.lastIndexOf('/') + 1);
+    const parentUrl = `${collUrl.origin}${parentPath}`;
+
+    let response: Response;
+    try {
+      response = await this.performFetch(parentUrl, {
+        method: 'PROPFIND',
+        headers: {
+          ...this.getAuthHeaders(),
+          Depth: '1',
+          'Content-Type': 'application/xml; charset=utf-8',
+        },
+        body: PROPFIND_BODY,
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+      return null;
+    }
+    if (!response.ok && response.status !== 207) {
+      return null;
+    }
+    const xmlText = await response.text();
+    try {
+      return parsePropfindXmlResponses({
+        xmlText,
+        requestUrl: parentUrl,
+        booksRootDecodedPath: decodePathname(parentPath).replace(/\/+$/, ''),
+        queriedDecodedPath: decodePathname(parentPath),
+        skipQueriedSelf: true,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether `collectionUrl` appears in its parent collection's listing:
+   * `true`/`false` from a successful listing, `null` when indeterminate.
+   * Listing the (existing) parent instead of probing the collection itself
+   * keeps both the exists and absent cases free of error-status requests.
+   */
+  private async collectionExistsInParentListing(collectionUrl: string): Promise<boolean | null> {
+    const entries = await this.listParentCollectionEntries(collectionUrl);
+    if (!entries) return null;
+    const target = normalizeDecodedCollectionPath(decodePathname(new URL(collectionUrl).pathname));
+    return entries.some((entry) => normalizeDecodedCollectionPath(entry.id) === target);
+  }
+
+  /** Marks every sync subfolder found in a parent listing as already ensured. */
+  private cacheDiscoveredSyncFolders(entries: CloudFileEntry[]): void {
+    const syncRoot = normalizeDecodedCollectionPath(
+      decodePathname(new URL(this.buildSyncUrl('', true)).pathname)
+    );
+    for (const entry of entries) {
+      if (!entry.isFolder) continue;
+      const entryPath = normalizeDecodedCollectionPath(entry.id);
+      if (entryPath === syncRoot) {
+        this.ensuredFolders.add('');
+      } else if (entryPath.startsWith(`${syncRoot}/`)) {
+        this.ensuredFolders.add(entryPath.slice(syncRoot.length + 1));
+      }
+    }
+  }
+
   async isAuthenticated(): Promise<boolean> {
     return Boolean(this.normalizedBaseUrl);
   }
@@ -461,8 +539,9 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
   /**
    * Two-step connection verification:
    * 1. Probes base WebDAV URL (`PROPFIND Depth: 0` with trailing `/`).
-   * 2. If `booksRootPath` is set and returns `404`, attempts segment-by-segment `MKCOL`
-   *    (reporting a clear `SUBFOLDER_CREATE_FAILED` error on read-only `403`/`405` failures).
+   * 2. If `booksRootPath` is set, checks the parent listing first and only
+   *    `MKCOL`s the segments that are actually missing (reporting a clear
+   *    `SUBFOLDER_CREATE_FAILED` error on read-only `403` failures).
    */
   async testConnection(): Promise<void> {
     const propfindInit = (): RequestInit => ({
@@ -485,12 +564,18 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     }
 
     const subfolderUrl = this.buildSubpathCollectionUrl(this.booksRootPath);
-    const subResp = await this.performFetch(subfolderUrl, propfindInit());
-    if (subResp.ok || subResp.status === 207) {
+    const subfolderKnown = await this.collectionExistsInParentListing(subfolderUrl);
+    if (subfolderKnown === true) {
       return;
     }
-    if (subResp.status !== 404) {
-      throw await this.buildHttpError(subResp, 'testConnection(subfolder)');
+    if (subfolderKnown === null) {
+      const subResp = await this.performFetch(subfolderUrl, propfindInit());
+      if (subResp.ok || subResp.status === 207) {
+        return;
+      }
+      if (subResp.status !== 404) {
+        throw await this.buildHttpError(subResp, 'testConnection(subfolder)');
+      }
     }
 
     const segments = this.booksRootPath.split('/').filter(Boolean);
@@ -498,6 +583,10 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     for (let i = 0; i < segments.length; i++) {
       const prefix = segments.slice(0, i + 1).join('/');
       const mkUrl = this.buildSubpathCollectionUrl(prefix);
+      if ((await this.collectionExistsInParentListing(mkUrl)) === true) {
+        saw405 = false;
+        continue;
+      }
       const mkResp = await this.performFetch(mkUrl, {
         method: 'MKCOL',
         headers: this.getAuthHeaders(),
@@ -694,6 +783,9 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     }
     const targetRel = joinRelativePosixPath(parentPath, validName);
     const url = this.buildBooksUrl(targetRel, true);
+    if ((await this.collectionExistsInParentListing(url)) === true) {
+      throw new WebDavApiError(`Folder already exists: ${targetRel}`, 405, 'CONFLICT');
+    }
     const response = await this.performFetch(url, {
       method: 'MKCOL',
       headers: this.getAuthHeaders(),
@@ -798,12 +890,22 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     if (this.ensuredFolders.has(normSub)) return;
 
     const url = this.buildSyncUrl(normSub, true);
+    // List the parent collection first: only MKCOL when this folder is absent
+    // from the listing, so an existing sync tree produces no 405 responses.
+    // Folders discovered in the listing are cached for sibling ensures.
+    const entries = await this.listParentCollectionEntries(url);
+    if (entries) {
+      this.cacheDiscoveredSyncFolders(entries);
+      if (this.ensuredFolders.has(normSub)) return;
+    }
+
     const response = await this.performFetch(url, {
       method: 'MKCOL',
       headers: this.getAuthHeaders(),
     });
 
-    // RFC 4918: 201 Created = created; 405 Method Not Allowed (or 301) = collection already exists.
+    // RFC 4918: 201 Created = created; 405 Method Not Allowed (or 301) = collection
+    // already exists (kept as a race/indeterminate-listing fallback).
     if (response.ok || response.status === 405 || response.status === 301) {
       this.ensuredFolders.add(normSub);
       return;

@@ -42,6 +42,32 @@ const nodeCompute: HeavyComputeAdapter = {
   },
 };
 
+function buildPropfindListingXml(
+  selfHref: string,
+  children: Array<{ href: string; isFolder: boolean; size?: number }>
+): string {
+  const response = (href: string, props: string) =>
+    `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+  return `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">${response(
+    selfHref,
+    '<d:resourcetype><d:collection/></d:resourcetype>'
+  )}${children
+    .map((child) =>
+      response(
+        child.href,
+        child.isFolder
+          ? '<d:resourcetype><d:collection/></d:resourcetype>'
+          : `<d:resourcetype/><d:getcontentlength>${child.size ?? 0}</d:getcontentlength>`
+      )
+    )
+    .join('')}</d:multistatus>`;
+}
+
+function parentPathname(pathname: string): string {
+  const trimmed = pathname.replace(/\/+$/, '');
+  return trimmed.slice(0, trimmed.lastIndexOf('/') + 1);
+}
+
 function createMemoryStorage(): DropboxKeyValueStorage {
   const map = new Map<string, string>();
   return {
@@ -200,15 +226,26 @@ describe('WebDavProvider & WebDAV Integration', () => {
     expect(chunks.reduce((sum, c) => sum + c.byteLength, 0)).toBe(5);
   });
 
-  it('creates sync collections via MKCOL (handling 405 already-exists), PUTs/GETs/DELETEs, and maps HTTP & network errors', async () => {
+  it('creates sync collections via MKCOL only when absent from the parent listing, PUTs/GETs/DELETEs, and maps HTTP & network errors', async () => {
     const collections = new Set<string>();
     const files = new Map<string, Uint8Array>();
+    const mkcolAttempts: string[] = [];
 
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const pathname = new URL(String(input)).pathname;
       const method = init?.method ?? 'GET';
 
+      if (method === 'PROPFIND') {
+        if (pathname !== '/dav/' && !collections.has(pathname)) {
+          return new Response('Not found', { status: 404 });
+        }
+        const children = [...collections]
+          .filter((c) => c !== pathname && parentPathname(c) === pathname)
+          .map((href) => ({ href, isFolder: true }));
+        return new Response(buildPropfindListingXml(pathname, children), { status: 207 });
+      }
       if (method === 'MKCOL') {
+        mkcolAttempts.push(pathname);
         if (collections.has(pathname)) {
           return new Response('Already exists', { status: 405 });
         }
@@ -232,7 +269,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
       throw new Error(`Unexpected ${method} ${pathname}`);
     });
 
-    // Pre-populate /.cloudreader/ so MKCOL returns 405 Method Not Allowed (must succeed cleanly)
+    // Pre-populate /.cloudreader/ so it appears in the /dav/ parent listing (must not MKCOL it)
     collections.add('/dav/.cloudreader/');
 
     const provider = new WebDavProvider({
@@ -244,6 +281,8 @@ describe('WebDavProvider & WebDAV Integration', () => {
     const payload = new TextEncoder().encode('hello-webdav');
     await provider.writeSyncFile('fonts/custom.woff2', payload, 'font/woff2');
     expect(collections.has('/dav/.cloudreader/fonts/')).toBe(true);
+    // Existing .cloudreader/ was seen in the parent listing: MKCOL only for the missing fonts/
+    expect(mkcolAttempts).toEqual(['/dav/.cloudreader/fonts/']);
     expect(await provider.readSyncFile('fonts/custom.woff2')).toEqual(payload);
     await provider.deleteSyncFile('fonts/custom.woff2');
     expect(await provider.readSyncFile('fonts/custom.woff2')).toBeNull();
@@ -304,27 +343,32 @@ describe('WebDavProvider & WebDAV Integration', () => {
     expect(fetchFn).not.toHaveBeenCalled();
     fetchFn.mockResolvedValueOnce(new Response(null, { status: 404 }));
     expect(await provider.readVersionedSyncFile!(path)).toEqual({ data: null, version: null });
-    fetchFn.mockResolvedValueOnce(new Response(null, { status: 201 })) // MKCOL
+    fetchFn
+      .mockResolvedValueOnce(new Response(buildPropfindListingXml('/dav/', []), { status: 207 })) // parent listing: sync/ absent
+      .mockResolvedValueOnce(new Response(null, { status: 201 })) // MKCOL
       .mockResolvedValueOnce(new Response(null, { status: 201 }));
     await provider.writeVersionedSyncFile!(path, bytes, null, 'application/gzip');
     const headersAt = (i: number) => new Headers(fetchFn.mock.calls[i]![1]?.headers);
-    expect(headersAt(2).get('If-None-Match')).toBe('*');
-    expect(headersAt(2).has('If-Match')).toBe(false);
-    expect(headersAt(2).get('Content-Type')).toBe('application/gzip');
+    expect(fetchFn.mock.calls[1]).toMatchObject(['https://nas.test/dav/', { method: 'PROPFIND' }]);
+    expect(headersAt(1).get('Depth')).toBe('1');
+    expect(fetchFn.mock.calls[2]).toMatchObject(['https://nas.test/dav/sync/', { method: 'MKCOL' }]);
+    expect(headersAt(3).get('If-None-Match')).toBe('*');
+    expect(headersAt(3).has('If-Match')).toBe(false);
+    expect(headersAt(3).get('Content-Type')).toBe('application/gzip');
     fetchFn.mockResolvedValueOnce(new Response(bytes, { headers: { ETag: '"r1"' } }));
     const snapshot = await provider.readVersionedSyncFile!(path);
     expect(snapshot).toEqual({ data: bytes, version: '"r1"' });
-    expect(fetchFn.mock.calls[3]).toMatchObject([`https://nas.test/dav/sync/${path}`, { method: 'GET', cache: 'no-store' }]);
+    expect(fetchFn.mock.calls[4]).toMatchObject([`https://nas.test/dav/sync/${path}`, { method: 'GET', cache: 'no-store' }]);
     fetchFn.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await provider.writeVersionedSyncFile!(path, bytes, snapshot.version);
-    expect(fetchFn.mock.calls[4]).toMatchObject([`https://nas.test/dav/sync/${path}`, { method: 'PUT', body: bytes }]);
-    expect(headersAt(4).get('If-Match')).toBe('"r1"');
-    expect(headersAt(4).has('If-None-Match')).toBe(false);
+    expect(fetchFn.mock.calls[5]).toMatchObject([`https://nas.test/dav/sync/${path}`, { method: 'PUT', body: bytes }]);
+    expect(headersAt(5).get('If-Match')).toBe('"r1"');
+    expect(headersAt(5).has('If-None-Match')).toBe(false);
     for (const [expected, status] of [[null, 412], ['"stale"', 412], ['"deleted"', 404], ['"changed"', 409]] as const) {
       fetchFn.mockResolvedValueOnce(new Response(null, { status }));
       await expect(provider.writeVersionedSyncFile!(path, bytes, expected)).rejects.toMatchObject({ status, code: 'CONFLICT' });
     }
-    expect(fetchFn).toHaveBeenCalledTimes(9);
+    expect(fetchFn).toHaveBeenCalledTimes(10);
   });
 
   it.each([null, 'W/"weak"', 'unquoted', '*', '"a", "b"'])('refuses unsafe WebDAV validator %s', async (etag) => {
@@ -353,10 +397,18 @@ describe('WebDavProvider & WebDAV Integration', () => {
       const path = url.pathname;
 
       if (method === 'PROPFIND') {
-        return new Response(
-          '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>',
-          { status: 207 }
-        );
+        if (path !== '/dav/' && !collections.has(path)) {
+          return new Response(null, { status: 404 });
+        }
+        const children = [
+          ...[...collections]
+            .filter((c) => c !== path && parentPathname(c) === path)
+            .map((href) => ({ href, isFolder: true })),
+          ...[...davFiles.keys()]
+            .filter((f) => parentPathname(f) === path)
+            .map((href) => ({ href, isFolder: false, size: davFiles.get(href)!.byteLength })),
+        ];
+        return new Response(buildPropfindListingXml(path, children), { status: 207 });
       }
       if (method === 'MKCOL') {
         if (collections.has(path)) return new Response(null, { status: 405 });
@@ -537,7 +589,8 @@ describe('WebDavProvider & WebDAV Integration', () => {
     expect(isBlockedMixedContentWebDavUrl('http://127.0.0.1:8080/dav', 'https:')).toBe(false);
     expect(isBlockedMixedContentWebDavUrl('http://nas.local/dav', 'http:')).toBe(false);
 
-    // 2. Two-step testConnection(): base 207, missing nested subfolder 404 -> segment MKCOL -> 201
+    // 2. Two-step testConnection(): base 207, parent listings show Library exists but
+    // Fiction is missing -> MKCOL only for the missing segment (no 405 for Library)
     const trace: string[] = [];
     const autoMkcolProvider = new WebDavProvider({
       baseUrl: 'https://nas.example.com/dav',
@@ -547,13 +600,13 @@ describe('WebDavProvider & WebDAV Integration', () => {
         const method = init?.method ?? 'GET';
         trace.push(`${method} ${url}`);
         if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/') {
-          return new Response('', { status: 207 });
+          return new Response(
+            buildPropfindListingXml('/dav/', [{ href: '/dav/Library/', isFolder: true }]),
+            { status: 207 }
+          );
         }
-        if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/Library/Fiction/') {
-          return new Response('', { status: 404 });
-        }
-        if (method === 'MKCOL' && url === 'https://nas.example.com/dav/Library/') {
-          return new Response('', { status: 405 }); // parent already exists
+        if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/Library/') {
+          return new Response(buildPropfindListingXml('/dav/Library/', []), { status: 207 });
         }
         if (method === 'MKCOL' && url === 'https://nas.example.com/dav/Library/Fiction/') {
           return new Response('', { status: 201 });
@@ -564,8 +617,9 @@ describe('WebDavProvider & WebDAV Integration', () => {
     await expect(autoMkcolProvider.testConnection()).resolves.toBeUndefined();
     expect(trace).toEqual([
       'PROPFIND https://nas.example.com/dav/',
-      'PROPFIND https://nas.example.com/dav/Library/Fiction/',
-      'MKCOL https://nas.example.com/dav/Library/',
+      'PROPFIND https://nas.example.com/dav/Library/',
+      'PROPFIND https://nas.example.com/dav/',
+      'PROPFIND https://nas.example.com/dav/Library/',
       'MKCOL https://nas.example.com/dav/Library/Fiction/',
     ]);
 
@@ -705,6 +759,13 @@ describe('WebDavProvider & WebDAV Integration', () => {
         const hdrs = new Headers(init?.headers);
         requests.push({ method, url, headers: hdrs });
 
+        if (method === 'PROPFIND') {
+          const self = new URL(url).pathname;
+          const children = self === '/dav/Library/'
+            ? [{ href: '/dav/Library/Existing/', isFolder: true }]
+            : [];
+          return new Response(buildPropfindListingXml(self, children), { status: 207 });
+        }
         if (method === 'MKCOL' && url.includes('/Existing/')) {
           return new Response('', { status: 405 });
         }
@@ -720,13 +781,19 @@ describe('WebDavProvider & WebDAV Integration', () => {
 
     expect(writable.canWrite).toBe(true);
 
-    // 1. createFolder -> MKCOL with trailing slash & 405 mapped to CONFLICT
+    // 1. createFolder -> parent listing first, then MKCOL with trailing slash;
+    // a name already in the parent listing is CONFLICT without any MKCOL
     await writable.createFolder('SciFi', 'New Folder');
+    expect(requests.at(-2)).toMatchObject({
+      method: 'PROPFIND',
+      url: 'https://nas.example.com/dav/Library/SciFi/',
+    });
     expect(requests.at(-1)).toMatchObject({
       method: 'MKCOL',
       url: 'https://nas.example.com/dav/Library/SciFi/New%20Folder/',
     });
     await expect(writable.createFolder('', 'Existing')).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(requests.some((r) => r.method === 'MKCOL' && r.url.includes('/Existing/'))).toBe(false);
     await expect(writable.createFolder('', '../Bad')).rejects.toMatchObject({ code: 'INVALID_PATH' });
 
     // 2. uploadFile -> PUT with progress
