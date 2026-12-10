@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Skip the local test-books manifest in release builds (baseline `655d472`, `0.42.1`).
+- **Active Task**: Remove Yandex Disk from the WebDAV connection description (baseline `5fb50ad`, `0.42.2`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/i18n/{en,ru}.ts` — drop Yandex Disk from the WebDAV provider description.
+- [x] `docs/ROADMAP.md` — document that Yandex Disk WebDAV requires a paid plan and browser CORS is unsupported; keep it as a future native API provider.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification.
+
+Previous milestone: Release-safe dev test books (`0.42.1`, baseline `655d472`):
 
 - [x] `vite.config.ts`, `vitest.config.ts`, `src/vite-env.d.ts` — add the compile-time `__DEV_TEST_BOOKS__` flag and keep the endpoint plugin out of production builds.
 - [x] `src/components/LibraryView.tsx` — request `./__dev-test-books/manifest.json` only in non-production builds.
@@ -141,6 +147,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **WebDAV description (`0.42.2`, baseline `5fb50ad`)**: `npm test` (292/292), `npm run typecheck`, and `npm run build` passed. The WebDAV provider description no longer mentions Yandex Disk; the roadmap records that its WebDAV requires a paid business plan and does not support browser CORS, keeping Yandex only as a future native API provider. Startup entry: 243.80 kB raw / 69.13 kB gzip.
 
 - **Release-safe dev test books (`0.42.1`, baseline `655d472`)**: `npm test` (292/292), `npm run typecheck`, `npm run build`, and `git diff --check` passed. The production `dist/` contains no `__dev-test-books` references, while a `--mode development` build still includes the endpoint and Library picker. Startup entry: 243.83 kB raw / 69.17 kB gzip.
 

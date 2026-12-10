@@ -79,7 +79,7 @@ export const ru: Record<TranslationKey, string> = {
   'library.back': 'Назад',
   'library.providerTypeLabel': 'Тип хранилища',
   'library.providerDescDropbox': 'Книги + Синхр. · 2 ГБ бесплатно, вход через OAuth',
-  'library.providerDescWebdav': 'Книги + Синхр. · Домашний NAS, Nextcloud, Яндекс.Диск',
+  'library.providerDescWebdav': 'Книги + Синхр. · Домашний NAS, Nextcloud',
   'library.providerDescOnedrive': 'Книги + Синхр. · Личная учётная запись Microsoft',
   'library.editOnedrive': 'Редактировать подключение OneDrive',
   'library.onedriveBooksRoot': 'Расположение книг',

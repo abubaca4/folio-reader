@@ -77,7 +77,7 @@ export const en = {
   'library.back': 'Back',
   'library.providerTypeLabel': 'Provider Type',
   'library.providerDescDropbox': 'Books + Sync · 2 GB free, OAuth sign-in',
-  'library.providerDescWebdav': 'Books + Sync · Self-hosted NAS, Nextcloud, Yandex Disk',
+  'library.providerDescWebdav': 'Books + Sync · Self-hosted NAS, Nextcloud',
   'library.providerDescOnedrive': 'Books + Sync · Personal Microsoft account',
   'library.editOnedrive': 'Edit OneDrive Connection',
   'library.onedriveBooksRoot': 'Book location',
