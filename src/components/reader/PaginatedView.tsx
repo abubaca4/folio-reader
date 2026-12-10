@@ -8,6 +8,7 @@ import {
   resolveAnchorInContainer,
 } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
+import { clampToScreenSize } from '@/reader/scrollChrome';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
 import {
   isInteractiveOrSelectionTap,
@@ -146,8 +147,9 @@ export function PaginatedView({
     const padBottom = Number.parseFloat(cs.paddingBottom) || 0;
     const padX = padLeft + padRight;
     const padY = padTop + padBottom;
-    const rawW = Number.isFinite(rect.width) ? rect.width : 640;
-    const rawH = Number.isFinite(rect.height) ? rect.height : 520;
+    const fallbackW = Number.isFinite(rect.width) ? rect.width : 640;
+    const fallbackH = Number.isFinite(rect.height) ? rect.height : 520;
+    const [rawW, rawH] = clampToScreenSize(fallbackW, fallbackH);
     const nextW = Math.max(240, Math.floor(rawW - padX));
     const nextH = Math.max(180, Math.floor(rawH - padY));
     setLayout((prev) =>

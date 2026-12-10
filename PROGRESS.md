@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Fixed Books folder in OneDrive app mode; Dropbox new connections default to a Books subfolder (baseline `2003daf`, `0.43.1`).
+- **Active Task**: Clamp paginated measurements to the physical screen so expanded browser viewports cannot stretch pages (baseline `5c20220`, `0.43.2`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/reader/scrollChrome.ts`, `src/components/reader/PaginatedView.tsx` — clamp measured stage size to screen size / visual scale.
+- [x] `src/reader/scrollChrome.test.ts` — regression tests for expanded-viewport and zoomed-out clamping.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump patch, run checks and record verification.
+
+Previous milestone: fixed Books folder defaults (`0.43.1`, baseline `2003daf`):
 
 - [x] `src/components/library/CloudConnectionsModal.tsx`, `src/i18n/{en,ru}.ts` — hide OneDrive subfolder field in app mode (fixed Books root, stored subpaths preserved); default new Dropbox subfolder to `Books` (field stays editable: clearing it restores root/auto-apply for custom Full Dropbox apps; the shipped app token is App Folder-only, so no root mode is offered).
 - [x] `src/components/library/CloudConnectionsModal.test.ts` — cover hidden app-mode subfolder and preserved stored subpath on save.
@@ -199,6 +205,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Paginated screen-size clamp (`0.43.2`, baseline `5c20220`)**: `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check` passed. Paginated stage measurements are clamped to the physical screen size (scaled by visualViewport) so a browser-expanded viewport (Firefox full-page screenshot) cannot produce taller-than-screen pages; the reported incident at `6fcddc9` was not caused by that commit (font import only) and was likely a stuck expanded viewport in the tab, which a fresh PWA window avoided. Startup entry within budget.
 
 - **Fixed Books folder defaults (`0.43.1`, baseline `2003daf`)**: `npm test` (301/301), `npm run typecheck`, `npm run build`, and `git diff --check` passed. OneDrive app mode hides the subfolder field (fixed `approot/Books` root; previously stored subpaths still honored); new Dropbox connections preset the subfolder to `Books` while keeping the field editable (clearing it restores app-root + cloud-config auto-apply for custom Full Dropbox apps — the shipped app token is App Folder-only, so no drive-root mode is offered). Startup entry: 245.43 kB raw / 69.55 kB gzip.
 

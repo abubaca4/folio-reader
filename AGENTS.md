@@ -344,7 +344,7 @@ export interface ReadingAnchor {
 
 1. **Paginated Mode (1 page = 1 screen, zero vertical scroll)**:
 
-   * Renders only the active chapter, paginated into exact viewport-sized columns (`CSS multi-column` with `column-width` + `transform: translateX(...)` or measured viewport slices).
+   * Renders only the active chapter, paginated into exact viewport-sized columns (`CSS multi-column` with `column-width` + `transform: translateX(...)` or measured viewport slices; measured stage size is clamped to the physical screen size so a browser-expanded viewport from a full-page screenshot cannot stretch pages taller than the screen).
 
    * **Page-turn animations**: Configurable (`Slide`, `Fade`, `Page Flip / Cover` — AlReader-style GPU-composited cover/shadow page turn using `transform`, `opacity`, and `box-shadow` — and `None / Instant`).
 

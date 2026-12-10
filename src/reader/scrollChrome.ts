@@ -53,6 +53,22 @@ export function scrollDocumentBy(deltaY: number, behavior: ScrollBehavior = 'smo
   setDocumentScrollY(getDocumentScrollY() + deltaY);
 }
 
+/**
+ * Clamps a measured layout size to the physical screen size in CSS pixels at
+ * the current visual scale. Mobile browsers can transiently report a much
+ * taller viewport (e.g. Firefox Android full-page screenshots expand the
+ * viewport to the whole document and may not restore it for the tab), which
+ * would otherwise paginate against a taller-than-screen page.
+ */
+export function clampToScreenSize(width: number, height: number): [number, number] {
+  if (typeof window === 'undefined' || typeof screen === 'undefined') return [width, height];
+  const scale = window.visualViewport?.scale || 1;
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const maxWidth = screen.width > 0 ? screen.width / safeScale : width;
+  const maxHeight = screen.height > 0 ? screen.height / safeScale : height;
+  return [Math.min(width, maxWidth), Math.min(height, maxHeight)];
+}
+
 export function getDocumentViewportHeight(): number {
   if (typeof window === 'undefined') return 600;
   return window.innerHeight || document.documentElement?.clientHeight || 600;
