@@ -3,7 +3,7 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: None — real-book fullscreen drift fix committed as `0.44.5` (baseline `f655554`; verified on the user's book in MCP Edge + Firefox). Next: resume the next unfinished Phase 4.3a+ item below.
+- **Active Task**: Flow-based paginated rewrite committed as `0.45.0` on `experiment/paginated-offset-fullscreen` (master remains at pre-offset `0.43.4` + test fixes). Awaiting user's real-browser verification on the experiment branch before merging to master.
 
 ## Active Work Plan (File-Level)
 
@@ -21,6 +21,11 @@ Update after `0.44.4`: user still reproduces on the real book in BOTH Firefox an
 - [x] Reproduced on the user's real book via MCP Edge: estimated-units line-math renders a different first line in fullscreen (actual lines-per-column diverges from `H/lh` on real chapters); roundtrip in est units hid it. Anchor-first counting then exposed two more bugs: per-line fragment tops differing by 1px inflated counts ~2x (fixed by clustering), and `withinTop` double-counted the current shift (both rects already carry it).
 - [x] `src/components/reader/PaginatedView.tsx` — anchor-first preservation (usable-anchor guard vs chapter-start fallback captures, line-math fallback only); exact fractional line height everywhere (no rounding drift in transform); fractional line offset from measured within-column pixels so paragraph margins cannot shift the anchor off the viewport top. TEMP-DEBUG removed. Bump `0.44.5`.
 - [x] Regression test (anchor wins over line-math on height change); MCP re-verified on the real book in Edge AND Firefox: first-visible block identical across windowed/fullscreen cycles, tx roundtrips exactly (Edge) / within 0.4 line (Firefox).
+- [x] Full paginated rewrite (approved, `0.45.0` on experiment branch): CSS-column pagination replaced with flow layout — position is a pixel scroll offset snapped to line tops (paginated = snapped scrolling, like scroll modes). Pages are derived screenfuls for display/progress only; resize/fullscreen re-anchors the first visible line exactly and the viewport always shows a full screenful.
+  - [x] `src/components/reader/PaginatedView.tsx` — flow rendering (no columns/sentinel), scrollPx state, line-top cache + snapping, anchor-based resize preservation with ratio fallback, derived pageIndex/totalPages from content height, footnote preview by visible flow range.
+  - [x] `src/styles/app.css` — removed column-fill from paginated container.
+  - [x] Tests — paginated expectations updated to flow model (Y transforms, content-height page count); wheel/touch/keyboard/tap-zone semantics preserved. 315 green.
+  - [x] Verified MCP on the real book (Edge + Firefox, small window height ~485px stage): first-visible block identical across windowed/fullscreen/resize cycles, tx roundtrips (Firefox pixel-identical); width rewrap preserves block (≤1 line drift). Committed on experiment branch only — master remains pre-offset (`0.43.4` + test fixes) until user decides to merge.
 
 Firefox fullscreen preservation rewrite (`0.44.2`, baseline `13fc2ec`):
 

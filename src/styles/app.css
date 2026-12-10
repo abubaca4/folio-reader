@@ -847,7 +847,6 @@
 }
 
 .paginated-columns {
-  column-fill: auto;
   will-change: transform;
 }
 
