@@ -61,6 +61,7 @@ export interface SyncedReaderSettings {
   pageTurnAnimation: PageTurnAnimation;
   showProgressBarInFullscreen: boolean;
   showHeaderInFullscreen: boolean;
+  showCloudAppKeys: boolean;
   charsPerPage: number;
   tapZones: TapZoneGrid;
   themeMode: ThemeMode;

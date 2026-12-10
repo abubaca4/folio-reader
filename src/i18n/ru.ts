@@ -296,6 +296,7 @@ export const ru: Record<TranslationKey, string> = {
   'settings.charsPerPage': 'Размер условной страницы ({value} симв./стр.)',
   'settings.showProgressFullscreen': 'Показывать полосу прогресса с метками глав в полноэкранном режиме',
   'settings.showHeaderFullscreen': 'Показывать заголовок главы в полноэкранном режиме',
+  'settings.showCloudAppKeys': 'Показывать поля ключей приложений (Dropbox / OneDrive)',
   'settings.enableTapZones': 'Включить 9-зонную сетку нажатий (мобильный постраничный режим)',
   'settings.enableSwipe': 'Перелистывание горизонтальным свайпом',
   'settings.enablePinchZoom': 'Масштабирование шрифта щипком',

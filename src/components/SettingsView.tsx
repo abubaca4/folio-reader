@@ -713,6 +713,21 @@ export function SettingsView() {
             </div>
           </div>
         </div>
+
+        <label class="checkbox-row" style={{ marginTop: '10px' }}>
+          <input
+            type="checkbox"
+            data-testid="settings-show-cloud-app-keys"
+            checked={settings.showCloudAppKeys}
+            onChange={(e) =>
+              updateSettings((p) => ({
+                ...p,
+                showCloudAppKeys: (e.target as HTMLInputElement).checked,
+              }))
+            }
+          />
+          <span>{t('settings.showCloudAppKeys')}</span>
+        </label>
       </section>
 
       {/* Typography & Layout Controls */}

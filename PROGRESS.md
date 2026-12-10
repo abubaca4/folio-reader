@@ -3,9 +3,17 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Simplify cloud connection cards — keep the top sync select, move reconnect + metadata controls into edit forms (baseline `f0e6c49`, `0.42.8`).
+- **Active Task**: Hide cloud app-key fields by default behind a synced setting; allow OneDrive Client ID editing (baseline `1a1b117`, `0.43.0`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/types/reader.ts`, `src/storage/settingsStore.ts`, `src/components/SettingsView.tsx`, `src/i18n/{en,ru}.ts` — add synced `showCloudAppKeys` (default false) + Settings toggle.
+- [x] `src/components/library/CloudConnectionsModal.tsx` — gate Dropbox app-key and OneDrive client-ID fields in add/edit forms on the setting; show OneDrive Client ID in edit when enabled and pass it on save; add name fields to OneDrive add/edit and Dropbox add forms.
+- [x] `src/storage/connectionStore.ts` — `updateOneDriveConnection` accepts optional `clientId`/`displayName`; a changed ID/name redirects to re-authorization preserving the name; hydration keeps stored OneDrive display names and metadata flag.
+- [x] Tests (`CloudConnectionsModal.test.ts`, `onedrive/connection.test.ts`, settings shape) — default-hidden fields, enabled fields, client-ID change redirect, rename persistence.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump minor, run checks and record verification.
+
+Previous milestone: cloud connection card simplification (`0.42.8`, baseline `f0e6c49`):
 
 - [x] `src/components/library/CloudConnectionsModal.tsx` — remove per-card sync toggle buttons (top sync select kept); move Dropbox/OneDrive reconnect (and OneDrive write upgrade) into edit forms; move metadata catalog toggle + scan control from cards into Dropbox/WebDAV/OneDrive edit forms (extend toggle handler to OneDrive).
 - [x] `src/components/library/CloudConnectionsModal.test.ts`, `src/components/LibraryView.test.ts` — update flows: sync switching via the kept top select, metadata/reconnect inside edit forms.
@@ -185,6 +193,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Hidden app-key fields + OneDrive naming (`0.43.0`, baseline `1a1b117`)**: `npm test` (301/301), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Dropbox app-key and OneDrive client-ID fields are hidden by default in add/edit forms behind the synced `showCloudAppKeys` setting (Settings → General toggle); OneDrive Client ID is editable in the edit form when shown, with a changed ID re-authorizing under the new registration; connection names are settable for OneDrive (add + edit) and Dropbox add, and stored OneDrive display names now survive hydration/reconnect. Startup entry: 245.66 kB raw / 69.66 kB gzip.
 
 - **Cloud connection card simplification (`0.42.8`, baseline `f0e6c49`)**: `npm test` (299/299), `npm run typecheck`, `npm run build`, and `git diff --check` passed; `opencode mcp list` shows both Playwright servers connected under the migrated V2 config. Per-card sync toggle buttons removed (top sync-backend select kept and still drives the state-aware switch flow); reconnect and OneDrive write-upgrade moved into edit forms; metadata catalog toggle + scan moved from cards into Dropbox/WebDAV/OneDrive edit forms, with `metadataCatalogEnabled` now a real boolean on OneDrive configs (preserved across reconnect). Startup entry: 244.70 kB raw / 69.47 kB gzip.
 

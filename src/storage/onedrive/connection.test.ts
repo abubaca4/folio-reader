@@ -121,6 +121,30 @@ describe('OneDrive connection registry', () => {
     expect(store.getActiveSyncSourceId()).toBe(sourceId);
   });
 
+  it('renames a connection and re-authenticates under a new client ID preserving the name', async () => {
+    const { store, options } = setup();
+    const sourceId = 'onedrive:legacy';
+    options.storage.setItem('folio-reader-connections-v1', JSON.stringify({
+      connections: [{ sourceId, providerType: 'onedrive', displayName: 'OneDrive', clientId, booksSubfolder: 'Legacy', accountId: 'account-one', enabled: true, canWriteBooks: true }],
+      activeSyncSourceId: sourceId,
+    }));
+    expect(await store.updateOneDriveConnection({
+      sourceId, booksRoot: 'drive', booksSubfolder: 'Legacy', canWriteBooks: true, displayName: 'Renamed OD',
+    })).toBe('saved');
+    expect(store.getConnection(sourceId)).toMatchObject({ displayName: 'Renamed OD', clientId });
+
+    const newClientId = '22222222-3333-4444-8555-666666666666';
+    expect(await store.updateOneDriveConnection({
+      sourceId, booksRoot: 'drive', booksSubfolder: 'Legacy', canWriteBooks: true,
+      clientId: newClientId, displayName: 'Renamed OD',
+    })).toBe('redirecting');
+    expect(startOneDriveLogin).toHaveBeenLastCalledWith(newClientId, expect.any(String), 'account-one', true, 'drive');
+    vi.mocked(finishOneDriveLogin).mockResolvedValueOnce({ accountId: 'account-one', canReadDrive: true, canWriteBooks: true });
+    const replace = vi.fn();
+    expect(await store.completeOAuthRedirectCallback(callback, replace)).toMatchObject({ sourceId });
+    expect(store.getConnection(sourceId)).toMatchObject({ clientId: newClientId, displayName: 'Renamed OD' });
+  });
+
   it('leaves no enabled connection or Dropbox fallback on a failed Microsoft sign-in', async () => {
     const { store } = setup();
     await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '' });

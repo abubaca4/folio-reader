@@ -139,6 +139,7 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   pageTurnAnimation: 'slide',
   showProgressBarInFullscreen: true,
   showHeaderInFullscreen: false,
+  showCloudAppKeys: false,
   charsPerPage: 1024,
   tapZones: { ...DEFAULT_TAP_ZONES },
   themeMode: 'auto',
@@ -310,6 +311,10 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
       typeof raw.showHeaderInFullscreen === 'boolean'
         ? raw.showHeaderInFullscreen
         : DEFAULT_SYNCED_SETTINGS.showHeaderInFullscreen,
+    showCloudAppKeys:
+      typeof raw.showCloudAppKeys === 'boolean'
+        ? raw.showCloudAppKeys
+        : DEFAULT_SYNCED_SETTINGS.showCloudAppKeys,
     charsPerPage:
       typeof raw.charsPerPage === 'number'
         ? clampCharsPerPage(raw.charsPerPage, DEFAULT_SYNCED_SETTINGS.charsPerPage)
@@ -586,6 +591,7 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     pageTurnAnimation: settings.pageTurnAnimation,
     showProgressBarInFullscreen: settings.showProgressBarInFullscreen,
     showHeaderInFullscreen: settings.showHeaderInFullscreen,
+    showCloudAppKeys: settings.showCloudAppKeys,
     charsPerPage: settings.charsPerPage,
 
     tapZones: settings.tapZones,

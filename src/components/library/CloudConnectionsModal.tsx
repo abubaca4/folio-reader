@@ -17,6 +17,7 @@ import {
   useCloudConnections,
   type WebDavAuthConfig,
   type WebDavConnectionConfig,
+  useReaderSettings,
 } from '@/storage';
 import {
   getCloudSyncEngine,
@@ -65,6 +66,8 @@ async function hasLocalBookHistory(): Promise<boolean> {
 export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnectionsModalProps) {
   const { t } = useI18n();
   const [connState, connStore] = useCloudConnections();
+  const [readerSettings] = useReaderSettings();
+  const showAppKeys = readerSettings.showCloudAppKeys;
   const [authStatusMap, setAuthStatusMap] = useState<Record<string, boolean>>({});
   const [viewMode, setViewMode] = useState<ModalViewMode>('list');
   const [selectedProviderType, setSelectedProviderType] =
@@ -77,6 +80,8 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
   const localToastTimerRef = useRef<number | null>(null);
 
   const [draftAppKey, setDraftAppKey] = useState(DEFAULT_DROPBOX_APP_KEY);
+  const [draftDropboxName, setDraftDropboxName] = useState('');
+  const [draftOneDriveName, setDraftOneDriveName] = useState('');
   const [draftOneDriveClientId, setDraftOneDriveClientId] = useState(DEFAULT_ONEDRIVE_CLIENT_ID);
   const [editingOneDriveId, setEditingOneDriveId] = useState<string | null>(null);
   const [draftOneDriveBooksRoot, setDraftOneDriveBooksRoot] = useState<OneDriveBooksRoot>('app');
@@ -208,6 +213,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     sourceId: string;
     appKey: string;
     booksSubfolder: string;
+    displayName?: string;
   }) => {
     setConnectError(null);
     try {
@@ -215,7 +221,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
         sourceId: params.sourceId,
         appKey: params.appKey,
         booksSubfolder: params.booksSubfolder,
-        displayName: params.booksSubfolder ? `Dropbox (${params.booksSubfolder})` : 'Dropbox',
+        displayName: params.displayName?.trim() || (params.booksSubfolder ? `Dropbox (${params.booksSubfolder})` : 'Dropbox'),
       });
       if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
         window.location.assign(req.url);
@@ -252,6 +258,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     sourceId?: string;
     booksRoot?: OneDriveBooksRoot;
     canWriteBooks?: boolean;
+    displayName?: string;
   }) => {
     if (oneDriveAuthBusy) return;
     const showError = options.sourceId ? emitToast : setConnectError;
@@ -287,6 +294,8 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
 
   const openEditOneDriveForm = (conn: OneDriveConnectionConfig) => {
     setEditingOneDriveId(conn.sourceId);
+    setDraftOneDriveClientId(conn.clientId);
+    setDraftOneDriveName(conn.displayName);
     setDraftOneDriveBooksRoot(conn.booksRoot ?? 'drive');
     setDraftOneDriveSubfolder(conn.booksSubfolder);
     setDraftOneDriveCanWriteBooks(conn.canWriteBooks === true);
@@ -304,6 +313,8 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
         booksRoot: draftOneDriveBooksRoot,
         booksSubfolder: draftOneDriveSubfolder.trim(),
         canWriteBooks: draftOneDriveBooksRoot === 'drive' && draftOneDriveCanWriteBooks,
+        clientId: draftOneDriveClientId.trim(),
+        displayName: draftOneDriveName.trim(),
       });
       if (outcome === 'saved') setViewMode('list');
     } catch (err) {
@@ -327,6 +338,8 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
 
   const openAddConnectionView = () => {
     setConnectError(null);
+    setDraftDropboxName('');
+    setDraftOneDriveName('');
     resetWebDavDraft();
     setDraftOneDriveClientId(DEFAULT_ONEDRIVE_CLIENT_ID);
     setDraftOneDriveBooksRoot('app');
@@ -887,16 +900,18 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                       onInput={(e) => setDbEditName((e.currentTarget as HTMLInputElement).value)}
                     />
                   </label>
-                  <label class="settings-field" style={{ marginTop: '6px' }}>
-                    <span>{t('library.dropboxAppKey')}</span>
-                    <input
-                      type="text"
-                      class="text-input"
-                      data-testid="edit-dropbox-app-key-input"
-                      value={dbEditAppKey}
-                      onInput={(e) => setDbEditAppKey((e.currentTarget as HTMLInputElement).value)}
-                    />
-                  </label>
+                  {showAppKeys && (
+                    <label class="settings-field" style={{ marginTop: '6px' }}>
+                      <span>{t('library.dropboxAppKey')}</span>
+                      <input
+                        type="text"
+                        class="text-input"
+                        data-testid="edit-dropbox-app-key-input"
+                        value={dbEditAppKey}
+                        onInput={(e) => setDbEditAppKey((e.currentTarget as HTMLInputElement).value)}
+                      />
+                    </label>
+                  )}
                   <label class="settings-field" style={{ marginTop: '6px' }}>
                     <span>{t('library.dropboxSubfolder')}</span>
                     <input
@@ -1005,19 +1020,32 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
               {viewMode === 'add' && selectedProviderType === 'dropbox' && (
                 <div class="cloud-conn-card" data-testid="add-dropbox-form">
                   <label class="settings-field">
-                    <span>{t('library.dropboxAppKey')}</span>
+                    <span>{t('library.webdavName')}</span>
                     <input
                       type="text"
                       class="text-input"
-                      data-testid="dropbox-app-key-input"
-                      value={draftAppKey}
-                      placeholder="xxxxxxxxxxxxxxx"
-                      onInput={(e) => setDraftAppKey((e.currentTarget as HTMLInputElement).value)}
+                      data-testid="dropbox-name-input"
+                      value={draftDropboxName}
+                      placeholder="Dropbox"
+                      onInput={(e) => setDraftDropboxName((e.currentTarget as HTMLInputElement).value)}
                     />
-                    <span class="muted" style={{ fontSize: '0.76rem' }}>
-                      {t('library.dropboxAppKeyHint')}
-                    </span>
                   </label>
+                  {showAppKeys && (
+                    <label class="settings-field">
+                      <span>{t('library.dropboxAppKey')}</span>
+                      <input
+                        type="text"
+                        class="text-input"
+                        data-testid="dropbox-app-key-input"
+                        value={draftAppKey}
+                        placeholder="xxxxxxxxxxxxxxx"
+                        onInput={(e) => setDraftAppKey((e.currentTarget as HTMLInputElement).value)}
+                      />
+                      <span class="muted" style={{ fontSize: '0.76rem' }}>
+                        {t('library.dropboxAppKeyHint')}
+                      </span>
+                    </label>
+                  )}
                   <label class="settings-field" style={{ marginTop: '6px' }}>
                     <span>{t('library.dropboxSubfolder')}</span>
                     <input
@@ -1068,6 +1096,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                           sourceId: newSourceId,
                           appKey: draftAppKey,
                           booksSubfolder: draftSubfolder,
+                          ...(draftDropboxName.trim() ? { displayName: draftDropboxName.trim() } : {}),
                         });
                       }}
                     >
@@ -1090,13 +1119,26 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                         clientId: draftOneDriveClientId,
                         booksRoot: draftOneDriveBooksRoot,
                         booksSubfolder: draftOneDriveSubfolder,
+                        ...(draftOneDriveName.trim() ? { displayName: draftOneDriveName.trim() } : {}),
                         ...(draftOneDriveBooksRoot === 'drive' && draftOneDriveCanWriteBooks ? { canWriteBooks: true } : {}),
                       });
                     }
                   }}
                 >
-                  {!oneDriveEditId && (
-                    <label class="settings-field">
+                  <label class="settings-field">
+                    <span>{t('library.webdavName')}</span>
+                    <input
+                      type="text"
+                      class="text-input"
+                      data-testid="onedrive-name-input"
+                      value={draftOneDriveName}
+                      placeholder="OneDrive"
+                      disabled={oneDriveAuthBusy}
+                      onInput={(e) => setDraftOneDriveName(e.currentTarget.value)}
+                    />
+                  </label>
+                  {showAppKeys && (
+                    <label class="settings-field" style={{ marginTop: '6px' }}>
                       <span>{t('library.onedriveClientId')}</span>
                       <input
                         type="text"
@@ -1172,6 +1214,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             clientId: oneDriveEditConn.clientId,
                             booksSubfolder: oneDriveEditConn.booksSubfolder,
                             booksRoot: oneDriveEditConn.booksRoot ?? 'drive',
+                            displayName: oneDriveEditConn.displayName,
                             ...((oneDriveEditConn.booksRoot ?? 'drive') === 'drive' && oneDriveEditConn.canWriteBooks !== undefined
                               ? { canWriteBooks: oneDriveEditConn.canWriteBooks }
                               : {}),
