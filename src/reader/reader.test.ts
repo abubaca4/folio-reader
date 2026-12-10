@@ -745,6 +745,88 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
+  it('preserves absolute line position when stage height changes (fullscreen toggle)', async () => {
+    const meta = makeMeta({
+      pathHash: 'preserve-book',
+      chapterCount: 1,
+      chapterWeights: [1500],
+      chapterIds: ['ch-0'],
+    });
+    const chapter: ChapterRecord = {
+      pathHash: meta.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Preserve Chapter',
+      html: '<p data-block="0">Paragraph 0 text.</p><p data-block="1">Paragraph 1 text.</p>',
+      charCount: 120,
+      cumulativeCharOffset: 0,
+      blockCount: 2,
+    };
+    const metrics = buildChapterMetrics(meta);
+    let stageH = 600;
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const testId = this.getAttribute('data-testid');
+      if (this.classList.contains('paginated-stage') || testId === 'paginated-viewport') {
+        return new DOMRect(0, 0, 760, stageH);
+      }
+      if (testId === 'paginated-columns') {
+        return new DOMRect(0, 0, 2344, stageH);
+      }
+      if (this.classList.contains('paginated-end-sentinel')) {
+        return new DOMRect(1584, 300, 1, 1);
+      }
+      return new DOMRect(0, 0, 760, stageH);
+    };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const baseProps = {
+      book: meta,
+      chapter,
+      metrics,
+      animation: 'none' as const,
+      fontSize: 18,
+      initialTarget: { kind: 'start' as const, chapterIndex: 0, revision: 1 },
+      enableTapZones: true,
+      enableSwipe: true,
+      enablePinchZoom: true,
+      onRequestChapter: () => {},
+      onLocationChange: () => {},
+      onOpenFootnote: () => {},
+      onTapZone: () => {},
+      onFontSizeChange: () => {},
+    };
+    try {
+      render(h(PaginatedView, { ...baseProps, turnRequest: null }), host);
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="paginated-columns"]')).not.toBeNull();
+      });
+      const getTx = () =>
+        (host.querySelector('[data-testid="paginated-columns"]') as HTMLElement).style.transform;
+
+      // Turn to page 2 (index 1): 21 lines/page at 600px / 28px line height.
+      render(h(PaginatedView, { ...baseProps, turnRequest: { direction: 'next', seq: 1 } }), host);
+      await vi.waitFor(() => {
+        expect(getTx()).toContain('translate3d(-792px, 0px');
+      });
+
+      // Simulate fullscreen: taller stage (900px -> 32 lines/page). The same
+      // absolute line (21) must stay at the top: page 1 with a 21-line offset.
+      stageH = 900;
+      render(
+        h(PaginatedView, { ...baseProps, layoutSignature: 'fullscreen', turnRequest: { direction: 'next', seq: 1 } }),
+        host
+      );
+      await vi.waitFor(() => {
+        expect(getTx()).toContain('translate3d(-0px, -588px');
+      });
+    } finally {
+      render(null, host);
+      host.remove();
+      HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+    }
+  });
+
   it('blurs toolbar controls after interaction and hides mobile exit-fullscreen pill when a tap zone handles fullscreen', async () => {
     const meta = makeMeta({ pathHash: 'polish-reader-book', chapterCount: 1, chapterWeights: [1200] });
     await putBookMetadata(meta);

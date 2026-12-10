@@ -8,7 +8,7 @@
 ## Active Work Plan (File-Level)
 
 - [x] `src/reader/scrollChrome.ts` — add `normalizePagedOffset` (line-count offset normalization with chapter-boundary signals).
-- [x] `src/components/reader/PaginatedView.tsx` — lineOffset (integer lines) state; Alt+wheel line accumulation; vertical touch drag line scroll; page turns advance one screenful preserving offset; layout height changes preserve absolute line position; transform applies Y offset.
+- [x] `src/components/reader/PaginatedView.tsx` — lineOffset (integer lines) state; Alt+wheel line accumulation; vertical touch drag line scroll; page turns advance one screenful preserving offset; layout height changes preserve absolute line position and width changes preserve the first visible block via its anchor; transform applies Y offset.
 - [x] `src/components/reader/ReaderView.tsx` — ArrowUp/ArrowDown in paginated mode request 1-line steps via turnRequest lines.
 - [x] Tests (`scrollChrome.test.ts`, `reader.test.ts` wheel semantics), `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump minor, run checks and record verification.
 
@@ -221,7 +221,7 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Last Verified State
 
-- **Paginated line scrolling (`0.44.0`, baseline `5c357df`)**: `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check` passed. Paginated mode now keeps an integer line offset from the page top: Alt+wheel and ArrowUp/ArrowDown step whole lines, vertical touch drag line-scrolls (long-press selection still wins when stationary/active), page turns advance one screenful preserving the offset, and height changes (fullscreen/chrome) preserve the absolute line position instead of the numeric page index. Startup entry within budget.
+- **Paginated line scrolling + fullscreen position preservation (`0.44.1`, baseline `943cd52`)**: `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check` passed. Paginated mode now keeps an integer line offset from the page top: Alt+wheel and ArrowUp/ArrowDown step whole lines, vertical touch drag line-scrolls (long-press selection still wins when stationary/active), page turns advance one screenful preserving the offset, and height changes (fullscreen/chrome) preserve the absolute line position instead of the numeric page index. Verified live via Playwright MCP on the synthetic book: after 3 page turns the top line stayed identical across fullscreen enter/exit/re-enter (a width-only change of a few px initially reset the offset — fixed by anchor-based preservation). Startup entry within budget.
 
 - **Duplicate-hash history merge (`0.43.4`, baseline `56c5136`)**: `npm test` (305/305), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Recent rows are deduped by `contentHash` (fallback `bookId`) with the latest-opened copy's source icon winning and cached/pinned flags merged; identity resolution re-adopts the newest tier-1 same-hash entry over a previously assigned pathHash-derived `syncBookId` (loser progress entry dropped locally, bookmarks merged). Startup entry: 245.69 kB raw / 69.64 kB gzip.
 

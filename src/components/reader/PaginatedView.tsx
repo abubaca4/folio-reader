@@ -123,6 +123,8 @@ export function PaginatedView({
   const totalPagesRef = useRef(1);
   const appliedRevisionRef = useRef(-1);
   const pendingAnchorRef = useRef<PaginatedTarget | null>(null);
+  const lastAnchorRef = useRef<ReadingAnchor | null>(null);
+  const preserveAnchorOnLayoutRef = useRef<ReadingAnchor | null>(null);
   const lastWheelTurnAtRef = useRef(0);
   const latchedPreviewKeyRef = useRef('');
   const touchStateRef = useRef<{
@@ -185,6 +187,10 @@ export function PaginatedView({
         lineOffsetRef.current = newOffset;
         setLineOffset(newOffset);
       } else if (nextW !== prev.pageWidth) {
+        // Horizontal reflow invalidates line coordinates: preserve the first
+        // visible block via its anchor (resolved in the layout effect once
+        // the new layout is committed) instead of resetting the offset.
+        preserveAnchorOnLayoutRef.current = lastAnchorRef.current;
         lineOffsetRef.current = 0;
         setLineOffset(0);
       }
@@ -257,10 +263,12 @@ export function PaginatedView({
     }
 
     let nextPage = Math.min(pageIndexRef.current, count - 1);
+    let appliedFreshTarget = false;
     if (
       initialTarget.chapterIndex === chapter.chapterIndex &&
       appliedRevisionRef.current !== initialTarget.revision
     ) {
+      appliedFreshTarget = true;
       appliedRevisionRef.current = initialTarget.revision;
       setAnimateSlide(false);
       if (initialTarget.kind === 'end') {
@@ -288,6 +296,42 @@ export function PaginatedView({
       const resolved = resolvePageForTarget(pendingAnchorRef.current);
       if (resolved !== null) {
         nextPage = Math.min(count - 1, resolved);
+      }
+    }
+
+    const preserveAnchor = preserveAnchorOnLayoutRef.current;
+    if (preserveAnchor && appliedFreshTarget) {
+      // A fresh navigation target supersedes any preserved position.
+      preserveAnchorOnLayoutRef.current = null;
+    } else if (preserveAnchor) {
+      const layoutSettled =
+        layoutRef.current.pageWidth === layout.pageWidth &&
+        layoutRef.current.pageHeight === layout.pageHeight;
+      if (layoutSettled) {
+        preserveAnchorOnLayoutRef.current = null;
+        const target: PaginatedTarget = {
+          kind: 'anchor',
+          anchor: preserveAnchor,
+          chapterIndex: chapter.chapterIndex,
+          revision: -1,
+        };
+        const resolved = resolvePageForTarget(target);
+        if (resolved !== null) {
+          nextPage = Math.min(count - 1, resolved);
+          const proseEl = proseRef.current;
+          const colsEl = columnsRef.current;
+          if (proseEl && colsEl) {
+            const rect = measureReaderTarget(proseEl, target);
+            if (rect) {
+              const relTop = rect.top - colsEl.getBoundingClientRect().top;
+              const lh = Math.max(1, lineHeightRef.current);
+              const per = Math.max(1, Math.floor(layout.pageHeight / lh));
+              const off = Math.max(0, Math.min(per - 1, Math.round(relTop / lh)));
+              lineOffsetRef.current = off;
+              setLineOffset(off);
+            }
+          }
+        }
       }
     }
 
@@ -437,6 +481,7 @@ export function PaginatedView({
     const fraction = pageFraction(idx, count);
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
     const anchor = captureCurrentAnchor();
+    lastAnchorRef.current = anchor;
 
     onLocationChange({
       chapterIndex: chapter.chapterIndex,
