@@ -1,11 +1,14 @@
 export const DEFAULT_ONEDRIVE_CLIENT_ID = (import.meta.env?.VITE_ONEDRIVE_CLIENT_ID ?? '').trim();
 
+export type OneDriveBooksRoot = 'app' | 'drive';
+
 export interface OneDriveConnectionConfig {
   sourceId: string;
   providerType: 'onedrive';
   displayName: string;
   clientId: string;
   booksSubfolder: string;
+  booksRoot?: OneDriveBooksRoot;
   accountId: string;
   canWriteBooks?: boolean;
   enabled: boolean;

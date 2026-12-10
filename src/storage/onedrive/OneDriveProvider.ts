@@ -14,6 +14,7 @@ import {
 const GRAPH_ORIGIN = 'https://graph.microsoft.com';
 const DRIVE = `${GRAPH_ORIGIN}/v1.0/me/drive`;
 const ROOT = `${DRIVE}/root`;
+const APP_BOOKS_FOLDER = 'Books';
 const ITEM_FIELDS = 'id,name,size,lastModifiedDateTime,eTag,file,folder,remoteItem';
 const DOWNLOAD_URL = '@microsoft.graph.downloadUrl';
 // Graph recommends sessions above 10 MiB and slices aligned to 320 KiB.
@@ -23,6 +24,8 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' };
 export interface OneDriveProviderOptions {
   sourceId: string;
   displayName: string;
+  /** App mode provisions approot/Books and any configured subfolders on first use. */
+  booksRoot?: 'app' | 'drive';
   booksSubfolder: string;
   accountId: string;
   getAccessToken: (forceRefresh?: boolean) => Promise<string>;
@@ -150,11 +153,13 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   readonly sourceId: string;
   readonly displayName: string;
   private readonly booksSubfolder: string;
+  private readonly booksRoot: 'app' | 'drive';
   private readonly fetchFn: typeof fetch;
   private appRootRequest?: Promise<string>;
 
   constructor(private readonly options: OneDriveProviderOptions) {
-    this.canWrite = options.canWrite ?? false;
+    this.booksRoot = options.booksRoot ?? 'drive';
+    this.canWrite = this.booksRoot === 'app' || (options.canWrite ?? false);
     this.sourceId = options.sourceId;
     this.displayName = options.displayName;
     this.booksSubfolder = normalizeRelativePosixPath(options.booksSubfolder);
@@ -251,8 +256,15 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
 
   async listDirectory(relativePath: string): Promise<CloudFileEntry[]> {
     const path = normalizeRelativePosixPath(relativePath);
-    const bookPath = this.bookPath(path);
-    let next = `${itemPath(ROOT, bookPath)}${bookPath ? ':' : ''}/children?$select=${ITEM_FIELDS}`;
+    let children: string;
+    if (this.booksRoot === 'app') {
+      children = `${await this.bookParent(bookWriteParts(relativePath))}/children`;
+    } else {
+      const bookPath = this.bookPath(path);
+      children = `${itemPath(ROOT, bookPath)}${bookPath ? ':' : ''}/children`;
+    }
+    const childrenPath = new URL(children).pathname;
+    let next = `${children}?$select=${ITEM_FIELDS}`;
     const visited = new Set<string>();
     const entries: CloudFileEntry[] = [];
     while (next) {
@@ -264,16 +276,30 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
         if (!item.remoteItem && (item.file || item.folder)) entries.push(toEntry(item, path));
       }
       next = page['@odata.nextLink'] ?? '';
+      if (next && this.booksRoot === 'app' && parseAbsoluteUrl(next)?.pathname !== childrenPath) {
+        throw error('UNKNOWN', undefined, 'Unexpected OneDrive book page URL');
+      }
     }
     return entries;
   }
 
   async getFileMeta(relativePath: string): Promise<CloudFileEntry | null> {
     const path = normalizeRelativePosixPath(relativePath);
-    const item = await this.getItem('get book metadata', itemPath(ROOT, this.bookPath(path)), ITEM_FIELDS);
+    const item = await this.getBookItem('get book metadata', relativePath, ITEM_FIELDS);
     if (!item || item.remoteItem) return null;
     const entry = toEntry(item, '');
     return { ...entry, relativePath: path };
+  }
+
+  private async getBookItem(operation: string, relativePath: string, select: string, signal?: AbortSignal): Promise<DriveItem | null> {
+    if (this.booksRoot === 'drive') {
+      const path = this.bookPath(normalizeRelativePosixPath(relativePath));
+      return this.getItem(operation, itemPath(ROOT, path), select, signal);
+    }
+    const parts = bookWriteParts(relativePath);
+    const name = parts.pop() ?? '';
+    const parent = await this.findBookParent(parts, signal);
+    return parent ? this.getItem(operation, itemPath(parent, name), select, signal) : null;
   }
 
   private async download(item: DriveItem, options?: RangeDownloadOptions): Promise<RangeDownloadResponse> {
@@ -315,8 +341,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   }
 
   async downloadFileRange(relativePath: string, options?: RangeDownloadOptions): Promise<RangeDownloadResponse> {
-    const path = this.bookPath(normalizeRelativePosixPath(relativePath));
-    const item = await this.getItem('get book download URL', itemPath(ROOT, path), `${ITEM_FIELDS},${DOWNLOAD_URL}`, options?.signal);
+    const item = await this.getBookItem('get book download URL', relativePath, `${ITEM_FIELDS},${DOWNLOAD_URL}`, options?.signal);
     if (!item) throw error('NOT_FOUND', 404);
     return this.download(item, options);
   }
@@ -330,16 +355,31 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     return bookWriteParts(relativePath);
   }
 
-  private async bookParent(parts: string[], signal?: AbortSignal): Promise<string> {
+  private async findBookParent(parts: string[], signal?: AbortSignal): Promise<string | null> {
+    const configured = bookWriteParts(this.options.booksSubfolder);
     let parent = ROOT;
-    // Look up each folder separately so a shortcut in any ancestor can't take
-    // a mutation outside the configured book tree.
-    for (const part of [...bookWriteParts(this.options.booksSubfolder), ...parts]) {
+    if (this.booksRoot === 'app') {
+      signal?.throwIfAborted();
+      parent = await this.appRoot();
+      for (const part of [APP_BOOKS_FOLDER, ...configured]) {
+        parent = await this.ensureChildFolder(parent, part, 'book', signal);
+      }
+    } else {
+      parts = [...configured, ...parts];
+    }
+    // Resolve each ancestor separately rather than following a shortcut out of the book tree.
+    for (const part of parts) {
       const folder = await this.getItem('get book folder', itemPath(parent, part), ITEM_FIELDS, signal);
-      if (!folder) throw error('NOT_FOUND', 404);
+      if (!folder) return null;
       if (!folder.folder || folder.remoteItem) throw error('NOT_FOLDER');
       parent = itemUrl(folder.id);
     }
+    return parent;
+  }
+
+  private async bookParent(parts: string[], signal?: AbortSignal): Promise<string> {
+    const parent = await this.findBookParent(parts, signal);
+    if (!parent) throw error('NOT_FOUND', 404);
     return parent;
   }
 
@@ -480,19 +520,20 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }
 
-  private async ensureChildFolder(parent: string, name: string): Promise<string> {
+  private async ensureChildFolder(parent: string, name: string, kind: 'book' | 'sync', signal?: AbortSignal): Promise<string> {
     const path = itemPath(parent, name);
-    let folder = await this.getItem('get sync folder', path, ITEM_FIELDS);
+    let folder = await this.getItem(`get ${kind} folder`, path, ITEM_FIELDS, signal);
     if (!folder) {
-      const response = await this.graph('create sync folder', `${parent}/children`, {
+      const response = await this.graph(`create ${kind} folder`, `${parent}/children`, {
         method: 'POST',
         headers: JSON_HEADERS,
         body: JSON.stringify({ name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
+        signal,
       }, 409);
       if (response.status === 409) {
         // Another device may have created the same path after our lookup.
         discard(response);
-        folder = await this.getItem('get sync folder', path, ITEM_FIELDS);
+        folder = await this.getItem(`get ${kind} folder`, path, ITEM_FIELDS, signal);
         if (!folder) throw error('CONFLICT', 409);
       } else {
         folder = await response.json() as DriveItem;
@@ -506,7 +547,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     const parts = this.syncPath(relativePath);
     const name = parts.pop()!;
     let parent = await this.appRoot();
-    for (const folder of parts) parent = await this.ensureChildFolder(parent, folder);
+    for (const folder of parts) parent = await this.ensureChildFolder(parent, folder, 'sync');
     return `${itemPath(parent, name)}:/content`;
   }
 

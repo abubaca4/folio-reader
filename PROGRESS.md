@@ -3,9 +3,16 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Fix OneDrive first migration and download-URL lookup on top of the uncommitted `0.41.0` changes.
+- **Active Task**: OneDrive app-folder default, explicit drive access, and editable permissions (baseline `75e2168`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/storage/onedrive/{OneDriveProvider,OneDriveProvider.test}.ts` — app-folder book root isolated from sync files.
+- [x] `src/storage/{connectionStore,onedrive/config,onedrive/auth,onedrive/auth.test,onedrive/connection.test}.ts` — migrate saved connections, select minimal scopes, edit with incremental consent.
+- [x] `src/components/library/CloudConnectionsModal{.tsx,.test.ts}`, `src/i18n/{en,ru}.ts` — add/edit controls and localized hints.
+- [x] `AGENTS.md`, `README.md`, `docs/ROADMAP.md`, `package.json`, `package-lock.json` — document, bump minor and verify.
+
+Previous milestone: OneDrive migration and downloads (`0.41.0`):
 
 - [x] `src/storage/onedrive/{OneDriveProvider,OneDriveProvider.test}.ts` — resolve missing download annotation by item ID and use Graph PUT `conflictBehavior=fail` to create history without overwriting.
 - [x] `src/storage/{providers,connectionStore}.ts`, `src/sync/{syncEngine,syncEngine.test}.ts` — wire a create-only capability without advertising atomic replacement; route an existing empty index to merge/overwrite choices.
@@ -128,6 +135,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **OneDrive book root and incremental permissions (`0.42.0`)**: 292 watchdog tests passed, as did typecheck, build and diff check. Simulated Microsoft and Graph tests cover app-only scopes, permission escalation and denied consent, stored legacy drive settings and an isolated writable book tree. New app-folder mode is not yet verified on live Graph; check large upload session permissions separately.
 
 - **OneDrive first migration and downloads (uncommitted `0.41.0`)**: 278 watchdog tests passed; final provider/sync subset (66 tests), typecheck, build and diff check passed. Mocked Graph verifies conflict-fail creation, rejection without overwrite, and resolving missing signed URLs by ID for books and sync files. The two fixes still need a live run on the registered Pages deployment. No app-folder book mode was added.
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OneDriveProvider } from './OneDriveProvider';
+import { OneDriveProvider, type OneDriveProviderOptions } from './OneDriveProvider';
 
 const DRIVE = 'https://graph.microsoft.com/v1.0/me/drive';
 const SIGNED_URL = 'https://storage.example.test/download?token=signed';
@@ -18,7 +18,7 @@ const CHUNK_SIZE = 10 * 1024 * 1024;
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup(responses: Response[], booksSubfolder = '', canWrite?: boolean) {
+function setup(responses: Response[], booksSubfolder = '', canWrite?: boolean, booksRoot?: OneDriveProviderOptions['booksRoot']) {
   const fetchFn = vi.fn<typeof fetch>();
   for (const response of responses) fetchFn.mockResolvedValueOnce(response);
   fetchFn.mockRejectedValue(new Error('Unexpected request'));
@@ -26,6 +26,7 @@ function setup(responses: Response[], booksSubfolder = '', canWrite?: boolean) {
     sourceId: 'onedrive:personal',
     displayName: 'Personal OneDrive',
     booksSubfolder,
+    booksRoot,
     canWrite,
     accountId: 'personal-id',
     getAccessToken: vi.fn(async (forceRefresh?: boolean) => forceRefresh ? 'refreshed-token' : 'graph-token'),
@@ -225,8 +226,8 @@ describe('OneDriveProvider diagnostics', () => {
 });
 
 describe('OneDriveProvider book writes', () => {
-  it('rejects every book mutation by default before requesting a token', async () => {
-    const { provider, options, fetchFn } = setup([]);
+  it.each([undefined, 'drive'] as const)('rejects book mutations without write consent (booksRoot: %s)', async (booksRoot) => {
+    const { provider, options, fetchFn } = setup([], '', undefined, booksRoot);
     const file = new File(['text'], 'book.epub');
     for (const operation of [provider.createFolder('', 'Folder'), provider.uploadFile('', file),
       provider.renameEntry('book.epub', 'new.epub', false), provider.deleteEntry('book.epub', false)]) {
@@ -357,6 +358,139 @@ describe('OneDriveProvider book writes', () => {
     expect(init(3)?.method).toBe('DELETE');
     expect(init(3)?.signal).toBeUndefined();
     expect(new Headers(init(3)?.headers).has('Authorization')).toBe(false);
+  });
+});
+
+describe('OneDriveProvider app books', () => {
+  it('provisions Books and configured nested folders, then lists only that tree', async () => {
+    const nextLink = `${DRIVE}/items/fiction/children?$skiptoken=opaque%2B%3D`;
+    const { provider, urls, init } = setup([
+      appFolder(), notFound(), folder('books'),
+      notFound(), new Response(null, { status: 409 }), folder('library'),
+      notFound(), folder('fiction'),
+      Response.json({ value: [{ id: 'shortcut', name: 'External', folder: {}, remoteItem: {} }], '@odata.nextLink': nextLink }),
+      Response.json({ value: [book] }),
+    ], '/Library/Sci Fi/', false, 'app');
+    expect(provider.canWrite).toBe(true);
+    await expect(provider.listDirectory('')).resolves.toMatchObject([{ relativePath: book.name }]);
+    expect(urlPaths(urls())).toEqual([
+      '/special/approot', '/items/drive!app:/Books', '/items/drive!app/children',
+      '/items/books:/Library', '/items/books/children', '/items/books:/Library',
+      '/items/library:/Sci%20Fi', '/items/library/children',
+      '/items/fiction/children', '/items/fiction/children',
+    ]);
+    expect(urls().at(-1)).toBe(nextLink);
+    for (const [index, name] of [[2, 'Books'], [4, 'Library'], [7, 'Sci Fi']] as const) {
+      expect(init(index)?.method).toBe('POST');
+      expect(JSON.parse(String(init(index)?.body))).toEqual({ name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' });
+    }
+  });
+
+  it('keeps metadata and signed downloads in Books while sync still reads directly from approot', async () => {
+    const syncName = 'progress-index.json.gz';
+    const { provider, urls, init } = setup([
+      appFolder(), folder('books'), notFound(),
+      appFolder(), folder('books'), folder('fiction'), Response.json(book),
+      appFolder(), folder('books'), folder('fiction'), Response.json(book),
+      Response.json({ id: book.id, '@microsoft.graph.downloadUrl': SIGNED_URL }), new Response('abc', { status: 206 }),
+      appFolder(), Response.json({ ...book, '@microsoft.graph.downloadUrl': SIGNED_URL }), new Response('sync'),
+    ], '', undefined, 'app');
+    await expect(provider.getFileMeta(syncName)).resolves.toBeNull();
+    const path = `Fiction/${book.name}`;
+    await expect(provider.getFileMeta(path)).resolves.toMatchObject({ relativePath: path });
+    const { signal } = new AbortController();
+    const result = await provider.downloadFileRange(path, { startByte: 0, endByte: 2, signal });
+    await expect(new Response(result.stream).text()).resolves.toBe('abc');
+    expect(init(12)?.signal).toBe(signal);
+    expect(new Headers(init(12)?.headers).get('Range')).toBe('bytes=0-2');
+    expect(new Headers(init(12)?.headers).has('Authorization')).toBe(false);
+    await expect(provider.readSyncFile(syncName)).resolves.toEqual(new TextEncoder().encode('sync'));
+    expect(urlPaths(urls())).toEqual([
+      '/special/approot', '/items/drive!app:/Books', `/items/books:/${syncName}`,
+      '/special/approot', '/items/drive!app:/Books', '/items/books:/Fiction', '/items/fiction:/A%20%23%25.epub',
+      '/special/approot', '/items/drive!app:/Books', '/items/books:/Fiction', '/items/fiction:/A%20%23%25.epub',
+      '/items/book-id', '/download', '/special/approot', `/items/drive!app:/${syncName}`, '/download',
+    ]);
+  });
+
+  it.each(['/root/children', '/items/drive!app/children'])('rejects a same-origin page outside Books: %s', async (nextPath) => {
+    const { provider, urls } = setup([
+      appFolder(), folder('books'), Response.json({ value: [], '@odata.nextLink': `${DRIVE}${nextPath}` }),
+    ], '', undefined, 'app');
+    await expect(provider.listDirectory('')).rejects.toThrow('Unexpected OneDrive book page URL');
+    expect(urlPaths(urls())).toEqual(['/special/approot', '/items/drive!app:/Books', '/items/books/children']);
+  });
+
+  it('creates, uploads, renames and deletes only inside the configured app book tree', async () => {
+    const root = () => [appFolder(), folder('books'), folder('library')];
+    const { provider, urls, init } = setup([
+      ...root(), folder('fiction'),
+      ...root(), folder('fiction'), notFound(), Response.json(book),
+      ...root(), folder('fiction'), Response.json(book), Response.json(book),
+      ...root(), folder('fiction'), Response.json(book), noContent(),
+    ], 'Library', false, 'app');
+    await provider.createFolder('', 'Fiction');
+    await provider.uploadFile('Fiction', new File(['test'], book.name));
+    await provider.renameEntry(`Fiction/${book.name}`, 'New.epub', false);
+    await provider.deleteEntry('Fiction/New.epub', false);
+    const paths = ['/special/approot', '/items/drive!app:/Books', '/items/books:/Library'];
+    const entry = [...paths, '/items/library:/Fiction'];
+    expect(urlPaths(urls())).toEqual([
+      ...paths, '/items/library/children',
+      ...entry, '/items/fiction:/A%20%23%25.epub', '/items/fiction:/A%20%23%25.epub:/content',
+      ...entry, '/items/fiction:/A%20%23%25.epub', '/items/book-id',
+      ...entry, '/items/fiction:/New.epub', '/items/book-id',
+    ]);
+    expect([3, 9, 15, 21].map((i) => init(i)?.method)).toEqual(['POST', 'PUT', 'PATCH', 'DELETE']);
+  });
+
+  it('rejects root mutations, traversal, and invalid configured paths before making requests', async () => {
+    const { provider, fetchFn } = setup([], '', undefined, 'app');
+    await expect(provider.deleteEntry('/', true)).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.renameEntry('', 'Other', true)).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.createFolder('../', 'Other')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.uploadFile('', new File(['test'], '../settings.json'))).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.listDirectory('../')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.getFileMeta('../settings.json')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    expect(fetchFn).not.toHaveBeenCalled();
+    const invalid = setup([], '../assets', undefined, 'app');
+    await expect(invalid.provider.listDirectory('')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    expect(invalid.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('does not follow shortcuts at Books or within the book tree', async () => {
+    const shortcutFolder = () => Response.json({ id: 'outside', folder: {}, remoteItem: {} });
+    const { provider, urls } = setup([
+      appFolder(), shortcutFolder(),
+      appFolder(), folder('books'), shortcutFolder(),
+      appFolder(), folder('books'), shortcutFolder(),
+      appFolder(), folder('books'), Response.json({ ...book, remoteItem: {} }),
+    ], '', undefined, 'app');
+    await expect(provider.listDirectory('')).rejects.toMatchObject({ code: 'NOT_FOLDER' });
+    await expect(provider.downloadFileStream('Shortcut/secret.epub')).rejects.toMatchObject({ code: 'NOT_FOLDER' });
+    await expect(provider.createFolder('Shortcut', 'New')).rejects.toMatchObject({ code: 'NOT_FOLDER' });
+    await expect(provider.deleteEntry(book.name, false)).rejects.toMatchObject({ code: 'NOT_FILE' });
+    expect(urlPaths(urls())).toEqual([
+      '/special/approot', '/items/drive!app:/Books',
+      '/special/approot', '/items/drive!app:/Books', '/items/books:/Shortcut',
+      '/special/approot', '/items/drive!app:/Books', '/items/books:/Shortcut',
+      '/special/approot', '/items/drive!app:/Books', '/items/books:/A%20%23%25.epub',
+    ]);
+  });
+
+  it('reports app upload session denial without falling back to drive routes or requesting more access', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { provider, options, urls } = setup([
+      appFolder(), folder('books'), notFound(),
+      Response.json({ error: { code: 'accessDenied', message: UPLOAD_URL } }, { status: 403 }),
+    ], '', undefined, 'app');
+    const file = new File([new Uint8Array(CHUNK_SIZE + 1)], book.name);
+    await expect(provider.uploadFile('', file)).rejects.toMatchObject({ code: 'MISSING_PERMISSIONS', status: 403, rawDetail: 'accessDenied' });
+    expect(urlPaths(urls())).toEqual([
+      '/special/approot', '/items/drive!app:/Books', '/items/books:/A%20%23%25.epub', '/items/books:/A%20%23%25.epub:/createUploadSession',
+    ]);
+    expect(options.getAccessToken.mock.calls).toEqual([[], [], [], []]);
+    expect(options.authenticate).not.toHaveBeenCalled();
   });
 });
 

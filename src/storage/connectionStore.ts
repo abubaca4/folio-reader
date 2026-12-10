@@ -16,7 +16,7 @@ import {
   DropboxProvider,
   type DropboxProviderOptions,
 } from './dropbox/DropboxProvider';
-import { getOneDriveAuthErrorCodes, isOneDriveClientId, type OneDriveConnectionConfig } from './onedrive/config';
+import { getOneDriveAuthErrorCodes, isOneDriveClientId, type OneDriveBooksRoot, type OneDriveConnectionConfig } from './onedrive/config';
 import type { OneDriveProvider } from './onedrive/OneDriveProvider';
 import { normalizeRelativePosixPath } from './providers';
 import type {
@@ -43,6 +43,7 @@ interface PendingOneDriveLogin {
   clientId: string;
   booksSubfolder: string;
   startedAt: number;
+  booksRoot?: OneDriveBooksRoot;
   canWriteBooks?: boolean;
 }
 
@@ -324,7 +325,7 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
 
 class LazyOneDriveProvider implements BookSourceProvider, SyncProvider {
   readonly providerType = 'onedrive';
-  get canWrite() { return this.config.canWriteBooks === true; }
+  get canWrite() { return this.config.booksRoot === 'app' || this.config.canWriteBooks === true; }
   private impl?: Promise<OneDriveProvider>;
 
   constructor(
@@ -354,7 +355,7 @@ class LazyOneDriveProvider implements BookSourceProvider, SyncProvider {
   private async getAccessToken(forceRefresh = false) {
     const { getOneDriveToken } = await import('./onedrive/auth');
     return getOneDriveToken(this.config.clientId, computeRuntimeRedirectUri(), this.config.accountId, {
-      canWriteBooks: this.canWrite, forceRefresh,
+      booksRoot: this.config.booksRoot ?? 'drive', canWriteBooks: this.config.canWriteBooks === true, forceRefresh,
     });
   }
 
@@ -445,7 +446,8 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
           displayName: booksSubfolder ? `OneDrive (${booksSubfolder})` : 'OneDrive',
           clientId: item.clientId.toLowerCase(),
           accountId: item.accountId,
-          canWriteBooks: item.canWriteBooks === true,
+          booksRoot: item.booksRoot === 'app' ? 'app' : 'drive',
+          canWriteBooks: item.booksRoot !== 'app' && item.canWriteBooks === true,
           booksSubfolder,
           enabled: item.enabled !== false,
         });
@@ -988,28 +990,76 @@ export class ConnectionStore {
     };
   }
 
-  async createPendingOneDriveAuth({ clientId, booksSubfolder, sourceId, canWriteBooks }: {
+  async createPendingOneDriveAuth({ clientId, booksSubfolder, sourceId, booksRoot, canWriteBooks }: {
     clientId: string;
     booksSubfolder: string;
     sourceId?: string;
+    booksRoot?: OneDriveBooksRoot;
     canWriteBooks?: boolean;
   }): Promise<void> {
     const existing = sourceId ? this.getConnection(sourceId) : undefined;
     if (sourceId && existing?.providerType !== 'onedrive') throw new Error('OneDrive connection not found');
-    const key = (existing?.providerType === 'onedrive' ? existing.clientId : clientId).trim().toLowerCase();
-    if (!isOneDriveClientId(key)) throw new Error('Invalid Microsoft application client ID');
-    const pending: PendingOneDriveLogin = {
-      clientId: key,
-      booksSubfolder: normalizeRelativePosixPath(booksSubfolder),
+    const current = existing?.providerType === 'onedrive' ? existing : undefined;
+    const root = booksRoot ?? current?.booksRoot ?? (current ? 'drive' : 'app');
+    return this.startOneDriveAuthorization({
+      clientId: current?.clientId ?? clientId,
       sourceId,
-      canWriteBooks: canWriteBooks ?? (existing?.providerType === 'onedrive' && existing.canWriteBooks === true),
+      booksRoot: root,
+      booksSubfolder: current?.booksSubfolder ?? normalizeRelativePosixPath(booksSubfolder),
+      canWriteBooks: root === 'drive' && (canWriteBooks ?? current?.canWriteBooks ?? false),
       startedAt: Date.now(),
+    }, current?.accountId);
+  }
+
+  async updateOneDriveConnection({ sourceId, booksRoot, booksSubfolder, canWriteBooks }: {
+    sourceId: string;
+    booksRoot: OneDriveBooksRoot;
+    booksSubfolder: string;
+    canWriteBooks: boolean;
+  }): Promise<'saved' | 'redirecting'> {
+    const existing = this.getConnection(sourceId);
+    if (existing?.providerType !== 'onedrive') throw new Error('OneDrive connection not found');
+    const next = {
+      ...existing,
+      booksRoot,
+      booksSubfolder: normalizeRelativePosixPath(booksSubfolder),
+      canWriteBooks: booksRoot === 'drive' && canWriteBooks,
     };
+    const needsConsent = booksRoot === 'drive' && (existing.booksRoot === 'app' || (next.canWriteBooks && !existing.canWriteBooks));
+    if (needsConsent) {
+      await this.startOneDriveAuthorization({
+        clientId: next.clientId, sourceId, booksRoot, booksSubfolder: next.booksSubfolder,
+        canWriteBooks: next.canWriteBooks, startedAt: Date.now(),
+      }, existing.accountId);
+      return 'redirecting';
+    }
+    await this.saveOneDriveConnection(next, existing);
+    return 'saved';
+  }
+
+  private async saveOneDriveConnection(next: OneDriveConnectionConfig, previous?: OneDriveConnectionConfig) {
+    const { sourceId } = next;
+    if (previous && (previous.booksRoot !== next.booksRoot || previous.booksSubfolder !== next.booksSubfolder)) {
+      await purgeAccountDirectoryCache(sourceId);
+      if (!this.getConnection(sourceId)) throw new Error('OneDrive connection was removed');
+    }
+    const state = this.getState();
+    const found = state.connections.some((conn) => conn.sourceId === sourceId);
+    this.providerCache.delete(sourceId);
+    this.saveState({ ...state, connections: found
+      ? state.connections.map((conn) => conn.sourceId === sourceId ? next : conn)
+      : [...state.connections, next] });
+  }
+
+  private async startOneDriveAuthorization(pending: PendingOneDriveLogin, accountId?: string): Promise<void> {
+    const key = pending.clientId.trim().toLowerCase();
+    if (!isOneDriveClientId(key)) throw new Error('Invalid Microsoft application client ID');
+    pending.clientId = key;
     const { startOneDriveLogin } = await import('./onedrive/auth');
     this.sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
     this.sessionStorage.setItem(PENDING_ONEDRIVE_KEY, JSON.stringify(pending));
     try {
-      await startOneDriveLogin(key, computeRuntimeRedirectUri(), existing?.providerType === 'onedrive' ? existing.accountId : undefined, pending.canWriteBooks);
+      await startOneDriveLogin(key, computeRuntimeRedirectUri(), accountId, pending.canWriteBooks, pending.booksRoot);
     } catch (error) {
       this.sessionStorage.removeItem(PENDING_ONEDRIVE_KEY);
       throw error;
@@ -1028,7 +1078,8 @@ export class ConnectionStore {
       }
       stage = 'msal_callback';
       const { finishOneDriveLogin } = await import('./onedrive/auth');
-      const { accountId, canWriteBooks } = await finishOneDriveLogin(pending.clientId, redirectUri, `#${response}`);
+      const { accountId, canReadDrive, canWriteBooks } = await finishOneDriveLogin(pending.clientId, redirectUri, `#${response}`);
+      const booksRoot = pending.booksRoot === 'app' ? 'app' : 'drive';
       stage = 'save_connection';
       const state = this.getState();
       const previous = pending.sourceId ? this.getConnection(pending.sourceId) : state.connections.find((conn) =>
@@ -1037,9 +1088,13 @@ export class ConnectionStore {
         console.warn('[OneDrive] Microsoft callback rejected', { reason: 'account_mismatch', redirectUri });
         return { handled: true, providerType: 'onedrive', error: 'account_mismatch' };
       }
-      if (pending.canWriteBooks === true && !canWriteBooks) {
+      if (booksRoot === 'drive' && pending.canWriteBooks === true && !canWriteBooks) {
         console.warn('[OneDrive] Microsoft callback rejected', { reason: 'book_write_scope_not_granted', redirectUri });
         return { handled: true, providerType: 'onedrive', error: 'write_not_granted' };
+      }
+      if (booksRoot === 'drive' && !canReadDrive) {
+        console.warn('[OneDrive] Microsoft callback rejected', { reason: 'drive_read_scope_not_granted', redirectUri });
+        return { handled: true, providerType: 'onedrive', error: 'login_failed' };
       }
       const sourceId = previous?.sourceId ?? `onedrive:${crypto.randomUUID()}`;
       const connection: OneDriveConnectionConfig = {
@@ -1047,13 +1102,13 @@ export class ConnectionStore {
         providerType: 'onedrive',
         displayName: 'OneDrive',
         clientId: pending.clientId,
-        booksSubfolder: previous?.providerType === 'onedrive' ? previous.booksSubfolder : pending.booksSubfolder,
+        booksSubfolder: pending.booksSubfolder,
+        booksRoot,
         accountId,
-        canWriteBooks: pending.canWriteBooks === true && canWriteBooks,
+        canWriteBooks: booksRoot === 'drive' && pending.canWriteBooks === true && canWriteBooks,
         enabled: true,
       };
-      this.providerCache.delete(sourceId);
-      this.saveState({ ...state, connections: [...state.connections.filter((conn) => conn.sourceId !== sourceId), connection] });
+      await this.saveOneDriveConnection(connection, previous?.providerType === 'onedrive' ? previous : undefined);
       return { handled: true, providerType: 'onedrive', sourceId };
     } catch (error) {
       const codes = getOneDriveAuthErrorCodes(error);

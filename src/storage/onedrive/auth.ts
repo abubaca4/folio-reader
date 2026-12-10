@@ -1,16 +1,16 @@
 import { BrowserCacheLocation, InteractionRequiredAuthError, PublicClientApplication } from '@azure/msal-browser';
 import { CloudStorageError } from '../errors';
-import { getOneDriveAuthErrorCodes } from './config';
+import { getOneDriveAuthErrorCodes, type OneDriveBooksRoot } from './config';
 
 const GRAPH = 'https://graph.microsoft.com/';
 const APP_FOLDER_SCOPE = `${GRAPH}Files.ReadWrite.AppFolder`;
 
-function graphScopes(canWriteBooks: boolean): string[] {
-  return [`${GRAPH}${canWriteBooks ? 'Files.ReadWrite' : 'Files.Read'}`, APP_FOLDER_SCOPE];
+function graphScopes(booksRoot: OneDriveBooksRoot, canWriteBooks: boolean): string[] {
+  return booksRoot === 'app' ? [APP_FOLDER_SCOPE] : [`${GRAPH}${canWriteBooks ? 'Files.ReadWrite' : 'Files.Read'}`, APP_FOLDER_SCOPE];
 }
 
-function hasBookWriteScope(scopes: string[]): boolean {
-  return scopes.some((scope) => scope.toLowerCase().replace(/^https:\/\/graph\.microsoft\.com\//, '') === 'files.readwrite');
+function graphScopeNames(scopes: string[]): Set<string> {
+  return new Set(scopes.map((scope) => scope.toLowerCase().replace(/^https:\/\/graph\.microsoft\.com\//, '')));
 }
 const clients = new Map<string, Promise<PublicClientApplication>>();
 
@@ -35,24 +35,30 @@ function getClient(clientId: string, redirectUri: string): Promise<PublicClientA
   return ready;
 }
 
-export async function startOneDriveLogin(clientId: string, redirectUri: string, accountId?: string, canWriteBooks = false): Promise<void> {
+export async function startOneDriveLogin(
+  clientId: string, redirectUri: string, accountId?: string, canWriteBooks = false, booksRoot: OneDriveBooksRoot = 'drive',
+): Promise<void> {
   const client = await getClient(clientId, redirectUri);
   const account = accountId ? client.getAccount({ homeAccountId: accountId }) : null;
-  await client.loginRedirect({ scopes: graphScopes(canWriteBooks), loginHint: account?.username, prompt: account ? undefined : 'select_account' });
+  await client.loginRedirect({ scopes: graphScopes(booksRoot, canWriteBooks), loginHint: account?.username, prompt: account ? undefined : 'select_account' });
 }
 
-export async function finishOneDriveLogin(clientId: string, redirectUri: string, response: string): Promise<{ accountId: string; canWriteBooks: boolean }> {
+export async function finishOneDriveLogin(clientId: string, redirectUri: string, response: string): Promise<{ accountId: string; canReadDrive: boolean; canWriteBooks: boolean }> {
   const client = await getClient(clientId, redirectUri);
   const result = await client.handleRedirectPromise(response);
   if (!result?.account?.homeAccountId || !result.accessToken) {
     throw Object.assign(new Error('Missing Microsoft account or access token'), { errorCode: 'incomplete_token_response' });
   }
-  return { accountId: result.account.homeAccountId, canWriteBooks: hasBookWriteScope(result.scopes) };
+  const scopes = graphScopeNames(result.scopes);
+  const canWriteBooks = scopes.has('files.readwrite');
+  return { accountId: result.account.homeAccountId, canReadDrive: canWriteBooks || scopes.has('files.read'), canWriteBooks };
 }
 
 export async function getOneDriveToken(
   clientId: string, redirectUri: string, accountId: string,
-  { canWriteBooks = false, forceRefresh = false } = {},
+  { canWriteBooks = false, forceRefresh = false, booksRoot = 'drive' }: {
+    canWriteBooks?: boolean; forceRefresh?: boolean; booksRoot?: OneDriveBooksRoot;
+  } = {},
 ): Promise<string> {
   try {
     const client = await getClient(clientId, redirectUri);
@@ -61,7 +67,7 @@ export async function getOneDriveToken(
       console.warn('[OneDrive] Microsoft token unavailable', { reason: 'account_not_cached', redirectUri });
       throw new CloudStorageError({ providerType: 'onedrive', code: 'AUTH_EXPIRED' });
     }
-    const result = await client.acquireTokenSilent({ account, scopes: graphScopes(canWriteBooks), forceRefresh });
+    const result = await client.acquireTokenSilent({ account, scopes: graphScopes(booksRoot, canWriteBooks), forceRefresh });
     if (!result.accessToken) {
       console.warn('[OneDrive] Microsoft token unavailable', { reason: 'empty_access_token', redirectUri, forceRefresh });
       throw new CloudStorageError({ providerType: 'onedrive', code: 'AUTH_EXPIRED' });

@@ -34,6 +34,14 @@ beforeEach(() => {
 });
 
 describe('OneDrive MSAL scopes', () => {
+  it('requests only the app-folder Graph scope on sign-in and renewal in app mode', async () => {
+    await startOneDriveLogin(clientId, redirectUri, undefined, false, 'app');
+    expect(msal.loginRedirect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scopes: [appFolder] }));
+    msal.acquireTokenSilent.mockResolvedValueOnce({ accessToken: 'app-folder-token' });
+    await getOneDriveToken(clientId, redirectUri, msal.account.homeAccountId, { booksRoot: 'app' });
+    expect(msal.acquireTokenSilent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scopes: [appFolder] }));
+  });
+
   it('requests write permission only on opt-in and retains access to the app folder', async () => {
     await startOneDriveLogin(clientId, redirectUri);
     expect(msal.loginRedirect).toHaveBeenLastCalledWith(expect.objectContaining({ scopes: [read, appFolder] }));
@@ -45,10 +53,12 @@ describe('OneDrive MSAL scopes', () => {
 
   it('distinguishes app-folder permission alone from broad write consent', async () => {
     const result = { account: msal.account, accessToken: 'test-token' };
-    msal.handleRedirectPromise.mockResolvedValueOnce({ ...result, scopes: ['Files.Read', 'Files.ReadWrite.AppFolder'] });
+    msal.handleRedirectPromise.mockResolvedValueOnce({ ...result, scopes: [appFolder] });
     expect(await finishOneDriveLogin(clientId, redirectUri, '#callback')).toEqual({
-      accountId: msal.account.homeAccountId, canWriteBooks: false,
+      accountId: msal.account.homeAccountId, canReadDrive: false, canWriteBooks: false,
     });
+    msal.handleRedirectPromise.mockResolvedValueOnce({ ...result, scopes: ['Files.Read', 'Files.ReadWrite.AppFolder'] });
+    expect(await finishOneDriveLogin(clientId, redirectUri, '#callback')).toMatchObject({ canReadDrive: true, canWriteBooks: false });
     msal.handleRedirectPromise.mockResolvedValueOnce({ ...result, scopes: [write, appFolder] });
     expect(await finishOneDriveLogin(clientId, redirectUri, '#callback')).toMatchObject({ canWriteBooks: true });
   });
