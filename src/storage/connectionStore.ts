@@ -354,7 +354,7 @@ class LazyOneDriveProvider implements BookSourceProvider, SyncProvider {
   }
 
   private async getAccessToken(forceRefresh = false) {
-    const { getOneDriveToken } = await import('./onedrive/auth');
+    const { getOneDriveToken } = await import('./onedrive/oneDriveAuth');
     return getOneDriveToken(this.config.clientId, computeRuntimeRedirectUri(), this.config.accountId, {
       booksRoot: this.config.booksRoot ?? 'drive', canWriteBooks: this.config.canWriteBooks === true, forceRefresh,
     });
@@ -372,7 +372,7 @@ class LazyOneDriveProvider implements BookSourceProvider, SyncProvider {
   authenticate() { return this.authorize(); }
 
   async logout() {
-    const { clearOneDriveAccount } = await import('./onedrive/auth');
+    const { clearOneDriveAccount } = await import('./onedrive/oneDriveAuth');
     await clearOneDriveAccount(this.config.clientId, computeRuntimeRedirectUri(), this.config.accountId);
   }
 
@@ -1078,7 +1078,7 @@ export class ConnectionStore {
     const key = pending.clientId.trim().toLowerCase();
     if (!isOneDriveClientId(key)) throw new Error('Invalid Microsoft application client ID');
     pending.clientId = key;
-    const { startOneDriveLogin } = await import('./onedrive/auth');
+    const { startOneDriveLogin } = await import('./onedrive/oneDriveAuth');
     this.sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
     this.sessionStorage.setItem(PENDING_ONEDRIVE_KEY, JSON.stringify(pending));
     try {
@@ -1100,7 +1100,7 @@ export class ConnectionStore {
         throw new Error('Expired Microsoft sign-in');
       }
       stage = 'msal_callback';
-      const { finishOneDriveLogin } = await import('./onedrive/auth');
+      const { finishOneDriveLogin } = await import('./onedrive/oneDriveAuth');
       const { accountId, canReadDrive, canWriteBooks } = await finishOneDriveLogin(pending.clientId, redirectUri, `#${response}`);
       const booksRoot = pending.booksRoot === 'app' ? 'app' : 'drive';
       stage = 'save_connection';

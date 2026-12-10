@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { finishOneDriveLogin, getOneDriveToken, startOneDriveLogin } from './auth';
+import { finishOneDriveLogin, getOneDriveToken, startOneDriveLogin } from './oneDriveAuth';
 
 const msal = vi.hoisted(() => ({
   account: { homeAccountId: 'personal-account', username: 'test-user' },

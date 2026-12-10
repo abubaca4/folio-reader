@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionStore } from '../connectionStore';
-import { clearOneDriveAccount, finishOneDriveLogin, getOneDriveToken, startOneDriveLogin } from './auth';
+import { clearOneDriveAccount, finishOneDriveLogin, getOneDriveToken, startOneDriveLogin } from './oneDriveAuth';
 
-vi.mock('./auth', () => ({
+vi.mock('./oneDriveAuth', () => ({
   startOneDriveLogin: vi.fn(async () => {}),
   finishOneDriveLogin: vi.fn(async () => ({ accountId: 'account-one', canReadDrive: false, canWriteBooks: false })),
   getOneDriveToken: vi.fn(async () => 'graph-token'),
