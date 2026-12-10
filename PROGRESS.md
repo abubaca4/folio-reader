@@ -3,7 +3,7 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: None — Firefox fullscreen-toggle fix committed as `0.44.2` (baseline `13fc2ec`). Next: resume the next unfinished Phase 4.3a+ item below.
+- **Active Task**: None — Firefox maximized-window fullscreen offset-loss fix committed as `0.44.4` (baseline `c996268`; user console trace confirmed the mechanism). Next: resume the next unfinished Phase 4.3a+ item below.
 
 ## Active Work Plan (File-Level)
 
@@ -14,8 +14,8 @@
 
 Firefox maximized-window fullscreen bug (user screenshots after `0.44.2`): exiting fullscreen jumps ~one screen forward; entering leaves the page shorter than the viewport with empty space below. MCP Firefox (even maximized 2048x1152, stepped resizes, nonzero line offsets) does NOT reproduce — headless transitions are instant, unlike real animated ones. MCP traces did show `lineHeightRef` transiently reverting to the font-size fallback (28) instead of the measured value (23) during transitions, which falsely diverts preservation into the anchor path with wrong line counts.
 
-- [x] `src/components/reader/PaginatedView.tsx` — `measureLineHeightPx` now returns null when unreadable and callers keep the locked value (fallback never overwrites it); gated `[pagedbg]` snapshot/apply logging behind `localStorage['folio-paged-debug']='1'` for user console capture (TEMP-DEBUG, remove after diagnosis). Bump `0.44.3`.
-- [/] Awaiting user console capture (`[pagedbg]` lines after toggling fullscreen in real Firefox) to confirm the mechanism, then fix + remove debug logging + regression test.
+- [x] `src/components/reader/PaginatedView.tsx` — `measureLineHeightPx` now returns null when unreadable and callers keep the locked value (fallback never overwrites it). Bump `0.44.3`.
+- [x] User console capture (`[pagedbg]`, both directions) pinpointed the loss: absolute lines dropped 144→111 between transitions because paths that reposition by page alone (fresh/pending anchor targets, layout-effect clamp, image-hydrate clamp, remount anchor resolve) left a stale/reset line offset, shifting the position by whole pages. Fixed with a unified `resolveAnchorPosition` (page + within-column line offset) used by every repositioning path, offset reset on fresh non-anchor targets, and clamp folding excess lines into the offset; TEMP-DEBUG logging removed. Bump `0.44.4`.
 
 Firefox fullscreen preservation rewrite (`0.44.2`, baseline `13fc2ec`):
 

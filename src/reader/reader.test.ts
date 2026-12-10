@@ -974,6 +974,116 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
+  it('derives line offset from a fresh anchor target instead of keeping a stale offset', async () => {
+    const meta = makeMeta({
+      pathHash: 'anchor-offset-book',
+      chapterCount: 1,
+      chapterWeights: [1500],
+      chapterIds: ['ch-0'],
+    });
+    const chapter: ChapterRecord = {
+      pathHash: meta.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Anchor Offset',
+      html: '<p data-block="0">Paragraph 0 text.</p><p data-block="1">Paragraph 1 text.</p>',
+      charCount: 120,
+      cumulativeCharOffset: 0,
+      blockCount: 2,
+    };
+    const metrics = buildChapterMetrics(meta);
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const testId = this.getAttribute('data-testid');
+      if (this.getAttribute('data-block') === '1') return new DOMRect(0, 56, 760, 28);
+      if (this.getAttribute('data-block') === '0') return new DOMRect(0, 0, 760, 28);
+      if (this.classList.contains('paginated-stage') || testId === 'paginated-viewport') {
+        return new DOMRect(0, 0, 760, 600);
+      }
+      if (testId === 'paginated-columns') return new DOMRect(0, 0, 2344, 600);
+      if (this.classList.contains('paginated-end-sentinel')) return new DOMRect(1584, 300, 1, 1);
+      return new DOMRect(0, 0, 760, 600);
+    };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      render(
+        h(PaginatedView, {
+          book: meta,
+          chapter,
+          metrics,
+          animation: 'none' as const,
+          fontSize: 18,
+          // Block 1 starts two lines (56px at 28px lh) below the column top.
+          initialTarget: {
+            kind: 'anchor' as const,
+            chapterIndex: 0,
+            revision: 1,
+            anchor: {
+              chapterId: 'ch-0',
+              chapterIndex: 0,
+              blockIndex: 1,
+              charOffset: 0,
+              contextBefore: '',
+              contextAfter: 'Paragraph 1 text.',
+              globalPercent: 0,
+              updatedAt: 0,
+            },
+          },
+          turnRequest: null,
+          enableTapZones: true,
+          enableSwipe: true,
+          enablePinchZoom: true,
+          onRequestChapter: () => {},
+          onLocationChange: () => {},
+          onOpenFootnote: () => {},
+          onTapZone: () => {},
+          onFontSizeChange: () => {},
+        }),
+        host
+      );
+      await vi.waitFor(
+        () => {
+          expect(
+            (host.querySelector('[data-testid="paginated-columns"]') as HTMLElement).style.transform
+          ).toContain('translate3d(-0px, -56px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
+    } finally {
+      render(null, host);
+      host.remove();
+      HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+    }
+  });
+
+  it('resets line offset on a fresh end target', async () => {
+    const { rerender, getTx, cleanup } = await setupPreserveHarness();
+    try {
+      // Page 2 with a 10-line offset (-280px at 28px lh).
+      rerender({ turnRequest: { direction: 'next', lines: 10, seq: 2 } });
+      await vi.waitFor(
+        () => {
+          expect(getTx()).toContain('translate3d(-792px, -280px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
+      // Fresh 'end' target must land on the last page top, not keep offset 10.
+      rerender({
+        turnRequest: { direction: 'next', lines: 10, seq: 2 },
+        initialTarget: { kind: 'end' as const, chapterIndex: 0, revision: 2 },
+      });
+      await vi.waitFor(
+        () => {
+          expect(getTx()).toContain('translate3d(-1584px, 0px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
   it('blurs toolbar controls after interaction and hides mobile exit-fullscreen pill when a tap zone handles fullscreen', async () => {
     const meta = makeMeta({ pathHash: 'polish-reader-book', chapterCount: 1, chapterWeights: [1200] });
     await putBookMetadata(meta);

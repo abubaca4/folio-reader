@@ -22,15 +22,6 @@ import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/type
 
 const COLUMN_GAP = 32;
 
-// TEMP-DEBUG: gated paginated-transition tracing (remove after diagnosis).
-function pagedDebug(...args: unknown[]): void {
-  try {
-    if (localStorage.getItem('folio-paged-debug') === '1') console.log('[pagedbg]', ...args);
-  } catch {
-    // ignore
-  }
-}
-
 export interface PaginatedTarget {
   kind: 'start' | 'end' | 'fraction' | 'anchor' | 'fragment';
     anchorId?: string;
@@ -223,20 +214,6 @@ export function PaginatedView({
     // line-height changes, where line coordinates are no longer comparable).
     const sameWidth = Math.abs(finalW - snap.prevWidth) <= 4;
     const sameLineHeight = lh === snap.prevLineHeight;
-    pagedDebug('apply', {
-      contentLines: snap.contentLines,
-      finalW,
-      finalH,
-      finalLines,
-      lh,
-      sameWidth,
-      sameLineHeight,
-      prevLineHeight: snap.prevLineHeight,
-      lastPage,
-      pageIndexRef: pageIndexRef.current,
-      offsetRef: lineOffsetRef.current,
-      anchorBlock: snap.anchor?.blockIndex,
-    });
     if (sameWidth && sameLineHeight) {
       applyLineMath();
       return;
@@ -246,61 +223,18 @@ export function PaginatedView({
       applyLineMath();
       return;
     }
-    const prose = proseRef.current;
-    const cols = columnsRef.current;
-    if (!prose || !cols) {
-      applyLineMath();
-      return;
-    }
-    const target: PaginatedTarget = {
+    const pos = resolveAnchorPosition({
       kind: 'anchor',
       anchor,
       chapterIndex: snap.chapterIndex,
       revision: -1,
-    };
-    const resolution = resolveAnchorInContainer(prose, target.anchor!);
-    const rect = measureAnchorRect(resolution);
-    if (!rect) {
+    });
+    if (!pos) {
       applyLineMath();
       return;
     }
-    const colsRect = cols.getBoundingClientRect();
-    const stride = Math.max(1, finalW + COLUMN_GAP);
-    const newIndex = Math.max(
-      0,
-      Math.min(lastPage, Math.floor((rect.left - colsRect.left + 2) / stride))
-    );
-    // Count whole line boxes above the anchor within its column. Dividing
-    // pixels by the line height instead would drift whenever paragraph
-    // margins/headings accumulate inside the column. Fall back to the
-    // pixel estimate when Range fragments are unavailable (e.g. jsdom).
-    let off: number | null = null;
-    const range = resolution.range;
-    if (range) {
-      const doc = prose.ownerDocument;
-      const span = doc.createRange();
-      span.selectNodeContents(prose);
-      span.setEnd(range.startContainer, range.startOffset);
-      const colLeft = colsRect.left + newIndex * stride;
-      const tops = new Set<number>();
-      let sawColumnFragment = false;
-      for (const frag of Array.from(span.getClientRects())) {
-        if (frag.height === 0) continue;
-        if (frag.left < colLeft - 2 || frag.left >= colLeft + finalW) continue;
-        sawColumnFragment = true;
-        if (frag.top < rect.top - 2) tops.add(Math.round(frag.top));
-      }
-      if (sawColumnFragment) off = tops.size;
-    }
-    if (off === null) {
-      // rect.top - colsRect.top is the anchor's within-column top minus the
-      // current line-offset shift; adding the shift back yields its pure
-      // within-column offset in the new layout (all columns share one top).
-      const withinTop = rect.top - colsRect.top + lineOffsetRef.current * lh;
-      off = Math.round(withinTop / lh);
-    }
-    off = Math.max(0, Math.min(finalLines - 1, off));
-    pagedDebug('apply-anchor-result', { newIndex, off, rectLeft: rect.left, rectTopStd: rect.top });
+    const newIndex = Math.min(lastPage, pos.pageIndex);
+    const off = Math.max(0, Math.min(finalLines - 1, pos.offset));
     pageIndexRef.current = newIndex;
     setPageIndex(newIndex);
     lineOffsetRef.current = off;
@@ -343,20 +277,6 @@ export function PaginatedView({
             prevLineHeight: Math.max(1, lineHeightRef.current),
             chapterIndex: chapterIndexRef.current,
           };
-          pagedDebug('snapshot', {
-            contentLines: layoutSnapshotRef.current.contentLines,
-            prevLines,
-            pageIndexRef: pageIndexRef.current,
-            offsetRef: lineOffsetRef.current,
-            prevW: prev.pageWidth,
-            prevH: prev.pageHeight,
-            nextW,
-            nextH,
-            lhRef: lineHeightRef.current,
-            nextLh: nextLineHeight,
-            anchorBlock: layoutSnapshotRef.current.anchor?.blockIndex,
-            anchorChar: layoutSnapshotRef.current.anchor?.charOffset,
-          });
 
         }
         if (layoutSettleTimerRef.current !== null) {
@@ -446,21 +366,59 @@ export function PaginatedView({
     return Math.max(fromSentinel, fromScroll);
   }, [layout.pageWidth]);
 
-  const resolvePageForTarget = useCallback(
-    (target: PaginatedTarget): number | null => {
+  // Resolves a navigation target to a full (pageIndex, lineOffset) pair in
+  // the currently measured layout. Every path that repositions by page must
+  // also derive the offset: changing the page alone silently shifts the
+  // absolute line by whole pages (the offset-loss bug behind fullscreen
+  // position jumps). Offset counts whole line boxes above the anchor within
+  // its column; dividing pixels by the line height instead would drift
+  // whenever paragraph margins/headings accumulate inside the column.
+  const resolveAnchorPosition = useCallback(
+    (target: PaginatedTarget): { pageIndex: number; offset: number } | null => {
       const prose = proseRef.current;
       const cols = columnsRef.current;
       if (!prose || !cols) return null;
+      const lh = Math.max(1, lineHeightRef.current);
+      const finalW = layoutRef.current.pageWidth;
+      const finalH = layoutRef.current.pageHeight;
+      const finalLines = Math.max(1, Math.floor(finalH / lh));
+      const resolution =
+        target.kind === 'anchor' && target.anchor
+          ? resolveAnchorInContainer(prose, target.anchor)
+          : null;
+      const rect = resolution ? measureAnchorRect(resolution) : measureReaderTarget(prose, target);
+      if (!rect) return null;
       const colsRect = cols.getBoundingClientRect();
-      const stride = layout.pageWidth + COLUMN_GAP;
-      const rect = measureReaderTarget(prose, target);
-      if (!rect) {
-        return null;
+      const stride = Math.max(1, finalW + COLUMN_GAP);
+      const pageIndex = Math.max(0, Math.floor((rect.left - colsRect.left + 2) / stride));
+      let off: number | null = null;
+      const range = resolution?.range ?? null;
+      if (range) {
+        const doc = prose.ownerDocument;
+        const span = doc.createRange();
+        span.selectNodeContents(prose);
+        span.setEnd(range.startContainer, range.startOffset);
+        const colLeft = colsRect.left + pageIndex * stride;
+        const tops = new Set<number>();
+        let sawColumnFragment = false;
+        for (const frag of Array.from(span.getClientRects())) {
+          if (frag.height === 0) continue;
+          if (frag.left < colLeft - 2 || frag.left >= colLeft + finalW) continue;
+          sawColumnFragment = true;
+          if (frag.top < rect.top - 2) tops.add(Math.round(frag.top));
+        }
+        if (sawColumnFragment) off = tops.size;
       }
-      const relLeft = rect.left - colsRect.left;
-      return Math.max(0, Math.floor((relLeft + 2) / stride));
+      if (off === null) {
+        // rect.top - colsRect.top is the target's within-column top minus the
+        // current line-offset shift; adding the shift back yields its pure
+        // within-column offset (all columns share one top).
+        const withinTop = rect.top - colsRect.top + lineOffsetRef.current * lh;
+        off = Math.round(withinTop / lh);
+      }
+      return { pageIndex, offset: Math.max(0, Math.min(finalLines - 1, off)) };
     },
-    [layout.pageWidth]
+    []
   );
 
   // Measure pages & apply target position when chapter, layout, font size, or navigation target changes.
@@ -473,7 +431,8 @@ export function PaginatedView({
       return;
     }
 
-    let nextPage = Math.min(pageIndexRef.current, count - 1);
+    let nextPage = pageIndexRef.current;
+    let nextOffset = lineOffsetRef.current;
     if (
       initialTarget.chapterIndex === chapter.chapterIndex &&
       appliedRevisionRef.current !== initialTarget.revision
@@ -483,17 +442,21 @@ export function PaginatedView({
       if (initialTarget.kind === 'end') {
         pendingAnchorRef.current = null;
         nextPage = Math.max(0, count - 1);
+        nextOffset = 0;
       } else if (initialTarget.kind === 'fraction') {
         pendingAnchorRef.current = null;
         const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
         nextPage = count <= 1 ? 0 : Math.min(count - 1, Math.round(frac * (count - 1)));
+        nextOffset = 0;
       } else if (initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') {
         pendingAnchorRef.current = initialTarget;
-        const resolved = resolvePageForTarget(initialTarget);
-        nextPage = resolved !== null ? Math.min(count - 1, resolved) : 0;
+        const resolved = resolveAnchorPosition(initialTarget);
+        nextPage = resolved !== null ? Math.min(count - 1, resolved.pageIndex) : 0;
+        nextOffset = resolved !== null ? resolved.offset : 0;
       } else {
         pendingAnchorRef.current = null;
         nextPage = 0;
+        nextOffset = 0;
       }
     } else if (
       pendingAnchorRef.current &&
@@ -503,15 +466,32 @@ export function PaginatedView({
     ) {
       // Re-resolve anchor if stage height/width settled (e.g., ResizeObserver or footnote preview bar)
       // before any manual page turn occurred.
-      const resolved = resolvePageForTarget(pendingAnchorRef.current);
+      const resolved = resolveAnchorPosition(pendingAnchorRef.current);
       if (resolved !== null) {
-        nextPage = Math.min(count - 1, resolved);
+        nextPage = Math.min(count - 1, resolved.pageIndex);
+        nextOffset = resolved.offset;
       }
+    }
+
+    // Clamp into the valid page range, folding the excess lines into the
+    // offset so the absolute line position survives a page-count shrink
+    // instead of silently jumping by whole pages.
+    if (nextPage > count - 1) {
+      const per = Math.max(1, Math.floor(layout.pageHeight / Math.max(1, lineHeightRef.current)));
+      nextOffset = Math.min(per - 1, nextOffset + (nextPage - (count - 1)) * per);
+      nextPage = Math.max(0, count - 1);
+    }
+    if (nextPage < 0) {
+      nextPage = 0;
     }
 
     setPageIndex(nextPage);
     pageIndexRef.current = nextPage;
-  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolvePageForTarget]);
+    if (nextOffset !== lineOffsetRef.current) {
+      lineOffsetRef.current = nextOffset;
+      setLineOffset(nextOffset);
+    }
+  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolveAnchorPosition]);
 
   // Hydrate inline images and re-measure totalPages once images finish loading.
   useEffect(() => {
@@ -522,7 +502,18 @@ export function PaginatedView({
       setTotalPages(count);
       totalPagesRef.current = count;
       if (pageIndexRef.current >= count) {
-        setPageIndex(Math.max(0, count - 1));
+        const clamped = Math.max(0, count - 1);
+        const per = Math.max(
+          1,
+          Math.floor((layoutRef.current.pageHeight || 520) / Math.max(1, lineHeightRef.current))
+        );
+        const folded = Math.min(per - 1, lineOffsetRef.current + (pageIndexRef.current - clamped) * per);
+        pageIndexRef.current = clamped;
+        setPageIndex(clamped);
+        if (folded !== lineOffsetRef.current) {
+          lineOffsetRef.current = folded;
+          setLineOffset(folded);
+        }
       }
     });
   }, [book.pathHash, chapter, computePageCount]);
