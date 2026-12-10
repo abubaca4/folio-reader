@@ -625,18 +625,20 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   useEffect(() => {
     let cancelled = false;
     void refreshLibrary();
-    void (async () => {
-      try {
-        const res = await fetch('./__dev-test-books/manifest.json');
-        if (!res.ok) return;
-        const data = (await res.json()) as { files?: DevTestBookItem[] };
-        if (!cancelled && Array.isArray(data.files)) {
-          setDevBooks(data.files);
+    if (__DEV_TEST_BOOKS__) {
+      void (async () => {
+        try {
+          const res = await fetch('./__dev-test-books/manifest.json');
+          if (!res.ok) return;
+          const data = (await res.json()) as { files?: DevTestBookItem[] };
+          if (!cancelled && Array.isArray(data.files)) {
+            setDevBooks(data.files);
+          }
+        } catch {
+          // Dev endpoint serves local test books only; it is absent when missing.
         }
-      } catch {
-        // Dev endpoint is absent in production static builds.
-      }
-    })();
+      })();
+    }
 
     const triggerAutoSync = (engine: NonNullable<ReturnType<typeof getCloudSyncEngine>>) => {
       void getConnectionStore()
@@ -740,33 +742,35 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     }
   };
 
-  const importDevTestBook = async (entry: DevTestBookItem) => {
-    const intent = beginOpen();
-    try {
-      const onProgress = parsingProgress(intent, entry.name);
-      onProgress({ stage: 'reading', percent: 0 });
-      const res = await fetch(`./__dev-test-books/${encodeURIComponent(entry.name)}`, {
-        signal: intent.signal,
-      });
-      if (!intent.current()) return;
-      if (!res.ok || !res.body) {
-        throw new Error(`HTTP ${res.status}`);
+  const importDevTestBook = __DEV_TEST_BOOKS__
+    ? async (entry: DevTestBookItem) => {
+        const intent = beginOpen();
+        try {
+          const onProgress = parsingProgress(intent, entry.name);
+          onProgress({ stage: 'reading', percent: 0 });
+          const res = await fetch(`./__dev-test-books/${encodeURIComponent(entry.name)}`, {
+            signal: intent.signal,
+          });
+          if (!intent.current()) return;
+          if (!res.ok || !res.body) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const result = await importBookStream({
+            relativePath: `test-books/${entry.name}`,
+            fileName: entry.name,
+            stream: res.body,
+            totalSizeHint: entry.size,
+            zipCodepage,
+            onProgress,
+          });
+          await handleIngestResult(intent, result, true);
+        } catch (err) {
+          if (intent.current()) setErrorMsg(parseError(err));
+        } finally {
+          if (intent.current()) setBusyLabel(null);
+        }
       }
-      const result = await importBookStream({
-        relativePath: `test-books/${entry.name}`,
-        fileName: entry.name,
-        stream: res.body,
-        totalSizeHint: entry.size,
-        zipCodepage,
-        onProgress,
-      });
-      await handleIngestResult(intent, result, true);
-    } catch (err) {
-      if (intent.current()) setErrorMsg(parseError(err));
-    } finally {
-      if (intent.current()) setBusyLabel(null);
-    }
-  };
+    : undefined;
 
   const handlePickArchiveBook = async (entry: ZipBookEntry) => {
     if (!archiveChoice) return;
@@ -1661,7 +1665,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           openCloudBrowserForSource(sourceId);
         }}
         onOpenCloudConnections={() => setConnectionsOpen(true)}
-        onImportDevBook={(entry) => void importDevTestBook(entry)}
+        onImportDevBook={importDevTestBook}
         onSyncNow={() => {
           void handleManualLibrarySync();
         }}

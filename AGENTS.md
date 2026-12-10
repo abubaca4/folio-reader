@@ -574,7 +574,7 @@ When developing and verifying UI/behavior in **Antigravity**, use **Playwright M
 
   4. **Footnotes & Tap Zones**: Verify tapping a blue superscript footnote opens the overlay without triggering the underlying tap zone; verify `Esc` closes the overlay on desktop; verify bottom footnote preview appears *only* in Paginated mode.
 
-  5. **Large-File Stress Test**: Include a `scripts/generate-test-books.mjs` script that generates a synthetic **8+ MB multi-chapter FB2** and a **large multi-chapter EPUB** into `test-books/` (gitignored), and support dropping user-provided real books (e.g., 8 MB FB2, 275 MB EPUB) into `test-books/` for local dev testing. Verify 100% of chapters parse and render without tab freeze.
+  5. **Large-File Stress Test**: Include a `scripts/generate-test-books.mjs` script that generates a synthetic **8+ MB multi-chapter FB2** and a **large multi-chapter EPUB** into `test-books/` (gitignored), and support dropping user-provided real books (e.g., 8 MB FB2, 275 MB EPUB) into `test-books/` for local dev testing. Verify 100% of chapters parse and render without tab freeze. The `__dev-test-books/` endpoint and the Library drawer picker are gated by the compile-time `__DEV_TEST_BOOKS__` flag and must stay out of production builds so deployed releases never request `manifest.json`.
 
   6. **Offline PWA Check**: Verify Service Worker registration and successful reload under Playwright offline mode (`context.setOffline(true)`).
 

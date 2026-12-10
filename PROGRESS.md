@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: OneDrive app-folder default, explicit drive access, and editable permissions (baseline `75e2168`).
+- **Active Task**: Skip the local test-books manifest in release builds (baseline `655d472`, `0.42.1`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `vite.config.ts`, `vitest.config.ts`, `src/vite-env.d.ts` — add the compile-time `__DEV_TEST_BOOKS__` flag and keep the endpoint plugin out of production builds.
+- [x] `src/components/LibraryView.tsx` — request `./__dev-test-books/manifest.json` only in non-production builds.
+- [x] `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — document, bump patch and verify.
+
+Previous milestone: OneDrive app-folder default, explicit drive access, and editable permissions (`0.42.0`):
 
 - [x] `src/storage/onedrive/{OneDriveProvider,OneDriveProvider.test}.ts` — app-folder book root isolated from sync files.
 - [x] `src/storage/{connectionStore,onedrive/config,onedrive/auth,onedrive/auth.test,onedrive/connection.test}.ts` — migrate saved connections, select minimal scopes, edit with incremental consent.
@@ -135,6 +141,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Release-safe dev test books (`0.42.1`, baseline `655d472`)**: `npm test` (292/292), `npm run typecheck`, `npm run build`, and `git diff --check` passed. The production `dist/` contains no `__dev-test-books` references, while a `--mode development` build still includes the endpoint and Library picker. Startup entry: 243.83 kB raw / 69.17 kB gzip.
 
 - **OneDrive book root and incremental permissions (`0.42.0`)**: 292 watchdog tests passed, as did typecheck, build and diff check. Simulated Microsoft and Graph tests cover app-only scopes, permission escalation and denied consent, stored legacy drive settings and an isolated writable book tree. New app-folder mode is not yet verified on live Graph; check large upload session permissions separately.
 

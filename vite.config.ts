@@ -106,9 +106,12 @@ function devTestBooksPlugin(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const analyze = process.env.ANALYZE === 'true';
+  // Local test-book streaming stays out of production bundles so release builds
+  // never probe `__dev-test-books/manifest.json` alongside the deployed app.
+  const devTestBooksEnabled = mode !== 'production';
   const plugins: PluginOption[] = [
     preact(),
-    devTestBooksPlugin(),
+    ...(devTestBooksEnabled ? [devTestBooksPlugin()] : []),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icons/icon-192.svg', 'icons/icon-512.svg', 'icons/icon-192.png', 'icons/icon-512.png'],
@@ -165,6 +168,7 @@ export default defineConfig(({ mode }) => {
     base: './',
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
+      __DEV_TEST_BOOKS__: JSON.stringify(devTestBooksEnabled),
     },
     resolve: {
       alias: {

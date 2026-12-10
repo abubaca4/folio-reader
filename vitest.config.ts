@@ -12,6 +12,7 @@ const appVersion = pkgJson.version ?? '0.0.0';
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
+    __DEV_TEST_BOOKS__: JSON.stringify(false),
   },
   resolve: {
     alias: {

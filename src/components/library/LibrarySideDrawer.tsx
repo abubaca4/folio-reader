@@ -30,7 +30,7 @@ export interface LibrarySideDrawerProps {
   onTriggerLocalFilePicker: () => void;
   onOpenCloudSource: (sourceId: string) => void;
   onOpenCloudConnections: () => void;
-  onImportDevBook: (entry: DevTestBookItem) => void;
+  onImportDevBook?: (entry: DevTestBookItem) => void;
   onSyncNow: () => void;
   onClose: () => void;
 }
@@ -217,7 +217,7 @@ export function LibrarySideDrawer({
           </select>
         </div>
 
-        {devBooks.length > 0 && (
+        {__DEV_TEST_BOOKS__ && devBooks.length > 0 && onImportDevBook && (
           <>
             <hr class="drawer-divider" />
             <div data-testid="dev-test-books">
@@ -233,7 +233,7 @@ export function LibrarySideDrawer({
                     data-testid={`dev-import-${entry.name}`}
                     onClick={() => {
                       onClose();
-                      onImportDevBook(entry);
+                      onImportDevBook?.(entry);
                     }}
                   >
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
