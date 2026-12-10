@@ -85,7 +85,7 @@ export const ru: Record<TranslationKey, string> = {
   'library.onedriveBooksRoot': 'Расположение книг',
   'library.onedriveBooksRootApp': 'Папка приложения',
   'library.onedriveBooksRootDrive': 'Диск OneDrive',
-  'library.onedriveBooksRootAppHint': 'Можно добавлять и изменять книги без доступа к остальным файлам OneDrive. При первом открытии Folio Reader создаст папку Books внутри папки приложения. Необязательная подпапка указывается относительно Books; укажите Books или оставьте поле пустым, чтобы использовать саму папку Books.',
+  'library.onedriveBooksRootAppHint': 'Можно добавлять и изменять книги без доступа к остальным файлам OneDrive. При первом открытии Folio Reader создаст папку Books внутри папки приложения и будет хранить в ней книги.',
   'library.onedriveBooksRootDriveHint': 'Можно просматривать книги на всём диске OneDrive или ограничить просмотр подпапкой относительно корня диска. Файлы доступны только для чтения, если не разрешить изменения ниже.',
   'library.onedriveSaveFailed': 'Не удалось сохранить изменения подключения OneDrive{code}. Повторите попытку.',
   'library.onedriveClientId': 'Идентификатор клиента OneDrive',

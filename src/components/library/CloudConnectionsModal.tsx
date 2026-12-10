@@ -339,6 +339,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
   const openAddConnectionView = () => {
     setConnectError(null);
     setDraftDropboxName('');
+    setDraftSubfolder('Books');
     setDraftOneDriveName('');
     resetWebDavDraft();
     setDraftOneDriveClientId(DEFAULT_ONEDRIVE_CLIENT_ID);
@@ -1170,18 +1171,20 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                   <div id="onedrive-books-root-hint" class="muted" style={{ fontSize: '0.75rem' }}>
                     {t(draftOneDriveBooksRoot === 'app' ? 'library.onedriveBooksRootAppHint' : 'library.onedriveBooksRootDriveHint')}
                   </div>
-                  <label class="settings-field" style={{ marginTop: '6px' }}>
-                    <span>{t('library.dropboxSubfolder')}</span>
-                    <input
-                      type="text"
-                      class="text-input"
-                      data-testid="onedrive-subfolder-input"
-                      aria-describedby="onedrive-books-root-hint"
-                      value={draftOneDriveSubfolder}
-                      disabled={oneDriveAuthBusy}
-                      onInput={(e) => setDraftOneDriveSubfolder(e.currentTarget.value)}
-                    />
-                  </label>
+                  {draftOneDriveBooksRoot === 'drive' && (
+                    <label class="settings-field" style={{ marginTop: '6px' }}>
+                      <span>{t('library.dropboxSubfolder')}</span>
+                      <input
+                        type="text"
+                        class="text-input"
+                        data-testid="onedrive-subfolder-input"
+                        aria-describedby="onedrive-books-root-hint"
+                        value={draftOneDriveSubfolder}
+                        disabled={oneDriveAuthBusy}
+                        onInput={(e) => setDraftOneDriveSubfolder(e.currentTarget.value)}
+                      />
+                    </label>
+                  )}
                   {draftOneDriveBooksRoot === 'drive' && (
                     <>
                       <label class="checkbox-row" style={{ marginTop: '8px' }}>

@@ -2,10 +2,16 @@
 
 ## Current Phase & Active Task
 
-- **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Hide cloud app-key fields by default behind a synced setting; allow OneDrive Client ID editing (baseline `1a1b117`, `0.43.0`).
+- **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
+- **Active Task**: Fixed Books folder in OneDrive app mode; Dropbox new connections default to a Books subfolder (baseline `2003daf`, `0.43.1`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/components/library/CloudConnectionsModal.tsx`, `src/i18n/{en,ru}.ts` — hide OneDrive subfolder field in app mode (fixed Books root, stored subpaths preserved); default new Dropbox subfolder to `Books` (field stays editable: clearing it restores root/auto-apply for custom Full Dropbox apps; the shipped app token is App Folder-only, so no root mode is offered).
+- [x] `src/components/library/CloudConnectionsModal.test.ts` — cover hidden app-mode subfolder and preserved stored subpath on save.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump patch, run checks and record verification.
+
+Previous milestone: hidden app-key fields + OneDrive naming (`0.43.0`, baseline `1a1b117`):
 
 - [x] `src/types/reader.ts`, `src/storage/settingsStore.ts`, `src/components/SettingsView.tsx`, `src/i18n/{en,ru}.ts` — add synced `showCloudAppKeys` (default false) + Settings toggle.
 - [x] `src/components/library/CloudConnectionsModal.tsx` — gate Dropbox app-key and OneDrive client-ID fields in add/edit forms on the setting; show OneDrive Client ID in edit when enabled and pass it on save; add name fields to OneDrive add/edit and Dropbox add forms.
@@ -193,6 +199,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Fixed Books folder defaults (`0.43.1`, baseline `2003daf`)**: `npm test` (301/301), `npm run typecheck`, `npm run build`, and `git diff --check` passed. OneDrive app mode hides the subfolder field (fixed `approot/Books` root; previously stored subpaths still honored); new Dropbox connections preset the subfolder to `Books` while keeping the field editable (clearing it restores app-root + cloud-config auto-apply for custom Full Dropbox apps — the shipped app token is App Folder-only, so no drive-root mode is offered). Startup entry: 245.43 kB raw / 69.55 kB gzip.
 
 - **Hidden app-key fields + OneDrive naming (`0.43.0`, baseline `1a1b117`)**: `npm test` (301/301), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Dropbox app-key and OneDrive client-ID fields are hidden by default in add/edit forms behind the synced `showCloudAppKeys` setting (Settings → General toggle); OneDrive Client ID is editable in the edit form when shown, with a changed ID re-authorizing under the new registration; connection names are settable for OneDrive (add + edit) and Dropbox add, and stored OneDrive display names now survive hydration/reconnect. Startup entry: 245.66 kB raw / 69.66 kB gzip.
 

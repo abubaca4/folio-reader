@@ -123,17 +123,14 @@ it('defaults new OneDrive connections to the app folder without asking for drive
   expect(byTestId<HTMLInputElement>('onedrive-client-id-input').value).toBe(DEFAULT_ONEDRIVE_CLIENT_ID);
   expect(byTestId<HTMLSelectElement>('onedrive-books-root-select').value).toBe('app');
   expect(root.querySelector('[data-testid="onedrive-write-access-checkbox"]')).toBeNull();
-  expect(root.textContent).toContain('The optional subfolder is relative to Books; enter Books or leave it empty');
-  const subfolder = byTestId<HTMLInputElement>('onedrive-subfolder-input');
-  await act(() => {
-    subfolder.value = ' Library/Books ';
-    subfolder.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  expect(root.textContent).toContain('creates a Books folder inside its app folder');
+  // App mode uses the fixed Books folder: no subfolder choice is offered.
+  expect(root.querySelector('[data-testid="onedrive-subfolder-input"]')).toBeNull();
   await act(() => byTestId('onedrive-connect-submit').click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
     clientId: DEFAULT_ONEDRIVE_CLIENT_ID,
     booksRoot: 'app',
-    booksSubfolder: 'Library/Books',
+    booksSubfolder: '',
   });
 });
 
@@ -273,12 +270,14 @@ it('edits a legacy drive connection without changing its Client ID or carrying d
   });
   const subfolder = byTestId<HTMLInputElement>('onedrive-subfolder-input');
   expect(subfolder.value).toBe(mocks.connection.booksSubfolder);
-  await changeSelect('onedrive-books-root-select', 'app');
-  expect(root.querySelector('[data-testid="onedrive-write-access-checkbox"]')).toBeNull();
   await act(() => {
     subfolder.value = ' Novels ';
     subfolder.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  await changeSelect('onedrive-books-root-select', 'app');
+  expect(root.querySelector('[data-testid="onedrive-write-access-checkbox"]')).toBeNull();
+  // The subfolder field hides in app mode, but the stored draft value is preserved.
+  expect(root.querySelector('[data-testid="onedrive-subfolder-input"]')).toBeNull();
   await act(async () => byTestId('onedrive-save-edit-submit').click());
   expect(mocks.store.updateOneDriveConnection).toHaveBeenCalledExactlyOnceWith({
     sourceId: mocks.connection.sourceId, booksRoot: 'app', booksSubfolder: 'Novels', canWriteBooks: false,
@@ -337,6 +336,7 @@ it('hides cloud app key fields by default and shows them when the synced setting
   await act(() => byTestId('add-connection-btn').click());
   expect(root.querySelector('[data-testid="dropbox-app-key-input"]')).toBeNull();
   expect(byTestId('dropbox-name-input')).toBeTruthy();
+  expect(byTestId<HTMLInputElement>('dropbox-subfolder-input').value).toBe('Books');
   await changeSelect('add-provider-type-select', 'onedrive');
   expect(root.querySelector('[data-testid="onedrive-client-id-input"]')).toBeNull();
   expect(byTestId('onedrive-name-input')).toBeTruthy();
