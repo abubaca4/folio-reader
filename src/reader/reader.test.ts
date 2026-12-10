@@ -1437,11 +1437,18 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     try {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
-      await new Promise((r) => setTimeout(r, 60));
 
       const appShell = host.querySelector('.app-shell') as HTMLElement;
-      expect(appShell.classList.contains('app-shell-document-scroll')).toBe(true);
-      expect(appShell.classList.contains('app-shell-collapsible')).toBe(true);
+      // The document-scroll class only appears once the book metadata has
+      // loaded from IndexedDB (isDocumentScroll requires a loaded book), so
+      // wait for it instead of a fixed sleep that races on slow CI runners.
+      await vi.waitFor(
+        () => {
+          expect(appShell.classList.contains('app-shell-document-scroll')).toBe(true);
+          expect(appShell.classList.contains('app-shell-collapsible')).toBe(true);
+        },
+        { timeout: 5000, interval: 20 }
+      );
       // Unified bottom app bar is hidden in Reader view; compact header fixed at top (26px) + retractable bottom bar chrome (96px).
       expect(host.querySelector('[data-testid="app-bottom-bar"]')).toBeNull();
       expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('26px');
