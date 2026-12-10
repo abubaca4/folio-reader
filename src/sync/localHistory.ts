@@ -455,7 +455,8 @@ export async function upsertLocalProgressIndexForBook(
   const sourceUri = buildCleanSourceUri(meta);
 
   let bookId = meta.syncBookId;
-  if (!bookId && existingList.length > 0) {
+  let loserEntry: ProgressIndexEntry | undefined;
+  if (existingList.length > 0) {
     const matched = matchBookIdentity(existingList, {
       contentHash: contentHash || undefined,
       providerHash: meta.providerHash,
@@ -465,7 +466,12 @@ export async function upsertLocalProgressIndexForBook(
       title: meta.title,
       author: meta.authors[0],
     });
-    if (matched) {
+    if (matched && contentHash && matched.tier === 'contentHash' && matched.entry.bookId !== bookId) {
+      // A pathHash-derived bookId assigned before the hash was known must not
+      // stick: adopt the newest same-hash entry and drop this book's old entry.
+      loserEntry = bookId ? existingList.find((e) => e.bookId === bookId) : undefined;
+      bookId = matched.entry.bookId;
+    } else if (!bookId && matched) {
       bookId = matched.entry.bookId;
     }
   }
@@ -517,7 +523,8 @@ export async function upsertLocalProgressIndexForBook(
   const deletions = (deletionRow?.value ?? {}) as Record<string, number>;
   if (deletions[bookId] !== undefined && nextEntry.t <= deletions[bookId]!) return null;
   if (prevEntry) Object.assign(nextEntry, mergeBookmarks(prevEntry, nextEntry));
-  const filtered = existingList.filter((e) => e.bookId !== bookId);
+  if (loserEntry) Object.assign(nextEntry, mergeBookmarks(loserEntry, nextEntry));
+  const filtered = existingList.filter((e) => e.bookId !== bookId && e.bookId !== loserEntry?.bookId);
   filtered.push(nextEntry);
   const sorted = sortProgressIndexEntries(filtered);
   await tx.objectStore('syncCache').put({ key: 'progressIndex', value: sorted, updatedAt: Date.now() });

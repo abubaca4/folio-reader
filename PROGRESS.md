@@ -3,10 +3,13 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Prevent invisible text during custom font loading (`font-display: swap`) after a cold deep-link open flashed text then went blank (baseline `db08b58`, `0.43.3`).
+- **Active Task**: Merge history rows sharing one content hash (latest source wins) and re-resolve book identity by hash even when a pathHash-derived bookId already exists (baseline `56c5136`, `0.43.4`).
 
 ## Active Work Plan (File-Level)
 
+- [x] `src/components/LibraryView.tsx` — dedupe history rows by contentHash (fallback bookId), keeping the latest-opened row's source/icon and merging cached/pinned flags.
+- [x] `src/sync/{localHistory,syncEngine}.ts` — adopt the tier-1 contentHash match even when a pathHash-derived syncBookId already exists; drop the loser progress entry locally.
+- [x] Tests, `package.json`, `package-lock.json`, `PROGRESS.md` — regression coverage for duplicate-hash history merge and identity adoption; bump patch and verify.
 - [x] `src/storage/customAssets.ts` — register FontFaces with `display: 'swap'` so custom-font loading can never hide reader text (fallback renders immediately).
 - [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification.
 
@@ -210,6 +213,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Duplicate-hash history merge (`0.43.4`, baseline `56c5136`)**: `npm test` (305/305), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Recent rows are deduped by `contentHash` (fallback `bookId`) with the latest-opened copy's source icon winning and cached/pinned flags merged; identity resolution re-adopts the newest tier-1 same-hash entry over a previously assigned pathHash-derived `syncBookId` (loser progress entry dropped locally, bookmarks merged). Startup entry: 245.69 kB raw / 69.64 kB gzip.
 
 - **Custom font swap display (`0.43.3`, baseline `db08b58`)**: `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check` passed. FontFace registrations now use `display: 'swap'`; a one-off cold deep-link open on the phone (text visible ~0.5s, then a scrollable blank page with changing progress, fixed by visiting Library and back, not reproducible) is most consistent with custom-font registration completing shortly after startup — swap eliminates the invisible-text window regardless of load/failure timing. Startup entry within budget.
 

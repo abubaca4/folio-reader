@@ -520,7 +520,7 @@ export class CloudSyncEngine {
     const sourceUri = buildCleanSourceUri(meta);
 
     let bookId = meta.syncBookId;
-    if (!bookId && remoteIndex.length > 0) {
+    if (remoteIndex.length > 0) {
       const matched = matchBookIdentity(remoteIndex, {
         contentHash: contentHash || undefined,
         providerHash: meta.providerHash,
@@ -530,7 +530,11 @@ export class CloudSyncEngine {
         title: meta.title,
         author: meta.authors[0],
       });
-      if (matched) {
+      if (matched && contentHash && matched.tier === 'contentHash') {
+        // Adopt the newest same-hash entry even when a pathHash-derived
+        // syncBookId was assigned before the hash became known.
+        bookId = matched.entry.bookId;
+      } else if (!bookId && matched) {
         bookId = matched.entry.bookId;
       }
     }
@@ -554,7 +558,12 @@ export class CloudSyncEngine {
       }
       const updatedMeta: BookMetadata = {
         ...latestMeta,
-        syncBookId: latestMeta.syncBookId ?? bookId,
+        // Respect a syncBookId changed concurrently after our snapshot, but
+        // adopt the resolved bookId (e.g. tier-1 hash winner) over the snapshot's.
+        syncBookId:
+          latestMeta.syncBookId && latestMeta.syncBookId !== meta.syncBookId
+            ? latestMeta.syncBookId
+            : bookId,
         contentHash: contentHash || latestMeta.contentHash,
         sourceUri,
       };

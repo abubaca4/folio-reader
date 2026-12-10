@@ -2065,4 +2065,38 @@ describe('CloudSyncEngine', () => {
     await resolvePromise;
     expect(await getBookMetadata('delete-race-book')).toBeUndefined();
   });
+
+  it('resolveBookSyncIdentity adopts the newest same-hash entry over a pathHash-derived bookId', async () => {
+    const fileStore = createMemoryFileStore();
+    setPlatformFileStore(fileStore);
+    const contentHash = 'b'.repeat(64);
+    const meta = makeBook({
+      pathHash: 'dup-hash-book',
+      contentHash,
+      syncBookId: 'bk_pathhashderived',
+      sourceId: 'onedrive:personal',
+      sourceUri: 'acct@onedrive:/Books/Dune.epub',
+      providerHash: undefined,
+    });
+    await putBookMetadata(meta);
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => createMemorySyncProvider(),
+      fileStore,
+      compute: nodeCompute,
+    });
+    const entry = (bookId: string, t: number) => ({
+      bookId,
+      contentHash,
+      pathSuffix: 'books/dune.epub',
+      fileName: 'Dune.epub',
+      p: 40,
+      t,
+    });
+    const res = await engine.resolveBookSyncIdentity(meta, [
+      entry('bk_pathhashderived', 8000),
+      entry('bk_winner', 9000),
+    ]);
+    expect(res.bookId).toBe('bk_winner');
+    expect((await getBookMetadata('dup-hash-book'))?.syncBookId).toBe('bk_winner');
+  });
 });

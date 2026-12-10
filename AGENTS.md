@@ -178,7 +178,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
      * Compute a fast **content fingerprint** inside the Worker on open/import: for files ≤ 256 KB, full `SHA-256`; for larger files (including 275+ MB EPUBs), `SHA-256(fileSize + first 64 KB + middle 64 KB + last 64 KB)` so hashing finishes in milliseconds on Cortex-A53.
 
-     * If `contentHash` matches an entry in `progress-index.json.gz`, it is guaranteed to be the exact same book file.
+     * If `contentHash` matches an entry in `progress-index.json.gz`, it is guaranteed to be the exact same book file. This match is re-resolved even when the book already carries a pathHash-derived `syncBookId` assigned before its hash was known (the newest same-hash entry wins and the loser entry is dropped locally); the Recent list additionally dedupes rows by `contentHash`, showing the most recently opened source's icon.
 
   2. **Priority 2 — Path Suffix + Filename Match** (with optional metadata verification):
 

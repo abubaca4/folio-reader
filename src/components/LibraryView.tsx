@@ -106,6 +106,7 @@ interface UnifiedHistoryItem {
   isCached: boolean;
   isPinned: boolean;
   localBook?: BookMetadata;
+  contentHash?: string;
   bookId?: string;
   sourceId?: string;
   sourceUri?: string;
@@ -570,6 +571,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         isCached: true,
         isPinned: book.isPinned,
         localBook: book,
+        contentHash: book.contentHash || syncedEntry?.contentHash || undefined,
         bookId: book.syncBookId ?? syncedEntry?.bookId,
         sourceId: book.sourceId,
         sourceUri: book.sourceUri ?? syncedEntry?.sourceUri,
@@ -599,6 +601,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         lastReadAt: idx.t,
         isCached: false,
         isPinned: false,
+        contentHash: idx.contentHash || undefined,
         bookId: idx.bookId,
         sourceId: idx.sourceId,
         sourceUri: idx.sourceUri,
@@ -616,7 +619,30 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     const combined = [...merged, ...cloudByBookId.values()].sort(
       (a, b) => b.lastReadAt - a.lastReadAt
     );
-    setHistoryItems(combined);
+    // The same book opened from two sources (e.g. WebDAV + OneDrive) can leave
+    // two cached copies / progress entries sharing one contentHash. Merge them
+    // into a single row: the newest row wins (including its source icon), while
+    // cached/pinned flags and a local cached copy are kept from any duplicate.
+    const deduped: UnifiedHistoryItem[] = [];
+    const byIdentity = new Map<string, UnifiedHistoryItem>();
+    for (const item of combined) {
+      const hash = item.contentHash?.trim().toLowerCase();
+      const key = hash ? `h:${hash}` : item.bookId ? `id:${item.bookId}` : null;
+      if (!key) {
+        deduped.push(item);
+        continue;
+      }
+      const existing = byIdentity.get(key);
+      if (!existing) {
+        byIdentity.set(key, item);
+        deduped.push(item);
+        continue;
+      }
+      existing.isPinned = existing.isPinned || item.isPinned;
+      existing.isCached = existing.isCached || item.isCached;
+      if (!existing.localBook && item.localBook) existing.localBook = item.localBook;
+    }
+    setHistoryItems(deduped);
     void cacheMgr.getStorageBreakdown().then((breakdown) => {
       if (seq === refreshSeqRef.current) setStorageBreakdown(breakdown);
     }).catch(() => { /* Quota estimates are best effort and do not gate history. */ });

@@ -328,6 +328,43 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
   });
 
+  it('merges duplicate cached copies sharing one contentHash into the latest-opened row', async () => {
+    const contentHash = 'a'.repeat(64);
+    await putBookMetadata(makeBook({
+      pathHash: 'same-webdav',
+      relativePath: 'Books/Same.epub',
+      fileName: 'Same.epub',
+      format: 'epub',
+      title: 'Same Book',
+      contentHash,
+      sourceId: 'webdav:nas',
+      sourceUri: 'user@webdav:/Books/Same.epub',
+      isPinned: true,
+      lastOpenedAt: 8000,
+    }));
+    await putBookState({ pathHash: 'same-webdav', updatedAt: 8000, percent: 50 });
+    await putBookMetadata(makeBook({
+      pathHash: 'same-onedrive',
+      relativePath: 'Books/Same.epub',
+      fileName: 'Same.epub',
+      format: 'epub',
+      title: 'Same Book',
+      contentHash,
+      sourceId: 'onedrive:personal',
+      sourceUri: 'acct@onedrive:/Books/Same.epub',
+      lastOpenedAt: 9000,
+    }));
+    await putBookState({ pathHash: 'same-onedrive', updatedAt: 9000, percent: 90.1 });
+
+    render(h(LibraryView, {}), host);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-same-onedrive"]')).not.toBeNull();
+    });
+    expect(host.querySelector('[data-testid="book-row-same-webdav"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
+    expect(host.textContent).toContain('90.1%');
+  });
+
   it('opens Library Side Drawer with Open from file/cloud, ZIP codepage, and capability badges', async () => {
     const store = getConnectionStore();
     store.upsertDropboxConnection({
