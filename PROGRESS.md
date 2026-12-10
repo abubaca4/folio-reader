@@ -3,9 +3,16 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Merge history rows sharing one content hash (latest source wins) and re-resolve book identity by hash even when a pathHash-derived bookId already exists (baseline `56c5136`, `0.43.4`).
+- **Active Task**: Paginated line scrolling (Alt+wheel / ArrowUp-Down / vertical touch drag) with a lines-based offset preserved across fullscreen toggles (baseline `5c357df`, `0.44.0`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/reader/scrollChrome.ts` — add `normalizePagedOffset` (line-count offset normalization with chapter-boundary signals).
+- [x] `src/components/reader/PaginatedView.tsx` — lineOffset (integer lines) state; Alt+wheel line accumulation; vertical touch drag line scroll; page turns advance one screenful preserving offset; layout height changes preserve absolute line position; transform applies Y offset.
+- [x] `src/components/reader/ReaderView.tsx` — ArrowUp/ArrowDown in paginated mode request 1-line steps via turnRequest lines.
+- [x] Tests (`scrollChrome.test.ts`, `reader.test.ts` wheel semantics), `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump minor, run checks and record verification.
+
+Previous milestone: duplicate-hash history merge (`0.43.4`, baseline `56c5136`):
 
 - [x] `src/components/LibraryView.tsx` — dedupe history rows by contentHash (fallback bookId), keeping the latest-opened row's source/icon and merging cached/pinned flags.
 - [x] `src/sync/{localHistory,syncEngine}.ts` — adopt the tier-1 contentHash match even when a pathHash-derived syncBookId already exists; drop the loser progress entry locally.
@@ -213,6 +220,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Paginated line scrolling (`0.44.0`, baseline `5c357df`)**: `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check` passed. Paginated mode now keeps an integer line offset from the page top: Alt+wheel and ArrowUp/ArrowDown step whole lines, vertical touch drag line-scrolls (long-press selection still wins when stationary/active), page turns advance one screenful preserving the offset, and height changes (fullscreen/chrome) preserve the absolute line position instead of the numeric page index. Startup entry within budget.
 
 - **Duplicate-hash history merge (`0.43.4`, baseline `56c5136`)**: `npm test` (305/305), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Recent rows are deduped by `contentHash` (fallback `bookId`) with the latest-opened copy's source icon winning and cached/pinned flags merged; identity resolution re-adopts the newest tier-1 same-hash entry over a previously assigned pathHash-derived `syncBookId` (loser progress entry dropped locally, bookmarks merged). Startup entry: 245.69 kB raw / 69.64 kB gzip.
 

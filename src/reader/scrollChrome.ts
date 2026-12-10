@@ -69,6 +69,41 @@ export function clampToScreenSize(width: number, height: number): [number, numbe
   return [Math.min(width, maxWidth), Math.min(height, maxHeight)];
 }
 
+export interface PagedOffsetNormalization {
+  pageIndex: number;
+  lineOffset: number;
+  boundary: 'prev-chapter' | 'next-chapter' | null;
+}
+
+/**
+ * Normalizes a (pageIndex, lineOffset) pair where lineOffset counts whole
+ * lines scrolled into the current page. Crossing the first/last page reports
+ * a chapter boundary (with the offset reset to the chapter edge) instead of
+ * clamping, so paginated callers can switch chapters.
+ */
+export function normalizePagedOffset(
+  pageIndex: number,
+  lineOffset: number,
+  linesPerPage: number,
+  totalPages: number
+): PagedOffsetNormalization {
+  const per = Math.max(1, Math.floor(linesPerPage) || 1);
+  let idx = pageIndex;
+  let off = lineOffset;
+  while (off >= per) {
+    idx++;
+    off -= per;
+  }
+  while (off < 0) {
+    idx--;
+    off += per;
+  }
+  if (idx < 0) return { pageIndex: 0, lineOffset: 0, boundary: 'prev-chapter' };
+  const last = Math.max(0, totalPages - 1);
+  if (idx > last) return { pageIndex: last, lineOffset: 0, boundary: 'next-chapter' };
+  return { pageIndex: idx, lineOffset: off, boundary: null };
+}
+
 export function getDocumentViewportHeight(): number {
   if (typeof window === 'undefined') return 600;
   return window.innerHeight || document.documentElement?.clientHeight || 600;

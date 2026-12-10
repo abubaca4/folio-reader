@@ -8,7 +8,7 @@ import {
   resolveAnchorInContainer,
 } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
-import { clampToScreenSize } from '@/reader/scrollChrome';
+import { clampToScreenSize, normalizePagedOffset } from '@/reader/scrollChrome';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
 import {
   isInteractiveOrSelectionTap,
@@ -55,7 +55,7 @@ export interface PaginatedViewProps {
   fontSize: number;
   layoutSignature?: string;
   initialTarget: PaginatedTarget;
-  turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
+  turnRequest: { direction: 'prev' | 'next'; seq: number; lines?: number } | null;
   enableTapZones: boolean;
   enableSwipe: boolean;
   enablePinchZoom: boolean;
@@ -104,6 +104,8 @@ export function PaginatedView({
   const sentinelRef = useRef<HTMLSpanElement>(null);
 
   const [layout, setLayout] = useState({ pageWidth: 640, pageHeight: 520, measured: false });
+  const [lineOffset, setLineOffset] = useState(0);
+  const [lineHeightPx, setLineHeightPx] = useState(() => Math.max(1, Math.round(fontSize * 1.55)));
   const [pageIndex, setPageIndex] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [animateSlide, setAnimateSlide] = useState(false);
@@ -112,6 +114,12 @@ export function PaginatedView({
   const [previewFootnotes, setPreviewFootnotes] = useState<PreviewFootnoteItem[]>([]);
 
   const pageIndexRef = useRef(0);
+  const fontSizeRef = useRef(fontSize);
+  const lineOffsetRef = useRef(0);
+  const lineHeightRef = useRef(Math.max(1, Math.round(fontSize * 1.55)));
+  const layoutRef = useRef(layout);
+  const wheelLineAccumRef = useRef(0);
+  const lineDragRef = useRef<{ startY: number; startContentLines: number } | null>(null);
   const totalPagesRef = useRef(1);
   const appliedRevisionRef = useRef(-1);
   const pendingAnchorRef = useRef<PaginatedTarget | null>(null);
@@ -134,7 +142,16 @@ export function PaginatedView({
   const longPress = useTouchLongPressSelection(stageRef);
 
   pageIndexRef.current = pageIndex;
+  fontSizeRef.current = fontSize;
   totalPagesRef.current = totalPages;
+
+  const measureLineHeightPx = useCallback((): number => {
+    const prose = proseRef.current;
+    const fallback = Math.max(1, Math.round((fontSizeRef.current || 18) * 1.55));
+    if (!prose) return fallback;
+    const px = Number.parseFloat(getComputedStyle(prose).lineHeight);
+    return Number.isFinite(px) && px > 0 ? Math.max(1, Math.round(px)) : fallback;
+  }, []);
 
   const measureStage = useCallback(() => {
     const stage = stageRef.current;
@@ -152,12 +169,35 @@ export function PaginatedView({
     const [rawW, rawH] = clampToScreenSize(fallbackW, fallbackH);
     const nextW = Math.max(240, Math.floor(rawW - padX));
     const nextH = Math.max(180, Math.floor(rawH - padY));
-    setLayout((prev) =>
-      prev.measured && prev.pageWidth === nextW && prev.pageHeight === nextH
-        ? prev
+    const nextLineHeight = measureLineHeightPx();
+    const prev = layoutRef.current;
+    if (prev.measured) {
+      const prevLines = Math.max(1, Math.floor(prev.pageHeight / Math.max(1, lineHeightRef.current)));
+      const nextLines = Math.max(1, Math.floor(nextH / Math.max(1, nextLineHeight)));
+      if (nextW === prev.pageWidth && nextLines !== prevLines) {
+        // Preserve the absolute line position across height changes
+        // (fullscreen toggle, chrome show/hide, footnote preview bar).
+        const totalLines = pageIndexRef.current * prevLines + lineOffsetRef.current;
+        const newIndex = Math.max(0, Math.floor(totalLines / nextLines));
+        const newOffset = totalLines - newIndex * nextLines;
+        pageIndexRef.current = newIndex;
+        setPageIndex(newIndex);
+        lineOffsetRef.current = newOffset;
+        setLineOffset(newOffset);
+      } else if (nextW !== prev.pageWidth) {
+        lineOffsetRef.current = 0;
+        setLineOffset(0);
+      }
+    }
+    lineHeightRef.current = nextLineHeight;
+    setLineHeightPx((p) => (p === nextLineHeight ? p : nextLineHeight));
+    layoutRef.current = { pageWidth: nextW, pageHeight: nextH, measured: true };
+    setLayout((prevLayout) =>
+      prevLayout.measured && prevLayout.pageWidth === nextW && prevLayout.pageHeight === nextH
+        ? prevLayout
         : { pageWidth: nextW, pageHeight: nextH, measured: true }
     );
-  }, []);
+  }, [measureLineHeightPx]);
 
   useLayoutEffect(() => {
     measureStage();
@@ -341,13 +381,19 @@ export function PaginatedView({
     };
   }, [book.pathHash, chapter, pageIndex, layout.pageWidth, layout.pageHeight, fontSize]);
 
+  const pageFraction = useCallback((idx: number, count: number): number => {
+    if (count <= 1) return 0;
+    const per = Math.max(1, Math.floor((layoutRef.current.pageHeight || 520) / Math.max(1, lineHeightRef.current)));
+    return Math.min(1, Math.max(0, (idx + lineOffsetRef.current / per) / (count - 1)));
+  }, []);
+
   const captureCurrentAnchor = useCallback((): ReadingAnchor => {
     const prose = proseRef.current;
     const viewport = viewportRef.current;
     const cols = columnsRef.current;
     const count = Math.max(1, totalPagesRef.current);
     const idx = Math.min(pageIndexRef.current, count - 1);
-    const fraction = count <= 1 ? 0 : idx / (count - 1);
+    const fraction = pageFraction(idx, count);
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
 
     if (prose && viewport) {
@@ -388,7 +434,7 @@ export function PaginatedView({
   const emitCurrentLocation = useCallback(() => {
     const count = Math.max(1, totalPagesRef.current);
     const idx = Math.min(pageIndexRef.current, count - 1);
-    const fraction = count <= 1 ? 0 : idx / (count - 1);
+    const fraction = pageFraction(idx, count);
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
     const anchor = captureCurrentAnchor();
 
@@ -407,36 +453,85 @@ export function PaginatedView({
   useEffect(() => {
     if (!layout.measured) return;
     emitCurrentLocation();
-  }, [layout.measured, pageIndex, totalPages, emitCurrentLocation]);
+  }, [layout.measured, pageIndex, totalPages, lineOffset, emitCurrentLocation]);
+
+  // A new chapter always starts at its first page top (offset reset).
+  useEffect(() => {
+    lineOffsetRef.current = 0;
+    setLineOffset(0);
+  }, [chapter.chapterIndex]);
+
+  const linesPerPageNow = useCallback((): number => {
+    return Math.max(1, Math.floor((layoutRef.current.pageHeight || 520) / Math.max(1, lineHeightRef.current)));
+  }, []);
+
+  /**
+   * Applies an absolute line position (lines from chapter start). Returns
+   * whether a chapter boundary was crossed (offset resets in the new chapter).
+   */
+  const applyPagedLines = useCallback(
+    (contentLines: number): { crossed: boolean; pageIndex: number } => {
+      const norm = normalizePagedOffset(0, contentLines, linesPerPageNow(), totalPagesRef.current);
+      if (norm.boundary === 'next-chapter') {
+        if (chapter.chapterIndex < book.chapterCount - 1) {
+          onRequestChapter(chapter.chapterIndex + 1, false);
+        }
+        return { crossed: true, pageIndex: pageIndexRef.current };
+      }
+      if (norm.boundary === 'prev-chapter') {
+        if (chapter.chapterIndex > 0) {
+          onRequestChapter(chapter.chapterIndex - 1, true);
+        }
+        return { crossed: true, pageIndex: pageIndexRef.current };
+      }
+      pageIndexRef.current = norm.pageIndex;
+      setPageIndex(norm.pageIndex);
+      lineOffsetRef.current = norm.lineOffset;
+      setLineOffset(norm.lineOffset);
+      return { crossed: false, pageIndex: norm.pageIndex };
+    },
+    [book.chapterCount, chapter.chapterIndex, linesPerPageNow, onRequestChapter]
+  );
+
+  const stepLine = useCallback(
+    (deltaLines: number) => {
+      setAnimateSlide(false);
+      const locked = measureLineHeightPx();
+      lineHeightRef.current = locked;
+      const per = Math.max(1, Math.floor((layoutRef.current.pageHeight || 520) / Math.max(1, locked)));
+      applyPagedLines(pageIndexRef.current * per + lineOffsetRef.current + deltaLines);
+    },
+    [applyPagedLines, measureLineHeightPx]
+  );
 
   const turnPage = useCallback(
     (direction: 'prev' | 'next') => {
       pendingAnchorRef.current = null;
-      if (direction === 'next') {
-        if (pageIndexRef.current < totalPagesRef.current - 1) {
-          setAnimateSlide(animation === 'slide');
-          if (animation === 'fade') setFadeKey((k) => k + 1);
-          if (animation === 'cover') {
-            setCoverTurn((prev) => ({ dir: 'next', seq: (prev?.seq ?? 0) + 1 }));
-          }
-          setPageIndex((p) => Math.min(totalPagesRef.current - 1, p + 1));
-        } else if (chapter.chapterIndex < book.chapterCount - 1) {
-          onRequestChapter(chapter.chapterIndex + 1, false);
-        }
-      } else {
-        if (pageIndexRef.current > 0) {
-          setAnimateSlide(animation === 'slide');
-          if (animation === 'fade') setFadeKey((k) => k + 1);
-          if (animation === 'cover') {
-            setCoverTurn((prev) => ({ dir: 'prev', seq: (prev?.seq ?? 0) + 1 }));
-          }
-          setPageIndex((p) => Math.max(0, p - 1));
-        } else if (chapter.chapterIndex > 0) {
+      const per = Math.max(1, Math.floor((layoutRef.current.pageHeight || 520) / Math.max(1, lineHeightRef.current)));
+      const total = pageIndexRef.current * per + lineOffsetRef.current;
+      if (direction === 'prev' && total === 0) {
+        if (chapter.chapterIndex > 0) {
           onRequestChapter(chapter.chapterIndex - 1, true);
         }
+        return;
+      }
+      // One screenful from the current position, preserving the line offset;
+      // retreating into the chapter start lands exactly at its first page top.
+      const target = direction === 'next' ? total + per : Math.max(0, total - per);
+      const prevPage = pageIndexRef.current;
+      const { crossed, pageIndex: newPage } = applyPagedLines(target);
+      if (crossed) return;
+      if (newPage !== prevPage) {
+        setAnimateSlide(animation === 'slide');
+        if (animation === 'fade') setFadeKey((k) => k + 1);
+        if (animation === 'cover') {
+          setCoverTurn((prev) => ({ dir: direction, seq: (prev?.seq ?? 0) + 1 }));
+        }
+      } else {
+        setAnimateSlide(false);
       }
     },
-    [animation, book.chapterCount, chapter.chapterIndex, onRequestChapter]
+    [animation, applyPagedLines, book.chapterCount, chapter.chapterIndex, onRequestChapter]
   );
 
   // Handle imperative page turn requests (keyboard shortcuts / toolbar / tap zones).
@@ -444,8 +539,12 @@ export function PaginatedView({
   useEffect(() => {
     if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
     handledTurnSeqRef.current = turnRequest.seq;
-    turnPage(turnRequest.direction);
-  }, [turnRequest, turnPage]);
+    if (turnRequest.lines) {
+      stepLine(turnRequest.direction === 'next' ? turnRequest.lines : -turnRequest.lines);
+    } else {
+      turnPage(turnRequest.direction);
+    }
+  }, [turnRequest, stepLine, turnPage]);
 
   const handleStageMouseDown = (e: MouseEvent) => {
     if (e.button !== 0 || isTouchOrMobileViewport() || e.detail < 2) return;
@@ -524,11 +623,32 @@ export function PaginatedView({
     if (e.deltaMode === 1) delta *= 16;
     else if (e.deltaMode === 2) delta *= 400;
 
-    if (!Number.isFinite(delta) || Math.abs(delta) < 18) {
+    if (!Number.isFinite(delta) || delta === 0) {
       return;
     }
 
     e.preventDefault();
+    if (e.altKey) {
+      // Alt+wheel is the reserve line-scroll gesture; plain wheel stays
+      // page paging (main mode). Accumulate pixels into whole lines.
+      wheelLineAccumRef.current += delta;
+      const lh = Math.max(1, lineHeightRef.current);
+      let guard = 0;
+      while (wheelLineAccumRef.current >= lh && guard++ < 20) {
+        stepLine(1);
+        wheelLineAccumRef.current -= lh;
+      }
+      while (wheelLineAccumRef.current <= -lh && guard++ < 20) {
+        stepLine(-1);
+        wheelLineAccumRef.current += lh;
+      }
+      if (guard >= 20) wheelLineAccumRef.current = 0;
+      return;
+    }
+
+    if (Math.abs(delta) < 18) {
+      return;
+    }
     const now = Date.now();
     if (now - lastWheelTurnAtRef.current < 280) {
       return;
@@ -538,6 +658,7 @@ export function PaginatedView({
   };
 
   const handleTouchStart = (e: TouchEvent) => {
+    lineDragRef.current = null;
     longPress.handleTouchStart(e);
     const pinchActive = enablePinchZoom && isTauri();
     if (e.touches.length === 2 && pinchActive) {
@@ -561,6 +682,50 @@ export function PaginatedView({
 
   const handleTouchMove = (e: TouchEvent) => {
     longPress.handleTouchMove(e);
+    // Vertical drag = line scrolling. Movement past the long-press threshold
+    // already cancels text selection activation in the long-press hook, and
+    // an active selection disables dragging entirely so selection wins.
+    if (
+      e.touches.length === 1 &&
+      touchStateRef.current.pinchDist === null &&
+      !longPress.selectionActive
+    ) {
+      const t0 = e.touches[0]!;
+      const targetEl = e.target as HTMLElement | null;
+      const interactive = targetEl?.closest(
+        'a[href], a[data-footnote], button, input, select, textarea, label, [role="button"], [role="link"]'
+      );
+      const sel = window.getSelection();
+      const hasSelection = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+      if (!interactive && !hasSelection) {
+        const dx = t0.clientX - touchStateRef.current.startX;
+        const dy = t0.clientY - touchStateRef.current.startY;
+        if (
+          !lineDragRef.current &&
+          Math.abs(dy) > 10 &&
+          Math.abs(dy) > Math.abs(dx) * 1.35
+        ) {
+          const per = Math.max(
+            1,
+            Math.floor((layoutRef.current.pageHeight || 520) / Math.max(1, lineHeightRef.current))
+          );
+          lineDragRef.current = {
+            startY: t0.clientY,
+            startContentLines: pageIndexRef.current * per + lineOffsetRef.current,
+          };
+        }
+        if (lineDragRef.current) {
+          e.preventDefault();
+          setAnimateSlide(false);
+          const lh = Math.max(1, lineHeightRef.current);
+          const targetLines =
+            lineDragRef.current.startContentLines +
+            Math.round((lineDragRef.current.startY - t0.clientY) / lh);
+          const { crossed } = applyPagedLines(targetLines);
+          if (crossed) lineDragRef.current = null;
+        }
+      }
+    }
     if (e.touches.length === 2 && enablePinchZoom && isTauri() && touchStateRef.current.pinchDist) {
       const t0 = e.touches[0]!;
       const t1 = e.touches[1]!;
@@ -577,6 +742,14 @@ export function PaginatedView({
 
   const handleTouchEnd = (e: TouchEvent) => {
     longPress.handleTouchEnd();
+    if (lineDragRef.current) {
+      lineDragRef.current = null;
+      justSwipedRef.current = true;
+      window.setTimeout(() => {
+        justSwipedRef.current = false;
+      }, 300);
+      return;
+    }
     if (longPress.shouldSuppressTap()) {
       touchStateRef.current.pinchDist = null;
       return;
@@ -618,7 +791,10 @@ export function PaginatedView({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        onTouchCancel={longPress.handleTouchEnd}
+        onTouchCancel={() => {
+          lineDragRef.current = null;
+          longPress.handleTouchEnd();
+        }}
       >
         <div
           key={fadeClass ? fadeKey : 'static'}
@@ -646,7 +822,7 @@ export function PaginatedView({
               height: `${layout.pageHeight}px`,
               columnWidth: `${layout.pageWidth}px`,
               columnGap: `${COLUMN_GAP}px`,
-              transform: `translate3d(-${pageIndex * stride}px, 0, 0)`,
+              transform: `translate3d(-${pageIndex * stride}px, ${-lineOffset * lineHeightPx}px, 0)`,
             }}
           >
             <div

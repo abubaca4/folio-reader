@@ -595,6 +595,21 @@ describe('reader metrics, anchoring, search & settings', () => {
       await new Promise((r) => setTimeout(r, 15));
       expect(getTx()).toContain('translate3d(-792px');
 
+      // Alt+wheel scrolls by whole lines within the page (3 lines x 28px),
+      // leaving the page index untouched. (happy-dom ignores altKey in the
+      // WheelEvent constructor, so define it manually.)
+      const altWheel = (deltaY: number) => {
+        const ev = new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'altKey', { value: true });
+        stage.dispatchEvent(ev);
+      };
+      altWheel(100);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getTx()).toContain('translate3d(-792px, -84px');
+      altWheel(-100);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getTx()).toContain('translate3d(-792px, 0px');
+
       // Double-click (detail >= 2) on desktop left/right 30% click zones suppresses accidental word selection;
       // single click-drag and center double-click still remain selectable.
       const rightDoubleDown = new MouseEvent('mousedown', {

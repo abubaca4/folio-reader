@@ -344,7 +344,7 @@ export interface ReadingAnchor {
 
 1. **Paginated Mode (1 page = 1 screen, zero vertical scroll)**:
 
-   * Renders only the active chapter, paginated into exact viewport-sized columns (`CSS multi-column` with `column-width` + `transform: translateX(...)` or measured viewport slices; measured stage size is clamped to the physical screen size so a browser-expanded viewport from a full-page screenshot cannot stretch pages taller than the screen).
+   * Renders only the active chapter, paginated into exact viewport-sized columns (`CSS multi-column` with `column-width` + `transform: translateX(...)` or measured viewport slices; measured stage size is clamped to the physical screen size so a browser-expanded viewport from a full-page screenshot cannot stretch pages taller than the screen). Reading position is kept as (pageIndex, whole-line offset from the page top): page turns advance one screenful preserving the offset (retreating past the chapter start lands at the chapter first page, the next retreat goes to the previous chapter end), and stage height changes (fullscreen/chrome) preserve the absolute line position rather than the numeric page index.
 
    * **Page-turn animations**: Configurable (`Slide`, `Fade`, `Page Flip / Cover` — AlReader-style GPU-composited cover/shadow page turn using `transform`, `opacity`, and `box-shadow` — and `None / Instant`).
 
@@ -502,7 +502,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * Floating modals for footnotes, search, TOC, jump-to, and book properties (or side-panel TOC).
 
-  * Full keyboard controls: `ArrowRight` / `Space` / `PageDown` (next page), `ArrowLeft` / `PageUp` (prev page), `Esc` (close active modal/overlay or exit fullscreen), `Ctrl/Cmd+F` (in-book search), `T` (TOC), `F` (fullscreen), `S` (manual sync).
+  * Full keyboard controls: `ArrowRight` / `Space` / `PageDown` (next page), `ArrowLeft` / `PageUp` (prev page), `ArrowDown` / `ArrowUp` (one line down/up in paginated mode; native scrolling in scroll modes), `Esc` (close active modal/overlay or exit fullscreen), `Ctrl/Cmd+F` (in-book search), `T` (TOC), `F` (fullscreen), `S` (manual sync). Desktop wheel stays page paging; `Alt`+wheel scrolls by whole lines in paginated mode, and a vertical touch drag anywhere except interactive targets/selection line-scrolls on mobile (stationary long-press still activates text selection).
 
 ## 7. Internationalization (i18n)
 

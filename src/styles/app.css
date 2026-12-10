@@ -838,7 +838,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  touch-action: pan-y pinch-zoom;
+  touch-action: none;
 }
 
 .paginated-viewport {
