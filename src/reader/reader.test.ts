@@ -1804,10 +1804,14 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
 
       const appShell = host.querySelector('.app-shell') as HTMLElement;
+      // The chrome metrics land as soon as the book (and its header/bottom
+      // bars) render, which can beat the async chapter load that mounts the
+      // scroller — wait for both so slow CI does not query a null scroller.
       await vi.waitFor(
         () => {
           expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('240px');
           expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('90px');
+          expect(host.querySelector('[data-testid="chapter-scroll-reader"]')).not.toBeNull();
         },
         { timeout: 5000, interval: 10 }
       );
@@ -1818,18 +1822,26 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // Visual center of visible text between top (240) and bottom (600 - 90 = 510): y = 240 + 270/2 = 375 -> middleCenter
       scroller.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 375 }));
-      await new Promise((r) => setTimeout(r, 30));
-      expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
+      await vi.waitFor(
+        () => {
+          expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
+        },
+        { timeout: 5000, interval: 10 }
+      );
 
       // Exit fullscreen via middleCenter tap -> resets bottom offset and reveals bottom bar immediately
       const scrollerFs = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scrollerFs.getBoundingClientRect = () =>
         ({ left: 0, top: 40, width: 390, height: 560, right: 390, bottom: 600 } as DOMRect);
       scrollerFs.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
-      await new Promise((r) => setTimeout(r, 30));
-      expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
-      expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
-      expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+      await vi.waitFor(
+        () => {
+          expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
+          expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
+          expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+        },
+        { timeout: 5000, interval: 10 }
+      );
 
       // Retract bottom bar via window scroll, enter fullscreen, then exit fullscreen -> offset resets to 0px immediately
       const scroller2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
@@ -1842,18 +1854,26 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // Now bottom bar is retracted (bottomInset = 0); visible text is y = 240..600 -> center y = 420
       scroller2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
-      await new Promise((r) => setTimeout(r, 30));
-      expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
+      await vi.waitFor(
+        () => {
+          expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
+        },
+        { timeout: 5000, interval: 10 }
+      );
 
       // Click center to exit fullscreen -> scroll-retracted bottom offset must reset to 0px immediately
       const scrollerFs2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scrollerFs2.getBoundingClientRect = () =>
         ({ left: 0, top: -220, width: 390, height: 1800, right: 390, bottom: 1580 } as DOMRect);
       scrollerFs2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
-      await new Promise((r) => setTimeout(r, 30));
-      expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
-      expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
-      expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+      await vi.waitFor(
+        () => {
+          expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
+          expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
+          expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+        },
+        { timeout: 5000, interval: 10 }
+      );
     } finally {
       document.documentElement.scrollTop = 0;
       render(null, host);
