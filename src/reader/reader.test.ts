@@ -9,7 +9,7 @@ import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
 import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
 import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
-import { PaginatedView } from '@/components/reader/PaginatedView';
+import { PaginatedView, type PaginatedViewProps } from '@/components/reader/PaginatedView';
 import { ReaderView, resolveDesktopExitFullscreenCompact } from '@/components/reader/ReaderView';
 import { TocModal } from '@/components/reader/TocModal';
 import { SettingsView } from '@/components/SettingsView';
@@ -824,6 +824,153 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(null, host);
       host.remove();
       HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+    }
+  });
+
+  // Shared harness for layout-preservation tests: stage height is driven by
+  // the mutable `state.stageH`, read through the getBoundingClientRect mock.
+  // In jsdom there is no ResizeObserver, so each test triggers measureStage
+  // the same way production does on a settled transition — via a
+  // layoutSignature change (the RO effect re-runs and re-measures).
+  const setupPreserveHarness = async () => {
+    const meta = makeMeta({
+      pathHash: 'preserve-harness-book',
+      chapterCount: 1,
+      chapterWeights: [1500],
+      chapterIds: ['ch-0'],
+    });
+    const chapter: ChapterRecord = {
+      pathHash: meta.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Preserve Harness',
+      html: '<p data-block="0">Paragraph 0 text.</p><p data-block="1">Paragraph 1 text.</p>',
+      charCount: 120,
+      cumulativeCharOffset: 0,
+      blockCount: 2,
+    };
+    const metrics = buildChapterMetrics(meta);
+    const state = { stageH: 600 };
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const testId = this.getAttribute('data-testid');
+      if (this.classList.contains('paginated-stage') || testId === 'paginated-viewport') {
+        return new DOMRect(0, 0, 760, state.stageH);
+      }
+      if (testId === 'paginated-columns') {
+        return new DOMRect(0, 0, 2344, state.stageH);
+      }
+      if (this.classList.contains('paginated-end-sentinel')) {
+        return new DOMRect(1584, 300, 1, 1);
+      }
+      return new DOMRect(0, 0, 760, state.stageH);
+    };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const baseProps = {
+      book: meta,
+      chapter,
+      metrics,
+      animation: 'none' as const,
+      fontSize: 18,
+      initialTarget: { kind: 'start' as const, chapterIndex: 0, revision: 1 },
+      enableTapZones: true,
+      enableSwipe: true,
+      enablePinchZoom: true,
+      onRequestChapter: () => {},
+      onLocationChange: () => {},
+      onOpenFootnote: () => {},
+      onTapZone: () => {},
+      onFontSizeChange: () => {},
+    };
+    const rerender = (extra: Partial<PaginatedViewProps>) =>
+      render(h(PaginatedView, { ...baseProps, turnRequest: null, ...extra }), host);
+    rerender({ turnRequest: null });
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="paginated-columns"]')).not.toBeNull();
+    });
+    const getTx = () =>
+      (host.querySelector('[data-testid="paginated-columns"]') as HTMLElement).style.transform;
+    // Page 2 (index 1): absolute line 21 at 600px / 28px line height.
+    rerender({ turnRequest: { direction: 'next', seq: 1 } });
+    await vi.waitFor(() => {
+      expect(getTx()).toContain('translate3d(-792px, 0px');
+    });
+    return {
+      host,
+      state,
+      rerender,
+      getTx,
+      cleanup: () => {
+        render(null, host);
+        host.remove();
+        HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+      },
+    };
+  };
+
+  it('applies pending preservation even when layoutSignature flips during the settle window', async () => {
+    const { rerender, getTx, state, cleanup } = await setupPreserveHarness();
+    try {
+      // Taller stage (900px -> 32 lines/page): snapshot + settle timer start.
+      state.stageH = 900;
+      rerender({ layoutSignature: 'fs-a', turnRequest: { direction: 'next', seq: 1 } });
+      // A second signature flip while the settle timer is pending runs the
+      // RO effect cleanup; it must not strand the snapshot.
+      rerender({ layoutSignature: 'fs-b', turnRequest: { direction: 'next', seq: 1 } });
+      await vi.waitFor(
+        () => {
+          expect(getTx()).toContain('translate3d(-0px, -588px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('cancels pending preservation when the user navigates during the settle window', async () => {
+    const { rerender, getTx, state, cleanup } = await setupPreserveHarness();
+    try {
+      state.stageH = 900;
+      rerender({ layoutSignature: 'fs-a', turnRequest: { direction: 'next', seq: 1 } });
+      // One-line step before the settle fires: from page 1 / offset 0 at the
+      // new layout that is page 1, offset 1 -> (-792px, -28px).
+      rerender({
+        layoutSignature: 'fs-a',
+        turnRequest: { direction: 'next', lines: 1, seq: 2 },
+      });
+      await vi.waitFor(
+        () => {
+          expect(getTx()).toContain('translate3d(-792px, -28px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
+      // Absence window: wait past the 180ms settle timer and prove the
+      // cancelled snapshot never overrides the user's position with -588px.
+      await new Promise((r) => setTimeout(r, 300));
+      expect(getTx()).toContain('translate3d(-792px, -28px');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('re-measures on window resize and preserves position (Firefox fullscreen path)', async () => {
+    const { getTx, state, cleanup } = await setupPreserveHarness();
+    try {
+      // No layoutSignature change: only the window resize listener (the
+      // fallback for browsers that do not deliver a final ResizeObserver
+      // callback after a fullscreen transition) can pick up the new size.
+      state.stageH = 900;
+      window.dispatchEvent(new Event('resize'));
+      await vi.waitFor(
+        () => {
+          expect(getTx()).toContain('translate3d(-0px, -588px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
+    } finally {
+      cleanup();
     }
   });
 

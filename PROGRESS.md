@@ -3,7 +3,7 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Paginated line scrolling (Alt+wheel / ArrowUp-Down / vertical touch drag) with a lines-based offset preserved across fullscreen toggles (baseline `5c357df`, `0.44.0`).
+- **Active Task**: None — Firefox fullscreen-toggle fix committed as `0.44.2` (baseline `13fc2ec`). Next: resume the next unfinished Phase 4.3a+ item below.
 
 ## Active Work Plan (File-Level)
 
@@ -11,6 +11,13 @@
 - [x] `src/components/reader/PaginatedView.tsx` — lineOffset (integer lines) state; Alt+wheel line accumulation; vertical touch drag line scroll; page turns advance one screenful preserving offset; layout height changes preserve absolute line position and width changes preserve the first visible block via its anchor; transform applies Y offset.
 - [x] `src/components/reader/ReaderView.tsx` — ArrowUp/ArrowDown in paginated mode request 1-line steps via turnRequest lines.
 - [x] Tests (`scrollChrome.test.ts`, `reader.test.ts` wheel semantics), `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump minor, run checks and record verification.
+
+Firefox fullscreen preservation rewrite (`0.44.2`, baseline `13fc2ec`):
+
+- [x] `src/components/reader/PaginatedView.tsx` — snapshot captures the anchor synchronously at the first transition measure (DOM still in the old layout); settle timer survives layoutSignature effect cleanup (cleared only on unmount/user navigation/chapter change); anchor-path offset counts whole line boxes above the anchor inside its column (no margin drift); line-height changes route to the anchor path; user navigation cancels a pending snapshot and clears the initial-target pending anchor; applied page clamped to the final page count; re-measure also on window/visualViewport resize and after `fullscreenchange` (Firefox can skip the final ResizeObserver delivery).
+- [x] `src/reader/scrollChrome.ts` — `clampToScreenSize` only clamps sizes beyond twice the physical screen (expanded-viewport guard); lagging `screen` reports during Firefox fullscreen transitions no longer truncate the page height.
+- [x] Tests (`reader.test.ts`, `scrollChrome.test.ts`) — regressions: preservation survives a layoutSignature flip during the settle window, user navigation cancels a pending snapshot, window-resize re-measure path, lagging-screen pass-through.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump patch to `0.44.2`, run typecheck/tests/build, live-verified in Firefox MCP (real clicks/keys): enter/exit fullscreen preserves the top paragraph and the page fills the stage in both modes.
 
 Previous milestone: duplicate-hash history merge (`0.43.4`, baseline `56c5136`):
 
@@ -222,6 +229,7 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 ## Last Verified State
 
 - **Paginated line scrolling + fullscreen position preservation (`0.44.1`, baseline `943cd52`)**: `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check` passed. Paginated mode now keeps an integer line offset from the page top: Alt+wheel and ArrowUp/ArrowDown step whole lines, vertical touch drag line-scrolls (long-press selection still wins when stationary/active), page turns advance one screenful preserving the offset, and height changes (fullscreen/chrome) preserve the absolute line position instead of the numeric page index. Verified live via Playwright MCP on the synthetic book: after 3 page turns the top line stayed identical across fullscreen enter/exit/re-enter (a width-only change of a few px initially reset the offset — fixed by anchor-based preservation). Startup entry within budget.
+- **Firefox fullscreen transition fix (`0.44.2`, baseline `13fc2ec`)**: `npm test` (312 passed), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Root causes found live in Firefox MCP: stepped intermediate sizes during fullscreen transitions compounded per-measure corrections; the settle timer was cleared by layoutSignature effect cleanup stranding the snapshot; and `clampToScreenSize` trusted a lagging `screen` report (pre-transition window size while already fullscreen), permanently truncating the page height. Preservation now snapshots the anchor synchronously at the first transition measure, resolves exactly once after the size settles (line-box counting for genuine reflows), re-measures on window/visualViewport resize and `fullscreenchange`, and the screen clamp only guards expanded-viewport blowups. Verified live in Firefox MCP with real clicks/keys on the synthetic book (windowed 1000x700 <-> fullscreen 2048x1152): top paragraph preserved across enter/exit/re-enter and the page fills the stage in both modes. Startup entry within budget.
 
 - **Duplicate-hash history merge (`0.43.4`, baseline `56c5136`)**: `npm test` (305/305), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Recent rows are deduped by `contentHash` (fallback `bookId`) with the latest-opened copy's source icon winning and cached/pinned flags merged; identity resolution re-adopts the newest tier-1 same-hash entry over a previously assigned pathHash-derived `syncBookId` (loser progress entry dropped locally, bookmarks merged). Startup entry: 245.69 kB raw / 69.64 kB gzip.
 
