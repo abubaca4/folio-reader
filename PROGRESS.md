@@ -3,13 +3,20 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Bypass Graph session-creation 400 by creating the file empty first, then opening the session by item ID (baseline `37b7a4c`, `0.42.7`).
+- **Active Task**: Simplify cloud connection cards — keep the top sync select, move reconnect + metadata controls into edit forms (baseline `f0e6c49`, `0.42.8`).
 
 ## Active Work Plan (File-Level)
 
+- [x] `src/components/library/CloudConnectionsModal.tsx` — remove per-card sync toggle buttons (top sync select kept); move Dropbox/OneDrive reconnect (and OneDrive write upgrade) into edit forms; move metadata catalog toggle + scan control from cards into Dropbox/WebDAV/OneDrive edit forms (extend toggle handler to OneDrive).
+- [x] `src/components/library/CloudConnectionsModal.test.ts`, `src/components/LibraryView.test.ts` — update flows: sync switching via the kept top select, metadata/reconnect inside edit forms.
+- [x] `opencode.json` (gitignored, local only) — migrate Playwright MCP servers to OpenCode V2 `mcp.servers` shape (drop deprecated `enabled`); verified both servers connect via `opencode mcp list`.
+- [x] `.gitignore`, `package.json`, `package-lock.json`, `PROGRESS.md` — include the `.gitignore` change in this commit, bump patch, run checks and record verification.
+
+Previous milestone: empty-create session bootstrap (`0.42.7`, baseline `37b7a4c`):
+
 - [x] `src/storage/onedrive/OneDriveProvider.ts` — for >250 MB uploads create the target file empty via `POST {parent}/children` (name in body, `conflictBehavior: fail`), then open the upload session by item ID with `replace`; conflict falls back to probing the existing file and replacing it. Remove root-path session targets and rename-mismatch handling.
 - [x] `src/storage/onedrive/OneDriveProvider.test.ts` — cover empty-create + session-by-ID (drive subfolder, drive root, app folder), conflict-to-replace, and updated retry/recreate/abort flows.
-- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification. (Leave the pre-existing unstaged `.gitignore` change untouched.)
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification.
 
 Previous milestone: rename sessions + sfnt maxZones patch (`0.42.6`, baseline `a5348f3`):
 
@@ -178,6 +185,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Cloud connection card simplification (`0.42.8`, baseline `f0e6c49`)**: `npm test` (299/299), `npm run typecheck`, `npm run build`, and `git diff --check` passed; `opencode mcp list` shows both Playwright servers connected under the migrated V2 config. Per-card sync toggle buttons removed (top sync-backend select kept and still drives the state-aware switch flow); reconnect and OneDrive write-upgrade moved into edit forms; metadata catalog toggle + scan moved from cards into Dropbox/WebDAV/OneDrive edit forms, with `metadataCatalogEnabled` now a real boolean on OneDrive configs (preserved across reconnect). Startup entry: 244.70 kB raw / 69.47 kB gzip.
 
 - **OneDrive empty-create session bootstrap (`0.42.7`, baseline `37b7a4c`)**: `npm test` (299/299), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Live retests showed Graph rejects file-name-path session creation with 400 `invalidRequest` in every tested form (items-parent and root paths, `fail` and `rename`); uploads >250 MB now create the target empty via `POST {parent}/children` and open the session by item ID (`replace`), with conflict falling back to probe + replace. Live retest with the 259 MB file in both modes still needed. Startup entry: 244.68 kB raw / 69.51 kB gzip.
 

@@ -12,7 +12,7 @@ export interface OneDriveConnectionConfig {
   accountId: string;
   canWriteBooks?: boolean;
   enabled: boolean;
-  metadataCatalogEnabled?: false;
+  metadataCatalogEnabled?: boolean;
 }
 
 export const isOneDriveClientId = (value: unknown): boolean =>

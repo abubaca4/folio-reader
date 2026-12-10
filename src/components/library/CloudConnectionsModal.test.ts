@@ -193,6 +193,8 @@ it('reconnects with the saved OneDrive settings and reports a localized error wi
   expect(byTestId(`conn-readonly-badge-${sourceId}`)).toBeTruthy();
   expect(byTestId(`edit-onedrive-${sourceId}`)).toBeTruthy();
   expect(card.querySelector('[data-testid^="catalog-toggle-"]')).toBeNull();
+  await openOneDriveEdit();
+  expect(byTestId(`catalog-toggle-${sourceId}`)).toBeTruthy();
   await act(() => byTestId(`reconnect-onedrive-${sourceId}`).click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
     sourceId, clientId, booksRoot: 'drive', booksSubfolder,
@@ -201,9 +203,12 @@ it('reconnects with the saved OneDrive settings and reports a localized error wi
   expect(notify).not.toHaveBeenCalledWith(expect.stringContaining('raw provider response'));
 });
 
-it('offers an explicit write upgrade on a read-only card without changing its identity or folder', async () => {
+it('offers an explicit write upgrade in the edit form without changing its identity or folder', async () => {
   await openModal();
   const { sourceId, clientId, booksSubfolder } = mocks.connection;
+  expect(byTestId(`conn-readonly-badge-${sourceId}`)).toBeTruthy();
+  expect(document.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`)).toBeNull();
+  await openOneDriveEdit();
   const upgrade = byTestId(`upgrade-onedrive-${sourceId}`);
   expect(document.getElementById(upgrade.getAttribute('aria-describedby')!)?.textContent)
     .toContain('not just the books folder');
@@ -211,7 +216,9 @@ it('offers an explicit write upgrade on a read-only card without changing its id
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
     sourceId, clientId, booksRoot: 'drive', booksSubfolder, canWriteBooks: true,
   });
-  expect(byTestId(`conn-readonly-badge-${sourceId}`)).toBeTruthy();
+  await vi.waitFor(() => expect((byTestId('conn-back-btn') as HTMLButtonElement).disabled).toBe(false));
+  await act(() => byTestId('conn-back-btn').click());
+  await vi.waitFor(() => expect(byTestId(`conn-readonly-badge-${sourceId}`)).toBeTruthy());
 });
 
 it.each([false, true])('preserves the saved OneDrive write setting (%s) on ordinary reconnect', async (canWriteBooks) => {
@@ -220,7 +227,9 @@ it.each([false, true])('preserves the saved OneDrive write setting (%s) on ordin
   const { sourceId, clientId, booksSubfolder } = mocks.connection;
   const card = byTestId(`conn-card-${sourceId}`);
   expect(Boolean(card.querySelector(`[data-testid="conn-readonly-badge-${sourceId}"]`))).toBe(!canWriteBooks);
-  expect(Boolean(card.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`))).toBe(!canWriteBooks);
+  expect(card.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`)).toBeNull();
+  await openOneDriveEdit();
+  expect(Boolean(root.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`))).toBe(!canWriteBooks);
   await act(() => byTestId(`reconnect-onedrive-${sourceId}`).click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
     sourceId, clientId, booksRoot: 'drive', booksSubfolder, canWriteBooks,
@@ -234,6 +243,8 @@ it('reconnects an app-folder connection without a drive write upgrade or read-on
   const card = byTestId(`conn-card-${sourceId}`);
   expect(card.querySelector('[data-testid^="conn-readonly-badge-"]')).toBeNull();
   expect(card.querySelector('[data-testid^="upgrade-onedrive-"]')).toBeNull();
+  await openOneDriveEdit();
+  expect(root.querySelector('[data-testid^="upgrade-onedrive-"]')).toBeNull();
   await act(() => byTestId(`reconnect-onedrive-${sourceId}`).click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
     sourceId, clientId, booksRoot: 'app', booksSubfolder,

@@ -122,8 +122,6 @@ export const ru: Record<TranslationKey, string> = {
   'library.connected': 'Подключено',
   'library.reconnect': 'Переподключить',
   'library.disconnect': 'Удалить',
-  'library.useForSync': 'Синхр. здесь',
-  'library.syncingHere': 'Активная синхр.',
   'library.syncDisabledKeptLocalToast':
     'Облачная синхронизация отключена — история чтения сохранена локально',
   'library.switchSyncTitle': 'Сменить активный бэкенд синхронизации?',

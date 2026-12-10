@@ -1011,11 +1011,12 @@ export class ConnectionStore {
     }, current?.accountId);
   }
 
-  async updateOneDriveConnection({ sourceId, booksRoot, booksSubfolder, canWriteBooks }: {
+  async updateOneDriveConnection({ sourceId, booksRoot, booksSubfolder, canWriteBooks, metadataCatalogEnabled }: {
     sourceId: string;
     booksRoot: OneDriveBooksRoot;
     booksSubfolder: string;
     canWriteBooks: boolean;
+    metadataCatalogEnabled?: boolean;
   }): Promise<'saved' | 'redirecting'> {
     const existing = this.getConnection(sourceId);
     if (existing?.providerType !== 'onedrive') throw new Error('OneDrive connection not found');
@@ -1024,6 +1025,7 @@ export class ConnectionStore {
       booksRoot,
       booksSubfolder: normalizeRelativePosixPath(booksSubfolder),
       canWriteBooks: booksRoot === 'drive' && canWriteBooks,
+      ...(metadataCatalogEnabled !== undefined ? { metadataCatalogEnabled } : {}),
     };
     const needsConsent = booksRoot === 'drive' && (existing.booksRoot === 'app' || (next.canWriteBooks && !existing.canWriteBooks));
     if (needsConsent) {
@@ -1107,6 +1109,9 @@ export class ConnectionStore {
         accountId,
         canWriteBooks: booksRoot === 'drive' && pending.canWriteBooks === true && canWriteBooks,
         enabled: true,
+        ...(previous?.providerType === 'onedrive' && previous.metadataCatalogEnabled !== undefined
+          ? { metadataCatalogEnabled: previous.metadataCatalogEnabled }
+          : {}),
       };
       await this.saveOneDriveConnection(connection, previous?.providerType === 'onedrive' ? previous : undefined);
       return { handled: true, providerType: 'onedrive', sourceId };

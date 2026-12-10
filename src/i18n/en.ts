@@ -120,8 +120,6 @@ export const en = {
   'library.connected': 'Connected',
   'library.reconnect': 'Reconnect',
   'library.disconnect': 'Remove',
-  'library.useForSync': 'Use for Sync',
-  'library.syncingHere': 'Active Sync',
   'library.syncDisabledKeptLocalToast': 'Cloud sync disabled — reading history kept locally',
   'library.switchSyncTitle': 'Switch active sync backend?',
   'library.switchSyncBodyEmptyRemote':

@@ -2397,6 +2397,11 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
+    // Metadata catalog controls live in the connection's edit form now.
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="edit-webdav-webdav:nas-cat"]')).not.toBeNull();
+    });
+    (host.querySelector('[data-testid="edit-webdav-webdav:nas-cat"]') as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="catalog-toggle-webdav:nas-cat"]')).not.toBeNull();
     });
