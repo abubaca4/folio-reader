@@ -728,8 +728,6 @@ export function PaginatedView({
     (direction: 'prev' | 'next') => {
       pendingAnchorRef.current = null;
       const pageH = Math.max(1, layoutRef.current.pageHeight || 520);
-      const contentH = getContentHeight();
-      const maxScroll = Math.max(0, contentH - pageH);
       const cur = scrollPxRef.current;
       if (direction === 'prev' && cur <= 0) {
         if (chapter.chapterIndex > 0) {
@@ -737,20 +735,16 @@ export function PaginatedView({
         }
         return;
       }
-      if (direction === 'next' && cur >= maxScroll - 0.5) {
-        if (chapter.chapterIndex < book.chapterCount - 1) {
-          onRequestChapter(chapter.chapterIndex + 1, false);
-        }
-        return;
-      }
       // One screenful from the current position, snapped to a line top so
       // the page always starts at a whole line; animation triggers only
-      // when the derived page actually changes.
-      const rawTarget =
-        direction === 'next' ? Math.min(maxScroll, cur + pageH) : Math.max(0, cur - pageH);
+      // when the derived page actually changes. The last page is a regular
+      // screenful step past the previous page start — it shows the final
+      // lines at the top with empty space below, NOT clamped so the chapter
+      // end sits at the viewport bottom.
+      const rawTarget = direction === 'next' ? cur + pageH : Math.max(0, cur - pageH);
       const target = snapDownPx(rawTarget);
-      // Snapped target not past the current position (already on the last
-      // screenful): cross into the next chapter instead of sticking.
+      // Snapped target not past the current position (already on the final
+      // partial page): cross into the next chapter instead of sticking.
       if (direction === 'next' && target <= cur) {
         if (chapter.chapterIndex < book.chapterCount - 1) {
           onRequestChapter(chapter.chapterIndex + 1, false);
@@ -771,7 +765,7 @@ export function PaginatedView({
         setAnimateSlide(false);
       }
     },
-    [animation, applyScrollPx, book.chapterCount, chapter.chapterIndex, getContentHeight, onRequestChapter, snapDownPx]
+    [animation, applyScrollPx, book.chapterCount, chapter.chapterIndex, onRequestChapter, snapDownPx]
   );
 
   // Handle imperative page turn requests (keyboard shortcuts / toolbar / tap zones).

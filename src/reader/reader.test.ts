@@ -353,7 +353,7 @@ describe('reader metrics, anchoring, search & settings', () => {
           /translate3d\([^,]+,\s*(-?[\d.]+)px/
         );
         const ty = m ? Number.parseFloat(m[1]!) : 0;
-        return new DOMRect(0, ty, 500, 920);
+        return new DOMRect(0, ty, 500, 1200);
       }
       const blockIdxAttr = el.getAttribute('data-block');
       if (blockIdxAttr !== null) {
@@ -363,9 +363,9 @@ describe('reader metrics, anchoring, search & settings', () => {
           const cols = el.closest('[data-testid="paginated-columns"]') as HTMLElement | null;
           const m = cols?.style.transform.match(/translate3d\([^,]+,\s*(-?[\d.]+)px/);
           const ty = m ? Number.parseFloat(m[1]!) : 0;
-          // Flow layout: each block sits idx*300px below the chapter top,
+          // Flow layout: each block sits idx*400px below the chapter top,
           // shifted by the current scroll offset.
-          return new DOMRect(0, ty + idx * 300 + 20, 480, 40);
+          return new DOMRect(0, ty + idx * 400, 480, 40);
         }
         const scrollY = getDocumentScrollY();
         const sectionEl = el.closest('[data-continuous-chapter]') as HTMLElement | null;
@@ -434,9 +434,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       await flush(20);
 
-      // Verify paginated-columns scrolled two screenfuls (clamped to maxScroll 520px).
+      // Verify paginated-columns scrolled two screenfuls (400px each).
       expect(host.querySelector('[data-testid="paginated-columns"]')?.getAttribute('style')).toContain(
-        'translate3d(0px, -520px'
+        'translate3d(0px, -800px'
       );
 
       // Open drawer to switch reading modes cleanly across Paginated -> Chapter Scroll -> Continuous Scroll -> Paginated
@@ -477,7 +477,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       const nextCols = host.querySelector('[data-testid="paginated-columns"]') as HTMLElement;
       expect(nextCols).not.toBeNull();
       expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
-      expect(nextCols.style.transform).toContain('translate3d(0px, -320px');
+      expect(nextCols.style.transform).toContain('translate3d(0px, -400px');
 
       // Direct capture helpers sanity check for block-level top-left detection.
       const prose = host.querySelector('[data-testid="reader-chapter-content"]') as HTMLElement;
@@ -1238,8 +1238,14 @@ describe('reader metrics, anchoring, search & settings', () => {
       await vi.waitFor(() => {
         expect(getTx()).toContain('translate3d(0px, -800px');
       });
-      // Next turn at the last screenful must cross into chapter 2, not stick.
+      // Next turn lands on the final partial screenful (start at the very
+      // end of the 1200px content), not clamped to a bottom-aligned page.
       render(h(PaginatedView, { ...baseProps, turnRequest: { direction: 'next', seq: 3 } }), host);
+      await vi.waitFor(() => {
+        expect(getTx()).toContain('translate3d(0px, -1200px');
+      });
+      // One more turn crosses into chapter 2 instead of sticking.
+      render(h(PaginatedView, { ...baseProps, turnRequest: { direction: 'next', seq: 4 } }), host);
       await vi.waitFor(() => {
         expect(onRequestChapter).toHaveBeenCalledWith(1, false);
       });
