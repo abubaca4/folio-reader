@@ -83,7 +83,7 @@ export const en = {
   'library.onedriveBooksRoot': 'Book location',
   'library.onedriveBooksRootApp': 'App folder',
   'library.onedriveBooksRootDrive': 'OneDrive',
-  'library.onedriveBooksRootAppHint': 'You can add and manage books without granting access to the rest of your OneDrive. Folio Reader creates a Books folder inside its app folder the first time you browse. The optional subfolder is relative to Books.',
+  'library.onedriveBooksRootAppHint': 'You can add and manage books without granting access to the rest of your OneDrive. Folio Reader creates a Books folder inside its app folder the first time you browse. The optional subfolder is relative to Books; enter Books or leave it empty to use the Books folder itself.',
   'library.onedriveBooksRootDriveHint': 'Browse books across your OneDrive, or limit browsing to a subfolder relative to the drive root. Files are read-only unless you allow changes below.',
   'library.onedriveSaveFailed': 'Could not save OneDrive connection changes{code}. Try again.',
   'library.onedriveClientId': 'OneDrive Client ID',

@@ -17,8 +17,12 @@ const ROOT = `${DRIVE}/root`;
 const APP_BOOKS_FOLDER = 'Books';
 const ITEM_FIELDS = 'id,name,size,lastModifiedDateTime,eTag,file,folder,remoteItem';
 const DOWNLOAD_URL = '@microsoft.graph.downloadUrl';
-// Graph recommends sessions above 10 MiB and slices aligned to 320 KiB.
+// PUT /content supports files up to 250 MB; larger uploads use sessions.
+// Session slices stay aligned to 320 KiB (10 MiB = 32 x 320 KiB).
+const SIMPLE_UPLOAD_LIMIT = 250 * 1024 * 1024;
 const UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024;
+const MAX_FRAGMENT_FAILURES = 3;
+const MAX_SESSION_RECREATIONS = 2;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 export interface OneDriveProviderOptions {
@@ -30,6 +34,8 @@ export interface OneDriveProviderOptions {
   accountId: string;
   getAccessToken: (forceRefresh?: boolean) => Promise<string>;
   canWrite?: boolean;
+  /** Single-PUT size limit in bytes; defaults to Graph's 250 MB (test seam). */
+  simpleUploadLimitBytes?: number;
   isAuthenticated: () => Promise<boolean>;
   authenticate: () => Promise<void>;
   logout: () => Promise<void>;
@@ -83,6 +89,28 @@ const SAFE_GRAPH_CODES = new Set([
 
 function discard(response: Response): void {
   void response.body?.cancel().catch(() => {});
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
 }
 
 function responseError(status: number, rawDetail?: string): CloudStorageError {
@@ -154,6 +182,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   readonly displayName: string;
   private readonly booksSubfolder: string;
   private readonly booksRoot: 'app' | 'drive';
+  private readonly simpleUploadLimitBytes: number;
   private readonly fetchFn: typeof fetch;
   private appRootRequest?: Promise<string>;
 
@@ -162,7 +191,19 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     this.canWrite = this.booksRoot === 'app' || (options.canWrite ?? false);
     this.sourceId = options.sourceId;
     this.displayName = options.displayName;
-    this.booksSubfolder = normalizeRelativePosixPath(options.booksSubfolder);
+    const normalizedSubfolder = normalizeRelativePosixPath(options.booksSubfolder);
+    if (this.booksRoot === 'app') {
+      // The provisioned Books folder is added below the subfolder, so a leading
+      // "Books" segment typed by the user selects that folder itself instead
+      // of creating Books/Books.
+      const segments = normalizedSubfolder.split('/').filter(Boolean);
+      this.booksSubfolder = segments[0]?.toLowerCase() === 'books'
+        ? segments.slice(1).join('/')
+        : normalizedSubfolder;
+    } else {
+      this.booksSubfolder = normalizedSubfolder;
+    }
+    this.simpleUploadLimitBytes = Math.max(0, options.simpleUploadLimitBytes ?? SIMPLE_UPLOAD_LIMIT);
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
   }
 
@@ -356,7 +397,10 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   }
 
   private async findBookParent(parts: string[], signal?: AbortSignal): Promise<string | null> {
-    const configured = bookWriteParts(this.options.booksSubfolder);
+    // Validate the raw configured path first: normalization would silently drop
+    // '..' segments that must be rejected before any request is made.
+    bookWriteParts(this.options.booksSubfolder);
+    const configured = bookWriteParts(this.booksSubfolder);
     let parent = ROOT;
     if (this.booksRoot === 'app') {
       signal?.throwIfAborted();
@@ -406,7 +450,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     let parent = await this.bookParent(parts, signal);
     const existing = await this.getItem('check book upload target', itemPath(parent, file.name), ITEM_FIELDS, signal);
     if (existing && (!existing.file || existing.remoteItem)) throw error('NOT_FILE');
-    if (file.size <= UPLOAD_CHUNK_SIZE) {
+    if (file.size <= this.simpleUploadLimitBytes) {
       const url = existing
         ? `${itemUrl(existing.id)}/content`
         : `${itemPath(parent, file.name)}:/content?@microsoft.graph.conflictBehavior=fail`;
@@ -425,6 +469,36 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     await this.uploadInSession(target, file, Boolean(existing), onProgress, signal);
   }
 
+  private async createUploadSession(
+    target: string,
+    file: File,
+    replacing: boolean,
+    signal?: AbortSignal,
+  ): Promise<URL> {
+    const session = await this.graph('create upload session', `${target}/createUploadSession`, {
+      method: 'POST', headers: JSON_HEADERS, signal,
+      body: JSON.stringify({ item: replacing
+        ? { '@microsoft.graph.conflictBehavior': 'replace' }
+        : { name: file.name, fileSize: file.size, '@microsoft.graph.conflictBehavior': 'fail' } }),
+    });
+    const { uploadUrl } = await session.json() as { uploadUrl?: string };
+    const url = parseAbsoluteUrl(uploadUrl);
+    if (url?.protocol !== 'https:' || url.username || url.password) {
+      throw error('UNKNOWN', undefined, 'Invalid OneDrive upload URL');
+    }
+    return url;
+  }
+
+  private async uploadSessionNextOffset(url: URL, signal?: AbortSignal): Promise<number | null> {
+    const response = await this.signedRequest('get upload session status', url, { method: 'GET', signal });
+    const body = await response.json().catch(() => null) as { nextExpectedRanges?: unknown } | null;
+    discard(response);
+    const range = Array.isArray(body?.nextExpectedRanges) ? body.nextExpectedRanges[0] : undefined;
+    if (typeof range !== 'string') return null;
+    const start = Number.parseInt(range.split('-', 1)[0] ?? '', 10);
+    return Number.isSafeInteger(start) && start >= 0 ? start : null;
+  }
+
   private async uploadInSession(
     target: string,
     file: File,
@@ -432,33 +506,62 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     onProgress?: (loaded: number, total: number) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    const session = await this.graph('create upload session', `${target}/createUploadSession`, {
-      method: 'POST', headers: JSON_HEADERS, signal,
-      body: JSON.stringify({ item: replacing
-        ? { '@microsoft.graph.conflictBehavior': 'replace' }
-        : { name: file.name, '@microsoft.graph.conflictBehavior': 'fail' } }),
-    });
-    const { uploadUrl } = await session.json() as { uploadUrl?: string };
-    const url = parseAbsoluteUrl(uploadUrl);
-    if (url?.protocol !== 'https:' || url.username || url.password) {
-      throw error('UNKNOWN', undefined, 'Invalid OneDrive upload URL');
-    }
+    let url = await this.createUploadSession(target, file, replacing, signal);
     let completed = false;
+    let start = 0;
+    let failures = 0;
+    let recreations = 0;
     try {
-      for (let start = 0; start < file.size; start += UPLOAD_CHUNK_SIZE) {
+      while (start < file.size) {
+        signal?.throwIfAborted();
         const end = Math.min(start + UPLOAD_CHUNK_SIZE, file.size);
-        // Fetch derives Content-Length from the Blob; browsers forbid setting it explicitly.
-        const response = await this.signedRequest('upload fragment', url, {
-          method: 'PUT', signal, redirect: 'error',
-          headers: { 'Content-Range': `bytes ${start}-${end - 1}/${file.size}` },
-          body: file.slice(start, end),
-        });
+        let response: Response;
+        try {
+          // Fetch derives Content-Length from the Blob; browsers forbid setting it explicitly.
+          response = await this.signedRequest('upload fragment', url, {
+            method: 'PUT', signal, redirect: 'error',
+            headers: { 'Content-Range': `bytes ${start}-${end - 1}/${file.size}` },
+            body: file.slice(start, end),
+          });
+        } catch (err) {
+          if (signal?.aborted || isAbortError(err)) throw err;
+          const status = err instanceof CloudStorageError ? err.status : undefined;
+          const code = err instanceof CloudStorageError ? err.code : undefined;
+          // Graph best practice: retry/resume fragments after 5xx or network
+          // failures, and resync via nextExpectedRanges after a 416 (the server
+          // already holds this fragment). A 404 from the status probe means the
+          // session expired, so recreate it and restart the file.
+          const retryable = code === 'NETWORK_ERROR' || status === 416 || (status !== undefined && status >= 500);
+          if (!retryable || failures >= MAX_FRAGMENT_FAILURES) throw err;
+          failures++;
+          await abortableDelay(250 * 2 ** (failures - 1), signal);
+          let nextOffset: number | null = null;
+          let sessionGone = false;
+          try {
+            nextOffset = await this.uploadSessionNextOffset(url, signal);
+          } catch (statusErr) {
+            if (signal?.aborted || isAbortError(statusErr)) throw statusErr;
+            sessionGone = statusErr instanceof CloudStorageError && statusErr.status === 404;
+          }
+          if (sessionGone) {
+            if (recreations >= MAX_SESSION_RECREATIONS) throw err;
+            recreations++;
+            failures = 0;
+            start = 0;
+            url = await this.createUploadSession(target, file, replacing, signal);
+            continue;
+          }
+          if (nextOffset !== null && nextOffset < file.size) start = nextOffset;
+          continue;
+        }
         discard(response);
         const final = end === file.size;
         if (final ? response.status !== 200 && response.status !== 201 : response.status !== 202) {
           throw error('UNKNOWN', response.status, 'Unexpected OneDrive upload fragment status');
         }
         completed = final;
+        failures = 0;
+        start = end;
         onProgress?.(end, file.size);
       }
     } finally {

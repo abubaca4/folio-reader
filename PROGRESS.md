@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Check WebDAV parent listings before MKCOL so sync stops emitting 405s (baseline `bfd9012`, `0.42.3`).
+- **Active Task**: Fix OneDrive app-folder `Books/Books` duplication and the ~10 MB upload ceiling (baseline `6fe1e75`, `0.42.4`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/storage/onedrive/OneDriveProvider.ts` — strip a leading `Books` segment from the configured subfolder in app mode; use single PUT up to Graph's 250 MB limit; harden upload sessions with fragment retry, `nextExpectedRanges` resync, session recreation, and `fileSize`.
+- [x] `src/storage/onedrive/OneDriveProvider.test.ts` — cover app-mode `Books` subfolder, a 16 MiB simple PUT, session retry/resync, and session recreation after expiry.
+- [x] `src/i18n/{en,ru}.ts`, `README.md`, `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — clarify the app-folder hint, document the upload split, bump patch and verify. (Leave the pre-existing unstaged `.gitignore` change untouched.)
+
+Previous milestone: WebDAV parent-listing MKCOL probe (`0.42.3`, baseline `bfd9012`):
 
 - [x] `src/storage/webdav/WebDavProvider.ts` — list the parent collection (`PROPFIND Depth: 1`) before every MKCOL; create only when the target is absent from the listing, keep MKCOL 405 race fallback.
 - [x] `src/storage/webdav/WebDavProvider.test.ts` — cover existing-folder (no MKCOL), missing-folder (MKCOL), and indeterminate-listing fallback flows.
@@ -153,6 +159,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **OneDrive Books nesting and upload ceiling (`0.42.4`, baseline `6fe1e75`)**: `npm test` (296/296), `npm run typecheck`, `npm run build`, and `git diff --check` passed. App-mode subfolder `Books` now selects the provisioned `approot/Books` instead of nesting `Books/Books`; uploads up to Graph's documented 250 MB single-PUT limit no longer switch to sessions at 10 MiB, and sessions above it retry fragments with `nextExpectedRanges` resync plus recreation after expiry. Live Graph verification still outstanding — retest the 16 MB upload and >250 MB session on the Pages deployment. Startup entry: 243.99 kB raw / 69.23 kB gzip.
 
 - **WebDAV parent-listing MKCOL probe (`0.42.3`, baseline `bfd9012`)**: `npm test` (292/292), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Sync folder ensures, book-root creation in `testConnection`, and user `createFolder` now list the parent (`PROPFIND Depth: 1`) and MKCOL only when the target is absent, so an existing tree no longer emits 405s; sibling folders found in a listing are cached in `ensuredFolders`, keeping it to one listing per parent per provider lifetime. Startup entry: 243.80 kB raw / 69.14 kB gzip.
 

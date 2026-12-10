@@ -116,7 +116,7 @@ it('defaults new OneDrive connections to the app folder without asking for drive
   expect(byTestId<HTMLInputElement>('onedrive-client-id-input').value).toBe(DEFAULT_ONEDRIVE_CLIENT_ID);
   expect(byTestId<HTMLSelectElement>('onedrive-books-root-select').value).toBe('app');
   expect(root.querySelector('[data-testid="onedrive-write-access-checkbox"]')).toBeNull();
-  expect(root.textContent).toContain('The optional subfolder is relative to Books.');
+  expect(root.textContent).toContain('The optional subfolder is relative to Books; enter Books or leave it empty');
   const subfolder = byTestId<HTMLInputElement>('onedrive-subfolder-input');
   await act(() => {
     subfolder.value = ' Library/Books ';
