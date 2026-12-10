@@ -394,7 +394,9 @@ export function App({
           setCloudConfigNotice(
             oauthOutcome.error === 'account_mismatch'
               ? t('library.onedriveAccountMismatch')
-              : t('library.onedriveLoginFailed', { code })
+              : oauthOutcome.error === 'write_not_granted'
+                ? t('library.onedriveWriteNotGranted')
+                : t('library.onedriveLoginFailed', { code })
           );
         } else {
           setCloudConfigNotice(t('library.onedriveConnected'));

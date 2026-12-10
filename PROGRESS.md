@@ -3,9 +3,28 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Add personal Microsoft OneDrive as a book source and selectable sync backend (baseline `6fcddc9`, 0.39.0).
+- **Active Task**: Fix OneDrive first migration and download-URL lookup on top of the uncommitted `0.41.0` changes.
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/storage/onedrive/{OneDriveProvider,OneDriveProvider.test}.ts` — resolve missing download annotation by item ID and use Graph PUT `conflictBehavior=fail` to create history without overwriting.
+- [x] `src/storage/{providers,connectionStore}.ts`, `src/sync/{syncEngine,syncEngine.test}.ts` — wire a create-only capability without advertising atomic replacement; route an existing empty index to merge/overwrite choices.
+- [x] `README.md`, `AGENTS.md`, `PROGRESS.md` — document limits and verify; retain unreleased version for the already-added opt-in book mutations.
+
+Previous milestone: OneDrive auth retry and opt-in book writes (`0.41.0`, uncommitted):
+
+- [x] `src/storage/onedrive/{OneDriveProvider,OneDriveProvider.test}.ts` — Graph authentication retry, safe Graph diagnostics, app-folder handling and write-capable book operations.
+- [x] `src/storage/{onedrive/auth,onedrive/auth.test,onedrive/config,onedrive/connection.test,connectionStore}.ts` — verify callback account/token, select Graph scopes, persist explicitly granted write permission and preserve existing connection IDs.
+- [x] `src/App.tsx`, `src/components/library/CloudConnectionsModal{.tsx,.test.ts}`, `src/i18n/{en,ru}.ts` — request write permission explicitly for new or existing OneDrive connections; report missing consent.
+- [x] `README.md`, `AGENTS.md`, `docs/ROADMAP.md`, `package.json`, `package-lock.json` — docs, version and verification, no commit.
+
+Previous milestone: Client ID diagnostics (`0.40.1`, uncommitted):
+
+- [x] `src/components/library/CloudConnectionsModal{.tsx,.test.ts}`, `src/i18n/{en,ru}.ts` — distinguish missing, truncated, and malformed client IDs; log safe validation and redirect diagnostics with regression tests.
+- [x] `src/storage/{onedrive/config,onedrive/connection.test,connectionStore}.ts` — log safe Microsoft callback error codes and callback state failures.
+- [x] `README.md`, `package.json`, `package-lock.json` — document troubleshooting, bump patch and verify.
+
+Previous milestone: OneDrive Personal (`0.40.0`):
 
 - [x] `src/storage/onedrive/{OneDriveProvider,OneDriveProvider.test}.ts` — Graph book browsing, range streaming, sync and provider tests.
 - [x] `src/storage/{onedrive/auth,onedrive/config,onedrive/connection.test,connectionStore,index,providers,errors}.ts`, `src/{App,main}.tsx` — lazy MSAL redirect authentication and provider registration.
@@ -110,6 +129,12 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Last Verified State
 
+- **OneDrive first migration and downloads (uncommitted `0.41.0`)**: 278 watchdog tests passed; final provider/sync subset (66 tests), typecheck, build and diff check passed. Mocked Graph verifies conflict-fail creation, rejection without overwrite, and resolving missing signed URLs by ID for books and sync files. The two fixes still need a live run on the registered Pages deployment. No app-folder book mode was added.
+
+- **OneDrive auth retry and opt-in book writes (`0.41.0`)**: `npm test` (270/270), typecheck, build and diff check passed. Tests use mocked MSAL and Graph; they cover Graph 401 refresh, scoped writes and chunked upload, and consent upgrade without changing the saved source ID or sync selection. The live failure reported at the user's GitHub Pages deployment was not reproduced; retry on that deployment and collect `[OneDrive]` operation and status diagnostics if it persists.
+
+- **OneDrive diagnostics (`0.40.1`)**: Full watchdog run passed 248 tests; after the type-annotation fix, all 7 focused tests, `npm run typecheck`, `npm run build`, and `git diff --check` passed. Regression coverage checks that a 35-character client ID is rejected before the redirect, works on retry with the full ID, and callback diagnostics expose only the safe codes and redirect URI. No live sign-in was performed.
+
 - **OneDrive Personal (`0.40.0`, baseline `6fcddc9`)**: `npm test` (247/247), `npm run typecheck`, and `npm run build` passed. Startup bundle: 236.55 kB raw / 66.88 kB gzip. On the production build, desktop Edge and mobile-width Firefox sent MSAL PKCE/S256 authorize requests to `consumers` with the exact subpath callback; intercepted callbacks displayed localized errors and cleared OAuth data from the URL. Both sessions closed. Edge logged a 404 for the optional local test-books manifest during the loopback smoke. No real Microsoft token or Graph storage was used.
 
 - **Font family packages (`0.39.0`, baseline `1324ea1`)**: `npm test` (228/228), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Edge and Firefox imported the user's `inglobal-family.font.zip` through Settings, selected it for body text, and loaded all four 400/700 normal/italic faces after reload. Both browser sessions closed. Gitignored archive entries were verified byte-for-byte against their original TTFs.
@@ -132,4 +157,4 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 ## Known Issues & Exact Next Step
 
 - **Known limitations**: Three Zed buffers showed stale TypeScript diagnostics despite the passing on-disk checks; reload from disk before saving. Versioned WebDAV requires strong ETags exposed to the browser. Physical low-end device benchmarks remain outstanding.
-- **Exact Next Step**: Set `VITE_ONEDRIVE_CLIENT_ID` in GitHub Actions Variables and deploy `0.40.0`. At the registered GitHub Pages SPA URL, verify personal Microsoft sign-in, folder listing, opening a book, and opt-in app-folder sync across devices. OneDrive does not guarantee atomic history writes. Google Drive remains pending.
+- **Exact Next Step**: Deploy `0.41.0` to the registered GitHub Pages SPA URL. Reconnect, verify the sync probe provisions the app folder and repeat app-folder sync across devices. If it still fails, capture the `[OneDrive]` diagnostic. Test file management after explicit `Files.ReadWrite` consent. OneDrive does not guarantee atomic history writes. Google Drive remains pending.

@@ -141,6 +141,8 @@ export interface SyncProvider {
   readVersionedSyncFile?(path: string): Promise<{ data: Uint8Array | null; version: string | null }>;
   /** Create only when absent (null), otherwise replace only the observed version. */
   writeVersionedSyncFile?(path: string, data: Uint8Array, expectedVersion: string | null, contentType?: string): Promise<void>;
+  /** Create only when absent. Reject a name conflict without replacing the existing file. */
+  createSyncFile?(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
   getSyncFileMeta?(relativePath: string): Promise<SyncFileMeta | null>;
   writeSyncFile(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
   deleteSyncFile(relativePath: string): Promise<void>;

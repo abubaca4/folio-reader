@@ -1,11 +1,11 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionStore } from '../connectionStore';
 import { clearOneDriveAccount, finishOneDriveLogin, getOneDriveToken, startOneDriveLogin } from './auth';
 
 vi.mock('./auth', () => ({
   startOneDriveLogin: vi.fn(async () => {}),
-  finishOneDriveLogin: vi.fn(async () => 'account-one'),
+  finishOneDriveLogin: vi.fn(async () => ({ accountId: 'account-one', canWriteBooks: false })),
   getOneDriveToken: vi.fn(async () => 'graph-token'),
   clearOneDriveAccount: vi.fn(async () => {}),
 }));
@@ -28,12 +28,13 @@ function setup() {
 }
 
 beforeEach(() => vi.clearAllMocks());
+afterEach(() => vi.restoreAllMocks());
 
 describe('OneDrive connection registry', () => {
   it('hydrates a Microsoft fragment across reload, keeps sync opt-in, and binds auth to the selected account', async () => {
     const { store, options } = setup();
     await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '/Книги//' });
-    expect(startOneDriveLogin).toHaveBeenCalledWith(clientId, expect.stringMatching(/\/$/), undefined);
+    expect(startOneDriveLogin).toHaveBeenCalledWith(clientId, expect.stringMatching(/\/$/), undefined, false);
     expect(store.listConnections()).toEqual([]);
 
     const restarted = new ConnectionStore(options);
@@ -48,7 +49,9 @@ describe('OneDrive connection registry', () => {
     const bookSource = restarted.getBookSourceProvider(sourceId);
     expect(bookSource?.canWrite).toBe(false);
     expect(await bookSource?.isAuthenticated()).toBe(true);
-    expect(getOneDriveToken).toHaveBeenCalledWith(clientId, expect.any(String), 'account-one');
+    expect(getOneDriveToken).toHaveBeenCalledWith(clientId, expect.any(String), 'account-one', {
+          canWriteBooks: false, forceRefresh: false,
+        });
     expect(restarted.getSyncProvider(sourceId)).toBe(bookSource);
     await restarted.removeConnection(sourceId);
     expect(clearOneDriveAccount).toHaveBeenCalledWith(clientId, expect.any(String), 'account-one');
@@ -62,22 +65,48 @@ describe('OneDrive connection registry', () => {
     const { sourceId } = await store.completeOAuthRedirectCallback(callback, replace);
     const original = store.getConnection(sourceId!);
     await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '', sourceId });
-    expect(startOneDriveLogin).toHaveBeenLastCalledWith(clientId, expect.any(String), 'account-one');
-    vi.mocked(finishOneDriveLogin).mockResolvedValueOnce('other-account');
+    expect(startOneDriveLogin).toHaveBeenLastCalledWith(clientId, expect.any(String), 'account-one', false);
+    vi.mocked(finishOneDriveLogin).mockResolvedValueOnce({ accountId: 'other-account', canWriteBooks: false });
     expect(await store.completeOAuthRedirectCallback(callback, replace)).toMatchObject({ error: 'account_mismatch' });
     expect(store.getConnection(sourceId!)).toEqual(original);
     await store.completeOAuthRedirectCallback(callback, replace);
     expect(finishOneDriveLogin).toHaveBeenCalledTimes(2);
   });
 
+  it('upgrades the existing source only after Microsoft grants write access, without changing active sync', async () => {
+    const { store } = setup();
+    const replace = vi.fn();
+    await store.createPendingOneDriveAuth({ clientId, booksSubfolder: 'Книги' });
+    const { sourceId } = await store.completeOAuthRedirectCallback(callback, replace);
+    store.setActiveSyncSourceId(sourceId!);
+    await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '', sourceId, canWriteBooks: true });
+    expect(startOneDriveLogin).toHaveBeenLastCalledWith(clientId, expect.any(String), 'account-one', true);
+    expect(await store.completeOAuthRedirectCallback(callback, replace)).toMatchObject({ error: 'write_not_granted' });
+    expect(store.getBookSourceProvider(sourceId!)?.canWrite).toBe(false);
+    await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '', sourceId, canWriteBooks: true });
+    vi.mocked(finishOneDriveLogin).mockResolvedValueOnce({ accountId: 'account-one', canWriteBooks: true });
+    expect(await store.completeOAuthRedirectCallback(callback, replace)).toMatchObject({ sourceId });
+    expect(store.getBookSourceProvider(sourceId!)?.canWrite).toBe(true);
+    expect(store.getConnection(sourceId!)).toMatchObject({ booksSubfolder: 'Книги', canWriteBooks: true });
+    expect(store.getActiveSyncSourceId()).toBe(sourceId);
+    expect(store.listConnections()).toHaveLength(1);
+  });
+
   it('leaves no enabled connection or Dropbox fallback on a failed Microsoft sign-in', async () => {
     const { store } = setup();
     await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '' });
-    vi.mocked(finishOneDriveLogin).mockRejectedValueOnce(new Error('AADSTS50011: private provider context'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(finishOneDriveLogin).mockRejectedValueOnce(Object.assign(
+      new Error('AADSTS50011: private provider context'), { errorCode: 'invalid_request' },
+    ));
     const replace = vi.fn();
     const outcome = await store.completeOAuthRedirectCallback('https://reader.test/folio/?state=msal&error=invalid_request&session_state=session', replace);
     expect(outcome).toEqual({ handled: true, providerType: 'onedrive', error: 'AADSTS50011' });
     expect(replace).toHaveBeenCalledWith('/folio/');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('[OneDrive] Microsoft callback failed', {
+      stage: 'msal_callback', redirectUri: 'https://reader.test/folio/',
+      microsoftCode: 'AADSTS50011', msalCode: 'invalid_request',
+    });
     expect(store.listConnections()).toEqual([]);
   });
 });

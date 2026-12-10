@@ -601,7 +601,10 @@ export class CloudSyncEngine {
   async readRemoteProgressIndexBundle(
     provider: SyncProvider
   ): Promise<{ entries: ProgressIndexEntry[]; tombstones: DeletionTombstones }> {
-    const raw = await provider.readSyncFile(PROGRESS_INDEX_PATH);
+    return this.decodeRemoteHistory(await provider.readSyncFile(PROGRESS_INDEX_PATH));
+  }
+
+  private async decodeRemoteHistory(raw: Uint8Array | null): Promise<HistorySnapshot> {
     if (!raw) {
       return { entries: [], tombstones: {} };
     }
@@ -631,8 +634,12 @@ export class CloudSyncEngine {
     const compressed = await encodeJsonGzip(payload, this.compute);
     const versioned = supportsVersionedWrites(provider);
     if (initializeEmpty) {
-      if (!versioned) throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType,
-        message: 'Initializing history requires conditional writes' });
+      if (!versioned) {
+        if (!provider.createSyncFile) throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType,
+          message: 'Initializing history requires conditional writes' });
+        await provider.createSyncFile(PROGRESS_INDEX_PATH, compressed, 'application/gzip');
+        return;
+      }
       const { data, version } = await provider.readVersionedSyncFile!(PROGRESS_INDEX_PATH);
       if ((data === null) !== (version === null)) {
         throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType });
@@ -1069,14 +1076,17 @@ export class CloudSyncEngine {
         status: 401,
       });
     }
-    const [remoteBundle, remoteSettingsRaw] = await Promise.all([
-      this.readRemoteProgressIndexBundle(targetProvider),
+    const [remoteHistoryRaw, remoteSettingsRaw] = await Promise.all([
+      targetProvider.readSyncFile(PROGRESS_INDEX_PATH),
       targetProvider.readSyncFile(SYNC_SETTINGS_PATH),
     ]);
+    const remoteBundle = await this.decodeRemoteHistory(remoteHistoryRaw);
     const remoteSettings = remoteSettingsRaw
       ? decodeJsonUtf8<RemoteSettingsFile>(remoteSettingsRaw)
       : null;
     const hasRemoteData =
+      // A create-only backend cannot replace an existing index, even if it is logically empty.
+      (remoteHistoryRaw !== null && Boolean(targetProvider.createSyncFile) && !supportsVersionedWrites(targetProvider)) ||
       remoteBundle.entries.length > 0 ||
       Object.keys(remoteBundle.tombstones).length > 0 ||
       remoteSettings !== null;

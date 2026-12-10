@@ -4,10 +4,12 @@ import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CloudStorageError,
+  computeRuntimeRedirectUri,
   DEFAULT_DROPBOX_APP_KEY,
   DEFAULT_ONEDRIVE_CLIENT_ID,
   type DropboxConnectionConfig,
   formatCloudError,
+  getOneDriveAuthErrorCodes,
   getPersistedProgressIndex,
   isBlockedMixedContentWebDavUrl,
   isOneDriveClientId,
@@ -74,6 +76,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
 
   const [draftAppKey, setDraftAppKey] = useState(DEFAULT_DROPBOX_APP_KEY);
   const [draftOneDriveClientId, setDraftOneDriveClientId] = useState(DEFAULT_ONEDRIVE_CLIENT_ID);
+  const [draftOneDriveCanWriteBooks, setDraftOneDriveCanWriteBooks] = useState(false);
   const [oneDriveAuthBusy, setOneDriveAuthBusy] = useState(false);
   const [draftSubfolder, setDraftSubfolder] = useState('');
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -224,17 +227,27 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     }
   };
 
-  const startOneDriveOAuth = async (params: {
+  const startOneDriveOAuth = async ({ clientId: rawClientId, booksSubfolder, ...options }: {
     clientId: string;
     booksSubfolder: string;
     sourceId?: string;
+    canWriteBooks?: boolean;
   }) => {
     if (oneDriveAuthBusy) return;
-    const showError = params.sourceId ? emitToast : setConnectError;
+    const showError = options.sourceId ? emitToast : setConnectError;
     setConnectError(null);
-    const clientId = params.clientId.trim();
+    const clientId = rawClientId.trim();
     if (!isOneDriveClientId(clientId)) {
-      showError(t('library.onedriveClientIdRequired'));
+      const reason = !clientId ? 'missing_client_id' : clientId.length !== 36 ? 'invalid_length' : 'invalid_format';
+      console.warn('[OneDrive] Client ID validation failed', {
+        reason,
+        length: clientId.length,
+        expectedLength: 36,
+        groupLengths: clientId.split('-').map((part) => part.length),
+      });
+      showError(reason === 'invalid_length'
+        ? t('library.onedriveClientIdLength', { length: clientId.length })
+        : t(reason === 'missing_client_id' ? 'library.onedriveClientIdRequired' : 'library.onedriveClientIdFormat'));
       return;
     }
 
@@ -242,11 +255,19 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     try {
       await connStore.createPendingOneDriveAuth({
         clientId,
-        booksSubfolder: params.booksSubfolder.trim(),
-        ...(params.sourceId ? { sourceId: params.sourceId } : {}),
+        booksSubfolder: options.sourceId ? booksSubfolder : booksSubfolder.trim(),
+        ...options,
       });
     } catch (err) {
-      showError(formatCloudError(err, t));
+      const codes = getOneDriveAuthErrorCodes(err);
+      console.warn('[OneDrive] Could not start Microsoft sign-in', {
+        ...codes,
+        redirectUri: computeRuntimeRedirectUri(),
+        ...(err instanceof CloudStorageError ? { cloudCode: err.code, status: err.status } : {}),
+      });
+      showError(err instanceof CloudStorageError || err instanceof TypeError
+        ? formatCloudError(err, t)
+        : t('library.onedriveLoginFailed', { code: codes.microsoftCode ? ` (${codes.microsoftCode})` : '' }));
     } finally {
       setOneDriveAuthBusy(false);
     }
@@ -267,6 +288,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
   const openAddConnectionView = () => {
     setConnectError(null);
     resetWebDavDraft();
+    setDraftOneDriveCanWriteBooks(false);
     setSelectedProviderType('dropbox');
     setViewMode('add');
   };
@@ -621,6 +643,11 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                     const isWebDav = conn.providerType === 'webdav';
                     const isDropbox = conn.providerType === 'dropbox';
                     const isOneDrive = conn.providerType === 'onedrive';
+                    const canWriteBooks = isOneDrive && 'canWriteBooks' in conn && typeof conn.canWriteBooks === 'boolean'
+                      ? conn.canWriteBooks
+                      : undefined;
+                    const oneDriveReadOnly = isOneDrive && !canWriteBooks;
+                    const writePermissionHintId = `onedrive-write-permission-${conn.sourceId}`;
                     return (
                       <li
                         key={conn.sourceId}
@@ -642,7 +669,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             <span class="provider-capability-badge">
                               {t('library.capabilityBooksSync')}
                             </span>
-                            {(isOneDrive || (isWebDav && conn.readOnly)) && (
+                            {(oneDriveReadOnly || (isWebDav && conn.readOnly)) && (
                               <span
                                 class="badge"
                                 data-testid={`conn-readonly-badge-${conn.sourceId}`}
@@ -707,16 +734,41 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                               </button>
                             </>
                           ) : isOneDrive ? (
-                            <button
-                              type="button"
-                              class="nav-btn"
-                              data-testid={`reconnect-onedrive-${conn.sourceId}`}
-                              style={{ fontSize: '0.8rem', padding: '4px 10px' }}
-                              disabled={oneDriveAuthBusy}
-                              onClick={() => void startOneDriveOAuth(conn)}
-                            >
-                              {isAuthed ? t('library.reconnect') : t('library.connect')}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                class="nav-btn"
+                                data-testid={`reconnect-onedrive-${conn.sourceId}`}
+                                style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                                disabled={oneDriveAuthBusy}
+                                onClick={() => void startOneDriveOAuth({
+                                  sourceId: conn.sourceId,
+                                  clientId: conn.clientId,
+                                  booksSubfolder: conn.booksSubfolder,
+                                  ...(canWriteBooks === undefined ? {} : { canWriteBooks }),
+                                })}
+                              >
+                                {isAuthed ? t('library.reconnect') : t('library.connect')}
+                              </button>
+                              {oneDriveReadOnly && (
+                                <button
+                                  type="button"
+                                  class="nav-btn"
+                                  data-testid={`upgrade-onedrive-${conn.sourceId}`}
+                                  aria-describedby={writePermissionHintId}
+                                  style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                                  disabled={oneDriveAuthBusy}
+                                  onClick={() => void startOneDriveOAuth({
+                                    sourceId: conn.sourceId,
+                                    clientId: conn.clientId,
+                                    booksSubfolder: conn.booksSubfolder,
+                                    canWriteBooks: true,
+                                  })}
+                                >
+                                  {t('library.onedriveReconnectWithWriteAccess')}
+                                </button>
+                              )}
+                            </>
                           ) : null}
                           <button
                             type="button"
@@ -738,6 +790,11 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             {t('library.disconnect')}
                           </button>
                         </div>
+                        {oneDriveReadOnly && (
+                          <div id={writePermissionHintId} class="muted" style={{ fontSize: '0.75rem' }}>
+                            {t('library.onedriveWritePermissionHint')}
+                          </div>
+                        )}
                         {(isDropbox || isWebDav) && (
                           <div class="cloud-conn-catalog-row">
                             <label class="checkbox-row">
@@ -997,6 +1054,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                     void startOneDriveOAuth({
                       clientId: draftOneDriveClientId,
                       booksSubfolder: draftSubfolder,
+                      ...(draftOneDriveCanWriteBooks ? { canWriteBooks: true } : {}),
                     });
                   }}
                 >
@@ -1020,6 +1078,20 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                       onInput={(e) => setDraftSubfolder(e.currentTarget.value)}
                     />
                   </label>
+                  <label class="checkbox-row" style={{ marginTop: '8px' }}>
+                    <input
+                      type="checkbox"
+                      data-testid="onedrive-write-access-checkbox"
+                      aria-describedby="onedrive-add-write-permission"
+                      checked={draftOneDriveCanWriteBooks}
+                      disabled={oneDriveAuthBusy}
+                      onChange={(e) => setDraftOneDriveCanWriteBooks(e.currentTarget.checked)}
+                    />
+                    <span>{t('library.onedriveAllowWriteAccess')}</span>
+                  </label>
+                  <div id="onedrive-add-write-permission" class="muted" style={{ fontSize: '0.75rem' }}>
+                    {t('library.onedriveWritePermissionHint')}
+                  </div>
                   {connectError && (
                     <div class="error-banner" role="alert">
                       {connectError}

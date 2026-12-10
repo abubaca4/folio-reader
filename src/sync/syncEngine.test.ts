@@ -425,6 +425,33 @@ describe('CloudSyncEngine', () => {
     expect(provider.files.has(SYNC_SETTINGS_PATH)).toBe(false);
   });
 
+  it('uploads local history with create-only support and refuses to replace even an empty existing file', async () => {
+    const provider = createMemorySyncProvider();
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    const local = { bookId: 'ours', contentHash: 'ours', fileName: 'ours.fb2', pathSuffix: 'ours.fb2', t: 10, p: 80 };
+    await putPersistedProgressIndex([local]);
+    provider.createSyncFile = vi.fn(async (path, data) => {
+      if (provider.files.has(path)) throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType });
+      provider.files.set(path, data);
+    });
+    const write = vi.spyOn(provider, 'writeSyncFile');
+    const empty = await engine.probeSyncBackend(provider);
+    expect(empty.hasRemoteData).toBe(false);
+    expect((await engine.switchSyncBackend(provider, 'upload-local', { preloadedProbe: empty })).outcome).toBe('synced');
+    expect(await engine.readRemoteProgressIndex(provider)).toEqual([local]);
+    expect(provider.createSyncFile).toHaveBeenCalledWith(PROGRESS_INDEX_PATH, expect.any(Uint8Array), 'application/gzip');
+    expect(write).not.toHaveBeenCalledWith(PROGRESS_INDEX_PATH, expect.anything(), expect.anything());
+
+    provider.files.delete(SYNC_SETTINGS_PATH);
+    const existing = gzipSync('[]');
+    provider.files.set(PROGRESS_INDEX_PATH, existing);
+    expect(await engine.probeSyncBackend(provider)).toMatchObject({ hasRemoteData: true, remoteEntryCount: 0 });
+    write.mockClear();
+    expect((await engine.switchSyncBackend(provider, 'upload-local', { preloadedProbe: empty })).errorCode).toBe('CONFLICT');
+    expect(provider.files.get(PROGRESS_INDEX_PATH)).toBe(existing);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it('uses the observed revision for an empty file and does not retry a raced initialization as overwrite', async () => {
     const provider = createMemorySyncProvider();
     const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });

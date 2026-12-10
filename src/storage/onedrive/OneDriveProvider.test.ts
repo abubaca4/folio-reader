@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OneDriveProvider } from './OneDriveProvider';
 
 const DRIVE = 'https://graph.microsoft.com/v1.0/me/drive';
@@ -8,7 +8,17 @@ const book = { id: 'book-id', name: 'A #%.epub', file: {}, size: 12, eTag: '"gra
 const appFolder = () => Response.json({ id: 'drive!app', folder: {} });
 const notFound = () => new Response(null, { status: 404 });
 
-function setup(responses: Response[], booksSubfolder = '') {
+const noContent = () => new Response(null, { status: 204 });
+const folder = (id: string) => Response.json({ id, folder: {} });
+const unauthorized = (code = 'InvalidAuthenticationToken') => Response.json({
+  error: { code, message: `Private file ${book.name} at ${SIGNED_URL}` },
+}, { status: 401 });
+const UPLOAD_URL = 'https://storage.example.test/upload?token=upload-secret';
+const CHUNK_SIZE = 10 * 1024 * 1024;
+
+afterEach(() => vi.restoreAllMocks());
+
+function setup(responses: Response[], booksSubfolder = '', canWrite?: boolean) {
   const fetchFn = vi.fn<typeof fetch>();
   for (const response of responses) fetchFn.mockResolvedValueOnce(response);
   fetchFn.mockRejectedValue(new Error('Unexpected request'));
@@ -16,8 +26,9 @@ function setup(responses: Response[], booksSubfolder = '') {
     sourceId: 'onedrive:personal',
     displayName: 'Personal OneDrive',
     booksSubfolder,
+    canWrite,
     accountId: 'personal-id',
-    getAccessToken: vi.fn(async () => 'graph-token'),
+    getAccessToken: vi.fn(async (forceRefresh?: boolean) => forceRefresh ? 'refreshed-token' : 'graph-token'),
     isAuthenticated: vi.fn(async () => true),
     authenticate: vi.fn(async () => {}),
     logout: vi.fn(async () => {}),
@@ -102,6 +113,36 @@ describe('OneDriveProvider books', () => {
     expect(headers.get('Range')).toBe('bytes=3-5');
   });
 
+  it('opens a listed book by resolving a missing download URL by item ID', async () => {
+    const { provider, urls, init } = setup([
+      Response.json({ value: [book] }), Response.json(book),
+      Response.json({ id: book.id, '@microsoft.graph.downloadUrl': SIGNED_URL }),
+      new Response('abc', { status: 206, headers: { 'Content-Length': '3', ETag: 'storage-tag' } }),
+    ], 'Library');
+    const [entry] = await provider.listDirectory('');
+    if (!entry) throw new Error('Expected a listed book');
+    const { signal } = new AbortController();
+    const result = await provider.downloadFileRange(entry.relativePath, { startByte: 3, endByte: 5, signal });
+    expect(result).toMatchObject({ status: 206, totalSize: book.size, eTag: book.eTag, lastModified: Date.parse(MODIFIED) });
+    expect(await new Response(result.stream).text()).toBe('abc');
+    expect(urlPaths(urls())).toEqual(['/root:/Library:/children', '/root:/Library/A%20%23%25.epub', '/items/book-id', '/download']);
+    expect(urls()[2]).toBe(`${DRIVE}/items/book-id?select=id,@microsoft.graph.downloadUrl`);
+    expect(new Headers(init(2)?.headers).get('Authorization')).toBe('Bearer graph-token');
+    expect(init(2)).toMatchObject({ signal, redirect: 'error' });
+    expect(urls()[3]).toBe(SIGNED_URL);
+    expect(init(3)).toMatchObject({ signal, credentials: 'omit' });
+    expect(new Headers(init(3)?.headers).get('Authorization')).toBeNull();
+    expect(new Headers(init(3)?.headers).get('Range')).toBe('bytes=3-5');
+  });
+
+  it('fails without a content redirect when Graph omits the download URL on both ID lookups', async () => {
+    const { provider, urls } = setup([Response.json(book), Response.json({ id: book.id }), Response.json(book)]);
+    await expect(provider.downloadFileStream(book.name)).rejects.toThrow('Invalid OneDrive download URL');
+    expect(urls().slice(1)).toEqual([
+      `${DRIVE}/items/book-id?select=id,@microsoft.graph.downloadUrl`, `${DRIVE}/items/book-id`,
+    ]);
+  });
+
   it('handles ignored ranges, CORS-hidden Content-Range, and HTTP 416', async () => {
     const meta = () => Response.json({ ...book, '@microsoft.graph.downloadUrl': SIGNED_URL });
     const { provider, init } = setup([
@@ -127,7 +168,221 @@ describe('OneDriveProvider books', () => {
   });
 });
 
+describe('OneDriveProvider diagnostics', () => {
+  it('refreshes once after a Graph 401 and replays the same request with a new bearer token', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { provider, options, urls, init } = setup([unauthorized(), Response.json(book)]);
+    await expect(provider.getFileMeta(book.name)).resolves.toMatchObject({ id: book.id });
+    expect(options.getAccessToken.mock.calls).toEqual([[], [true]]);
+    expect(urls()).toEqual([urls()[0], urls()[0]]);
+    expect(new Headers(init(0)?.headers).get('Authorization')).toBe('Bearer graph-token');
+    expect(new Headers(init(1)?.headers).get('Authorization')).toBe('Bearer refreshed-token');
+    expect(warn.mock.calls).toEqual([[
+      '[OneDrive] Graph rejected token; retrying with forced refresh',
+      { operation: 'get book metadata', status: 401, graphCode: 'InvalidAuthenticationToken' },
+    ]]);
+  });
+
+  it('does not retry a second 401 or expose a server-supplied code outside the allowlist', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { provider, options, fetchFn } = setup([unauthorized('privateFileName'), unauthorized('invalidAudience')]);
+    await expect(provider.getFileMeta(book.name)).rejects.toMatchObject({
+      code: 'AUTH_EXPIRED', status: 401, rawDetail: 'invalidAudience',
+    });
+    expect(options.getAccessToken.mock.calls).toEqual([[], [true]]);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls.map(([, detail]) => detail)).toEqual([
+      { operation: 'get book metadata', status: 401, graphCode: undefined },
+      { operation: 'get book metadata', status: 401, graphCode: 'invalidAudience' },
+    ]);
+  });
+
+  it('retains the Graph 401 when token refresh fails without exposing the auth error', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { provider, options, fetchFn } = setup([unauthorized()]);
+    options.getAccessToken.mockResolvedValueOnce('graph-token').mockRejectedValueOnce(new Error(SIGNED_URL));
+    await expect(provider.getFileMeta(book.name)).rejects.toMatchObject({
+      code: 'AUTH_EXPIRED', status: 401, rawDetail: 'InvalidAuthenticationToken',
+    });
+    expect(fetchFn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenLastCalledWith('[OneDrive] Forced token refresh failed', { operation: 'get book metadata', status: 401 });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(SIGNED_URL);
+  });
+
+  it('diagnoses signed HTTP and network failures without exposing the URL or refreshing Graph', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const meta = () => Response.json({ ...book, '@microsoft.graph.downloadUrl': SIGNED_URL });
+    const { provider, options, fetchFn } = setup([meta(), unauthorized(), meta()]);
+    fetchFn.mockRejectedValue(new TypeError(`Fetch failed for ${SIGNED_URL}`));
+    await expect(provider.downloadFileStream(book.name)).rejects.toMatchObject({ status: 401, rawDetail: undefined });
+    await expect(provider.downloadFileStream(book.name)).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(options.getAccessToken.mock.calls).toEqual([[], []]);
+    expect(warn.mock.calls).toEqual([
+      ['[OneDrive] Signed request failed', { operation: 'download file', status: 401 }],
+      ['[OneDrive] Request failed', { operation: 'download file', code: 'NETWORK_ERROR' }],
+    ]);
+  });
+});
+
+describe('OneDriveProvider book writes', () => {
+  it('rejects every book mutation by default before requesting a token', async () => {
+    const { provider, options, fetchFn } = setup([]);
+    const file = new File(['text'], 'book.epub');
+    for (const operation of [provider.createFolder('', 'Folder'), provider.uploadFile('', file),
+      provider.renameEntry('book.epub', 'new.epub', false), provider.deleteEntry('book.epub', false)]) {
+      await expect(operation).rejects.toMatchObject({ code: 'MISSING_PERMISSIONS' });
+    }
+    expect(options.getAccessToken).not.toHaveBeenCalled();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('creates a folder, renames a file, and deletes a folder under the configured source', async () => {
+    const { provider, urls, init } = setup([
+      folder('library'), folder('scifi'), folder('new'),
+      folder('library'), folder('scifi'), Response.json(book), Response.json(book),
+      folder('library'), folder('scifi'), noContent(),
+    ], '/My Library/', true);
+    expect(provider.canWrite).toBe(true);
+    await provider.createFolder('Sci Fi', 'Новая #');
+    await provider.renameEntry(`Sci Fi/${book.name}`, 'New Name.epub', false);
+    await provider.deleteEntry('Sci Fi', true);
+    expect(urlPaths(urls())).toEqual([
+      '/root:/My%20Library', '/items/library:/Sci%20Fi', '/items/scifi/children',
+      '/root:/My%20Library', '/items/library:/Sci%20Fi', '/items/scifi:/A%20%23%25.epub', '/items/book-id',
+      '/root:/My%20Library', '/items/library:/Sci%20Fi', '/items/scifi',
+    ]);
+    expect(init(2)?.method).toBe('POST');
+    expect(JSON.parse(String(init(2)?.body))).toEqual({ name: 'Новая #', folder: {}, '@microsoft.graph.conflictBehavior': 'fail' });
+    expect(init(6)).toMatchObject({ method: 'PATCH', body: JSON.stringify({ name: 'New Name.epub' }) });
+    expect(init(9)?.method).toBe('DELETE');
+  });
+
+  it('rejects root mutations, traversal, and multi-segment names without fetching', async () => {
+    const { provider, fetchFn } = setup([], 'Library', true);
+    await expect(provider.deleteEntry('/', true)).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.renameEntry('Nested/../book.epub', 'new.epub', false)).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.createFolder('../Other', 'Folder')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.createFolder('', 'Nested/Folder')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(provider.renameEntry('book.epub', 'Nested\\Folder', false)).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('rejects shortcut ancestors and targets, and mismatched entry types', async () => {
+    const shortcut = () => Response.json({ id: 'shortcut', folder: {}, remoteItem: {} });
+    const { provider, urls } = setup([folder('library'), shortcut(), folder('library'), shortcut(), folder('library'), folder('other')], 'Library', true);
+    await expect(provider.createFolder('Shortcut/Nested', 'New')).rejects.toMatchObject({ code: 'NOT_FOLDER' });
+    await expect(provider.deleteEntry('Shortcut', true)).rejects.toMatchObject({ code: 'NOT_FOLDER' });
+    await expect(provider.renameEntry('Other', 'new.epub', false)).rejects.toMatchObject({ code: 'NOT_FILE' });
+    expect(urlPaths(urls())).toEqual([
+      '/root:/Library', '/items/library:/Shortcut', '/root:/Library', '/items/library:/Shortcut', '/root:/Library', '/items/library:/Other',
+    ]);
+  });
+
+  it('creates or replaces a small file with a direct PUT and reports completion', async () => {
+    const file = new File(['test'], book.name, { type: 'application/epub+zip' });
+    const progress = vi.fn();
+    const { provider, urls, init } = setup([
+      notFound(), Response.json(book, { status: 201 }), Response.json(book), Response.json(book),
+    ], '', true);
+    await provider.uploadFile('', file, progress);
+    await provider.uploadFile('', file, progress);
+    expect(urlPaths(urls())).toEqual([
+      '/root:/A%20%23%25.epub', '/root:/A%20%23%25.epub:/content', '/root:/A%20%23%25.epub', '/items/book-id/content',
+    ]);
+    expect(new URL(urls()[1]!).searchParams.get('@microsoft.graph.conflictBehavior')).toBe('fail');
+    for (const index of [1, 3]) {
+      expect(init(index)).toMatchObject({ method: 'PUT', body: file });
+      expect(new Headers(init(index)?.headers).get('Content-Type')).toBe('application/epub+zip');
+    }
+    expect(progress.mock.calls).toEqual([[4, 4], [4, 4]]);
+  });
+
+  it('uses aligned Blob slices and no Graph credentials on the signed upload URL', async () => {
+    const file = new File([new Uint8Array(CHUNK_SIZE + 3)], book.name, { type: 'application/epub+zip' });
+    const progress = vi.fn();
+    const { provider, options, urls, init } = setup([
+      folder('library'), notFound(), Response.json({ uploadUrl: UPLOAD_URL }),
+      new Response(null, { status: 202 }), Response.json(book, { status: 201 }),
+    ], 'Library', true);
+    const { signal } = new AbortController();
+    await provider.uploadFile('', file, progress, signal);
+    expect(urlPaths(urls())).toEqual([
+      '/root:/Library', '/items/library:/A%20%23%25.epub', '/items/library:/A%20%23%25.epub:/createUploadSession', '/upload', '/upload',
+    ]);
+    expect(init(2)).toMatchObject({ method: 'POST', signal });
+    expect(JSON.parse(String(init(2)?.body))).toEqual({ item: { name: file.name, '@microsoft.graph.conflictBehavior': 'fail' } });
+    expect(new Headers(init(2)?.headers).get('Authorization')).toBe('Bearer graph-token');
+    expect(urls().slice(3)).toEqual([UPLOAD_URL, UPLOAD_URL]);
+    expect([3, 4].map((i) => (init(i)?.body as Blob).size)).toEqual([CHUNK_SIZE, 3]);
+    expect([3, 4].map((i) => (init(i)?.body as Blob).type)).toEqual(['', '']);
+    expect([3, 4].map((i) => new Headers(init(i)?.headers).get('Content-Range'))).toEqual([
+      `bytes 0-${CHUNK_SIZE - 1}/${file.size}`, `bytes ${CHUNK_SIZE}-${file.size - 1}/${file.size}`,
+    ]);
+    for (const i of [3, 4]) {
+      expect(init(i)).toMatchObject({ method: 'PUT', signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const headers = new Headers(init(i)?.headers);
+      expect(headers.has('Authorization')).toBe(false);
+      expect(headers.has('Content-Length')).toBe(false);
+    }
+    expect(options.getAccessToken.mock.calls).toEqual([[], [], []]);
+    expect(progress.mock.calls).toEqual([[CHUNK_SIZE, file.size], [file.size, file.size]]);
+  });
+
+  it('refreshes and replays the Graph session POST, but does not refresh after a signed upload 401', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const file = new File([new Uint8Array(CHUNK_SIZE + 1)], book.name);
+    const { provider, options, urls, init } = setup([
+      Response.json(book), unauthorized(), Response.json({ uploadUrl: UPLOAD_URL }), unauthorized(), noContent(),
+    ], '', true);
+    await expect(provider.uploadFile('', file)).rejects.toMatchObject({ status: 401, rawDetail: undefined });
+    expect(options.getAccessToken.mock.calls).toEqual([[], [], [true]]);
+    expect(urlPaths(urls())).toEqual([
+      '/root:/A%20%23%25.epub', '/items/book-id/createUploadSession', '/items/book-id/createUploadSession', '/upload', '/upload',
+    ]);
+    expect(init(2)?.body).toBe(init(1)?.body);
+    expect(JSON.parse(String(init(2)?.body))).toEqual({ item: { '@microsoft.graph.conflictBehavior': 'replace' } });
+    expect(new Headers(init(2)?.headers).get('Authorization')).toBe('Bearer refreshed-token');
+    expect(init(4)?.method).toBe('DELETE');
+    expect(warn).toHaveBeenLastCalledWith('[OneDrive] Signed request failed', { operation: 'upload fragment', status: 401 });
+  });
+
+  it('aborts between slices and cancels an incomplete session without the aborted signal', async () => {
+    const file = new File([new Uint8Array(CHUNK_SIZE + 1)], book.name);
+    const controller = new AbortController();
+    const { provider, urls, init } = setup([
+      Response.json(book), Response.json({ uploadUrl: UPLOAD_URL }), new Response(null, { status: 202 }), noContent(),
+    ], '', true);
+    await expect(provider.uploadFile('', file, () => controller.abort(), controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(urlPaths(urls())).toEqual(['/root:/A%20%23%25.epub', '/items/book-id/createUploadSession', '/upload', '/upload']);
+    expect(init(3)?.method).toBe('DELETE');
+    expect(init(3)?.signal).toBeUndefined();
+    expect(new Headers(init(3)?.headers).has('Authorization')).toBe(false);
+  });
+});
+
 describe('OneDriveProvider sync', () => {
+  it('coalesces overlapping approot GETs and resolves the folder again on the next operation', async () => {
+    const { provider, urls, init } = setup([appFolder(), notFound(), notFound(), appFolder(), notFound()]);
+    await expect(Promise.all([provider.readSyncFile('first.json'), provider.readSyncFile('second.json')])).resolves.toEqual([null, null]);
+    await expect(provider.readSyncFile('later.json')).resolves.toBeNull();
+    expect(urlPaths(urls())).toEqual([
+      '/special/approot', '/items/drive!app:/first.json', '/items/drive!app:/second.json', '/special/approot', '/items/drive!app:/later.json',
+    ]);
+    expect(init(0)?.method ?? 'GET').toBe('GET');
+  });
+
+  it('shares a failed approot lookup without caching the failure', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { provider, options, urls } = setup([unauthorized(), unauthorized(), appFolder(), notFound()]);
+    const results = await Promise.allSettled([provider.readSyncFile('first.json'), provider.readSyncFile('second.json')]);
+    expect(results).toMatchObject([
+      { status: 'rejected', reason: { code: 'AUTH_EXPIRED', status: 401 } },
+      { status: 'rejected', reason: { code: 'AUTH_EXPIRED', status: 401 } },
+    ]);
+    await expect(provider.readSyncFile('later.json')).resolves.toBeNull();
+    expect(options.getAccessToken.mock.calls).toEqual([[], [true], [], []]);
+    expect(urlPaths(urls())).toEqual(['/special/approot', '/special/approot', '/special/approot', '/items/drive!app:/later.json']);
+  });
   it('reads and deletes files under approot, treating missing files as absent', async () => {
     const syncFile = { ...book, id: 'drive!asset', '@microsoft.graph.downloadUrl': SIGNED_URL };
     const { provider, urls, init } = setup([
@@ -149,6 +404,23 @@ describe('OneDriveProvider sync', () => {
     expect(init(7)?.method).toBe('DELETE');
   });
 
+  it('resolves the sync download URL by item ID, retrying without select if omitted', async () => {
+    const syncFile = { ...book, id: 'drive!asset' };
+    const { provider, urls, init } = setup([
+      appFolder(), Response.json(syncFile), Response.json({ id: syncFile.id }),
+      Response.json({ ...syncFile, '@microsoft.graph.downloadUrl': SIGNED_URL }),
+      new Response(new Uint8Array([0, 255])),
+    ], 'Some Book Folder');
+    await expect(provider.readSyncFile('assets/id')).resolves.toEqual(new Uint8Array([0, 255]));
+    expect(urlPaths(urls()).slice(0, 2)).toEqual(['/special/approot', '/items/drive!app:/assets/id']);
+    expect(urls().slice(2)).toEqual([
+      `${DRIVE}/items/drive!asset?select=id,@microsoft.graph.downloadUrl`, `${DRIVE}/items/drive!asset`, SIGNED_URL,
+    ]);
+    expect(new Headers(init(3)?.headers).get('Authorization')).toBe('Bearer graph-token');
+    expect(init(4)).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(new Headers(init(4)?.headers).has('Authorization')).toBe(false);
+  });
+
   it('creates nested folders and reuses a folder created by another device before uploading', async () => {
     const { provider, urls, init } = setup([
       appFolder(), notFound(), Response.json({ id: 'assets-id', folder: {} }, { status: 201 }),
@@ -166,6 +438,30 @@ describe('OneDriveProvider sync', () => {
     expect(JSON.parse(String(init(2)?.body))).toEqual({ name: 'assets', folder: {}, '@microsoft.graph.conflictBehavior': 'fail' });
     expect(init(6)).toMatchObject({ method: 'PUT', body: data });
     expect(new Headers(init(6)?.headers).get('Content-Type')).toBe('font/woff2');
+  });
+
+  it('creates a sync file without overwrite or book write access', async () => {
+    const { provider, urls, init } = setup([
+      appFolder(), folder('assets-id'), Response.json({}, { status: 201 }),
+    ], 'Some Book Folder');
+    expect(provider.canWrite).toBe(false);
+    const data = new Uint8Array([10, 20, 30]).subarray(1);
+    await provider.createSyncFile('assets/a % font', data, 'font/woff2');
+    expect(urlPaths(urls())).toEqual([
+      '/special/approot', '/items/drive!app:/assets', '/items/assets-id:/a%20%25%20font:/content',
+    ]);
+    expect(new URL(urls()[2]!).searchParams.get('@microsoft.graph.conflictBehavior')).toBe('fail');
+    expect(init(2)).toMatchObject({ method: 'PUT', body: data });
+    expect(new Headers(init(2)?.headers).get('Content-Type')).toBe('font/woff2');
+  });
+
+  it.each([409, 412, 403])('surfaces HTTP %i without falling back to overwrite', async (status) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { provider, urls } = setup([appFolder(), new Response(null, { status })]);
+    await expect(provider.createSyncFile('progress-index.json.gz', new Uint8Array([1])))
+      .rejects.toMatchObject({ code: status === 403 ? 'MISSING_PERMISSIONS' : 'CONFLICT', status });
+    expect(urlPaths(urls())).toEqual(['/special/approot', '/items/drive!app:/progress-index.json.gz:/content']);
+    expect(new URL(urls()[1]!).searchParams.get('@microsoft.graph.conflictBehavior')).toBe('fail');
   });
 
   it('does not delete a sync directory or write through a shortcut', async () => {
