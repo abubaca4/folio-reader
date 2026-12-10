@@ -3,13 +3,19 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Fix OneDrive app-folder `Books/Books` duplication and the ~10 MB upload ceiling (baseline `6fe1e75`, `0.42.4`).
+- **Active Task**: Fix OneDrive `createUploadSession` 400 for >250 MB uploads (baseline `9d842a8`, `0.42.5`).
 
 ## Active Work Plan (File-Level)
 
+- [x] `src/storage/onedrive/OneDriveProvider.ts` — create new-file upload sessions via the SDK's root-path form (`root:/{path}:/createUploadSession`, approot path resolved from `parentReference` in app mode), drop `fileSize` from the session body, and upload create-first (conflict → probe existing → replace) to remove the expected-404 probe.
+- [x] `src/storage/onedrive/OneDriveProvider.test.ts` — cover root-path session URLs (drive root, drive subfolder, app folder), create-first small PUT, and conflict-to-replace sessions.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification. (Leave the pre-existing unstaged `.gitignore` change untouched.)
+
+Previous milestone: OneDrive Books nesting and upload ceiling (`0.42.4`, baseline `6fe1e75`):
+
 - [x] `src/storage/onedrive/OneDriveProvider.ts` — strip a leading `Books` segment from the configured subfolder in app mode; use single PUT up to Graph's 250 MB limit; harden upload sessions with fragment retry, `nextExpectedRanges` resync, session recreation, and `fileSize`.
 - [x] `src/storage/onedrive/OneDriveProvider.test.ts` — cover app-mode `Books` subfolder, a 16 MiB simple PUT, session retry/resync, and session recreation after expiry.
-- [x] `src/i18n/{en,ru}.ts`, `README.md`, `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — clarify the app-folder hint, document the upload split, bump patch and verify. (Leave the pre-existing unstaged `.gitignore` change untouched.)
+- [x] `src/i18n/{en,ru}.ts`, `README.md`, `AGENTS.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — clarify the app-folder hint, document the upload split, bump patch and verify.
 
 Previous milestone: WebDAV parent-listing MKCOL probe (`0.42.3`, baseline `bfd9012`):
 
@@ -159,6 +165,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **OneDrive root-path upload sessions (`0.42.5`, baseline `9d842a8`)**: `npm test` (297/297), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Live user report `createUploadSession` 400 `invalidRequest` reproduced by construction: we used `items/{parentId}:/{name}:/createUploadSession`, while the Graph JS SDK creates new-file sessions via `root:/{path}:/createUploadSession` — switched to the root-path form (approot path from `parentReference` in app mode, item form only as fallback), dropped `fileSize` from the body, and made uploads create-first so new files no longer emit the expected-404 existence probe. Still needs live retest with the 259 MB file in both modes. Startup entry: 243.99 kB raw / 69.23 kB gzip.
 
 - **OneDrive Books nesting and upload ceiling (`0.42.4`, baseline `6fe1e75`)**: `npm test` (296/296), `npm run typecheck`, `npm run build`, and `git diff --check` passed. App-mode subfolder `Books` now selects the provisioned `approot/Books` instead of nesting `Books/Books`; uploads up to Graph's documented 250 MB single-PUT limit no longer switch to sessions at 10 MiB, and sessions above it retry fragments with `nextExpectedRanges` resync plus recreation after expiry. Live Graph verification still outstanding — retest the 16 MB upload and >250 MB session on the Pages deployment. Startup entry: 243.99 kB raw / 69.23 kB gzip.
 

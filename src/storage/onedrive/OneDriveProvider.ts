@@ -113,6 +113,17 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
+/**
+ * Whether an upload create attempt failed because the name is already taken.
+ * Graph reports this as 409 CONFLICT, but session creation with
+ * conflictBehavior=fail can also surface as 400 invalidRequest; callers only
+ * treat it as a conflict after probing that a file really exists there.
+ */
+function isUploadConflict(err: unknown): boolean {
+  return err instanceof CloudStorageError &&
+    (err.code === 'CONFLICT' || (err.status === 400 && err.rawDetail === 'invalidRequest'));
+}
+
 function responseError(status: number, rawDetail?: string): CloudStorageError {
   const code = STATUS_CODES[status] ?? (status >= 500 ? 'SERVER_ERROR' : 'UNKNOWN');
   return new CloudStorageError({ code, status, rawDetail, providerType: 'onedrive' });
@@ -447,26 +458,83 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     const parts = this.writableBookParts(parentPath);
     validateBookName(file.name);
     signal?.throwIfAborted();
-    let parent = await this.bookParent(parts, signal);
-    const existing = await this.getItem('check book upload target', itemPath(parent, file.name), ITEM_FIELDS, signal);
-    if (existing && (!existing.file || existing.remoteItem)) throw error('NOT_FILE');
+    const parent = await this.bookParent(parts, signal);
+    // Create-first: probing the target upfront would 404 on every new file.
+    // Only a conflict response triggers the existing-file lookup + replace.
     if (file.size <= this.simpleUploadLimitBytes) {
-      const url = existing
-        ? `${itemUrl(existing.id)}/content`
-        : `${itemPath(parent, file.name)}:/content?@microsoft.graph.conflictBehavior=fail`;
-      discard(await this.graph('upload book', url, {
+      const put = (url: string) => this.graph('upload book', url, {
         method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file, signal,
-      }));
+      });
+      try {
+        discard(await put(`${itemPath(parent, file.name)}:/content?@microsoft.graph.conflictBehavior=fail`));
+      } catch (err) {
+        if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
+        const existing = await this.getItem('check book upload target', itemPath(parent, file.name), ITEM_FIELDS, signal);
+        if (!existing) throw err;
+        if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
+        discard(await put(`${itemUrl(existing.id)}/content`));
+      }
       onProgress?.(file.size, file.size);
       return;
     }
-    if (!existing && parent === ROOT) {
-      const root = await this.getItem('get drive root', ROOT, ITEM_FIELDS, signal);
-      if (!root?.folder || root.remoteItem) throw error('NOT_FOLDER');
-      parent = itemUrl(root.id);
+    const target = await this.newFileSessionTarget(parent, parts, file.name, signal);
+    try {
+      await this.uploadInSession(target, file, false, onProgress, signal);
+    } catch (err) {
+      if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
+      const existing = await this.getItem('check book upload target', itemPath(parent, file.name), ITEM_FIELDS, signal);
+      if (!existing) throw err;
+      if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
+      await this.uploadInSession(itemUrl(existing.id), file, true, onProgress, signal);
     }
-    const target = existing ? itemUrl(existing.id) : `${itemPath(parent, file.name)}:`;
-    await this.uploadInSession(target, file, Boolean(existing), onProgress, signal);
+  }
+
+  /**
+   * Session-create target for a NEW file. The Graph SDK creates sessions via
+   * the root path form (`root:/{path}:/createUploadSession`); the
+   * `items/{parentId}:/{name}:` form is rejected with 400 invalidRequest on
+   * personal drives. In app mode the approot path is resolved from the app
+   * folder's parentReference (`/drive/root:/Apps/<app>`), falling back to the
+   * parent-item form when Graph omits it.
+   */
+  private async newFileSessionTarget(
+    parent: string,
+    parts: string[],
+    fileName: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    if (this.booksRoot === 'app') {
+      let approotPath: string[] | null = null;
+      try {
+        approotPath = await this.appRootPath(signal);
+      } catch (err) {
+        if (signal?.aborted || isAbortError(err)) throw err;
+      }
+      if (approotPath) {
+        const full = [...approotPath, APP_BOOKS_FOLDER, ...bookWriteParts(this.booksSubfolder), ...parts, fileName].join('/');
+        return `${itemPath(ROOT, full)}:`;
+      }
+      return `${itemPath(parent, fileName)}:`;
+    }
+    const full = [...bookWriteParts(this.booksSubfolder), ...parts, fileName].join('/');
+    return `${itemPath(ROOT, full)}:`;
+  }
+
+  /** Decoded path segments of the app folder below the drive root, or null. */
+  private async appRootPath(signal?: AbortSignal): Promise<string[] | null> {
+    const response = await this.graph(
+      'open app folder path',
+      `${DRIVE}/special/approot?$select=parentReference`,
+      { signal },
+    );
+    const item = await response.json() as { parentReference?: { path?: string } };
+    const raw = item.parentReference?.path?.trim();
+    if (!raw) return null;
+    const marker = ':/';
+    const idx = raw.indexOf(marker);
+    if (idx < 0) return null;
+    const rel = raw.slice(idx + marker.length).replace(/\/+$/, '');
+    return rel ? rel.split('/').filter(Boolean) : [];
   }
 
   private async createUploadSession(
@@ -479,7 +547,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
       method: 'POST', headers: JSON_HEADERS, signal,
       body: JSON.stringify({ item: replacing
         ? { '@microsoft.graph.conflictBehavior': 'replace' }
-        : { name: file.name, fileSize: file.size, '@microsoft.graph.conflictBehavior': 'fail' } }),
+        : { name: file.name, '@microsoft.graph.conflictBehavior': 'fail' } }),
     });
     const { uploadUrl } = await session.json() as { uploadUrl?: string };
     const url = parseAbsoluteUrl(uploadUrl);
