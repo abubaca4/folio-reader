@@ -615,6 +615,7 @@ Because multi-phase builds may span multiple agent sessions (e.g., network disco
   * **Commit after every verified milestone** (e.g., after scaffold, after FB2 parser passes tests, after EPUB parser passes tests, after Paginated mode passes Playwright checks) using clear Conventional Commits (`feat(parser): streaming saxes FB2 worker`, `feat(reader): 9-zone tap grid and footnotes`).
 
   * **Mandatory Regression Tests for Every Bug Fix**: Whenever fixing a bug (e.g., malformed FB2 parsing, missing TOC entries, anchor drift on mode switch, pagination overflow), ALWAYS add a minimal, fast **Vitest unit/regression test** that reproduces the exact bug and passes after the fix. Run fast unit tests first during iteration and reserve heavy Playwright MCP browser runs for final phase/feature verification to avoid wasting tokens.
+  * **No Absolute Sleeps in Tests**: Never wait for asynchronous state (IndexedDB loads, renders, network mocks, timers owned by product code) with a fixed `setTimeout` sleep when the expected condition can be polled instead — use `vi.waitFor(() => expect(...).toBe(...), { timeout: 5000, interval: 10 })` around the actual assertion. Fixed delays are allowed only where elapsed time itself is the subject (long-press/cooldown/rapid-tap windows, deliberate race interleavings, or proving an absence after the relevant load marker has appeared).
 
   * **Never commit broken code**: only commit after `npm run typecheck`, `npm run build`, and relevant tests pass.
 

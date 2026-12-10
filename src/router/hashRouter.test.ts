@@ -101,17 +101,18 @@ describe('overlayHistory back-stack', () => {
       // Same-tick close drawer + open info (e.g. clicking Book Info inside Drawer)
       removeOverlayHistoryEntry(drawerId);
       const infoId = pushOverlayHistoryEntry(closeInfo);
-      await new Promise((r) => setTimeout(r, 10));
-
-      expect(replaceSpy).toHaveBeenCalled();
+      await vi.waitFor(() => {
+        expect(replaceSpy).toHaveBeenCalled();
+      });
       expect(backSpy).not.toHaveBeenCalled();
       expect(window.history.state.folioOverlayDepth).toBe(1);
       expect(getActiveOverlayCountForTests()).toBe(1);
 
       // Closing info via UI triggers a single history.back()
       removeOverlayHistoryEntry(infoId);
-      await new Promise((r) => setTimeout(r, 10));
-      expect(backSpy).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(backSpy).toHaveBeenCalledTimes(1);
+      });
       expect(getActiveOverlayCountForTests()).toBe(0);
     } finally {
       replaceSpy.mockRestore();

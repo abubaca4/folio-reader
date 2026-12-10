@@ -450,10 +450,14 @@ describe('WebDavProvider & WebDAV Integration', () => {
     document.body.appendChild(host);
     try {
       render(h(CloudConnectionsModal, { open: true, onClose: () => {} }), host);
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="add-connection-btn"]')).not.toBeNull();
+      });
 
       (host.querySelector('[data-testid="add-connection-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="add-provider-type-select"]')).not.toBeNull();
+      });
 
       // Default Add Connection dropdown shows Dropbox + description
       const providerSelect = host.querySelector(
@@ -470,7 +474,9 @@ describe('WebDavProvider & WebDAV Integration', () => {
       // Switch provider dropdown to WebDAV -> renders WebDAV form with empty subfolder default
       providerSelect.value = 'webdav';
       providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="webdav-name-input"]')).not.toBeNull();
+      });
 
       expect(host.querySelector('[data-testid="add-dropbox-form"]')).toBeNull();
       const nameIn = host.querySelector('[data-testid="webdav-name-input"]') as HTMLInputElement;
@@ -495,9 +501,9 @@ describe('WebDavProvider & WebDAV Integration', () => {
       expect(host.querySelector('[data-testid="webdav-test-success"]')).not.toBeNull();
 
       (host.querySelector('[data-testid="webdav-save-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 20));
-
-      expect(host.querySelector('[data-testid="conn-card-webdav:default"]')).not.toBeNull();
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="conn-card-webdav:default"]')).not.toBeNull();
+      });
     } finally {
       render(null, host);
       host.remove();
