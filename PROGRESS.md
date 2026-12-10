@@ -3,7 +3,7 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: None — Firefox maximized-window fullscreen offset-loss fix committed as `0.44.4` (baseline `c996268`; user console trace confirmed the mechanism). Next: resume the next unfinished Phase 4.3a+ item below.
+- **Active Task**: None — real-book fullscreen drift fix committed as `0.44.5` (baseline `f655554`; verified on the user's book in MCP Edge + Firefox). Next: resume the next unfinished Phase 4.3a+ item below.
 
 ## Active Work Plan (File-Level)
 
@@ -14,8 +14,13 @@
 
 Firefox maximized-window fullscreen bug (user screenshots after `0.44.2`): exiting fullscreen jumps ~one screen forward; entering leaves the page shorter than the viewport with empty space below. MCP Firefox (even maximized 2048x1152, stepped resizes, nonzero line offsets) does NOT reproduce — headless transitions are instant, unlike real animated ones. MCP traces did show `lineHeightRef` transiently reverting to the font-size fallback (28) instead of the measured value (23) during transitions, which falsely diverts preservation into the anchor path with wrong line counts.
 
+Update after `0.44.4`: user still reproduces on the real book in BOTH Firefox and Edge (screenshots: bottom lines vanish, empty space below). Likely remaining mechanism: line-math preserves position in *estimated* line units (`H/roundedLh`), but real chapters (headings, short dialogue paragraphs, margins) fit far fewer actual lines per column, so each toggle's conversion drifts and accumulates. Fix direction: make the synchronously captured anchor the primary preservation path on every layout transition (resolve in final layout via actual line boxes), line-math only as fallback when no usable anchor exists.
+
 - [x] `src/components/reader/PaginatedView.tsx` — `measureLineHeightPx` now returns null when unreadable and callers keep the locked value (fallback never overwrites it). Bump `0.44.3`.
 - [x] User console capture (`[pagedbg]`, both directions) pinpointed the loss: absolute lines dropped 144→111 between transitions because paths that reposition by page alone (fresh/pending anchor targets, layout-effect clamp, image-hydrate clamp, remount anchor resolve) left a stale/reset line offset, shifting the position by whole pages. Fixed with a unified `resolveAnchorPosition` (page + within-column line offset) used by every repositioning path, offset reset on fresh non-anchor targets, and clamp folding excess lines into the offset; TEMP-DEBUG logging removed. Bump `0.44.4`.
+- [x] Reproduced on the user's real book via MCP Edge: estimated-units line-math renders a different first line in fullscreen (actual lines-per-column diverges from `H/lh` on real chapters); roundtrip in est units hid it. Anchor-first counting then exposed two more bugs: per-line fragment tops differing by 1px inflated counts ~2x (fixed by clustering), and `withinTop` double-counted the current shift (both rects already carry it).
+- [x] `src/components/reader/PaginatedView.tsx` — anchor-first preservation (usable-anchor guard vs chapter-start fallback captures, line-math fallback only); exact fractional line height everywhere (no rounding drift in transform); fractional line offset from measured within-column pixels so paragraph margins cannot shift the anchor off the viewport top. TEMP-DEBUG removed. Bump `0.44.5`.
+- [x] Regression test (anchor wins over line-math on height change); MCP re-verified on the real book in Edge AND Firefox: first-visible block identical across windowed/fullscreen cycles, tx roundtrips exactly (Edge) / within 0.4 line (Firefox).
 
 Firefox fullscreen preservation rewrite (`0.44.2`, baseline `13fc2ec`):
 

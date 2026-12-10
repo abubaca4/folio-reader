@@ -607,7 +607,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       await new Promise((r) => setTimeout(r, 15));
       expect(getTx()).toContain('translate3d(-792px');
 
-      // Alt+wheel scrolls by whole lines within the page (3 lines x 28px),
+      // Alt+wheel scrolls by whole lines within the page (3 lines x 27.9px),
       // leaving the page index untouched. (happy-dom ignores altKey in the
       // WheelEvent constructor, so define it manually.)
       const altWheel = (deltaY: number) => {
@@ -617,7 +617,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       };
       altWheel(100);
       await new Promise((r) => setTimeout(r, 10));
-      expect(getTx()).toContain('translate3d(-792px, -84px');
+      expect(getTx()).toContain('translate3d(-792px, -83.7px');
       altWheel(-100);
       await new Promise((r) => setTimeout(r, 10));
       expect(getTx()).toContain('translate3d(-792px, 0px');
@@ -804,7 +804,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       const getTx = () =>
         (host.querySelector('[data-testid="paginated-columns"]') as HTMLElement).style.transform;
 
-      // Turn to page 2 (index 1): 21 lines/page at 600px / 28px line height.
+      // Turn to page 2 (index 1): 21 lines/page at 600px / 27.9px line height.
       render(h(PaginatedView, { ...baseProps, turnRequest: { direction: 'next', seq: 1 } }), host);
       await vi.waitFor(() => {
         expect(getTx()).toContain('translate3d(-792px, 0px');
@@ -818,7 +818,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         host
       );
       await vi.waitFor(() => {
-        expect(getTx()).toContain('translate3d(-0px, -588px');
+        expect(getTx()).toContain('translate3d(-0px, -585.9px');
       });
     } finally {
       render(null, host);
@@ -891,7 +891,7 @@ describe('reader metrics, anchoring, search & settings', () => {
     });
     const getTx = () =>
       (host.querySelector('[data-testid="paginated-columns"]') as HTMLElement).style.transform;
-    // Page 2 (index 1): absolute line 21 at 600px / 28px line height.
+    // Page 2 (index 1): absolute line 21 at 600px / 27.9px line height.
     rerender({ turnRequest: { direction: 'next', seq: 1 } });
     await vi.waitFor(() => {
       expect(getTx()).toContain('translate3d(-792px, 0px');
@@ -920,7 +920,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       rerender({ layoutSignature: 'fs-b', turnRequest: { direction: 'next', seq: 1 } });
       await vi.waitFor(
         () => {
-          expect(getTx()).toContain('translate3d(-0px, -588px');
+          expect(getTx()).toContain('translate3d(-0px, -585.9px');
         },
         { timeout: 5000, interval: 10 }
       );
@@ -935,21 +935,21 @@ describe('reader metrics, anchoring, search & settings', () => {
       state.stageH = 900;
       rerender({ layoutSignature: 'fs-a', turnRequest: { direction: 'next', seq: 1 } });
       // One-line step before the settle fires: from page 1 / offset 0 at the
-      // new layout that is page 1, offset 1 -> (-792px, -28px).
+      // new layout that is page 1, offset 1 -> (-792px, -27.9px).
       rerender({
         layoutSignature: 'fs-a',
         turnRequest: { direction: 'next', lines: 1, seq: 2 },
       });
       await vi.waitFor(
         () => {
-          expect(getTx()).toContain('translate3d(-792px, -28px');
+          expect(getTx()).toContain('translate3d(-792px, -27.9px');
         },
         { timeout: 5000, interval: 10 }
       );
       // Absence window: wait past the 180ms settle timer and prove the
-      // cancelled snapshot never overrides the user's position with -588px.
+      // cancelled snapshot never overrides the user's position with -585.9px.
       await new Promise((r) => setTimeout(r, 300));
-      expect(getTx()).toContain('translate3d(-792px, -28px');
+      expect(getTx()).toContain('translate3d(-792px, -27.9px');
     } finally {
       cleanup();
     }
@@ -965,7 +965,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       window.dispatchEvent(new Event('resize'));
       await vi.waitFor(
         () => {
-          expect(getTx()).toContain('translate3d(-0px, -588px');
+          expect(getTx()).toContain('translate3d(-0px, -585.9px');
         },
         { timeout: 5000, interval: 10 }
       );
@@ -1014,7 +1014,7 @@ describe('reader metrics, anchoring, search & settings', () => {
           metrics,
           animation: 'none' as const,
           fontSize: 18,
-          // Block 1 starts two lines (56px at 28px lh) below the column top.
+          // Block 1 starts two lines (56px at 27.9px lh) below the column top.
           initialTarget: {
             kind: 'anchor' as const,
             chapterIndex: 0,
@@ -1060,11 +1060,11 @@ describe('reader metrics, anchoring, search & settings', () => {
   it('resets line offset on a fresh end target', async () => {
     const { rerender, getTx, cleanup } = await setupPreserveHarness();
     try {
-      // Page 2 with a 10-line offset (-280px at 28px lh).
+      // Page 2 with a 10-line offset (-279px at 27.9px lh).
       rerender({ turnRequest: { direction: 'next', lines: 10, seq: 2 } });
       await vi.waitFor(
         () => {
-          expect(getTx()).toContain('translate3d(-792px, -280px');
+          expect(getTx()).toContain('translate3d(-792px, -279px');
         },
         { timeout: 5000, interval: 10 }
       );
@@ -1081,6 +1081,92 @@ describe('reader metrics, anchoring, search & settings', () => {
       );
     } finally {
       cleanup();
+    }
+  });
+
+  it('preserves position via the captured anchor on height change, not estimated line math', async () => {
+    const meta = makeMeta({
+      pathHash: 'anchor-preserve-book',
+      chapterCount: 1,
+      chapterWeights: [1500],
+      chapterIds: ['ch-0'],
+    });
+    const chapter: ChapterRecord = {
+      pathHash: meta.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Anchor Preserve',
+      html: '<p data-block="0">Paragraph 0 text.</p><p data-block="1">Paragraph 1 text.</p>',
+      charCount: 120,
+      cumulativeCharOffset: 0,
+      blockCount: 2,
+    };
+    const metrics = buildChapterMetrics(meta);
+    let stageH = 600;
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const testId = this.getAttribute('data-testid');
+      if (this.getAttribute('data-block') === '1') return new DOMRect(0, 56, 760, 28);
+      if (this.getAttribute('data-block') === '0') return new DOMRect(0, 0, 760, 28);
+      if (this.classList.contains('paginated-stage') || testId === 'paginated-viewport') {
+        return new DOMRect(0, 0, 760, stageH);
+      }
+      if (testId === 'paginated-columns') return new DOMRect(0, 0, 2344, stageH);
+      if (this.classList.contains('paginated-end-sentinel')) return new DOMRect(1584, 300, 1, 1);
+      return new DOMRect(0, 0, 760, stageH);
+    };
+    // Caret probing always reports block 1: the captured snapshot anchor is
+    // block 1 char 0, two lines below its column top.
+    const docAny = document as unknown as Record<string, unknown>;
+    docAny.caretPositionFromPoint = () => {
+      const el = document.querySelector('[data-block="1"]');
+      return el?.firstChild ? { offsetNode: el.firstChild, offset: 0 } : null;
+    };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const baseProps = {
+      book: meta,
+      chapter,
+      metrics,
+      animation: 'none' as const,
+      fontSize: 18,
+      initialTarget: { kind: 'start' as const, chapterIndex: 0, revision: 1 },
+      enableTapZones: true,
+      enableSwipe: true,
+      enablePinchZoom: true,
+      onRequestChapter: () => {},
+      onLocationChange: () => {},
+      onOpenFootnote: () => {},
+      onTapZone: () => {},
+      onFontSizeChange: () => {},
+    };
+    try {
+      render(h(PaginatedView, { ...baseProps, turnRequest: null }), host);
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="paginated-columns"]')).not.toBeNull();
+      });
+      const getTx = () =>
+        (host.querySelector('[data-testid="paginated-columns"]') as HTMLElement).style.transform;
+      render(h(PaginatedView, { ...baseProps, turnRequest: { direction: 'next', seq: 1 } }), host);
+      await vi.waitFor(() => {
+        expect(getTx()).toContain('translate3d(-792px, 0px');
+      });
+      // Taller stage: estimated line-math would land on page 0 offset 21
+      // (-585.9px); the captured anchor (block 1, 2 lines into its column)
+      // must win instead.
+      stageH = 900;
+      window.dispatchEvent(new Event('resize'));
+      await vi.waitFor(
+        () => {
+          expect(getTx()).toContain('translate3d(-0px, -56px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
+    } finally {
+      Reflect.deleteProperty(docAny, 'caretPositionFromPoint');
+      render(null, host);
+      host.remove();
+      HTMLElement.prototype.getBoundingClientRect = origGetBCR;
     }
   });
 

@@ -105,7 +105,7 @@ export function PaginatedView({
 
   const [layout, setLayout] = useState({ pageWidth: 640, pageHeight: 520, measured: false });
   const [lineOffset, setLineOffset] = useState(0);
-  const [lineHeightPx, setLineHeightPx] = useState(() => Math.max(1, Math.round(fontSize * 1.55)));
+  const [lineHeightPx, setLineHeightPx] = useState(() => Math.max(1, fontSize * 1.55));
   const [pageIndex, setPageIndex] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [animateSlide, setAnimateSlide] = useState(false);
@@ -116,7 +116,7 @@ export function PaginatedView({
   const pageIndexRef = useRef(0);
   const fontSizeRef = useRef(fontSize);
   const lineOffsetRef = useRef(0);
-  const lineHeightRef = useRef(Math.max(1, Math.round(fontSize * 1.55)));
+  const lineHeightRef = useRef(Math.max(1, fontSize * 1.55));
   const layoutRef = useRef(layout);
   const wheelLineAccumRef = useRef(0);
   const lineDragRef = useRef<{ startY: number; startContentLines: number } | null>(null);
@@ -167,7 +167,10 @@ export function PaginatedView({
     const prose = proseRef.current;
     if (!prose) return null;
     const px = Number.parseFloat(getComputedStyle(prose).lineHeight);
-    return Number.isFinite(px) && px > 0 ? Math.max(1, Math.round(px)) : null;
+    // Keep the exact fractional line height: rounding to whole pixels makes
+    // the rendered offset drift by up to half a pixel per line, which moves
+    // the first visible line once the offset grows large.
+    return Number.isFinite(px) && px > 0 ? Math.max(1, px) : null;
   }, []);
 
   const cancelLayoutSnapshot = useCallback(() => {
@@ -188,7 +191,6 @@ export function PaginatedView({
     if (!snap) return;
     if (snap.chapterIndex !== chapterIndexRef.current) return;
     const lh = Math.max(1, lineHeightRef.current);
-    const finalW = layoutRef.current.pageWidth;
     const finalH = layoutRef.current.pageHeight;
     const finalLines = Math.max(1, Math.floor(finalH / lh));
     const lastPage = Math.max(0, totalPagesRef.current - 1);
@@ -208,37 +210,37 @@ export function PaginatedView({
       setLineOffset(newOffset);
     };
 
-    // A few px of width jitter during browser fullscreen transitions does not
-    // materially rewrap lines; treat it as the same width (line math), and
-    // only fall back to anchor resolution for genuine reflows (width or
-    // line-height changes, where line coordinates are no longer comparable).
-    const sameWidth = Math.abs(finalW - snap.prevWidth) <= 4;
-    const sameLineHeight = lh === snap.prevLineHeight;
-    if (sameWidth && sameLineHeight) {
-      applyLineMath();
-      return;
-    }
+    // Anchor-first preservation: the snapshot anchor is the actual first
+    // visible character captured before the transition, so resolving it in
+    // the final layout lands on the exact same line regardless of how many
+    // lines really fit a column. Line-math (estimated lines-per-page from
+    // height/line-height) drifts badly on real chapters — headings, short
+    // dialogue paragraphs and paragraph margins make actual lines-per-column
+    // diverge from the estimate, and the error compounds across toggles.
+    // Line-math remains only as a fallback when no usable anchor exists
+    // (chapter-start fallback captures report block 0 / char 0 even when the
+    // reader is actually deep in the chapter).
     const anchor = snap.anchor ?? lastAnchorRef.current;
-    if (!anchor) {
-      applyLineMath();
-      return;
+    const anchorUsable =
+      anchor !== null && !(anchor.blockIndex === 0 && anchor.charOffset === 0 && snap.contentLines > 0);
+    if (anchorUsable) {
+      const pos = resolveAnchorPosition({
+        kind: 'anchor',
+        anchor: anchor!,
+        chapterIndex: snap.chapterIndex,
+        revision: -1,
+      });
+      if (pos) {
+        const newIndex = Math.min(lastPage, pos.pageIndex);
+        const off = pos.offset;
+        pageIndexRef.current = newIndex;
+        setPageIndex(newIndex);
+        lineOffsetRef.current = off;
+        setLineOffset(off);
+        return;
+      }
     }
-    const pos = resolveAnchorPosition({
-      kind: 'anchor',
-      anchor,
-      chapterIndex: snap.chapterIndex,
-      revision: -1,
-    });
-    if (!pos) {
-      applyLineMath();
-      return;
-    }
-    const newIndex = Math.min(lastPage, pos.pageIndex);
-    const off = Math.max(0, Math.min(finalLines - 1, pos.offset));
-    pageIndexRef.current = newIndex;
-    setPageIndex(newIndex);
-    lineOffsetRef.current = off;
-    setLineOffset(off);
+    applyLineMath();
   }, []);
 
   const measureStage = useCallback(() => {
@@ -369,10 +371,16 @@ export function PaginatedView({
   // Resolves a navigation target to a full (pageIndex, lineOffset) pair in
   // the currently measured layout. Every path that repositions by page must
   // also derive the offset: changing the page alone silently shifts the
-  // absolute line by whole pages (the offset-loss bug behind fullscreen
-  // position jumps). Offset counts whole line boxes above the anchor within
-  // its column; dividing pixels by the line height instead would drift
-  // whenever paragraph margins/headings accumulate inside the column.
+  // absolute position by whole pages (the offset-loss bug behind fullscreen
+  // position jumps).
+  //
+  // The offset is fractional: withinTopPx / lineHeight. An integer line
+  // count cannot represent the anchor's true within-column position when
+  // paragraph margins/headings accumulate above it — the rendered anchor
+  // would sit marginPx below the viewport top and the next capture would
+  // anchor a few lines earlier, drifting on every transition. Fractional
+  // lines make the transform land the anchor exactly at the top; page
+  // turns and line steps still advance by whole lines/pages.
   const resolveAnchorPosition = useCallback(
     (target: PaginatedTarget): { pageIndex: number; offset: number } | null => {
       const prose = proseRef.current;
@@ -391,32 +399,12 @@ export function PaginatedView({
       const colsRect = cols.getBoundingClientRect();
       const stride = Math.max(1, finalW + COLUMN_GAP);
       const pageIndex = Math.max(0, Math.floor((rect.left - colsRect.left + 2) / stride));
-      let off: number | null = null;
-      const range = resolution?.range ?? null;
-      if (range) {
-        const doc = prose.ownerDocument;
-        const span = doc.createRange();
-        span.selectNodeContents(prose);
-        span.setEnd(range.startContainer, range.startOffset);
-        const colLeft = colsRect.left + pageIndex * stride;
-        const tops = new Set<number>();
-        let sawColumnFragment = false;
-        for (const frag of Array.from(span.getClientRects())) {
-          if (frag.height === 0) continue;
-          if (frag.left < colLeft - 2 || frag.left >= colLeft + finalW) continue;
-          sawColumnFragment = true;
-          if (frag.top < rect.top - 2) tops.add(Math.round(frag.top));
-        }
-        if (sawColumnFragment) off = tops.size;
-      }
-      if (off === null) {
-        // rect.top - colsRect.top is the target's within-column top minus the
-        // current line-offset shift; adding the shift back yields its pure
-        // within-column offset (all columns share one top).
-        const withinTop = rect.top - colsRect.top + lineOffsetRef.current * lh;
-        off = Math.round(withinTop / lh);
-      }
-      return { pageIndex, offset: Math.max(0, Math.min(finalLines - 1, off)) };
+      // rect.top - colsRect.top is already the pure within-column position:
+      // both rects carry the same current transform, so the offset shift
+      // cancels in the subtraction (adding it back would double-count).
+      const withinTop = rect.top - colsRect.top;
+      const off = withinTop / lh;
+      return { pageIndex, offset: Math.max(0, Math.min(finalLines - 0.001, off)) };
     },
     []
   );
@@ -1039,7 +1027,7 @@ export function PaginatedView({
               height: `${layout.pageHeight}px`,
               columnWidth: `${layout.pageWidth}px`,
               columnGap: `${COLUMN_GAP}px`,
-              transform: `translate3d(-${pageIndex * stride}px, ${-lineOffset * lineHeightPx}px, 0)`,
+              transform: `translate3d(-${pageIndex * stride}px, ${-Math.round(lineOffset * lineHeightPx * 100) / 100}px, 0)`,
             }}
           >
             <div
