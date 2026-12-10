@@ -85,6 +85,18 @@ function makeMeta(overrides?: Partial<BookMetadata>): BookMetadata {
   };
 }
 
+async function waitForReaderLoaded(container: HTMLElement): Promise<void> {
+  await vi.waitFor(
+    () => {
+      // Chapter prose only renders once book + chapter have loaded from IDB
+      // (the compact header is absent in fullscreen by default, so it cannot
+      // serve as the load marker there).
+      expect(container.querySelector('.reader-prose')).not.toBeNull();
+    },
+    { timeout: 5000, interval: 10 }
+  );
+}
+
 describe('reader metrics, anchoring, search & settings', () => {
   beforeEach(async () => {
     await new Promise((r) => setTimeout(r, 0));
@@ -779,7 +791,7 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     try {
       renderView();
-      await new Promise((r) => setTimeout(r, 40));
+      await waitForReaderLoaded(host);
 
       // Bottom-bar theme button blurs after interaction
       const themeBtn = host.querySelector('[data-testid="reader-theme-cycle-btn"]') as HTMLButtonElement;
@@ -980,12 +992,17 @@ describe('reader metrics, anchoring, search & settings', () => {
         }),
         host
       );
-      await new Promise((r) => setTimeout(r, 40));
-
+      await vi.waitFor(
+        () => {
+          const shell = host.querySelector('[data-testid="reader-view"]') as HTMLElement | null;
+          expect(shell).not.toBeNull();
+          expect(shell!.classList.contains('reader-shell-collapsible')).toBe(true);
+          expect(shell!.classList.contains('reader-shell-document-scroll')).toBe(true);
+          expect(shell!.style.getPropertyValue('--mobile-bottom-h')).toBe('76px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
       const shell = host.querySelector('[data-testid="reader-view"]') as HTMLElement;
-      expect(shell.classList.contains('reader-shell-collapsible')).toBe(true);
-      expect(shell.classList.contains('reader-shell-document-scroll')).toBe(true);
-      expect(shell.style.getPropertyValue('--mobile-bottom-h')).toBe('76px');
 
       document.documentElement.scrollTop = 40;
       window.dispatchEvent(new Event('scroll'));
@@ -1362,7 +1379,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         }),
         host
       );
-      await new Promise((r) => setTimeout(r, 40));
+      await waitForReaderLoaded(host);
       expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
 
       // Continuous-scroll on mobile with default tapZones -> hidden
@@ -1378,7 +1395,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         }),
         host
       );
-      await new Promise((r) => setTimeout(r, 40));
+      await waitForReaderLoaded(host);
       expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
 
       // Remove toggleChrome from all tap zones -> shown inside .reader-article-frame right after compact header
@@ -1402,10 +1419,13 @@ describe('reader metrics, anchoring, search & settings', () => {
         }),
         host
       );
-      await new Promise((r) => setTimeout(r, 40));
+      await vi.waitFor(() => {
+        const btn = host.querySelector('[data-testid="exit-fullscreen-btn"]');
+        expect(btn).not.toBeNull();
+        expect(btn?.closest('.reader-article-frame .fullscreen-exit-anchor')).not.toBeNull();
+      });
       const exitBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLElement | null;
       expect(exitBtn).not.toBeNull();
-      expect(exitBtn?.closest('.reader-article-frame .fullscreen-exit-anchor')).not.toBeNull();
     } finally {
       render(null, host);
       host.remove();
@@ -1553,11 +1573,15 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     try {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
-      await new Promise((r) => setTimeout(r, 60));
 
       const appShell = host.querySelector('.app-shell') as HTMLElement;
-      expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('240px');
-      expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('90px');
+      await vi.waitFor(
+        () => {
+          expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('240px');
+          expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('90px');
+        },
+        { timeout: 5000, interval: 10 }
+      );
 
       const scroller = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scroller.getBoundingClientRect = () =>
@@ -1703,7 +1727,7 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     try {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
-      await new Promise((r) => setTimeout(r, 50));
+      await waitForReaderLoaded(host);
 
       const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
       expect(fsBtn).not.toBeNull();
@@ -1948,7 +1972,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         );
 
       renderWithRemote(null);
-      await new Promise((r) => setTimeout(r, 50));
+      await waitForReaderLoaded(host);
 
       // Case A: User hasn't moved -> remote adopts silently into Chapter One
       renderWithRemote({
@@ -1966,13 +1990,16 @@ describe('reader metrics, anchoring, search & settings', () => {
           updatedAt: 2000,
         },
       });
-      await new Promise((r) => setTimeout(r, 50));
-      expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
-      expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
+        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+      });
 
       // Case B: both move; the further cloud anchor is adopted without prompting.
       (host.querySelector('[data-testid="scroll-prev-chapter-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 50));
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter Zero');
+      });
 
       renderWithRemote({
         pathHash: meta.pathHash,
@@ -1989,11 +2016,13 @@ describe('reader metrics, anchoring, search & settings', () => {
           updatedAt: 9999999999999,
         },
       });
-      await new Promise((r) => setTimeout(r, 40));
-
-      expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
-      expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
-      expect((await getBookState(meta.pathHash))?.percent).toBe(75);
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
+        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+      });
+      await vi.waitFor(async () => {
+        expect((await getBookState(meta.pathHash))?.percent).toBe(75);
+      });
 
       const toggle = host.querySelector('[data-testid="reader-bookmark-btn"]') as HTMLButtonElement;
       toggle.click();
@@ -2020,7 +2049,9 @@ describe('reader metrics, anchoring, search & settings', () => {
     document.body.appendChild(hostEmpty);
     try {
       render(h(App, { offlineReady: false, needRefresh: false }), hostEmpty);
-      await new Promise((r) => setTimeout(r, 50));
+      await vi.waitFor(() => {
+        expect(hostEmpty.querySelector('[data-testid="app-bottom-bar"]')).not.toBeNull();
+      });
       expect(hostEmpty.querySelector('[data-testid="reader-view"]')).toBeNull();
       expect(hostEmpty.querySelector('.topbar')).toBeNull();
       const appBottomBar = hostEmpty.querySelector('[data-testid="app-bottom-bar"]') as HTMLElement;
@@ -2367,7 +2398,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         );
 
       renderReader(false);
-      await new Promise((r) => setTimeout(r, 40));
+      await waitForReaderLoaded(readerHost);
       const shell = readerHost.querySelector('[data-testid="reader-view"]') as HTMLElement;
       expect(shell.classList.contains('reader-shell-extended')).toBe(false);
 
@@ -2513,8 +2544,9 @@ describe('reader metrics, anchoring, search & settings', () => {
     try {
       // 1) Library with 0 cached books reports 0 B Book Cache despite 3 MB browser usage
       render(h(LibraryView, {}), libHost);
-      await new Promise((r) => setTimeout(r, 40));
-      expect(libHost.querySelector('[data-testid="book-cache-size"]')?.textContent).toContain('0 B');
+      await vi.waitFor(() => {
+        expect(libHost.querySelector('[data-testid="book-cache-size"]')?.textContent).toContain('0 B');
+      });
 
       // Add pinned + unpinned book, refresh Library
       await putBookMetadata(makeMeta({ pathHash: 'pinned-book', isPinned: true, fileSize: 1000 }));
@@ -2533,12 +2565,18 @@ describe('reader metrics, anchoring, search & settings', () => {
       ]);
       render(null, libHost);
       render(h(LibraryView, {}), libHost);
-      await new Promise((r) => setTimeout(r, 40));
+      await vi.waitFor(() => {
+        const clearBtn = libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement | null;
+        expect(clearBtn).not.toBeNull();
+        // The button stays disabled until the storage breakdown has loaded.
+        expect(clearBtn!.disabled).toBe(false);
+      });
 
       // Click Clear unpinned -> confirmation dialog opens; Cancel keeps unpinned book
       (libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 15));
-      expect(libHost.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull();
+      await vi.waitFor(() => {
+        expect(libHost.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull();
+      });
       (libHost.querySelector('[data-testid="confirm-dialog-cancel"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
       expect(libHost.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
@@ -2548,24 +2586,25 @@ describe('reader metrics, anchoring, search & settings', () => {
       (libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
       (libHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 40));
-      expect(await getBookMetadata('unpinned-book')).toBeUndefined();
-      expect(await getBookMetadata('pinned-book')).toBeDefined();
-      expect(await getBookState('saved-progress')).toBeDefined();
-      expect(await listCustomAssets()).toHaveLength(1);
+      await vi.waitFor(async () => {
+        expect(await getBookMetadata('unpinned-book')).toBeUndefined();
+        expect(await getBookMetadata('pinned-book')).toBeDefined();
+        expect(await getBookState('saved-progress')).toBeDefined();
+        expect(await listCustomAssets()).toHaveLength(1);
+      });
 
       // 2) Settings -> Device-Local App & Service Data reporting & confirmation-protected reset
       render(h(SettingsView, {}), settingsHost);
-      await new Promise((r) => setTimeout(r, 40));
-      const serviceBox = settingsHost.querySelector('[data-testid="app-service-data-section"]');
-      expect(serviceBox).not.toBeNull();
-      // 'saved-progress' state + evicted 'unpinned-book' preserved in progressIndex = 2 entries
-      expect(
-        settingsHost.querySelector('[data-testid="service-data-progress"]')?.textContent
-      ).toContain('2 book(s)');
-      expect(
-        settingsHost.querySelector('[data-testid="service-data-assets"]')?.textContent
-      ).toContain('1 item(s)');
+      await vi.waitFor(() => {
+        expect(settingsHost.querySelector('[data-testid="app-service-data-section"]')).not.toBeNull();
+        // 'saved-progress' state + evicted 'unpinned-book' preserved in progressIndex = 2 entries
+        expect(
+          settingsHost.querySelector('[data-testid="service-data-progress"]')?.textContent
+        ).toContain('2 book(s)');
+        expect(
+          settingsHost.querySelector('[data-testid="service-data-assets"]')?.textContent
+        ).toContain('1 item(s)');
+      });
 
       // Cancel preserves states & custom assets
       (settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement).click();
@@ -2580,10 +2619,11 @@ describe('reader metrics, anchoring, search & settings', () => {
       (settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
       (settingsHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
-      await new Promise((r) => setTimeout(r, 40));
-      expect(await getBookState('saved-progress')).toBeUndefined();
-      expect(await listCustomAssets()).toHaveLength(0);
-      expect(await getBookMetadata('pinned-book')).toBeDefined();
+      await vi.waitFor(async () => {
+        expect(await getBookState('saved-progress')).toBeUndefined();
+        expect(await listCustomAssets()).toHaveLength(0);
+        expect(await getBookMetadata('pinned-book')).toBeDefined();
+      });
     } finally {
       estSpy.mockRestore();
       render(null, libHost);
@@ -2647,7 +2687,11 @@ describe('reader metrics, anchoring, search & settings', () => {
         }),
         host
       );
-      await new Promise((r) => setTimeout(r, 50));
+      await vi.waitFor(() => {
+        const shellEl = host.querySelector('[data-testid="reader-view"]');
+        expect(shellEl?.getAttribute('lang')).toBe('ru');
+        expect(host.querySelector('[data-testid="reader-menu-btn"]')).not.toBeNull();
+      });
 
       const shell = host.querySelector('[data-testid="reader-view"]') as HTMLElement;
       expect(shell.getAttribute('lang')).toBe('ru');
@@ -2750,8 +2794,7 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // Non-fullscreen: header visible
       renderReader(false);
-      await new Promise((r) => setTimeout(r, 40));
-      expect(readerHost.querySelector('[data-testid="reader-compact-header"]')).not.toBeNull();
+      await waitForReaderLoaded(readerHost);
 
       // Fullscreen with default showHeaderInFullscreen=false: header hidden
       renderReader(true);
@@ -2808,41 +2851,67 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     try {
       render(h(App, { offlineReady: false, needRefresh: false }), host);
-      await new Promise((r) => setTimeout(r, 60));
+      // Wait until the Library has fully loaded (storage breakdown resolved,
+      // so the cache-size label flips from '—' to a byte value) so App-level
+      // drag listeners are registered before we dispatch events.
+      await vi.waitFor(() => {
+        const cacheSize = host.querySelector('[data-testid="book-cache-size"]');
+        expect(cacheSize).not.toBeNull();
+        expect(cacheSize!.textContent).not.toContain('—');
+      });
 
       // Nested dragenter/dragleave on Library stays visible until final dragleave (no flicker).
       window.dispatchEvent(makeDragEvent('dragenter'));
       window.dispatchEvent(makeDragEvent('dragenter'));
-      await new Promise((r) => setTimeout(r, 10));
-      expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+      });
 
       window.dispatchEvent(makeDragEvent('dragleave'));
-      await new Promise((r) => setTimeout(r, 10));
-      expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+      });
 
       window.dispatchEvent(makeDragEvent('dragleave'));
-      await new Promise((r) => setTimeout(r, 10));
-      expect(host.querySelector('[data-testid="book-dropzone"]')).toBeNull();
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="book-dropzone"]')).toBeNull();
+      });
 
       // Drop book Alpha while on Library -> opens directly in Reader.
       const fileA = new File([fb2A], 'Alpha.fb2', { type: 'application/xml' });
       window.dispatchEvent(makeDragEvent('drop', [fileA]));
-      await new Promise((r) => setTimeout(r, 120));
+      await vi.waitFor(
+        () => {
+          expect(window.location.hash.startsWith('#/reader/')).toBe(true);
+          expect(host.querySelector('[data-testid="reader-view"]')).not.toBeNull();
+        },
+        { timeout: 5000, interval: 10 }
+      );
+      await waitForReaderLoaded(host);
 
       const hashAfterAlpha = window.location.hash;
       expect(hashAfterAlpha.startsWith('#/reader/')).toBe(true);
-      expect(host.querySelector('[data-testid="reader-view"]')).not.toBeNull();
       expect(host.querySelector('[data-testid="book-dropzone"]')).toBeNull();
 
       // Drag over Reader -> global drop overlay activates over Reader too.
       window.dispatchEvent(makeDragEvent('dragenter'));
-      await new Promise((r) => setTimeout(r, 10));
-      expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="book-dropzone"]')).not.toBeNull();
+      });
 
       // Drop book Beta directly onto Reader -> switches Reader to book Beta!
       const fileB = new File([fb2B], 'Beta.fb2', { type: 'application/xml' });
       window.dispatchEvent(makeDragEvent('drop', [fileB]));
-      await new Promise((r) => setTimeout(r, 120));
+      await vi.waitFor(
+        () => {
+          expect(window.location.hash).not.toBe(hashAfterAlpha);
+        },
+        { timeout: 5000, interval: 10 }
+      );
+      await waitForReaderLoaded(host);
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="book-dropzone"]')).toBeNull();
+      });
 
       expect(window.location.hash.startsWith('#/reader/')).toBe(true);
       expect(window.location.hash).not.toBe(hashAfterAlpha);

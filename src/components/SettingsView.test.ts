@@ -262,16 +262,15 @@ describe('SettingsView 2-column height balancing', () => {
     document.body.appendChild(host);
     try {
       render(h(SettingsView, {}), host);
-      await new Promise((r) => setTimeout(r, 80));
-
-      const progressEl = host.querySelector('[data-testid="service-data-progress"]');
-      expect(progressEl?.textContent).toContain('210 book(s)');
-      // Unpacked JSON for 211 entries is ~35+ KB (must not be 0 B!)
-      expect(progressEl?.textContent).not.toContain('(0 B)');
-      expect(progressEl?.textContent).toMatch(/\d+(\.\d+)?\s*(KB|MB)/);
-
-      const thumbsEl = host.querySelector('[data-testid="service-data-thumbnails"]');
-      expect(thumbsEl?.textContent).toBe('Cover thumbnails: 2 (2.0 KB)');
+      await vi.waitFor(() => {
+        const progressEl = host.querySelector('[data-testid="service-data-progress"]');
+        expect(progressEl?.textContent).toContain('210 book(s)');
+        // Unpacked JSON for 211 entries is ~35+ KB (must not be 0 B!)
+        expect(progressEl?.textContent).not.toContain('(0 B)');
+        expect(progressEl?.textContent).toMatch(/\d+(\.\d+)?\s*(KB|MB)/);
+        const thumbsEl = host.querySelector('[data-testid="service-data-thumbnails"]');
+        expect(thumbsEl?.textContent).toBe('Cover thumbnails: 2 (2.0 KB)');
+      });
     } finally {
       render(null, host);
       host.remove();

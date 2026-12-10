@@ -404,9 +404,10 @@ describe('resumable chunked cloud downloads', () => {
         }),
         host
       );
-      await new Promise((r) => setTimeout(r, 60));
-      const badge = host.querySelector('[data-testid="cloud-resume-WarAndPeace.fb2"]');
-      expect(badge?.textContent).toContain('33%');
+      await vi.waitFor(() => {
+        const badge = host.querySelector('[data-testid="cloud-resume-WarAndPeace.fb2"]');
+        expect(badge?.textContent).toContain('33%');
+      });
     } finally {
       render(null, host);
       host.remove();
