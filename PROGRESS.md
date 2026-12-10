@@ -3,9 +3,14 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Clamp paginated measurements to the physical screen so expanded browser viewports cannot stretch pages (baseline `5c20220`, `0.43.2`).
+- **Active Task**: Prevent invisible text during custom font loading (`font-display: swap`) after a cold deep-link open flashed text then went blank (baseline `db08b58`, `0.43.3`).
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/storage/customAssets.ts` — register FontFaces with `display: 'swap'` so custom-font loading can never hide reader text (fallback renders immediately).
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification.
+
+Previous milestone: paginated screen-size clamp (`0.43.2`, baseline `5c20220`):
 
 - [x] `src/reader/scrollChrome.ts`, `src/components/reader/PaginatedView.tsx` — clamp measured stage size to screen size / visual scale.
 - [x] `src/reader/scrollChrome.test.ts` — regression tests for expanded-viewport and zoomed-out clamping.
@@ -205,6 +210,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **Custom font swap display (`0.43.3`, baseline `db08b58`)**: `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check` passed. FontFace registrations now use `display: 'swap'`; a one-off cold deep-link open on the phone (text visible ~0.5s, then a scrollable blank page with changing progress, fixed by visiting Library and back, not reproducible) is most consistent with custom-font registration completing shortly after startup — swap eliminates the invisible-text window regardless of load/failure timing. Startup entry within budget.
 
 - **Paginated screen-size clamp (`0.43.2`, baseline `5c20220`)**: `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check` passed. Paginated stage measurements are clamped to the physical screen size (scaled by visualViewport) so a browser-expanded viewport (Firefox full-page screenshot) cannot produce taller-than-screen pages; the reported incident at `6fcddc9` was not caused by that commit (font import only) and was likely a stuck expanded viewport in the tab, which a fresh PWA window avoided. Startup entry within budget.
 

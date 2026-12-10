@@ -102,7 +102,7 @@ export async function registerFontAssetInBrowser(asset: CustomAssetRecord): Prom
   try {
     const faces = isFontPackage(asset.fileName)
       ? await loadFontPackageFaces(asset)
-      : [await new FontFace(asset.name, sanitizeSfntMaxZones(asset.data ?? (await asset.blob.arrayBuffer()))).load()];
+      : [await new FontFace(asset.name, sanitizeSfntMaxZones(asset.data ?? (await asset.blob.arrayBuffer())), { display: 'swap' }).load()];
     installFontFaces(asset.id, sig, faces);
     return true;
   } catch {
@@ -114,7 +114,7 @@ async function loadFontPackageFaces(asset: CustomAssetRecord) {
   const { readFontFamilyPackage } = await import('./fontFamilyPackage');
   const parts = await readFontFamilyPackage(asset.blob);
   if (typeof FontFace === 'undefined') return [];
-  return Promise.all(parts.map(({ data, weight, style }) => new FontFace(asset.name, sanitizeSfntMaxZones(data), { weight, style }).load()));
+  return Promise.all(parts.map(({ data, weight, style }) => new FontFace(asset.name, sanitizeSfntMaxZones(data), { weight, style, display: 'swap' }).load()));
 }
 
 function installFontFaces(assetId: string, sig: string, faces: FontFace[]): void {

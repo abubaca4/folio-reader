@@ -267,10 +267,10 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       const asset = await importCustomFontFile(await makePackage(['regular', 'bold', 'italic', 'bold-italic']));
       expect((await listCustomAssets('font')).map((font) => font.name)).toEqual(['Inglobal Family']);
       expect([...added].map(({ family, data, descriptors }) => [family, new Uint8Array(data)[0], descriptors])).toEqual([
-        ['Inglobal Family', 1, { weight: '400', style: 'normal' }],
-        ['Inglobal Family', 2, { weight: '700', style: 'normal' }],
-        ['Inglobal Family', 3, { weight: '400', style: 'italic' }],
-        ['Inglobal Family', 4, { weight: '700', style: 'italic' }],
+        ['Inglobal Family', 1, { weight: '400', style: 'normal', display: 'swap' }],
+        ['Inglobal Family', 2, { weight: '700', style: 'normal', display: 'swap' }],
+        ['Inglobal Family', 3, { weight: '400', style: 'italic', display: 'swap' }],
+        ['Inglobal Family', 4, { weight: '700', style: 'italic', display: 'swap' }],
       ]);
       unregisterFontAssetFromBrowser(asset.id);
       expect(added.size).toBe(0);
