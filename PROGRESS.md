@@ -26,6 +26,7 @@ Update after `0.44.4`: user still reproduces on the real book in BOTH Firefox an
   - [x] `src/styles/app.css` — removed column-fill from paginated container.
   - [x] Tests — paginated expectations updated to flow model (Y transforms, content-height page count); wheel/touch/keyboard/tap-zone semantics preserved. 315 green.
   - [x] Verified MCP on the real book (Edge + Firefox, small window height ~485px stage): first-visible block identical across windowed/fullscreen/resize cycles, tx roundtrips (Firefox pixel-identical); width rewrap preserves block (≤1 line drift). Committed on experiment branch only — master remains pre-offset (`0.43.4` + test fixes) until user decides to merge.
+- [x] User feedback on `0.45.0`: partial letter fragments peek at the viewport bottom (flow has no column break to align to) and turning at the last screenful stuck at chapter end instead of crossing. Fixed: viewport height snaps down to a line bottom (no partial lines; variation <1 line), fresh fraction/end targets snap to line tops, `turnPage`/`applyScrollPx` cross the chapter boundary when the snapped target cannot advance. Regression test for chapter crossing. Bump `0.45.1`. MCP screenshot on the real book confirms clean line-boundary page ends.
 
 Firefox fullscreen preservation rewrite (`0.44.2`, baseline `13fc2ec`):
 

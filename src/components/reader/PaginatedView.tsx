@@ -123,7 +123,7 @@ export function PaginatedView({
   const appliedRevisionRef = useRef(-1);
   const pendingAnchorRef = useRef<PaginatedTarget | null>(null);
   const lastAnchorRef = useRef<ReadingAnchor | null>(null);
-  const lineTopsRef = useRef<{ key: string; tops: number[] } | null>(null);
+  const lineTopsRef = useRef<{ key: string; tops: number[]; bottoms: number[] } | null>(null);
   const imagesGenRef = useRef(0);
   const layoutSnapshotRef = useRef<{
     anchor: ReadingAnchor | null;
@@ -192,29 +192,39 @@ export function PaginatedView({
     return Math.max(fromOffset, fromScroll, fromRect);
   }, []);
 
-  const getLineTops = useCallback((): number[] => {
+  const getLineRanges = useCallback((): { tops: number[]; bottoms: number[] } => {
     const prose = proseRef.current;
-    if (!prose) return [];
+    if (!prose) return { tops: [], bottoms: [] };
     const key = `${chapterIndexRef.current}:${layoutRef.current.pageWidth}:${layoutRef.current.pageHeight}:${fontSizeRef.current}:${imagesGenRef.current}`;
     const cached = lineTopsRef.current;
-    if (cached && cached.key === key) return cached.tops;
+    if (cached && cached.key === key) return cached;
     const lh = Math.max(1, lineHeightRef.current);
     const proseRect = prose.getBoundingClientRect();
     const span = document.createRange();
     span.selectNodeContents(prose);
     const raw = Array.from(span.getClientRects())
       .filter((f) => f.height > 0)
-      .map((f) => f.top - proseRect.top)
-      .sort((a, b) => a - b);
+      .map((f) => ({ top: f.top - proseRect.top, bottom: f.bottom - proseRect.top }))
+      .sort((a, b) => a.top - b.top);
     // One visual line can yield several fragments whose tops differ by a
-    // subpixel (mixed inline styles) — cluster within half a line height.
+    // subpixel (mixed inline styles) — cluster within half a line height,
+    // tracking each cluster's max bottom for viewport-edge snapping.
     const tops: number[] = [];
-    for (const top of raw) {
-      if (tops.length === 0 || top - tops[tops.length - 1]! > lh * 0.5) tops.push(top);
+    const bottoms: number[] = [];
+    for (const frag of raw) {
+      if (tops.length === 0 || frag.top - tops[tops.length - 1]! > lh * 0.5) {
+        tops.push(frag.top);
+        bottoms.push(frag.bottom);
+      } else if (frag.bottom > bottoms[bottoms.length - 1]!) {
+        bottoms[bottoms.length - 1] = frag.bottom;
+      }
     }
-    lineTopsRef.current = { key, tops };
-    return tops;
+    const ranges = { key, tops, bottoms };
+    lineTopsRef.current = ranges;
+    return ranges;
   }, []);
+
+  const getLineTops = useCallback((): number[] => getLineRanges().tops, [getLineRanges]);
 
   // Largest line top at or before px (0 when the chapter has no measured
   // lines, e.g. jsdom — positions then stay purely pixel-based).
@@ -244,6 +254,36 @@ export function PaginatedView({
     scrollPxRef.current = px;
     setScrollPxState(px);
   }, []);
+
+  // Viewport height snapped down to a line bottom so no partial line peeks
+  // at the bottom edge (the flow has no column breaks to align to). Falls
+  // back to the full page height when line geometry is unavailable.
+  const [visibleHeightPx, setVisibleHeightPx] = useState(520);
+  useLayoutEffect(() => {
+    if (!layout.measured) return;
+    const pageH = Math.max(1, layout.pageHeight || 520);
+    const { bottoms } = getLineRanges();
+    if (bottoms.length === 0) {
+      setVisibleHeightPx((prev) => (prev === pageH ? prev : pageH));
+      return;
+    }
+    const limit = scrollPxRef.current + pageH + 0.5;
+    let lo = 0;
+    let hi = bottoms.length - 1;
+    let idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (bottoms[mid]! <= limit) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    const snapped =
+      idx < 0 ? pageH : Math.max(1, Math.min(pageH, bottoms[idx]! - scrollPxRef.current));
+    setVisibleHeightPx((prev) => (Math.abs(prev - snapped) < 0.5 ? prev : snapped));
+  }, [scrollPx, layout.measured, layout.pageWidth, layout.pageHeight, chapter.chapterIndex, fontSize, totalPages, getLineRanges]);
 
   // Applies the pre-transition snapshot once the stage size has settled.
   // Size transitions (fullscreen, chrome show/hide) can arrive as a burst of
@@ -276,8 +316,8 @@ export function PaginatedView({
     }
     // Fallback: scale the pixel offset by the content-height ratio.
     const ratio = snap.contentHeight > 0 ? contentH / snap.contentHeight : 1;
-    setScrollPx(Math.max(0, Math.min(contentH, snap.scrollPx * ratio)));
-  }, [getContentHeight, setScrollPx]);
+    setScrollPx(snapDownPx(Math.max(0, Math.min(contentH, snap.scrollPx * ratio))));
+  }, [getContentHeight, setScrollPx, snapDownPx]);
 
   const measureStage = useCallback(() => {
     const stage = stageRef.current;
@@ -424,11 +464,11 @@ export function PaginatedView({
       setAnimateSlide(false);
       if (initialTarget.kind === 'end') {
         pendingAnchorRef.current = null;
-        nextPx = maxScroll;
+        nextPx = snapDownPx(maxScroll);
       } else if (initialTarget.kind === 'fraction') {
         pendingAnchorRef.current = null;
         const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
-        nextPx = frac * maxScroll;
+        nextPx = snapDownPx(frac * maxScroll);
       } else if (initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') {
         pendingAnchorRef.current = initialTarget;
         const resolved = resolveAnchorScrollPx(initialTarget);
@@ -455,7 +495,7 @@ export function PaginatedView({
     if (nextPx !== scrollPxRef.current) {
       setScrollPx(nextPx);
     }
-  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolveAnchorScrollPx, getContentHeight, setScrollPx]);
+  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolveAnchorScrollPx, getContentHeight, setScrollPx, snapDownPx]);
 
   // Hydrate inline images and re-measure totalPages once images finish loading.
   useEffect(() => {
@@ -639,9 +679,9 @@ export function PaginatedView({
       cancelLayoutSnapshot();
       pendingAnchorRef.current = null;
       const contentH = getContentHeight();
-      const lh = Math.max(1, lineHeightRef.current);
+      const cur = scrollPxRef.current;
       if (targetPx < 0) {
-        if (scrollPxRef.current <= 0) {
+        if (cur <= 0) {
           if (chapter.chapterIndex > 0) {
             onRequestChapter(chapter.chapterIndex - 1, true);
           }
@@ -650,17 +690,25 @@ export function PaginatedView({
         setScrollPx(0);
         return { crossed: false };
       }
-      if (targetPx > contentH) {
-        if (scrollPxRef.current >= contentH - lh) {
-          if (chapter.chapterIndex < book.chapterCount - 1) {
-            onRequestChapter(chapter.chapterIndex + 1, false);
-          }
-          return { crossed: true };
+      const requestNext = (): { crossed: boolean } => {
+        if (chapter.chapterIndex < book.chapterCount - 1) {
+          onRequestChapter(chapter.chapterIndex + 1, false);
         }
-        setScrollPx(snapDownPx(contentH));
-        return { crossed: false };
+        return { crossed: true };
+      };
+      if (targetPx > contentH) {
+        const snappedEnd = snapDownPx(contentH);
+        if (snappedEnd > cur) {
+          setScrollPx(snappedEnd);
+          return { crossed: false };
+        }
+        return requestNext();
       }
-      setScrollPx(snapDownPx(targetPx));
+      const snapped = snapDownPx(targetPx);
+      // Already at the last line top and trying to move further: cross into
+      // the next chapter instead of sticking at the chapter end forever.
+      if (snapped === cur && targetPx > cur) return requestNext();
+      setScrollPx(snapped);
       return { crossed: false };
     },
     [book.chapterCount, chapter.chapterIndex, onRequestChapter, cancelLayoutSnapshot, getContentHeight, snapDownPx, setScrollPx]
@@ -701,6 +749,14 @@ export function PaginatedView({
       const rawTarget =
         direction === 'next' ? Math.min(maxScroll, cur + pageH) : Math.max(0, cur - pageH);
       const target = snapDownPx(rawTarget);
+      // Snapped target not past the current position (already on the last
+      // screenful): cross into the next chapter instead of sticking.
+      if (direction === 'next' && target <= cur) {
+        if (chapter.chapterIndex < book.chapterCount - 1) {
+          onRequestChapter(chapter.chapterIndex + 1, false);
+        }
+        return;
+      }
       const prevPage = Math.floor(cur / pageH);
       const { crossed } = applyScrollPx(target);
       if (crossed) return;
@@ -982,7 +1038,7 @@ export function PaginatedView({
           data-testid="paginated-viewport"
           style={{
             width: `${layout.pageWidth}px`,
-            height: `${layout.pageHeight}px`,
+            height: `${visibleHeightPx}px`,
             '--paginated-col-height': `${layout.pageHeight}px`,
             '--reader-font-size': `${fontSize}px`,
           }}
