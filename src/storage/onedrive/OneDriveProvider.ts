@@ -477,80 +477,45 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
       onProgress?.(file.size, file.size);
       return;
     }
-    const target = await this.newFileSessionTarget(parent, parts, file.name, signal);
     try {
-      await this.uploadInSession(target, file, false, onProgress, signal);
+      const created = await this.createEmptyBookFile(parent, file.name, signal);
+      await this.uploadInSession(itemUrl(created.id), file, onProgress, signal);
     } catch (err) {
       if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
       const existing = await this.getItem('check book upload target', itemPath(parent, file.name), ITEM_FIELDS, signal);
       if (!existing) throw err;
       if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
-      await this.uploadInSession(itemUrl(existing.id), file, true, onProgress, signal);
+      await this.uploadInSession(itemUrl(existing.id), file, onProgress, signal);
     }
   }
 
   /**
-   * Session-create target for a NEW file. The Graph SDK creates sessions via
-   * the root path form (`root:/{path}:/createUploadSession`); the
-   * `items/{parentId}:/{name}:` form is rejected with 400 invalidRequest on
-   * personal drives. In app mode the approot path is resolved from the app
-   * folder's parentReference (`/drive/root:/Apps/<app>`), falling back to the
-   * parent-item form when Graph omits it.
+   * Creates the target file empty so its upload session can be opened by item
+   * ID. Graph rejects session creation addressed by file-name path (400
+   * invalidRequest on personal drives in every tested form: items/{parentId}
+   * or root:/... paths, with 'fail' or 'rename'), while POSTing the item to
+   * the parent's children collection (the same call folder creation uses)
+   * works. The session then replaces the empty file's content.
    */
-  private async newFileSessionTarget(
-    parent: string,
-    parts: string[],
-    fileName: string,
-    signal?: AbortSignal,
-  ): Promise<string> {
-    if (this.booksRoot === 'app') {
-      let approotPath: string[] | null = null;
-      try {
-        approotPath = await this.appRootPath(signal);
-      } catch (err) {
-        if (signal?.aborted || isAbortError(err)) throw err;
-      }
-      if (approotPath) {
-        const full = [...approotPath, APP_BOOKS_FOLDER, ...bookWriteParts(this.booksSubfolder), ...parts, fileName].join('/');
-        return `${itemPath(ROOT, full)}:`;
-      }
-      return `${itemPath(parent, fileName)}:`;
-    }
-    const full = [...bookWriteParts(this.booksSubfolder), ...parts, fileName].join('/');
-    return `${itemPath(ROOT, full)}:`;
-  }
-
-  /** Decoded path segments of the app folder below the drive root, or null. */
-  private async appRootPath(signal?: AbortSignal): Promise<string[] | null> {
-    const response = await this.graph(
-      'open app folder path',
-      `${DRIVE}/special/approot?$select=parentReference`,
-      { signal },
-    );
-    const item = await response.json() as { parentReference?: { path?: string } };
-    const raw = item.parentReference?.path?.trim();
-    if (!raw) return null;
-    const marker = ':/';
-    const idx = raw.indexOf(marker);
-    if (idx < 0) return null;
-    const rel = raw.slice(idx + marker.length).replace(/\/+$/, '');
-    return rel ? rel.split('/').filter(Boolean) : [];
+  private async createEmptyBookFile(parent: string, fileName: string, signal?: AbortSignal): Promise<DriveItem> {
+    const response = await this.graph('create book file', `${parent}/children`, {
+      method: 'POST', headers: JSON_HEADERS, signal,
+      body: JSON.stringify({ name: fileName, file: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
+    });
+    const created = await response.json().catch(() => null) as DriveItem | null;
+    if (created?.id) return created;
+    const probed = await this.getItem('check created book file', itemPath(parent, fileName), ITEM_FIELDS, signal);
+    if (!probed?.id) throw error('UNKNOWN', undefined, 'Created book file was not returned by Graph');
+    return probed;
   }
 
   private async createUploadSession(
     target: string,
-    file: File,
-    replacing: boolean,
     signal?: AbortSignal,
   ): Promise<URL> {
     const session = await this.graph('create upload session', `${target}/createUploadSession`, {
       method: 'POST', headers: JSON_HEADERS, signal,
-      // New-file sessions use 'rename' like the Graph SDK: 'fail' is rejected
-      // with 400 invalidRequest on personal drives. If Graph renamed a
-      // conflicting file, uploadInSession deletes the copy and falls back.
-      body: JSON.stringify({ item: replacing
-        ? { '@microsoft.graph.conflictBehavior': 'replace' }
-        : { name: file.name, '@microsoft.graph.conflictBehavior': 'rename' } }),
+      body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'replace' } }),
     });
     const { uploadUrl } = await session.json() as { uploadUrl?: string };
     const url = parseAbsoluteUrl(uploadUrl);
@@ -573,13 +538,11 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   private async uploadInSession(
     target: string,
     file: File,
-    replacing: boolean,
     onProgress?: (loaded: number, total: number) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    let url = await this.createUploadSession(target, file, replacing, signal);
+    let url = await this.createUploadSession(target, signal);
     let completed = false;
-    let completedItem: { id?: string; name?: string } | null = null;
     let start = 0;
     let failures = 0;
     let recreations = 0;
@@ -620,19 +583,14 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
             recreations++;
             failures = 0;
             start = 0;
-            url = await this.createUploadSession(target, file, replacing, signal);
+            url = await this.createUploadSession(target, signal);
             continue;
           }
           if (nextOffset !== null && nextOffset < file.size) start = nextOffset;
           continue;
         }
-        const final = end === file.size;
-        if (final && (response.status === 200 || response.status === 201)) {
-          completedItem = await response.json()
-            .then((v) => v as { id?: string; name?: string })
-            .catch(() => null);
-        }
         discard(response);
+        const final = end === file.size;
         if (final ? response.status !== 200 && response.status !== 201 : response.status !== 202) {
           throw error('UNKNOWN', response.status, 'Unexpected OneDrive upload fragment status');
         }
@@ -640,18 +598,6 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
         failures = 0;
         start = end;
         onProgress?.(end, file.size);
-      }
-      if (!replacing && completedItem?.name && completedItem.name !== file.name) {
-        // The 'rename' session silently renamed a conflicting file; remove the
-        // copy and let uploadFile fall back to the replace flow.
-        if (completedItem.id) {
-          try {
-            discard(await this.graph('delete renamed upload', itemUrl(completedItem.id), { method: 'DELETE' }));
-          } catch {
-            console.warn('[OneDrive] Could not delete renamed upload copy', { operation: 'delete renamed upload' });
-          }
-        }
-        throw error('CONFLICT', 409);
       }
     } finally {
       if (!completed) {

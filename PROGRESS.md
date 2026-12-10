@@ -3,14 +3,20 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ — reliable device handoff and low-end reading
-- **Active Task**: Fix OneDrive session creation still returning 400 with `fail`, and Firefox `maxZones` font warning (baseline `a5348f3`, `0.42.6`).
+- **Active Task**: Bypass Graph session-creation 400 by creating the file empty first, then opening the session by item ID (baseline `37b7a4c`, `0.42.7`).
 
 ## Active Work Plan (File-Level)
 
-- [x] `src/storage/onedrive/OneDriveProvider.ts` — use the SDK's `rename` conflict behavior for new-file sessions; if the completed item was renamed, delete the copy and fall back to replace.
+- [x] `src/storage/onedrive/OneDriveProvider.ts` — for >250 MB uploads create the target file empty via `POST {parent}/children` (name in body, `conflictBehavior: fail`), then open the upload session by item ID with `replace`; conflict falls back to probing the existing file and replacing it. Remove root-path session targets and rename-mismatch handling.
+- [x] `src/storage/onedrive/OneDriveProvider.test.ts` — cover empty-create + session-by-ID (drive subfolder, drive root, app folder), conflict-to-replace, and updated retry/recreate/abort flows.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification. (Leave the pre-existing unstaged `.gitignore` change untouched.)
+
+Previous milestone: rename sessions + sfnt maxZones patch (`0.42.6`, baseline `a5348f3`):
+
+- [x] `src/storage/onedrive/OneDriveProvider.ts` — use the SDK's `rename` conflict behavior for new-file sessions; if the completed item was renamed, delete the copy and fall back to replace. (Live retest: still 400 `invalidRequest` in both modes, so session creation by file-name path is rejected regardless of URL form/behavior.)
 - [x] `src/storage/onedrive/OneDriveProvider.test.ts` — cover rename-session creation and renamed-copy cleanup falling back to replace.
 - [x] `src/storage/customAssets.ts`, `src/storage/customAssets.test.ts` — patch sfnt `maxp.maxZones` 0 → 1 in a copy at FontFace registration (plain TTF/OTTO only, bounds-checked).
-- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification. (Leave the pre-existing unstaged `.gitignore` change untouched.)
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md` — bump patch, run checks and record verification.
 
 Previous milestone: OneDrive root-path upload sessions (`0.42.5`, baseline `9d842a8`):
 
@@ -172,6 +178,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **OneDrive empty-create session bootstrap (`0.42.7`, baseline `37b7a4c`)**: `npm test` (299/299), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Live retests showed Graph rejects file-name-path session creation with 400 `invalidRequest` in every tested form (items-parent and root paths, `fail` and `rename`); uploads >250 MB now create the target empty via `POST {parent}/children` and open the session by item ID (`replace`), with conflict falling back to probe + replace. Live retest with the 259 MB file in both modes still needed. Startup entry: 244.68 kB raw / 69.51 kB gzip.
 
 - **OneDrive rename sessions + sfnt maxZones patch (`0.42.6`, baseline `a5348f3`)**: `npm test` (300/300), `npm run typecheck`, `npm run build`, and `git diff --check` passed. Live retest showed root-path session creation still 400 `invalidRequest` with `conflictBehavior: 'fail'` in both modes (the following 404 was our conflict-probe fallback); new-file sessions now use the SDK's `'rename'` and delete/rename-detect via the completed item name before falling back to replace. Verified against the real `inglobalb.ttf`: only it has `maxp.maxZones = 0`, patched to 1 in a copy at FontFace registration. Live retest with the 259 MB file still needed. Startup entry: 244.68 kB raw / 69.51 kB gzip.
 
