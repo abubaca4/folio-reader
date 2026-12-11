@@ -138,6 +138,10 @@ export function PaginatedView({
   // resize/fullscreen transition re-anchors the first visible line exactly
   // and the viewport always shows a full screenful of text.
   const [scrollPx, setScrollPxState] = useState(0);
+  // Bumped when async layout settles (webfonts, inline images) shift line
+  // positions: invalidates the line-range cache and re-snaps the scroll
+  // offset to the anchor line's top in the new layout.
+  const [layoutGen, setLayoutGen] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [animateSlide, setAnimateSlide] = useState(false);
   const [fadeKey, setFadeKey] = useState(0);
@@ -390,7 +394,7 @@ export function PaginatedView({
     const snapped =
       idx < 0 ? pageH : Math.max(1, Math.min(pageH, bottoms[idx]! - scrollPxRef.current));
     setVisibleHeightPx((prev) => (Math.abs(prev - snapped) < 0.5 ? prev : snapped));
-  }, [scrollPx, layout.measured, layout.pageWidth, layout.pageHeight, chapter.chapterIndex, fontSize, totalPages, getLineRanges]);
+  }, [scrollPx, layout.measured, layout.pageWidth, layout.pageHeight, layoutGen, chapter.chapterIndex, fontSize, totalPages, getLineRanges]);
 
   // Applies the pre-transition snapshot once the stage size has settled.
   // Size transitions (fullscreen, chrome show/hide) can arrive as a burst of
@@ -604,12 +608,17 @@ export function PaginatedView({
     }
   }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolveAnchorScrollPx, getContentHeight, setScrollPx, snapDownPx, canonicalLastPageStartPx]);
 
+  const bumpLayoutGen = useCallback(() => {
+    imagesGenRef.current += 1;
+    setLayoutGen((g) => g + 1);
+  }, []);
+
   // Hydrate inline images and re-measure totalPages once images finish loading.
   useEffect(() => {
     const prose = proseRef.current;
     if (!prose) return;
     return hydrateChapterImages(prose, book.pathHash, () => {
-      imagesGenRef.current += 1;
+      bumpLayoutGen();
       const count = computePageCount();
       setTotalPages(count);
       totalPagesRef.current = count;
@@ -618,7 +627,23 @@ export function PaginatedView({
         setScrollPx(Math.max(0, contentH - Math.max(1, layoutRef.current.pageHeight || 520)));
       }
     });
-  }, [book.pathHash, chapter, computePageCount, getContentHeight, setScrollPx]);
+  }, [book.pathHash, chapter, bumpLayoutGen, computePageCount, getContentHeight, setScrollPx]);
+
+  // Webfonts swap in asynchronously (display: swap): line positions
+  // measured with the fallback font go stale, leaving the scroll offset
+  // mid-line (cut glyphs at the page edges). Invalidate once fonts settle;
+  // the layoutGen effect below re-snaps to the anchor line.
+  useEffect(() => {
+    let cancelled = false;
+    document.fonts?.ready.then(() => {
+      if (!cancelled) bumpLayoutGen();
+    }).catch(() => {
+      // Font loading promise rejected: keep the current measurements.
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [bumpLayoutGen]);
 
   // Detect footnotes visible on the current page for the bottom preview bar (Paginated Mode ONLY).
   useEffect(() => {
@@ -742,6 +767,63 @@ export function PaginatedView({
       }
     };
   }, [anchorCaptureRef, captureCurrentAnchor]);
+
+  // Re-snap the scroll offset to the first visible line's actual top in
+  // the settled layout so the first line is always whole (never cut
+  // mid-glyph at the page edges). Layout keeps shifting after
+  // turns/resizes (webfont swap, image hydration, footnote preview bar
+  // resizing the stage, rewrap), which strands a previously snapped
+  // offset mid-line; aligning against live rects (not the cached ranges)
+  // absorbs any such shift a beat after the last change.
+  const resnapScrollToAnchorLine = useCallback(() => {
+    const prose = proseRef.current;
+    const viewport = viewportRef.current;
+    if (!prose || !viewport) return;
+    const vpRect = viewport.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(prose);
+    const rects = Array.from(range.getClientRects()).filter((r) => r.height > 0);
+    if (rects.length === 0) return;
+    // Bottom snap from live rects: viewport height ends exactly at the
+    // last fully-visible line's bottom (no next-line peek).
+    const pageH = Math.max(1, layoutRef.current.pageHeight || 520);
+    const limit = vpRect.top + pageH + 0.5;
+    let lastBottom: number | null = null;
+    for (const r of rects) {
+      if (r.bottom <= limit) lastBottom = r.bottom;
+    }
+    if (lastBottom !== null) {
+      const snappedH = Math.max(1, lastBottom - vpRect.top);
+      setVisibleHeightPx((prev) => (Math.abs(prev - snappedH) < 0.5 ? prev : snappedH));
+    }
+    // Top align: at the chapter start (scroll 0) the first line sits
+    // below the viewport top by its collapsed top margin — leave it.
+    // Mid-chapter, align the first visible line exactly to the viewport
+    // top so the previous line's bottom sliver is clipped away instead
+    // of showing as a cut half-line above it.
+    if (scrollPxRef.current <= 0) return;
+    const targetTopWin = vpRect.top;
+    const first = rects.find((r) => r.bottom > targetTopWin + 0.5);
+    if (!first) return;
+    const delta = first.top - targetTopWin;
+    if (Math.abs(delta) > 0.5) {
+      setAnimateSlide(false);
+      setScrollPx(Math.max(0, scrollPxRef.current + delta));
+    }
+  }, [setScrollPx]);
+
+  useEffect(() => {
+    if (layoutGen === 0) return;
+    resnapScrollToAnchorLine();
+    // Only on layout generation changes (fonts/images settling).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutGen]);
+
+  useEffect(() => {
+    if (!layout.measured) return;
+    const timer = window.setTimeout(resnapScrollToAnchorLine, 450);
+    return () => window.clearTimeout(timer);
+  }, [scrollPx, layoutGen, layout.pageWidth, layout.pageHeight, fontSize, chapter.chapterIndex, layout.measured, resnapScrollToAnchorLine]);
 
   const emitCurrentLocation = useCallback(() => {
     const count = Math.max(1, totalPagesRef.current);
