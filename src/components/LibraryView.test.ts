@@ -2858,8 +2858,11 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       expect(host.querySelector('[data-testid="cloud-folder-AddedDir"]')).not.toBeNull();
     });
 
-    // 1b. Upload file via hidden multi-file picker
+    // 1b. Upload file via hidden multi-file picker. The accept list must
+    // stay restricted to book extensions: without it Android Firefox
+    // receives a */* picker intent and prompts for media permissions.
     const uploadInput = host.querySelector('[data-testid="cloud-upload-file-input"]') as HTMLInputElement;
+    expect(uploadInput.accept).toBe('.fb2,.epub,.zip,.fb2.zip');
     const uploadFile = new File([new Uint8Array([1, 2, 3])], 'Uploaded.fb2', { type: 'text/xml' });
     Object.defineProperty(uploadInput, 'files', { value: [uploadFile], configurable: true });
     uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
