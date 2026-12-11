@@ -131,7 +131,7 @@ export function PaginatedView({
   const columnsRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
 
-  const [layout, setLayout] = useState({ pageWidth: 640, pageHeight: 520, measured: false });
+  const [layout, setLayout] = useState({ pageWidth: 640, pageHeight: 520, measured: false, topClipPx: 0 });
   // Position model: a single pixel scroll offset into the chapter flow,
   // snapped to line tops. Pages are derived (screenfuls from the chapter
   // start) purely for display/progress — they never drive rendering, so a
@@ -158,7 +158,7 @@ export function PaginatedView({
   const appliedRevisionRef = useRef(-1);
   const pendingAnchorRef = useRef<PaginatedTarget | null>(null);
   const lastAnchorRef = useRef<ReadingAnchor | null>(null);
-  const lineTopsRef = useRef<{ key: string; tops: number[]; bottoms: number[] } | null>(null);
+  const lineTopsRef = useRef<{ key: string; tops: number[]; bottoms: number[]; builtAt: number } | null>(null);
   const imagesGenRef = useRef(0);
   const layoutSnapshotRef = useRef<{
     anchor: ReadingAnchor | null;
@@ -232,7 +232,12 @@ export function PaginatedView({
     if (!prose) return { tops: [], bottoms: [] };
     const key = `${chapterIndexRef.current}:${layoutRef.current.pageWidth}:${layoutRef.current.pageHeight}:${fontSizeRef.current}:${imagesGenRef.current}`;
     const cached = lineTopsRef.current;
-    if (cached && cached.key === key) return cached;
+    // Short TTL on top of the key: layout can shift without any key
+    // component changing (footnote preview bar appearing, late image
+    // hydration in a neighbor block, font fallback swap finishing).
+    // User-paced turns are >250ms apart, so turn-time measurements are
+    // always fresh; burst calls (resize storms, emits) reuse the cache.
+    if (cached && cached.key === key && Date.now() - cached.builtAt < 250) return cached;
     const lh = Math.max(1, lineHeightRef.current);
     const proseRect = prose.getBoundingClientRect();
     const span = document.createRange();
@@ -254,7 +259,7 @@ export function PaginatedView({
         bottoms[bottoms.length - 1] = frag.bottom;
       }
     }
-    const ranges = { key, tops, bottoms };
+    const ranges = { key, tops, bottoms, builtAt: Date.now() };
     lineTopsRef.current = ranges;
     return ranges;
   }, []);
@@ -479,11 +484,28 @@ export function PaginatedView({
       }
     }
     lineHeightRef.current = nextLineHeight;
-    layoutRef.current = { pageWidth: nextW, pageHeight: nextH, measured: true };
+    // First-line offset inside the viewport (collapsed first-child
+    // margin): content above the first line's top — the previous line's
+    // bottom sliver — shows in this zone. The viewport clips it away
+    // with clip-path instead of any scroll-math changes.
+    let nextTopClipPx = prev.topClipPx;
+    const proseEl = proseRef.current;
+    const vpEl = viewportRef.current;
+    if (proseEl && vpEl) {
+      const rawPad =
+        proseEl.getBoundingClientRect().top + scrollPxRef.current - vpEl.getBoundingClientRect().top;
+      if (Number.isFinite(rawPad)) {
+        nextTopClipPx = Math.min(48, Math.max(0, Math.round(rawPad * 10) / 10));
+      }
+    }
+    layoutRef.current = { pageWidth: nextW, pageHeight: nextH, measured: true, topClipPx: nextTopClipPx };
     setLayout((prevLayout) =>
-      prevLayout.measured && prevLayout.pageWidth === nextW && prevLayout.pageHeight === nextH
+      prevLayout.measured &&
+      prevLayout.pageWidth === nextW &&
+      prevLayout.pageHeight === nextH &&
+      prevLayout.topClipPx === nextTopClipPx
         ? prevLayout
-        : { pageWidth: nextW, pageHeight: nextH, measured: true }
+        : { pageWidth: nextW, pageHeight: nextH, measured: true, topClipPx: nextTopClipPx }
     );
   }, [measureLineHeightPx, applyLayoutSnapshot, getContentHeight]);
 
@@ -833,6 +855,12 @@ export function PaginatedView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutGen]);
 
+  // Settle re-alignment runs on layout changes only (size/font/image
+  // settling) — NOT on scrollPx changes: re-aligning 450ms after every
+  // turn produced a visible half-second-late jerk as the correction
+  // landed after the slide animation had already presented the page.
+  // Turns themselves land by bottom-snapped steps on ranges measured at
+  // turn time, so no post-turn adjustment is needed in the common case.
   useEffect(() => {
     if (!layout.measured) return;
     let retryTimer: number | null = null;
@@ -848,7 +876,7 @@ export function PaginatedView({
       window.clearTimeout(timer);
       if (retryTimer !== null) window.clearTimeout(retryTimer);
     };
-  }, [scrollPx, layoutGen, layout.pageWidth, layout.pageHeight, fontSize, chapter.chapterIndex, layout.measured, resnapScrollToAnchorLine]);
+  }, [layoutGen, layout.pageWidth, layout.pageHeight, fontSize, chapter.chapterIndex, layout.measured, resnapScrollToAnchorLine]);
 
   const emitCurrentLocation = useCallback(() => {
     const count = Math.max(1, totalPagesRef.current);
@@ -1277,6 +1305,7 @@ export function PaginatedView({
           style={{
             width: `${layout.pageWidth}px`,
             height: `${visibleHeightPx}px`,
+            clipPath: layout.topClipPx > 0 ? `inset(${layout.topClipPx}px 0 0 0)` : undefined,
             '--paginated-col-height': `${layout.pageHeight}px`,
             '--reader-font-size': `${fontSize}px`,
           }}
