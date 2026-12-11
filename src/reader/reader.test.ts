@@ -1238,14 +1238,10 @@ describe('reader metrics, anchoring, search & settings', () => {
       await vi.waitFor(() => {
         expect(getTx()).toContain('translate3d(0px, -800px');
       });
-      // Next turn lands on the final partial screenful (start at the very
-      // end of the 1200px content), not clamped to a bottom-aligned page.
+      // The page at 800px already reaches the chapter end (800+400=1200):
+      // the next turn must cross into chapter 2, not re-open a page with
+      // only the final line(s).
       render(h(PaginatedView, { ...baseProps, turnRequest: { direction: 'next', seq: 3 } }), host);
-      await vi.waitFor(() => {
-        expect(getTx()).toContain('translate3d(0px, -1200px');
-      });
-      // One more turn crosses into chapter 2 instead of sticking.
-      render(h(PaginatedView, { ...baseProps, turnRequest: { direction: 'next', seq: 4 } }), host);
       await vi.waitFor(() => {
         expect(onRequestChapter).toHaveBeenCalledWith(1, false);
       });

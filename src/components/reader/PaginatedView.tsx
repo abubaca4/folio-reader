@@ -795,6 +795,19 @@ export function PaginatedView({
         }
         return;
       }
+      // Boundary: if this page already reaches the chapter end (the last
+      // line is visible), the next turn crosses into the next chapter —
+      // it must not re-open a page containing only the final line(s).
+      if (direction === 'next') {
+        const { bottoms } = getLineRanges();
+        const lastBottom = bottoms.length > 0 ? bottoms[bottoms.length - 1]! : getContentHeight();
+        if (cur + pageH >= lastBottom - 0.5) {
+          if (chapter.chapterIndex < book.chapterCount - 1) {
+            onRequestChapter(chapter.chapterIndex + 1, false);
+          }
+          return;
+        }
+      }
       // One screenful from the current position, snapped to a line top so
       // the page always starts at a whole line; animation triggers only
       // when the derived page actually changes. The last page is a regular
@@ -825,7 +838,7 @@ export function PaginatedView({
         setAnimateSlide(false);
       }
     },
-    [animation, applyScrollPx, book.chapterCount, chapter.chapterIndex, onRequestChapter, snapDownPx, pageStartBeforePx]
+    [animation, applyScrollPx, book.chapterCount, chapter.chapterIndex, getContentHeight, getLineRanges, onRequestChapter, snapDownPx, pageStartBeforePx]
   );
 
   // Handle imperative page turn requests (keyboard shortcuts / toolbar / tap zones).
