@@ -145,6 +145,7 @@ export function ContinuousScrollView({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [activeChapterIndex, setActiveChapterIndex] = useState(initialChapterIndex);
   const [loadedChapters, setLoadedChapters] = useState<Map<number, ChapterRecord>>(() => new Map());
+  const [heightsVersion, setHeightsVersion] = useState(0);
 
   const measuredHeightsRef = useRef<Map<number, number>>(new Map());
   const sectionRefs = useRef<Map<number, HTMLElement>>(new Map());
@@ -235,7 +236,6 @@ export function ContinuousScrollView({
       void loadBookChapter(book, idx)
         .then((rec) => {
           loadingSetRef.current.delete(idx);
-          settledChaptersRef.current.add(idx);
           if (!active || !rec) return;
           if (pendingScrollTargetRef.current === null && idx < effectiveActiveChapter) {
             const activeEl = sectionRefs.current.get(effectiveActiveChapter);
@@ -425,7 +425,7 @@ export function ContinuousScrollView({
       cancelled = true;
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [activeChapterIndex, loadedChapters, windowStart, initialTarget, emitLocation, getTopChromeInset]);
+  }, [activeChapterIndex, loadedChapters, windowStart, initialTarget, emitLocation, getTopChromeInset, heightsVersion]);
 
   // Keep the user's current active section pinned visually when chapters/heights change above it.
   useLayoutEffect(() => {
@@ -449,6 +449,11 @@ export function ContinuousScrollView({
     (idx: number, height: number) => {
       const prev = measuredHeightsRef.current.get(idx);
       if (prev === height || height <= 0) return;
+      measuredHeightsRef.current.set(idx, height);
+      // "Settled" means the real height is known, not merely loaded: pending
+      // navigation targets stay alive (and re-apply as heights refine) until
+      // every preceding chapter in the window has a measured height.
+      settledChaptersRef.current.add(idx);
       if (pendingScrollTargetRef.current === null && idx < activeChapterIndex) {
         const activeEl = sectionRefs.current.get(activeChapterIndex);
         if (activeEl) {
@@ -458,7 +463,9 @@ export function ContinuousScrollView({
           };
         }
       }
-      measuredHeightsRef.current.set(idx, height);
+      if (pendingScrollTargetRef.current !== null || idx < activeChapterIndex) {
+        setHeightsVersion((v) => v + 1);
+      }
     },
     [activeChapterIndex]
   );
