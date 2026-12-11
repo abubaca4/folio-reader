@@ -126,6 +126,7 @@ export function PaginatedView({
     anchor: ReadingAnchor | null;
     chapterIndex: number;
   } | null>(null);
+  const forcedBreakRef = useRef<number | null>(null);
   const layoutSettleTimerRef = useRef<number | null>(null);
   const totalPagesRef = useRef(1);
   const appliedRevisionRef = useRef(-1);
@@ -168,6 +169,25 @@ export function PaginatedView({
     return Number.isFinite(px) && px > 0 ? Math.max(1, px) : null;
   }, []);
 
+  const computePageCount = useCallback((): number => {
+    const cols = columnsRef.current;
+    const sentinel = sentinelRef.current;
+    if (!cols) return 1;
+    const stride = Math.max(1, layout.pageWidth + COLUMN_GAP);
+    let fromSentinel = 1;
+    if (sentinel) {
+      const colsRect = cols.getBoundingClientRect();
+      const sentRect = sentinel.getBoundingClientRect();
+      const relX = sentRect.left - colsRect.left;
+      if (Number.isFinite(relX) && relX >= 0) {
+        fromSentinel = Math.max(1, Math.floor(relX / stride) + 1);
+      }
+    }
+    const scrollW = Number.isFinite(cols.scrollWidth) ? cols.scrollWidth : 0;
+    const fromScroll = Math.max(1, Math.round((scrollW + COLUMN_GAP - 4) / stride));
+    return Math.max(fromSentinel, fromScroll);
+  }, [layout.pageWidth]);
+
   // Resolves an anchor target to (pageIndex, within-page line offset) in
   // the CURRENT column layout: the anchor line's column and its offset
   // from that column's top. Both coordinates are transform-independent
@@ -202,22 +222,46 @@ export function PaginatedView({
     }
   }, []);
 
+  // Force a column break before the anchor block so the browser
+  // re-forms columns FROM the anchor line: the anchor page then starts
+  // at the anchor block and fills the full height below it with the
+  // following lines (the AlReader fullscreen behavior). Without this,
+  // preserving the anchor's within-column offset after a shrink leaves
+  // the page mostly empty (only the old column remainder shows), and
+  // canonical landing puts the anchor mid-page.
+  const applyForcedBreak = useCallback((blockIndex: number | null) => {
+    const prose = proseRef.current;
+    if (!prose) return;
+    if (forcedBreakRef.current !== null) {
+      const prev = prose.querySelector<HTMLElement>(`[data-block="${forcedBreakRef.current}"]`);
+      if (prev) prev.style.breakBefore = '';
+      forcedBreakRef.current = null;
+    }
+    if (blockIndex !== null && blockIndex > 0) {
+      const el = prose.querySelector<HTMLElement>(`[data-block="${blockIndex}"]`);
+      if (el) {
+        el.style.breakBefore = 'column';
+        forcedBreakRef.current = blockIndex;
+      }
+    }
+    // Force reflow so subsequent rects reflect the new breaks.
+    void prose.offsetHeight;
+  }, []);
+
   // Applies the pre-transition anchor snapshot once the stage size has
-  // settled. The page is re-formed canonically in the new layout (the
-  // browser's column breaks from the chapter start at the new page
-  // height): land at the START of the page containing the anchor line
-  // (offset 0) so the page is full and the anchor line sits in its upper
-  // part. Preserving the old within-column pixel offset instead left
-  // the page mostly empty after shrinking (the column remainder below
-  // the anchor is all that shows). A pending initial-navigation anchor
-  // outranks the snapshot: the snapshot's emit-based anchor may describe
-  // the wrong (pre-resolve) page landed with the default layout.
+  // settled: break columns at the anchor block, then land on its page
+  // with its exact within-block line offset — the page is full, the
+  // anchor line stays at the top, and fullscreen entry/exit coincide.
+  // A pending initial-navigation anchor outranks the snapshot: the
+  // snapshot's emit-based anchor may describe the wrong (pre-resolve)
+  // page landed with the default layout.
   const applyLayoutSnapshot = useCallback(() => {
     const snap = layoutSnapshotRef.current;
     layoutSnapshotRef.current = null;
     if (!snap || snap.chapterIndex !== chapter.chapterIndex) return;
     const anchor = pendingAnchorRef.current?.anchor ?? snap.anchor ?? lastAnchorRef.current;
     if (!anchor) return;
+    applyForcedBreak(anchor.blockIndex);
     const resolved = resolveAnchorPosition({
       kind: 'anchor',
       anchor,
@@ -225,10 +269,13 @@ export function PaginatedView({
       revision: appliedRevisionRef.current,
     });
     if (resolved) {
-      setPageIndex(Math.min(Math.max(0, totalPagesRef.current - 1), resolved.page));
-      setLineOffset(0);
+      const count = computePageCount();
+      setTotalPages(count);
+      totalPagesRef.current = count;
+      setPageIndex(Math.min(Math.max(0, count - 1), resolved.page));
+      setLineOffset(resolved.offsetPx);
     }
-  }, [chapter.chapterIndex, resolveAnchorPosition, setLineOffset]);
+  }, [applyForcedBreak, chapter.chapterIndex, computePageCount, resolveAnchorPosition, setLineOffset]);
 
   const measureStage = useCallback(() => {
     const stage = stageRef.current;
@@ -330,28 +377,15 @@ export function PaginatedView({
     };
   }, [measureStage, layoutSignature]);
 
-  const computePageCount = useCallback((): number => {
-    const cols = columnsRef.current;
-    const sentinel = sentinelRef.current;
-    if (!cols) return 1;
-    const stride = Math.max(1, layout.pageWidth + COLUMN_GAP);
-    let fromSentinel = 1;
-    if (sentinel) {
-      const colsRect = cols.getBoundingClientRect();
-      const sentRect = sentinel.getBoundingClientRect();
-      const relX = sentRect.left - colsRect.left;
-      if (Number.isFinite(relX) && relX >= 0) {
-        fromSentinel = Math.max(1, Math.floor(relX / stride) + 1);
-      }
-    }
-    const scrollW = Number.isFinite(cols.scrollWidth) ? cols.scrollWidth : 0;
-    const fromScroll = Math.max(1, Math.round((scrollW + COLUMN_GAP - 4) / stride));
-    return Math.max(fromSentinel, fromScroll);
-  }, [layout.pageWidth]);
-
   useEffect(() => {
     return () => cancelLayoutSnapshot();
   }, [cancelLayoutSnapshot]);
+
+  // A forced break belongs to the chapter layout it was applied in; a
+  // new chapter renders fresh DOM without it.
+  useEffect(() => {
+    forcedBreakRef.current = null;
+  }, [chapter.chapterIndex]);
 
   // Measure pages & apply target position when chapter, layout, font size, or navigation target changes.
   useLayoutEffect(() => {
