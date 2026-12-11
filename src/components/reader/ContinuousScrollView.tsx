@@ -202,6 +202,7 @@ export function ContinuousScrollView({
   const heightsStampRef = useRef(0);
   const pendingTickRef = useRef<((fromRaf?: boolean) => void) | null>(null);
   const pendingDeadlineRef = useRef(0);
+  const pendingLastStampRef = useRef(-1);
   // Post-landing watch: after the pending target clears, the browser's
   // native scroll adjustment can still teleport the scroll (even to 0
   // after a paginated->continuous switch, where the anchor was picked
@@ -255,6 +256,7 @@ export function ContinuousScrollView({
     pendingStableHeightsRef.current = null;
     pendingLoopFramesRef.current = 0;
     pendingDeadlineRef.current = Date.now() + 3000;
+    pendingLastStampRef.current = -1;
     landingWatchRef.current = null;
     anchorStabilizeRef.current = null;
     effectiveActiveChapter = initialChapterIndex;
@@ -525,6 +527,13 @@ export function ContinuousScrollView({
       return;
     }
 
+      // Layout still settling (heights changing): the deadline budgets
+      // the stable phase, so each heights change buys a fresh window —
+      // expiring mid-settle released the target at a transient desired.
+      if (heightsStampRef.current !== pendingLastStampRef.current) {
+        pendingLastStampRef.current = heightsStampRef.current;
+        pendingDeadlineRef.current = Date.now() + 3000;
+      }
       anchorStabilizeRef.current = null;
       const viewportH = getDocumentViewportHeight();
       const scrollY = getDocumentScrollY();
@@ -619,7 +628,7 @@ export function ContinuousScrollView({
           landingWatchRef.current = {
             desired,
             stamp: heightsStampRef.current,
-            until: Date.now() + 2000,
+            until: Date.now() + 10000,
             startedAt: Date.now(),
           };
           emitLocationRef.current?.(targetIdx);
@@ -654,7 +663,12 @@ export function ContinuousScrollView({
 
     // User scroll intent cancels the landing loop and the post-landing
     // watch (the user is deliberately scrolling/turning away from the
-    // landed position; the loop must not fight them back to it).
+    // landed position; the loop must not fight them back to it). Intent
+    // means an actual scroll gesture — wheel, touch/pointer drag beyond
+    // a tap threshold, or scroll keys. A bare pointerdown/click (e.g.
+    // tapping outside the drawer to close it right after a mode switch)
+    // must NOT cancel: that aborted landings mid-flight and left the
+    // scroll at 0 in front of the top spacer.
     useEffect(() => {
       const mark = () => {
         userScrollIntentRef.current = Date.now();
@@ -669,14 +683,39 @@ export function ContinuousScrollView({
           mark();
         }
       };
+      let downPos: { x: number; y: number } | null = null;
+      const onPointerDown = (e: PointerEvent) => {
+        downPos = { x: e.clientX, y: e.clientY };
+      };
+      const onPointerMove = (e: PointerEvent) => {
+        if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 10) {
+          mark();
+        }
+      };
+      const onPointerEnd = (e: PointerEvent) => {
+        // A tap/click INSIDE the reading viewport (tap-zone page turn,
+        // footnote open) is user intent to leave the landed spot; a
+        // click outside it (e.g. closing the drawer right after a mode
+        // switch) is not and must not cancel the watch.
+        if (downPos && (e.target as Element | null)?.closest?.('[data-testid="continuous-scroll-reader"]')) {
+          mark();
+        }
+        downPos = null;
+      };
       window.addEventListener('wheel', mark, { passive: true });
-      window.addEventListener('touchstart', mark, { passive: true });
-      window.addEventListener('pointerdown', mark, { passive: true });
+      window.addEventListener('touchmove', mark, { passive: true });
+      window.addEventListener('pointerdown', onPointerDown, { passive: true });
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerup', onPointerEnd, { passive: true });
+      window.addEventListener('pointercancel', onPointerEnd, { passive: true });
       window.addEventListener('keydown', onKey);
       return () => {
         window.removeEventListener('wheel', mark);
-        window.removeEventListener('touchstart', mark);
-        window.removeEventListener('pointerdown', mark);
+        window.removeEventListener('touchmove', mark);
+        window.removeEventListener('pointerdown', onPointerDown);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerEnd);
+        window.removeEventListener('pointercancel', onPointerEnd);
         window.removeEventListener('keydown', onKey);
       };
     }, []);

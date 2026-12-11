@@ -65,6 +65,8 @@ export function ChapterScrollView({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
   const appliedRevisionRef = useRef(-1);
+  const mountedRef = useRef(true);
+  const userScrollIntentRef = useRef(0);
   const rafPendingRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
   const touchTapRef = useRef({ x: 0, y: 0, moved: false, multi: false });
@@ -88,6 +90,56 @@ export function ChapterScrollView({
     }
     return buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
   }, [chapter, getTopChromeInset, metrics]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Scroll-gesture intent (wheel, touch/pointer drag, tap-turn inside the
+  // viewport, scroll keys) cancels the landing retry loop below so it
+  // never fights the user's own scrolling right after a mode switch.
+  useEffect(() => {
+    const mark = () => {
+      userScrollIntentRef.current = Date.now();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'PageDown' || e.key === 'PageUp' || e.key === ' ') {
+        mark();
+      }
+    };
+    let downPos: { x: number; y: number } | null = null;
+    const onPointerDown = (e: PointerEvent) => {
+      downPos = { x: e.clientX, y: e.clientY };
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 10) mark();
+    };
+    const onPointerEnd = (e: PointerEvent) => {
+      if (downPos && (e.target as Element | null)?.closest?.('[data-testid="chapter-scroll-reader"]')) {
+        mark();
+      }
+      downPos = null;
+    };
+    window.addEventListener('wheel', mark, { passive: true });
+    window.addEventListener('touchmove', mark, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerEnd, { passive: true });
+    window.addEventListener('pointercancel', onPointerEnd, { passive: true });
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('wheel', mark);
+      window.removeEventListener('touchmove', mark);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (!anchorCaptureRef) return;
@@ -127,8 +179,6 @@ export function ChapterScrollView({
     const prose = proseRef.current;
     if (!scroller) return;
 
-    let rafId: number | null = null;
-    let cancelled = false;
     if (
       initialTarget.chapterIndex === chapter.chapterIndex &&
       appliedRevisionRef.current !== initialTarget.revision
@@ -151,17 +201,35 @@ export function ChapterScrollView({
       };
       // Retry across frames until the desired position is stable: on the
       // switch commit layout is still settling (shell flip, chapter
-      // mount), so an immediate scroll can be clamped; and the top
-      // chrome inset is measured in a parent layout effect after this
-      // one, so a desired computed with inset 0 must be re-applied once
-      // the real inset lands (it shifts the landing by the header
-      // height — the chapter title otherwise ends up scrolled just
-      // under the header). Re-apply while the scroll does not stick OR
-      // the desired keeps changing.
+      // mount), so an immediate scroll can be clamped; the top chrome
+      // inset is measured in a parent layout effect after this one, so a
+      // desired computed with inset 0 must be re-applied once the real
+      // inset lands; and the browser's native post-layout adjustment can
+      // teleport the scroll back to 0 a few frames after an early stable
+      // pair (the anchor was picked at scroll 0 during mount). So keep
+      // re-applying while the scroll does not stick, the desired keeps
+      // changing, or fewer than 20 consecutive attempts found the scroll
+      // already sitting at a stable desired (any teleport resets the
+      // count via the stick check and gets re-applied next frame).
       let attempts = 0;
       let lastDesired: number | null = null;
+      let stableCount = 0;
+      const loopStartedAt = Date.now();
+      const watchUntil = loopStartedAt + 10000;
       const applyTarget = () => {
-        if (cancelled) return;
+        // The retry chain deliberately survives effect cleanups: this
+        // effect reruns on every location emit (dep changes), and
+        // cancelling the chain there killed the landing after the first
+        // stable pair — the rerun then skipped re-applying because the
+        // revision was already marked applied. The chain stops only on
+        // unmount, a superseding revision, or user scroll intent. After
+        // the landing stabilizes it keeps watching for ~10s: the
+        // browser's native adjustment can teleport the scroll back to 0
+        // (the mount-time position) on late layout changes, and the next
+        // attempt simply re-applies the recomputed desired.
+        if (!mountedRef.current) return;
+        if (appliedRevisionRef.current !== initialTarget.revision) return;
+        if (userScrollIntentRef.current > loopStartedAt) return;
         const desired = computeDesired();
         if (desired === null) return;
         setDocumentScrollY(desired);
@@ -169,18 +237,18 @@ export function ChapterScrollView({
         const sticks = Math.abs(getDocumentScrollY() - desired) <= 2;
         const stable = lastDesired !== null && Math.abs(desired - lastDesired) <= 2;
         lastDesired = desired;
-        if ((!sticks || !stable) && attempts++ < 30) {
-          rafId = requestAnimationFrame(applyTarget);
+        stableCount = sticks && stable ? stableCount + 1 : 0;
+        const now = Date.now();
+        if (stableCount >= 20 && now > watchUntil) return;
+        if (now > loopStartedAt + 30000) return;
+        if (attempts++ < 1800) {
+          requestAnimationFrame(applyTarget);
         }
       };
       applyTarget();
     }
 
     emitCurrentLocation();
-    return () => {
-      cancelled = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
   }, [chapter, initialTarget, fontSize, emitCurrentLocation, getTopChromeInset]);
 
   useEffect(() => {
