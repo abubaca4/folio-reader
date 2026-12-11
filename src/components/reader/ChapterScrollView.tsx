@@ -217,6 +217,7 @@ export function ChapterScrollView({
       let stableCount = 0;
       const loopStartedAt = Date.now();
       const watchUntil = loopStartedAt + 10000;
+      const startSy = getDocumentScrollY();
       const applyTarget = () => {
         // The retry chain deliberately survives effect cleanups: this
         // effect reruns on every location emit (dep changes), and
@@ -233,6 +234,21 @@ export function ChapterScrollView({
         if (userScrollIntentRef.current > loopStartedAt) return;
         const desired = computeDesired();
         if (desired === null) return;
+        // Watch phase (landing already stable): only re-apply on the
+        // native teleport signature — the scroll snapped back to the
+        // loop's start position. Ordinary scrolling (user gestures via
+        // intent listeners above, or programmatic scrolls elsewhere)
+        // must not be fought for the whole watch window.
+        if (stableCount >= 20) {
+          const sy = getDocumentScrollY();
+          const teleported = Math.abs(sy - startSy) <= 2 && Math.abs(sy - desired) > 2;
+          if (!teleported) {
+            if (Date.now() > watchUntil) return;
+            if (attempts++ < 1800) requestAnimationFrame(applyTarget);
+            return;
+          }
+          stableCount = 0;
+        }
         setDocumentScrollY(desired);
         lastScrollTopRef.current = getDocumentScrollY();
         const sticks = Math.abs(getDocumentScrollY() - desired) <= 2;
