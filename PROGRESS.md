@@ -3,7 +3,7 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Flow-based paginated mode (`0.44.0`, grafted onto `0.43.4` + test fixes as a single clean commit after the experimental branch proved out scroll-snapped paging on the real book in MCP Edge/Firefox), plus continuous/mode-switch landing fixes through `0.44.7`. Awaiting real-profile retest, then merge decision to `master`.
+- **Active Task**: Flow-based paginated mode (`0.44.0`, grafted onto `0.43.4` + test fixes as a single clean commit after the experimental branch proved out scroll-snapped paging on the real book in MCP Edge/Firefox), plus continuous/mode-switch landing fixes, header page-in-chapter, and the paginated duplicated-line fix through `0.44.11`. **Merged into `master` (fast-forward to `8605fc6`) on user request; `experiment/paginated-offset-fullscreen` kept locally untouched.** `master` has NOT been pushed (local `master` was reset to `0.43.4`+test fixes earlier, so deploying it requires a force-push — user's call).
 
 ## Active Work Plan (File-Level)
 
