@@ -67,10 +67,17 @@ function MountedChapterSection({
   const { t } = useI18n();
   const sectionRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    registerRef(sectionRef.current);
-    return () => registerRef(null);
-  }, [registerRef]);
+  // Callback-ref registration: runs during commit, before layout effects,
+  // so the parent's positioning effect sees this section in the same commit
+  // it mounts (a passive registration effect landed one commit too late and
+  // positioning had to guess with stale rects).
+  const setSectionRef = useCallback(
+    (el: HTMLElement | null) => {
+      sectionRef.current = el;
+      registerRef(el);
+    },
+    [registerRef, chapter]
+  );
 
   // Final occupied-height measure in a LAYOUT cleanup: runs synchronously
   // during commit, before this section is detached and replaced by its
@@ -135,7 +142,7 @@ function MountedChapterSection({
 
   if (!chapter) {
     return (
-      <section ref={sectionRef} class="continuous-chapter continuous-chapter-loading">
+      <section ref={setSectionRef} class="continuous-chapter continuous-chapter-loading">
         <p class="muted">{t('reader.loadingChapter')}</p>
       </section>
     );
@@ -143,7 +150,7 @@ function MountedChapterSection({
 
   return (
     <section
-      ref={sectionRef}
+      ref={setSectionRef}
       class="continuous-chapter"
       data-continuous-chapter={chapter.chapterIndex}
     >
@@ -183,7 +190,7 @@ export function ContinuousScrollView({
   const measuredHeightsRef = useRef<Map<number, number>>(new Map());
   const sectionRefs = useRef<Map<number, HTMLElement>>(new Map());
   const loadedChaptersRef = useRef<Map<number, ChapterRecord>>(new Map());
-  const settledChaptersRef = useRef<Set<number>>(new Set());
+  const pendingStableDesiredRef = useRef<number | null>(null);
   const appliedRevisionRef = useRef(-1);
   const pendingScrollTargetRef = useRef<PaginatedTarget | null>(null);
   const anchorStabilizeRef = useRef<{ chapterIndex: number; prevTop: number } | null>(null);
@@ -201,12 +208,28 @@ export function ContinuousScrollView({
 
   loadedChaptersRef.current = loadedChapters;
 
+  // Stable per-chapter ref callbacks (callback refs must not change identity
+  // every render, or Preact detaches/reattaches them each commit).
+  const registerRefCacheRef = useRef(new Map<number, (el: HTMLElement | null) => void>());
+  const registerRefFor = useCallback((idx: number): ((el: HTMLElement | null) => void) => {
+    let fn = registerRefCacheRef.current.get(idx);
+    if (!fn) {
+      fn = (el: HTMLElement | null) => {
+        if (el) sectionRefs.current.set(idx, el);
+        else sectionRefs.current.delete(idx);
+      };
+      registerRefCacheRef.current.set(idx, fn);
+    }
+    return fn;
+  }, []);
+
   // Synchronously register pending target revision during render so no frame or scroll event
   // can overwrite activeChapterIndex while chapters are loading asynchronously.
   let effectiveActiveChapter = activeChapterIndex;
   if (appliedRevisionRef.current !== initialTarget.revision) {
     appliedRevisionRef.current = initialTarget.revision;
     pendingScrollTargetRef.current = initialTarget;
+    pendingStableDesiredRef.current = null;
     anchorStabilizeRef.current = null;
     effectiveActiveChapter = initialChapterIndex;
     if (activeChapterIndex !== initialChapterIndex) {
@@ -253,7 +276,6 @@ export function ContinuousScrollView({
     measuredHeightsRef.current.clear();
     sectionRefs.current.clear();
     loadingSetRef.current.clear();
-    settledChaptersRef.current.clear();
     loadedChaptersRef.current = new Map();
     setLoadedChapters(new Map());
   }, [book.pathHash]);
@@ -293,7 +315,12 @@ export function ContinuousScrollView({
         })
         .catch(() => {
           loadingSetRef.current.delete(idx);
-          settledChaptersRef.current.add(idx);
+          // The pending target chapter itself failed to load: release it so
+          // scroll probing is not suppressed forever.
+          if (pendingScrollTargetRef.current?.chapterIndex === idx) {
+            pendingScrollTargetRef.current = null;
+            pendingStableDesiredRef.current = null;
+          }
         });
     }
 
@@ -400,7 +427,14 @@ export function ContinuousScrollView({
 
       const targetChapter = loadedChapters.get(activeChapterIndex);
       const sectionEl = sectionRefs.current.get(activeChapterIndex);
-      if (!targetChapter || !sectionEl) return;
+      if (!targetChapter || !sectionEl) {
+        // Waiting phase (continuous mode only; chapter-scroll has no window
+        // to load): do NOT burn attempts here. The loadedChapters dep
+        // re-runs this effect when the chapter arrives, and sections are
+        // registered via callback refs in the same commit. A failed load
+        // releases the target from the load effect's catch handler.
+        return;
+      }
 
       anchorStabilizeRef.current = null;
       const viewportH = getDocumentViewportHeight();
@@ -439,17 +473,28 @@ export function ContinuousScrollView({
         return;
       }
 
-      // Keep re-anchoring until every chapter in [windowStart .. activeChapterIndex] has settled,
-      // so an earlier chapter finishing after the target chapter cannot push the target off-screen.
-      let allPrecedingSettled = true;
-      for (let i = windowStart; i <= activeChapterIndex; i++) {
-        if (!settledChaptersRef.current.has(i)) {
-          allPrecedingSettled = false;
-          break;
-        }
-      }
-      if (allPrecedingSettled) {
+      // Clear the pending target only once the landing is stable: two
+      // consecutive applies (across frames / height refinements) computing
+      // the same desired position. Earlier chapters finishing after the
+      // target chapter keep changing heights (and thus the desired scroll)
+      // until they settle; clearing on first reach — or on a pre-existing
+      // "settled" mark from an earlier visit to those chapters — let the
+      // scroll probe revert the active chapter to the wrong place.
+      const prevDesired = pendingStableDesiredRef.current;
+      if (prevDesired !== null && Math.abs(desired - prevDesired) <= 2) {
         pendingScrollTargetRef.current = null;
+        pendingStableDesiredRef.current = null;
+      } else {
+        pendingStableDesiredRef.current = desired;
+        if (attempts < 30) {
+          rafId = requestAnimationFrame(() => applyPending(attempts + 1));
+          emitLocation(activeChapterIndex);
+          return;
+        }
+        // Heights kept shifting past the budget: release the target so
+        // free scrolling is not suppressed forever.
+        pendingScrollTargetRef.current = null;
+        pendingStableDesiredRef.current = null;
       }
       emitLocation(activeChapterIndex);
     };
@@ -483,10 +528,6 @@ export function ContinuousScrollView({
       const prev = measuredHeightsRef.current.get(idx);
       if (prev === height || height <= 0) return;
       measuredHeightsRef.current.set(idx, height);
-      // "Settled" means the real height is known, not merely loaded: pending
-      // navigation targets stay alive (and re-apply as heights refine) until
-      // every preceding chapter in the window has a measured height.
-      settledChaptersRef.current.add(idx);
       if (pendingScrollTargetRef.current === null && idx < activeChapterIndex) {
         const activeEl = sectionRefs.current.get(activeChapterIndex);
         if (activeEl) {
@@ -515,6 +556,9 @@ export function ContinuousScrollView({
     if (rafPendingRef.current !== null) return;
     rafPendingRef.current = requestAnimationFrame(() => {
       rafPendingRef.current = null;
+      // A navigation may have started after this probe was queued; never
+      // let a stale probe revert the active chapter the target is landing on.
+      if (pendingScrollTargetRef.current !== null) return;
       const scroller = scrollerRef.current;
       if (!scroller) return;
 
@@ -685,10 +729,7 @@ export function ContinuousScrollView({
             chapter={loadedChapters.get(idx)}
             chapterIndex={idx}
             onHeightMeasured={handleHeightMeasured}
-            registerRef={(el) => {
-              if (el) sectionRefs.current.set(idx, el);
-              else sectionRefs.current.delete(idx);
-            }}
+            registerRef={registerRefFor(idx)}
           />
         ))}
 
