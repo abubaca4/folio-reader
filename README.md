@@ -1,6 +1,6 @@
 # Folio Reader
 
-Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2** and **EPUB** (including `.zip` / `.fb2.zip` archives), built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chrome, Edge, Firefox, Safari).
+Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2** and **EPUB** (including `.zip` / `.fb2.zip` archives), built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
 
 **Live App**: [https://abubaca4.github.io/folio-reader/](https://abubaca4.github.io/folio-reader/)
 
@@ -9,9 +9,10 @@ Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2** an
 - **Zero Backend & Path-Agnostic Hosting**: Static `dist/` bundle works cleanly at `/`, `/<repo>/` on GitHub Pages, or any HTTPS subpath without rebuilding (`base: './'`, hash routing `#/...`, runtime OAuth `redirectUri`).
 - **Offline-First Storage**: Streams book binaries directly into **OPFS** without loading large EPUBs into JS heap, caches parsed chapters/assets in **IndexedDB**, and supports book pinning & LRU quota management.
 - **Large-File Resilience**: Streaming SAX FB2 parser (`saxes`) inside a Web Worker for 8+ MB FB2 books, plus lazy per-chapter `@zip.js/zip.js` extraction for 275+ MB image-heavy EPUBs.
-- **Three Reading Modes & Ergonomics**: Paginated (Slide / Fade / Page Flip Cover animations, zero vertical overflow), Chapter Scroll, and virtualized Continuous Book Scroll; customizable 9-zone mobile tap grid, footnotes preview/overlay, hierarchical TOC, in-book search, and safe-area-aware fullscreen chrome.
-- **Independent Light & Dark Profiles**: Presets (Day, Sepia, Night, AMOLED Black), granular typography & CSS custom properties, custom uploaded fonts/backgrounds, and `en` / `ru` localization.
-- **Decoupled Cloud Storage & Sync Architecture**: Multi-source `BookSourceProvider` + single `SyncProvider` interfaces, 3-tier cross-source book identity matching (`contentHash`, `providerHashes`, `pathSuffix`, `fileName`), and client-side Dropbox PKCE integration.
+- **Three Reading Modes & Ergonomics**: Paginated (Slide / Fade / Page Flip Cover animations, zero vertical overflow, plus line-by-line stepping via ArrowUp/ArrowDown, Alt+wheel, and vertical drag), Chapter Scroll, and virtualized Continuous Book Scroll; structural `ReadingAnchor` positions keep your place across fullscreen, resize, and mode switches; customizable 9-zone mobile tap grid, footnotes preview/overlay, hierarchical TOC, in-book search, and safe-area-aware fullscreen chrome.
+- **Independent Light & Dark Profiles**: Presets (Day, Sepia, Night, AMOLED Black), granular typography & CSS custom properties, custom uploaded fonts/backgrounds (delta-synced between devices, 10 MiB per asset), and `en` / `ru` localization.
+- **Decoupled Cloud Storage & Sync Architecture**: Multi-source `BookSourceProvider` + single `SyncProvider` interfaces, 3-tier cross-source book identity matching (`contentHash`, `providerHashes`, `pathSuffix`, `fileName`), and client-side integrations for Dropbox (OAuth PKCE), WebDAV/NAS, and OneDrive Personal (MSAL + PKCE).
+- **Sync, Downloads & Catalog**: Position/bookmark merge with tombstone-based history deletion and snapshot-guarded (CAS) history writes on Dropbox/WebDAV, adaptive resumable cloud downloads (checkpointed, with resume badges), persistent cover thumbnails that survive book-cache eviction, an opt-in extended metadata catalog & search, and ZIP filename encoding (Auto / UTF-8 / CP866 / Windows-1251) for legacy archives.
 
 ## Development
 
@@ -21,7 +22,11 @@ npm run dev         # Start Vite dev server
 npm run typecheck   # Strict TypeScript check (app + Vite/node config)
 npm test            # Run Vitest unit tests under timeout watchdog
 npm run build       # Build relocatable static bundle + PWA assets to dist/
+npm run build:analyze # Emit a bundle treemap to dist/stats.html (gitignored)
+npm run gen:test-books # Generate synthetic large test books into test-books/ (gitignored)
 ```
+
+Drop real `.fb2` / `.epub` files into `test-books/` for local stress testing. The dev server exposes that folder at `__dev-test-books/` only outside production builds — the endpoint and the library picker entry are compiled out of production bundles, so deployed builds never request the manifest.
 
 ## Import a font family with four faces
 
@@ -37,7 +42,7 @@ Folio Reader connects directly from the browser to Dropbox using **OAuth 2.0 Aut
 2. **Choose an API**: select **Scoped access**.
 3. **Choose the type of access you need**: select **App folder** (limits access strictly to `/Apps/<YourAppName>/`).
    - Dropbox API root `/` maps directly to `/Apps/<YourAppName>/`.
-   - You can optionally configure a subfolder prefix inside Settings (e.g. `Books`), while sync metadata is stored under `/.cloudreader/`.
+   - New connections preset the books subfolder to `Books` in the connection form (editable; clearing it uses the app root and auto-applies `cloud-config.json` — useful for custom Full Dropbox apps). Sync metadata is stored under `/.cloudreader/`.
 4. Enter an app name and click **Create app**.
 
 ### 2. Configure Permissions (Scoped Access)
@@ -46,7 +51,7 @@ Open the **Permissions** tab in your Dropbox app and enable:
 
 - `files.metadata.read` — list book folders and read `content_hash` / file metadata
 - `files.content.read` — stream book downloads and read sync files from `/.cloudreader/`
-- `files.content.write` — write progress index, reading states, and synced settings under `/.cloudreader/`
+- `files.content.write` — write the unified progress index (positions, anchors, bookmarks, tombstones), synced settings, and sync assets under `/.cloudreader/`
 - `account_info.read` *(optional)* — read account display metadata for multi-account labeling
 
 Click **Submit** at the bottom of the Permissions tab to save scopes.
@@ -70,14 +75,14 @@ Open the **Settings** tab in your Dropbox app:
   VITE_DROPBOX_APP_KEY=your_public_dropbox_app_key
   ```
 - **Runtime override**:
-  Users can also enter or override the public Dropbox **App key** (and optional books subfolder inside the App Folder) directly inside the app's cloud source settings without rebuilding `dist/`.
+  Users can also enter or override the public Dropbox **App key** (and optional books subfolder inside the App Folder) in the Cloud Connections form (**Library → Menu → Cloud Connections**) without rebuilding `dist/`. The app-key field is hidden by default — enable **Settings → Show cloud app key fields (Dropbox / OneDrive)** to reveal it.
 
 ## OneDrive Personal Setup (Microsoft Entra / SPA)
 
 1. Register an app in [Microsoft Entra](https://entra.microsoft.com/) with a supported account type that includes **personal Microsoft accounts**. Folio Reader signs in via the `consumers` authority; work or school OneDrive is not supported by this adapter.
 2. Under **Authentication → Single-page application (SPA)**, register each deployment's exact base URL, including the trailing slash but without a query or hash. For this repository: `https://abubaca4.github.io/folio-reader/`. Add `http://localhost:5173/` only if you want to test login locally on that port.
 3. Under **API permissions → Microsoft Graph → Delegated permissions**, configure `Files.ReadWrite.AppFolder`. Add `Files.Read` if you want to browse outside the app folder, and `Files.ReadWrite` if you want to edit files outside it. Folio Reader requests only the scopes for the selected mode. Sign-in uses Authorization Code with PKCE; no client secret, tenant ID, or object ID is needed in the app.
-4. Use the **Application (client) ID**. For GitHub Pages, set repository **Settings → Secrets and variables → Actions → Variables → `VITE_ONEDRIVE_CLIENT_ID`**, then run the Pages workflow to rebuild. For a local build, set `VITE_ONEDRIVE_CLIENT_ID=<application-client-id>` in `.env.local`. This ID is public; you can also enter it manually in the connection form.
+4. Use the **Application (client) ID**. For GitHub Pages, set repository **Settings → Secrets and variables → Actions → Variables → `VITE_ONEDRIVE_CLIENT_ID`**, then run the Pages workflow to rebuild. For a local build, set `VITE_ONEDRIVE_CLIENT_ID=<application-client-id>` in `.env.local`. This ID is public; you can also enter it manually in the connection form. The client-ID field is hidden by default — enable **Settings → Show cloud app key fields (Dropbox / OneDrive)** to reveal it.
 5. In Folio Reader, choose **Library → Menu → Cloud Connections → Add connection → OneDrive** and select the book location. To sync progress, bookmarks, and settings, select OneDrive separately as the active sync backend.
 
 - **App folder (default):** The reader requests only `Files.ReadWrite.AppFolder` for Graph. Books are writable under `Apps/<app name>/Books`; the reader creates that folder and any configured book subfolder on first use. Sync files are outside the `Books` tree. Uploads up to 250 MB use a single Graph PUT; larger uploads use resumable Graph upload sessions with fragment retry/resync. If Microsoft denies a session in app-folder mode, the reader reports the error without requesting broader access.
@@ -134,9 +139,13 @@ location /webdav/ {
 
 ## Deploying to GitHub Pages
 
-This repository includes [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml), which automatically runs `npm run typecheck`, `npm test`, `npm run build`, and publishes `dist/` on pushes to `main`/`master` that modify app files (or when triggered manually via **workflow_dispatch**). Docs-only and script-only changes (`*.md`, `docs/**`, `scripts/**`) do not trigger deployments.
+This repository includes [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml), which runs `npm run typecheck`, `npm test`, and `npm run build` on pull requests (checks only, no deploy) and on pushes to `main`/`master` that modify app files (publishing `dist/`), or when triggered manually via **workflow_dispatch**. Docs-only and script-only changes (`*.md`, `docs/**`, `scripts/**`) do not trigger push deployments.
 
 1. In your GitHub repository, open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**.
-2. *(Optional)* To bake in a default public Dropbox App key, add a repository variable named `VITE_DROPBOX_APP_KEY` under **Settings → Secrets and variables → Actions → Variables** (users can also enter or override the App key at runtime in Folio Reader's Settings).
+2. *(Optional)* To bake in a default public Dropbox App key, add a repository variable named `VITE_DROPBOX_APP_KEY` under **Settings → Secrets and variables → Actions → Variables** (users can also enter or override the App key at runtime in the Cloud Connections form).
 3. In the [Dropbox App Console](https://www.dropbox.com/developers/apps) under **OAuth 2 → Redirect URIs**, add your published GitHub Pages URL (with trailing slash), for example:
    `https://<username>.github.io/<repo-name>/`
+
+## Roadmap & Future Work
+
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the phased blueprint beyond the current web PWA: lazy WASM `.7z` / `.rar` archives and stress testing (Phase 5), additional browser-compatible providers (Google Drive `drive.appdata` sync-only, S3-compatible, pCloud), and a future Tauri v2 native build (Desktop + Android) sharing the same frontend. [`AGENTS.md`](AGENTS.md) is the detailed architectural specification the implementation follows.

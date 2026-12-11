@@ -7,6 +7,9 @@
 
 ## Active Work Plan (File-Level)
 
+- [x] README audit against current `master` (`0.43.10`): user asked whether README matches the project's current state; fix/supplement where stale (docs-only, no version bump).
+  - [x] `README.md` — browser-support claim (Safari dropped; Chromium + Firefox per AGENTS), Key Features gaps (line stepping + anchor preservation, synced custom assets, WebDAV/OneDrive beside Dropbox, resumable downloads/cover thumbnails/metadata catalog/ZIP codepage), development commands (`build:analyze`, `gen:test-books`, gated dev test-books), Dropbox subfolder preset `Books` + hidden app-key toggle + permissions wording, OneDrive hidden client-ID note, Pages workflow PR-checks trigger, roadmap pointer.
+  - [x] Verify links/paths and `git diff --check`; commit as `docs:` (no version bump).
 - [x] Cloud upload picker prompts for media permissions on Firefox Android (`0.43.10`): user report — tapping Upload in the cloud browser made Android ask for audio/microphone rights for the app. Investigation: no media API (`getUserMedia`/`mediaDevices`/`MediaRecorder`/`AudioContext`/`SpeechRecognition`, `capture=`, `showOpenFilePicker`) exists in any commit on any branch, in dependencies (incl. MSAL), or in the built bundle — the "Astra used a media API" theory does not hold. The one unrestricted file input in the app is the cloud upload picker (`CloudBrowserView.tsx`, added in `cbd9c95`): without `accept`, Android receives a `*/*` picker intent incl. media categories and prompts for media access. Fix: give it the same book-extension `accept` as the library picker.
   - [x] `src/components/library/CloudBrowserView.tsx` — add `accept=".fb2,.epub,.zip,.fb2.zip"` to the upload file input.
   - [x] `src/components/LibraryView.test.ts` — assert the upload input carries the book-extension accept.
