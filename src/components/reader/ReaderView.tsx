@@ -1105,10 +1105,13 @@ export function ReaderView({
     (book ? findTocTitle(book.toc, chapterIndex) : undefined) ||
     t('reader.chapterOf', { current: chapterIndex + 1, total: Math.max(1, book?.chapterCount ?? 1) });
 
-  const headerIndicator =
-    settings.readingMode === 'paginated' && location
-      ? `[${location.pageInChapter}/${location.totalPagesInChapter}] ${currentChapterTitle}`
-      : `[${chapterIndex + 1}/${Math.max(1, book?.chapterCount ?? 1)}] ${currentChapterTitle}`;
+  // Page-in-chapter in every mode (AlReader-style): paginated emits its
+  // real screenful count, scroll modes emit the virtual page from
+  // chapter metrics. Chapter number/count remains a fallback before the
+  // first location arrives.
+  const headerIndicator = location
+    ? `[${location.pageInChapter}/${location.totalPagesInChapter}] ${currentChapterTitle}`
+    : `[${chapterIndex + 1}/${Math.max(1, book?.chapterCount ?? 1)}] ${currentChapterTitle}`;
 
   const layoutSignature = [
     settings.typography.body.fontFamily,

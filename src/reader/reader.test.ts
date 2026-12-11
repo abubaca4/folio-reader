@@ -50,6 +50,7 @@ import {
   computeGlobalPercent,
   getChapterTickPercents,
   getChapterTocStats,
+  getChapterVirtualPage,
   globalPercentToLocation,
   virtualPageToLocation,
 } from './chapterMetrics';
@@ -139,6 +140,12 @@ describe('reader metrics, anchoring, search & settings', () => {
       pageLength: 2,
     });
     expect(getChapterTickPercents(metrics)).toEqual([25, 75]);
+
+    // Scroll-mode header page-in-chapter (virtual pages from metrics).
+    expect(getChapterVirtualPage(metrics, 1, 0)).toEqual({ page: 1, total: 2 });
+    expect(getChapterVirtualPage(metrics, 1, 0.5)).toEqual({ page: 1, total: 2 });
+    expect(getChapterVirtualPage(metrics, 1, 1)).toEqual({ page: 2, total: 2 });
+    expect(getChapterVirtualPage(metrics, 0, 0.75)).toEqual({ page: 1, total: 1 });
   });
 
   it('resolves ReadingAnchor by chapterId even if new prologue shifts chapterIndex', () => {

@@ -6,7 +6,7 @@ import {
 
 } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
-import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import { type BookChapterMetrics, computeGlobalPercent, getChapterVirtualPage } from '@/reader/chapterMetrics';
 import {
   getDocumentMaxScroll,
   getDocumentScrollY,
@@ -162,14 +162,15 @@ export function ChapterScrollView({
     const anchor =
       captureCurrentAnchor() ??
       buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
+    const virtualPage = getChapterVirtualPage(metrics, chapter.chapterIndex, fraction);
 
     onLocationChange({
       chapterIndex: chapter.chapterIndex,
       chapterTitle: chapter.title,
       chapterFraction: fraction,
       globalPercent,
-      pageInChapter: 1,
-      totalPagesInChapter: 1,
+      pageInChapter: virtualPage.page,
+      totalPagesInChapter: virtualPage.total,
       anchor,
     });
   }, [captureCurrentAnchor, chapter, metrics, onLocationChange]);

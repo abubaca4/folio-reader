@@ -10,7 +10,7 @@ import {
   loadBookChapter,
   prefetchAdjacentChapters,
 } from '@/reader/chapterLoader';
-import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import { type BookChapterMetrics, computeGlobalPercent, getChapterVirtualPage } from '@/reader/chapterMetrics';
 import {
   getDocumentScrollY,
   getDocumentViewportHeight,
@@ -383,14 +383,15 @@ export function ContinuousScrollView({
       const anchor: ReadingAnchor = sectionEl
         ? captureVerticalAnchor(sectionEl, visibleTop, chapter, globalPercent)
         : buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
+      const virtualPage = getChapterVirtualPage(metrics, targetIdx, fraction);
 
       onLocationChange({
         chapterIndex: targetIdx,
         chapterTitle: chapter.title,
         chapterFraction: fraction,
         globalPercent,
-        pageInChapter: 1,
-        totalPagesInChapter: 1,
+        pageInChapter: virtualPage.page,
+        totalPagesInChapter: virtualPage.total,
         anchor,
       });
     },
