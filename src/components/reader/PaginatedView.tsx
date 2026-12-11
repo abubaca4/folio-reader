@@ -203,15 +203,19 @@ export function PaginatedView({
   }, []);
 
   // Applies the pre-transition anchor snapshot once the stage size has
-  // settled: land on the SAME line (same column + within-column offset)
-  // in the new layout, so fullscreen entry and exit points coincide.
+  // settled. The page is re-formed canonically in the new layout (the
+  // browser's column breaks from the chapter start at the new page
+  // height): land at the START of the page containing the anchor line
+  // (offset 0) so the page is full and the anchor line sits in its upper
+  // part. Preserving the old within-column pixel offset instead left
+  // the page mostly empty after shrinking (the column remainder below
+  // the anchor is all that shows). A pending initial-navigation anchor
+  // outranks the snapshot: the snapshot's emit-based anchor may describe
+  // the wrong (pre-resolve) page landed with the default layout.
   const applyLayoutSnapshot = useCallback(() => {
     const snap = layoutSnapshotRef.current;
     layoutSnapshotRef.current = null;
     if (!snap || snap.chapterIndex !== chapter.chapterIndex) return;
-    // A pending initial-navigation anchor outranks the snapshot: the
-    // snapshot's emit-based anchor may describe the wrong (pre-resolve)
-    // page landed with the default pre-measure layout.
     const anchor = pendingAnchorRef.current?.anchor ?? snap.anchor ?? lastAnchorRef.current;
     if (!anchor) return;
     const resolved = resolveAnchorPosition({
@@ -222,7 +226,7 @@ export function PaginatedView({
     });
     if (resolved) {
       setPageIndex(Math.min(Math.max(0, totalPagesRef.current - 1), resolved.page));
-      setLineOffset(resolved.offsetPx);
+      setLineOffset(0);
     }
   }, [chapter.chapterIndex, resolveAnchorPosition, setLineOffset]);
 
