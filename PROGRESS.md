@@ -3,10 +3,13 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Merge history rows sharing one content hash (latest source wins) and re-resolve book identity by hash even when a pathHash-derived bookId already exists (baseline `56c5136`, `0.43.4`).
+- **Active Task**: Column paginated mode is the shipped `master` again (rolled back from the flow rewrite on user request; the flow work through `0.44.14` lives on `feature/flow-paginated`, the older offset attempt on `experiment/paginated-offset-fullscreen`, both preserved locally and on origin). Current fix (`0.43.5`): fullscreen-exit text disappearance — stage measurement now uses the >2×-screen clamp threshold (lagging `screen` reports during Firefox fullscreen transitions no longer truncate page height) and re-measures on window/visualViewport resize and 350ms after `fullscreenchange` settles.
 
 ## Active Work Plan (File-Level)
 
+- [x] `src/reader/scrollChrome.ts` — clamp stage size only beyond 2× the physical screen (lagging screen reports during fullscreen transitions must not truncate page height).
+- [x] `src/components/reader/PaginatedView.tsx` — re-measure stage on window/visualViewport resize and after `fullscreenchange` settles (immediate + next frame + 350ms), so a transiently mis-measured layout after exiting fullscreen corrects itself instead of sticking (text could disappear).
+- [x] Tests, `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — clamp regression tests (incl. lagging-report pass-through); bump patch and verify (MCP: fullscreen on/off returns to the exact page, turns exact).
 - [x] `src/components/LibraryView.tsx` — dedupe history rows by contentHash (fallback bookId), keeping the latest-opened row's source/icon and merging cached/pinned flags.
 - [x] `src/sync/{localHistory,syncEngine}.ts` — adopt the tier-1 contentHash match even when a pathHash-derived syncBookId already exists; drop the loser progress entry locally.
 - [x] Tests, `package.json`, `package-lock.json`, `PROGRESS.md` — regression coverage for duplicate-hash history merge and identity adoption; bump patch and verify.

@@ -162,12 +162,43 @@ export function PaginatedView({
   useLayoutEffect(() => {
     measureStage();
     const stage = stageRef.current;
-    if (!stage || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
+    if (!stage) return;
+    // ResizeObserver is the primary size signal, but Firefox fullscreen
+    // transitions can step through intermediate sizes (and lagging screen /
+    // visualViewport reports that skew clampToScreenSize) without a final
+    // RO delivery once the size settles. Re-measure on window/visualViewport
+    // resizes and after fullscreenchange settles so a transiently
+    // mis-measured layout is corrected instead of sticking (text could
+    // disappear after exiting fullscreen with the stale measured size).
+    const onResize = () => measureStage();
+    window.addEventListener('resize', onResize);
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    vv?.addEventListener('resize', onResize);
+    let delayedMeasure: number | null = null;
+    const onFullscreenChange = () => {
       measureStage();
-    });
-    ro.observe(stage);
-    return () => ro.disconnect();
+      requestAnimationFrame(() => measureStage());
+      if (delayedMeasure !== null) window.clearTimeout(delayedMeasure);
+      delayedMeasure = window.setTimeout(() => {
+        delayedMeasure = null;
+        measureStage();
+      }, 350);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        measureStage();
+      });
+      ro.observe(stage);
+    }
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', onResize);
+      vv?.removeEventListener('resize', onResize);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      if (delayedMeasure !== null) window.clearTimeout(delayedMeasure);
+    };
   }, [measureStage, layoutSignature]);
 
   const computePageCount = useCallback((): number => {

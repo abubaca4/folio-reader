@@ -60,13 +60,23 @@ export function scrollDocumentBy(deltaY: number, behavior: ScrollBehavior = 'smo
  * viewport to the whole document and may not restore it for the tab), which
  * would otherwise paginate against a taller-than-screen page.
  */
+const EXPANDED_VIEWPORT_FACTOR = 2;
+
 export function clampToScreenSize(width: number, height: number): [number, number] {
   if (typeof window === 'undefined' || typeof screen === 'undefined') return [width, height];
   const scale = window.visualViewport?.scale || 1;
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
   const maxWidth = screen.width > 0 ? screen.width / safeScale : width;
   const maxHeight = screen.height > 0 ? screen.height / safeScale : height;
-  return [Math.min(width, maxWidth), Math.min(height, maxHeight)];
+  // Only clamp sizes beyond EXPANDED_VIEWPORT_FACTOR× the physical screen
+  // (browser-expanded viewport from full-page screenshots). Lagging
+  // screen/visualViewport reports during fullscreen transitions must not
+  // truncate the measured stage height — that stranded the old column
+  // layout at a too-tall/short page size after exiting fullscreen.
+  return [
+    width > maxWidth * EXPANDED_VIEWPORT_FACTOR ? maxWidth : width,
+    height > maxHeight * EXPANDED_VIEWPORT_FACTOR ? maxHeight : height,
+  ];
 }
 
 export function getDocumentViewportHeight(): number {
