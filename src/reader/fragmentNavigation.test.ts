@@ -35,17 +35,21 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
     const previousSettings = loadReaderSettings();
     saveReaderSettings({ ...previousSettings, readingMode });
     const host = document.body.appendChild(document.createElement('div'));
-    const width = 400, stride = width + 32, chapterHeight = 1800;
+    const width = 400, chapterHeight = 1800;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains('paginated-stage')) return new DOMRect(0, 0, width, 500);
       const columns = this.closest<HTMLElement>('.paginated-columns');
-      const tx = Number(columns?.style.transform.match(/translate3d\((-?\d+)px/)?.[1] ?? 0);
+      const ty = Number(columns?.style.transform.match(/translate3d\([^,]+,\s*(-?[\d.]+)px/)?.[1] ?? 0);
       const section = this.closest<HTMLElement>('[data-continuous-chapter]');
       const chapterTop = Number(section?.dataset.continuousChapter ?? 0) * chapterHeight - getDocumentScrollY();
       const index = this.id === 'early' ? 1 : this.id === 'late:section' ? 3 : 0;
-      if (this.classList.contains('paginated-end-sentinel')) return new DOMRect(tx + 4 * stride, 0, 1, 1);
-      return columns ? new DOMRect(tx + index * stride, 0, width, 20)
-        : new DOMRect(0, chapterTop + index * 400, width, this === section ? chapterHeight : 20);
+      if (columns) {
+        if (this.getAttribute('data-testid') === 'reader-chapter-content') {
+          return new DOMRect(0, ty, width, 1600);
+        }
+        return new DOMRect(0, ty + index * 400, width, 20);
+      }
+      return new DOMRect(0, chapterTop + index * 400, width, this === section ? chapterHeight : 20);
     });
     vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
       return [this.getBoundingClientRect()] as unknown as DOMRectList;
@@ -70,7 +74,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
         await vi.waitFor(() => {
           if (readingMode === 'paginated') {
             expect(host.querySelector<HTMLElement>('.paginated-columns')?.style.transform)
-              .toBe(`translate3d(-${stride * page}px, 0, 0)`);
+              .toBe(`translate3d(0px, ${-page * 400}px, 0)`);
           } else {
             const start = readingMode === 'continuous-scroll' ? chapterHeight : 0;
             const targetTop = start + page * 400 - getDocumentScrollY();

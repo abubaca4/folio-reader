@@ -344,7 +344,7 @@ export interface ReadingAnchor {
 
 1. **Paginated Mode (1 page = 1 screen, zero vertical scroll)**:
 
-   * Renders only the active chapter, paginated into exact viewport-sized columns (`CSS multi-column` with `column-width` + `transform: translateX(...)` or measured viewport slices; measured stage size is clamped to the physical screen size so a browser-expanded viewport from a full-page screenshot cannot stretch pages taller than the screen).
+   * Renders only the active chapter in normal flow inside a viewport-sized overflow-hidden frame with measured stage size guarded against expanded-viewport blowups (only sizes beyond twice the physical screen are clamped, so a browser-expanded viewport from a full-page screenshot cannot stretch pages taller than the screen, while lagging `screen` reports during Firefox fullscreen transitions cannot truncate the page). Reading position is a single pixel scroll offset snapped to line tops (paginated mode is snapped scrolling, like scroll modes); page numbers are derived screenfuls for display/progress only. Page turns advance one screenful snapped to a line, the prev turn is the exact inverse of the next, the last page is a regular screenful (partial, empty below) and the following turn crosses chapters; returning across a boundary lands on the canonical last page (the deterministic snap sequence from chapter start), so back-and-forth at unchanged size is identity. The viewport height snaps down to a line bottom so no partial line peeks at the edge. Stage height/width changes (fullscreen/chrome) re-anchor the first visible line exactly. The previous CSS multi-column pagination (breaks tied to chapter start) was replaced because anchor-at-top after a resize necessarily yielded partial pages that persisted through subsequent turns.
 
    * **Page-turn animations**: Configurable (`Slide`, `Fade`, `Page Flip / Cover` — AlReader-style GPU-composited cover/shadow page turn using `transform`, `opacity`, and `box-shadow` — and `None / Instant`).
 
@@ -502,7 +502,7 @@ Inspired by classic AlReader ergonomics on mobile, redesigned cleanly for deskto
 
   * Floating modals for footnotes, search, TOC, jump-to, and book properties (or side-panel TOC).
 
-  * Full keyboard controls: `ArrowRight` / `Space` / `PageDown` (next page), `ArrowLeft` / `PageUp` (prev page), `Esc` (close active modal/overlay or exit fullscreen), `Ctrl/Cmd+F` (in-book search), `T` (TOC), `F` (fullscreen), `S` (manual sync).
+  * Full keyboard controls: `ArrowRight` / `Space` / `PageDown` (next page), `ArrowLeft` / `PageUp` (prev page), `ArrowDown` / `ArrowUp` (one line down/up in paginated mode; native scrolling in scroll modes), `Esc` (close active modal/overlay or exit fullscreen), `Ctrl/Cmd+F` (in-book search), `T` (TOC), `F` (fullscreen), `S` (manual sync). Desktop wheel stays page paging; `Alt`+wheel scrolls by whole lines in paginated mode, and a vertical touch drag anywhere except interactive targets/selection line-scrolls on mobile (stationary long-press still activates text selection).
 
 ## 7. Internationalization (i18n)
 

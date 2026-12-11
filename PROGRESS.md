@@ -3,9 +3,17 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Merge history rows sharing one content hash (latest source wins) and re-resolve book identity by hash even when a pathHash-derived bookId already exists (baseline `56c5136`, `0.43.4`).
+- **Active Task**: Flow-based paginated mode (`0.44.0`, grafted onto `0.43.4` + test fixes as a single clean commit after the experimental branch proved out scroll-snapped paging on the real book in MCP Edge/Firefox). Awaiting merge decision to `master`.
 
 ## Active Work Plan (File-Level)
+
+- [x] `src/components/reader/PaginatedView.tsx` — flow layout (no CSS columns/sentinel): position is a pixel scroll offset snapped to line tops via a cached line-range table; page turns/step lines/touch drag move by screenfuls/lines with exact prev/next inversion; last page is a regular partial screenful, next turn crosses chapters; returning across a boundary lands on the canonical last page (deterministic snap sequence from chapter start); viewport height snaps to a line bottom; resize/fullscreen preserves the first visible line via a synchronously captured anchor resolved in the final layout; footnote preview by visible flow range.
+- [x] `src/components/reader/ReaderView.tsx` — ArrowUp/ArrowDown request one-line steps in paginated mode (`turnRequest.lines`).
+- [x] `src/reader/scrollChrome.ts` — expanded-viewport clamp only beyond 2× physical screen (lagging `screen` reports during Firefox fullscreen transitions must not truncate page height); removed dead `normalizePagedOffset`.
+- [x] `src/reader/anchor.ts` — removed dead `capturePaginatedAnchor` (column-era capture; flow uses `captureVerticalAnchor`).
+- [x] `src/styles/app.css` — paginated container no longer multicol; removed dead sentinel rule; stage `touch-action: none` for vertical line drag.
+- [x] Tests — paginated suite rewritten for the flow model (Y-scroll transforms, content-height page counts, anchor/preservation/boundary regressions); column-era helpers' tests removed.
+- [x] `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump minor to `0.44.0`, run checks.
 
 - [x] `src/components/LibraryView.tsx` — dedupe history rows by contentHash (fallback bookId), keeping the latest-opened row's source/icon and merging cached/pinned flags.
 - [x] `src/sync/{localHistory,syncEngine}.ts` — adopt the tier-1 contentHash match even when a pathHash-derived syncBookId already exists; drop the loser progress entry locally.

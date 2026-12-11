@@ -187,7 +187,7 @@ export function ReaderView({
   const targetRevisionRef = useRef(0);
   const [continuousBaseChapter, setContinuousBaseChapter] = useState(0);
 
-  const [turnRequest, setTurnRequest] = useState<{ direction: 'prev' | 'next'; seq: number } | null>(
+  const [turnRequest, setTurnRequest] = useState<{ direction: 'prev' | 'next'; seq: number; lines?: number } | null>(
     null
   );
   const turnSeqRef = useRef(0);
@@ -950,9 +950,9 @@ export function ReaderView({
     [book, chapterIndex, settings.readingMode, updateSettings]
   );
 
-  const requestPageTurn = useCallback((direction: 'prev' | 'next') => {
+  const requestPageTurn = useCallback((direction: 'prev' | 'next', lines?: number) => {
     turnSeqRef.current += 1;
-    setTurnRequest({ direction, seq: turnSeqRef.current });
+    setTurnRequest({ direction, seq: turnSeqRef.current, ...(lines ? { lines } : {}) });
   }, []);
 
   const handleTapZone = useCallback(
@@ -1047,6 +1047,11 @@ export function ReaderView({
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         requestPageTurn('prev');
+      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && settings.readingMode === 'paginated') {
+        // Reserve line scrolling for ArrowUp/ArrowDown in paginated mode;
+        // scroll modes keep native arrow scrolling.
+        e.preventDefault();
+        requestPageTurn(e.key === 'ArrowDown' ? 'next' : 'prev', 1);
       } else if (e.key.toLowerCase() === 't') {
         e.preventDefault();
         setShowToc((v) => !v);
@@ -1073,6 +1078,7 @@ export function ReaderView({
     onFullscreenChange,
     requestPageTurn,
     handleManualSync,
+    settings.readingMode,
   ]);
 
   if (!book && !loading) {

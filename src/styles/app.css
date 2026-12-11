@@ -838,7 +838,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  touch-action: pan-y pinch-zoom;
+  touch-action: none;
 }
 
 .paginated-viewport {
@@ -847,7 +847,6 @@
 }
 
 .paginated-columns {
-  column-fill: auto;
   will-change: transform;
 }
 
@@ -954,14 +953,6 @@
   justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.paginated-end-sentinel {
-  display: inline-block;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .paginated-prose {
