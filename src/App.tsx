@@ -121,7 +121,12 @@ export function App({
   const [dismissOfflineBanner, setDismissOfflineBanner] = useState(false);
   const [isReaderFullscreen, setIsReaderFullscreen] = useState(false);
   const [isMobileCollapsible, setIsMobileCollapsible] = useState(false);
-  const [isDocumentScroll, setIsDocumentScroll] = useState(false);
+  // Derived synchronously from settings+route (not reported by ReaderView
+  // after the fact): the document-scroll shell class must flip in the
+  // SAME commit as the reading-mode change, otherwise scroll positions
+  // applied by the landing loop before the flip are reset to 0 by the
+  // layout change when the class lands a frame or two later.
+  const isDocumentScroll = route.name === 'reader' && settings.readingMode !== 'paginated';
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [hasCachedBook, setHasCachedBook] = useState(false);
   const [customAssetsRev, setCustomAssetsRev] = useState(0);
@@ -550,7 +555,6 @@ export function App({
   useEffect(() => {
     if (!isReaderRoute) {
       setIsMobileCollapsible(false);
-      setIsDocumentScroll(false);
       const shell = appShellRef.current;
       if (shell) {
         shell.classList.remove('mobile-chrome-hidden');
@@ -653,7 +657,6 @@ export function App({
             onFullscreenChange={handleFullscreenChange}
             appShellRef={appShellRef}
             onMobileCollapsibleChange={setIsMobileCollapsible}
-            onDocumentScrollChange={setIsDocumentScroll}
           />
         )}
 

@@ -149,18 +149,27 @@ export function ChapterScrollView({
         }
         return 0;
       };
-      // Retry across frames: on the switch commit the app shell may not yet
-      // have flipped to document-scroll (App state updates in a passive
-      // effect after this layout effect), so an immediate scroll can be
-      // clamped to 0 by the still-hidden overflow. Re-apply until it sticks.
+      // Retry across frames until the desired position is stable: on the
+      // switch commit layout is still settling (shell flip, chapter
+      // mount), so an immediate scroll can be clamped; and the top
+      // chrome inset is measured in a parent layout effect after this
+      // one, so a desired computed with inset 0 must be re-applied once
+      // the real inset lands (it shifts the landing by the header
+      // height — the chapter title otherwise ends up scrolled just
+      // under the header). Re-apply while the scroll does not stick OR
+      // the desired keeps changing.
       let attempts = 0;
+      let lastDesired: number | null = null;
       const applyTarget = () => {
         if (cancelled) return;
         const desired = computeDesired();
         if (desired === null) return;
         setDocumentScrollY(desired);
         lastScrollTopRef.current = getDocumentScrollY();
-        if (Math.abs(getDocumentScrollY() - desired) > 2 && attempts++ < 15) {
+        const sticks = Math.abs(getDocumentScrollY() - desired) <= 2;
+        const stable = lastDesired !== null && Math.abs(desired - lastDesired) <= 2;
+        lastDesired = desired;
+        if ((!sticks || !stable) && attempts++ < 30) {
           rafId = requestAnimationFrame(applyTarget);
         }
       };

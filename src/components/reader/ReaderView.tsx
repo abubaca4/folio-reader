@@ -123,7 +123,6 @@ export interface ReaderViewProps {
   onFullscreenChange: (fullscreen: boolean) => void;
   appShellRef?: { current: HTMLDivElement | null };
   onMobileCollapsibleChange?: (collapsible: boolean) => void;
-  onDocumentScrollChange?: (documentScroll: boolean) => void;
   remoteStateCandidate?: BookStateRecord | null;
 }
 
@@ -155,7 +154,6 @@ export function ReaderView({
   onFullscreenChange,
   appShellRef,
   onMobileCollapsibleChange,
-  onDocumentScrollChange,
   remoteStateCandidate,
 }: ReaderViewProps) {
   const { t, preference, setPreference } = useI18n();
@@ -308,12 +306,14 @@ export function ReaderView({
     onMobileCollapsibleChange?.(isMobileCollapsible);
   }, [isMobileCollapsible, onMobileCollapsibleChange]);
 
+  // App derives its document-scroll shell class synchronously from
+  // settings+route; this effect only resets the document scroll when
+  // entering paginated mode (which positions by transform, not scroll).
   useEffect(() => {
-    onDocumentScrollChange?.(isDocumentScroll);
     if (!isDocumentScroll) {
       setDocumentScrollY(0);
     }
-  }, [isDocumentScroll, onDocumentScrollChange]);
+  }, [isDocumentScroll]);
 
   useLayoutEffect(() => {
     const target = appShellRef?.current ?? readerShellRef.current;

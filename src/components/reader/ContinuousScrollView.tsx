@@ -197,14 +197,19 @@ export function ContinuousScrollView({
   // a rAF chain driven purely by refs, not by layout-effect cleanup cycles.
   const pendingLoopRafRef = useRef<number | null>(null);
   const pendingLoopFramesRef = useRef(0);
-  // Top chrome inset frozen at navigation registration: the header
-  // measurement lands in a parent layout effect after the landing kick,
-  // and a mid-landing inset flip (0 -> measured) would shift the desired
-  // scroll by the inset amount and destabilize the landing.
-  const pendingInsetRef = useRef(0);
+  const topInsetRef = useRef(getTopChromeInset);
+  topInsetRef.current = getTopChromeInset;
   const heightsStampRef = useRef(0);
   const pendingTickRef = useRef<((fromRaf?: boolean) => void) | null>(null);
   const pendingDeadlineRef = useRef(0);
+  // Post-landing watch: after the pending target clears, the browser's
+  // native scroll adjustment can still teleport the scroll (even to 0
+  // after a paginated->continuous switch, where the anchor was picked
+  // while the document sat at scroll 0). For a short window the tick
+  // loop keeps re-asserting the landed position if the scroll deviates
+  // without user intent; any wheel/touch/key scroll cancels the watch.
+  const landingWatchRef = useRef<{ desired: number; stamp: number; until: number; startedAt: number } | null>(null);
+  const userScrollIntentRef = useRef(0);
   const emitLocationRef = useRef<((idx: number) => void) | null>(null);
   const bookRef = useRef(book);
   bookRef.current = book;
@@ -250,7 +255,7 @@ export function ContinuousScrollView({
     pendingStableHeightsRef.current = null;
     pendingLoopFramesRef.current = 0;
     pendingDeadlineRef.current = Date.now() + 3000;
-    pendingInsetRef.current = getTopChromeInset?.() ?? 0;
+    landingWatchRef.current = null;
     anchorStabilizeRef.current = null;
     effectiveActiveChapter = initialChapterIndex;
     if (activeChapterIndex !== initialChapterIndex) {
@@ -458,7 +463,32 @@ export function ContinuousScrollView({
 
   pendingTickRef.current = (fromRaf = false) => {
     const pending = pendingScrollTargetRef.current;
-    if (!pending) return;
+    if (!pending) {
+      // Landing watch (see landingWatchRef): re-assert the landed
+      // position if the browser's native adjustment teleports the scroll
+      // shortly after the landing stabilized.
+      const watch = landingWatchRef.current;
+      if (!watch) return;
+      const now = Date.now();
+      if (now > watch.until || userScrollIntentRef.current >= watch.startedAt) {
+        landingWatchRef.current = null;
+        return;
+      }
+      const stamp = heightsStampRef.current;
+      if (stamp !== watch.stamp) {
+        watch.stamp = stamp;
+        watch.until = now + 1000;
+      }
+      // Only correct large teleports (native resets go to the pre-jump
+      // position or 0 — thousands of px away); ordinary user/programmatic
+      // scrolling near the landing is left alone.
+      if (Math.abs(getDocumentScrollY() - watch.desired) > 2000) {
+        setDocumentScrollY(watch.desired);
+        lastScrollTopRef.current = getDocumentScrollY();
+      }
+      schedulePendingTick();
+      return;
+    }
     const scroller = scrollerRef.current;
     if (!scroller) {
       schedulePendingTick();
@@ -494,7 +524,7 @@ export function ContinuousScrollView({
       anchorStabilizeRef.current = null;
       const viewportH = getDocumentViewportHeight();
       const scrollY = getDocumentScrollY();
-      const visibleTop = Math.max(pendingInsetRef.current, scroller.getBoundingClientRect().top);
+      const visibleTop = Math.max(topInsetRef.current?.() ?? 0, scroller.getBoundingClientRect().top);
       let desired: number;
       if (pending.kind === 'end') {
         const sRect = sectionEl.getBoundingClientRect();
@@ -562,12 +592,14 @@ export function ContinuousScrollView({
       const stamp = heightsStampRef.current;
       // A single stable pair is not enough: the browser's native
       // post-layout scroll adjustment can teleport the scroll back toward
-      // the pre-jump position a frame or two after an early stable pair
-      // (neighbor chapter load/image hydration shifting the layout), and
-      // the probe then reverts the active chapter. Require the landing
-      // to sit perfectly still — same desired, unchanged heights, and
-      // the scroll already there before this tick (no corrective move
-      // needed) — for several consecutive frames.
+      // the pre-jump position (even to 0 after a paginated->continuous
+      // switch, where the anchor was picked at scroll 0) a few frames
+      // after an early stable pair, as neighbor chapters load and images
+      // hydrate; the scroll probe then reverts the active chapter. So
+      // require the landing to sit perfectly still — same desired,
+      // unchanged heights, scroll already there before the tick — for
+      // 30 consecutive RAF frames (~0.5s): any teleport or layout shift
+      // resets the count and the loop re-asserts the landing.
       if (
         prevDesired !== null &&
         prevHeights === stamp &&
@@ -575,12 +607,19 @@ export function ContinuousScrollView({
         Math.abs(scrollY - desired) <= 2
       ) {
         if (fromRaf) pendingStableCountRef.current += 1;
-        if (pendingStableCountRef.current >= 8) {
+        if (pendingStableCountRef.current >= 30) {
           pendingScrollTargetRef.current = null;
           pendingStableDesiredRef.current = null;
           pendingStableHeightsRef.current = null;
           pendingStableCountRef.current = 0;
+          landingWatchRef.current = {
+            desired,
+            stamp: heightsStampRef.current,
+            until: Date.now() + 2000,
+            startedAt: Date.now(),
+          };
           emitLocationRef.current?.(targetIdx);
+          schedulePendingTick();
           return;
         }
       } else {
@@ -606,6 +645,29 @@ export function ContinuousScrollView({
           cancelAnimationFrame(pendingLoopRafRef.current);
           pendingLoopRafRef.current = null;
         }
+      };
+    }, []);
+
+    // User scroll intent cancels the post-landing watch (the user is
+    // deliberately scrolling away from the landed position).
+    useEffect(() => {
+      const mark = () => {
+        userScrollIntentRef.current = Date.now();
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'PageDown' || e.key === 'PageUp' || e.key === ' ') {
+          mark();
+        }
+      };
+      window.addEventListener('wheel', mark, { passive: true });
+      window.addEventListener('touchstart', mark, { passive: true });
+      window.addEventListener('pointerdown', mark, { passive: true });
+      window.addEventListener('keydown', onKey);
+      return () => {
+        window.removeEventListener('wheel', mark);
+        window.removeEventListener('touchstart', mark);
+        window.removeEventListener('pointerdown', mark);
+        window.removeEventListener('keydown', onKey);
       };
     }, []);
 
