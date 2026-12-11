@@ -183,6 +183,22 @@ export function ContinuousScrollView({
   const windowStart = Math.max(0, effectiveActiveChapter - 1);
   const windowEnd = Math.min(Math.max(0, book.chapterCount - 1), effectiveActiveChapter + 1);
 
+  // Guarantee the render-phase sync above actually lands in state: if a
+  // render-phase update is dropped by the framework, activeChapterIndex
+  // would stay behind forever (revision already consumed, window stuck at
+  // the old chapters while ReaderView shows the target chapter). While a
+  // navigation target is pending, converge state to the prop in a layout
+  // effect; free scrolling (pending cleared) is unaffected.
+  useLayoutEffect(() => {
+    if (
+      pendingScrollTargetRef.current !== null &&
+      pendingScrollTargetRef.current.chapterIndex === initialChapterIndex &&
+      activeChapterIndex !== initialChapterIndex
+    ) {
+      setActiveChapterIndex(initialChapterIndex);
+    }
+  }, [activeChapterIndex, initialChapterIndex]);
+
   const getChapterHeight = useCallback(
     (idx: number) => measuredHeightsRef.current.get(idx) ?? estimateChapterHeight(metrics, idx),
     [metrics]
@@ -369,7 +385,7 @@ export function ContinuousScrollView({
       } else if (pending.kind === 'anchor' || pending.kind === 'fragment') {
         const rect = measureReaderTarget(sectionEl, pending);
         if (rect) {
-          desired = Math.max(0, scrollY + (rect.top - visibleTop) - 12);
+          desired = Math.max(0, scrollY + (rect.top - visibleTop));
         } else {
           const sRect = sectionEl.getBoundingClientRect();
           desired = Math.max(0, scrollY + (sRect.top - visibleTop));

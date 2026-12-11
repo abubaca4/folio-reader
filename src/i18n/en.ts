@@ -243,6 +243,8 @@ export const en = {
   'reader.tocShort': 'TOC',
   'reader.bookmarkShort': 'Bookmark',
   'reader.tocEmpty': 'No table of contents entries.',
+  'reader.tocSearchPlaceholder': 'Search chapters…',
+  'reader.tocSearchEmpty': 'No chapters match the search.',
   'reader.expandAll': 'Expand All',
   'reader.collapseAll': 'Collapse All',
   'reader.tocEntryStats': 'p. {page} • {percent}% • {length} pp.',

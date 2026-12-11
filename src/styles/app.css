@@ -1684,6 +1684,15 @@
   gap: 8px;
 }
 
+.toc-search-row {
+  margin-bottom: 8px;
+}
+
+.toc-search-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .toc-root > .toc-list {
   margin-left: 0;
 }

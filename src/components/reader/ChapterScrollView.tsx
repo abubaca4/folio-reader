@@ -145,7 +145,7 @@ export function ChapterScrollView({
         if ((initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') && prose) {
           const rect = measureReaderTarget(prose, initialTarget);
           const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
-          return rect ? Math.max(0, getDocumentScrollY() + (rect.top - visibleTop) - 12) : 0;
+          return rect ? Math.max(0, getDocumentScrollY() + (rect.top - visibleTop)) : 0;
         }
         return 0;
       };

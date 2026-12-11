@@ -247,6 +247,8 @@ export const ru: Record<TranslationKey, string> = {
   'reader.tocShort': 'Оглавл.',
   'reader.bookmarkShort': 'Закладка',
   'reader.tocEmpty': 'Оглавление отсутствует.',
+  'reader.tocSearchPlaceholder': 'Поиск глав…',
+  'reader.tocSearchEmpty': 'Главы не найдены.',
   'reader.expandAll': 'Развернуть всё',
   'reader.collapseAll': 'Свернуть всё',
   'reader.tocEntryStats': 'с. {page} • {percent}% • {length} с.',

@@ -149,6 +149,13 @@ export default defineConfig(({ mode }) => {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'],
         globIgnores: ['stats.html'],
         navigateFallback: null,
+        // Self-cleaning updates: a new SW activates and claims clients
+        // immediately (the page reloads once via controllerchange in
+        // main.tsx) and outdated precaches are deleted, so a long-lived
+        // tab can never pin an old bundle indefinitely.
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
       },
     }),
   ];

@@ -37,7 +37,11 @@ export function setDocumentScrollY(top: number): void {
   if (typeof window === 'undefined') return;
   const targetY = Math.max(0, Math.round(top));
   if (typeof window.scrollTo === 'function') {
-    window.scrollTo({ top: targetY, behavior: 'auto' });
+    // 'instant', not 'auto': Firefox's general.smoothScroll pref animates
+    // 'auto' programmatic scrolls, which over book-length distances in
+    // continuous mode fights the scroll handlers and never lands. Callers
+    // of this helper always want immediate positioning.
+    window.scrollTo({ top: targetY, behavior: 'instant' });
   }
   if (document.documentElement) {
     document.documentElement.scrollTop = targetY;

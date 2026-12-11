@@ -449,13 +449,13 @@ describe('reader metrics, anchoring, search & settings', () => {
         closeBtn?.click();
       };
 
-      // 1) Switch Paginated -> Chapter Scroll: should scroll window immediately to block 2 (y = 2*300 + 20 = 620 -> scrollY = 608).
+      // 1) Switch Paginated -> Chapter Scroll: should scroll window immediately to block 2 (y = 2*300 + 20 = 620 -> scrollY = 620).
       await switchMode('chapter-scroll');
       await flush(40);
 
       const chScroll = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       expect(chScroll).not.toBeNull();
-      expect(getDocumentScrollY()).toBe(608);
+      expect(getDocumentScrollY()).toBe(620);
 
       // 2) Scroll Chapter Scroll to block 1 (y = 320) WITHOUT firing scroll event (simulating rapid switch before RAF),
       // then switch Chapter Scroll -> Continuous Scroll: live anchor must capture block 1 and scroll Continuous to it!
@@ -465,7 +465,7 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       const contScroll = host.querySelector('[data-testid="continuous-scroll-reader"]') as HTMLElement;
       expect(contScroll).not.toBeNull();
-      expect(getDocumentScrollY()).toBe(308);
+      expect(getDocumentScrollY()).toBe(320);
 
       // 3) Scroll Continuous Scroll into Chapter 1, block 1 (chOffset=900 + 1*300 + 20 - 12 = 1208) WITHOUT firing scroll event,
       // then switch Continuous Scroll -> Paginated: live anchor must capture Chapter 1 block 1 and open Paginated on page 2 (column 1)!
@@ -3037,6 +3037,21 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
       const lastCall = scrollIntoViewCalls[scrollIntoViewCalls.length - 1]!;
       expect(lastCall.el.textContent).toContain('Nested Leaf Chapter');
+
+      // Search filters the tree by title, keeping ancestors of matches.
+      const searchInput = host.querySelector<HTMLInputElement>('[data-testid="toc-search-input"]')!;
+      expect(searchInput).not.toBeNull();
+      searchInput.value = 'Nested';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+      const visibleTitles = Array.from(host.querySelectorAll('.toc-item-title')).map((el) => el.textContent);
+      expect(visibleTitles).toContain('Nested Leaf Chapter');
+      expect(visibleTitles).not.toContain('Top-Level Leaf Chapter');
+
+      searchInput.value = 'zzz-no-match';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(host.textContent).toContain('No chapters match');
     } finally {
       HTMLElement.prototype.scrollIntoView = origScrollIntoView;
       render(null, host);

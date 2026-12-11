@@ -36,6 +36,23 @@ function collectAncestorIdsForChapter(items: TocItem[], targetIdx: number, path:
   return null;
 }
 
+function filterTocItems(items: TocItem[], query: string): TocItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items;
+  const out: TocItem[] = [];
+  for (const item of items) {
+    if (item.title.toLowerCase().includes(q)) {
+      out.push(item);
+      continue;
+    }
+    const filteredChildren = filterTocItems(item.children, q);
+    if (filteredChildren.length > 0) {
+      out.push({ ...item, children: filteredChildren });
+    }
+  }
+  return out;
+}
+
 function hasChapterInSubtree(items: TocItem[], targetIdx: number): boolean {
   for (const item of items) {
     if (item.chapterIndex === targetIdx || hasChapterInSubtree(item.children, targetIdx)) {
@@ -146,6 +163,8 @@ export function TocModal({
 }: TocModalProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<'toc' | 'bookmarks'>('toc');
+  const [tocQuery, setTocQuery] = useState('');
+  const filteredToc = useMemo(() => filterTocItems(book.toc, tocQuery), [book.toc, tocQuery]);
 
   const allExpandableIds = useMemo(() => {
     const s = new Set<string>();
@@ -165,6 +184,14 @@ export function TocModal({
     }
     return initial;
   });
+
+  // While searching, every ancestor of a match is expanded so results show.
+  const renderExpandedIds = useMemo(() => {
+    if (!tocQuery.trim()) return expandedIds;
+    const s = new Set<string>();
+    collectExpandableIds(filteredToc, s);
+    return s;
+  }, [tocQuery, filteredToc, expandedIds]);
 
   const tocScrollRef = useRef<HTMLDivElement>(null);
 
@@ -240,6 +267,18 @@ export function TocModal({
 
         {tab === 'toc' ? (
           <>
+            {book.toc.length > 0 && (
+              <div class="toc-search-row">
+                <input
+                  type="search"
+                  class="toc-search-input"
+                  data-testid="toc-search-input"
+                  placeholder={t('reader.tocSearchPlaceholder')}
+                  value={tocQuery}
+                  onInput={(e) => setTocQuery((e.currentTarget as HTMLInputElement).value)}
+                />
+              </div>
+            )}
             {allExpandableIds.size > 0 && (
               <div class="toc-controls-row">
                 <button
@@ -264,13 +303,15 @@ export function TocModal({
             <div class="modal-scroll-body" ref={tocScrollRef}>
               {book.toc.length === 0 ? (
                 <p class="muted">{t('reader.tocEmpty')}</p>
+              ) : filteredToc.length === 0 ? (
+                <p class="muted">{t('reader.tocSearchEmpty')}</p>
               ) : (
                 <div class="toc-root">
                   <TocBranch
-                    items={book.toc}
+                    items={filteredToc}
                     metrics={metrics}
                     currentChapterIndex={currentChapterIndex}
-                    expandedIds={expandedIds}
+                    expandedIds={renderExpandedIds}
                     onToggleExpand={toggleExpand}
                     onSelect={(idx, anchorId) => {
                       onSelectChapter(idx, anchorId);
