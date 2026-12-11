@@ -72,29 +72,62 @@ function MountedChapterSection({
     return () => registerRef(null);
   }, [registerRef]);
 
+  // Final occupied-height measure in a LAYOUT cleanup: runs synchronously
+  // during commit, before this section is detached and replaced by its
+  // spacer, so the recorded height (and the parent's stabilize capture of
+  // the active section's top) still describe the pre-eviction layout.
+  useLayoutEffect(() => {
+    return () => {
+      const el = sectionRef.current;
+      if (el && chapter) {
+        onHeightMeasured(chapter.chapterIndex, measureOccupied(el));
+      }
+    };
+  }, [chapter, onHeightMeasured]);
+
+  // Border-box height is the spacer unit: measuring to the next sibling
+  // (including collapsed margins) overshoots when the next section is a
+  // loading placeholder or mid-mount, shifting everything below. The
+  // ~1-line margin-collapse difference at eviction is absorbed by the
+  // anchor stabilizer in the same commit.
+  const measureOccupied = (el: HTMLElement): number => el.offsetHeight;
+
   useEffect(() => {
     const el = sectionRef.current;
     if (!el || !chapter) return;
 
     const cleanupImages = hydrateChapterImages(el, book.pathHash, () => {
       if (sectionRef.current) {
-        onHeightMeasured(chapter.chapterIndex, sectionRef.current.offsetHeight);
+        onHeightMeasured(chapter.chapterIndex, measureOccupied(sectionRef.current));
       }
     });
 
-    onHeightMeasured(chapter.chapterIndex, el.offsetHeight);
+    onHeightMeasured(chapter.chapterIndex, measureOccupied(el));
     if (typeof ResizeObserver === 'undefined') {
-      return cleanupImages;
+      return () => {
+        if (sectionRef.current) {
+          onHeightMeasured(chapter.chapterIndex, measureOccupied(sectionRef.current));
+        }
+        cleanupImages();
+      };
     }
 
     const ro = new ResizeObserver(() => {
       if (sectionRef.current) {
-        onHeightMeasured(chapter.chapterIndex, sectionRef.current.offsetHeight);
+        onHeightMeasured(chapter.chapterIndex, measureOccupied(sectionRef.current));
       }
     });
     ro.observe(el);
 
     return () => {
+      // Final measure before unmount: the spacer replacing this section
+      // (window eviction) must use the height the content actually occupied
+      // at eviction time, not an earlier ResizeObserver sample taken before
+      // fonts/images settled — otherwise everything below shifts by the
+      // difference (visible jerk when crossing chapter boundaries).
+      if (sectionRef.current) {
+        onHeightMeasured(chapter.chapterIndex, measureOccupied(sectionRef.current));
+      }
       cleanupImages();
       ro.disconnect();
     };
