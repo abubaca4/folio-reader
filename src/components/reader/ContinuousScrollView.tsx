@@ -514,7 +514,11 @@ export function ContinuousScrollView({
       // Waiting for the target chapter to load/mount; sections register
       // via callback refs in the commit they mount and the loop simply
       // re-checks next frame. A failed load releases the target from the
-      // load effect's catch handler.
+      // load effect's catch handler. The deadline extends while waiting:
+      // a slow OPFS/worker chapter load on a real device must not expire
+      // the landing before the chapter even arrives (that left the
+      // scroll at 0 in front of the top spacer — the blank page).
+      pendingDeadlineRef.current = Date.now() + 3000;
       pendingStableDesiredRef.current = null;
       pendingStableHeightsRef.current = null;
       schedulePendingTick();
@@ -648,11 +652,17 @@ export function ContinuousScrollView({
       };
     }, []);
 
-    // User scroll intent cancels the post-landing watch (the user is
-    // deliberately scrolling away from the landed position).
+    // User scroll intent cancels the landing loop and the post-landing
+    // watch (the user is deliberately scrolling/turning away from the
+    // landed position; the loop must not fight them back to it).
     useEffect(() => {
       const mark = () => {
         userScrollIntentRef.current = Date.now();
+        pendingScrollTargetRef.current = null;
+        pendingStableDesiredRef.current = null;
+        pendingStableHeightsRef.current = null;
+        pendingStableCountRef.current = 0;
+        landingWatchRef.current = null;
       };
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'PageDown' || e.key === 'PageUp' || e.key === ' ') {
