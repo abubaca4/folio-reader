@@ -2974,6 +2974,11 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     const host = document.createElement('div');
     document.body.appendChild(host);
+    const scrollIntoViewCalls: Array<{ el: HTMLElement; opts?: ScrollIntoViewOptions }> = [];
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (opts?: ScrollIntoViewOptions) {
+      scrollIntoViewCalls.push({ el: this, opts });
+    };
     try {
       // 1) Flat TOC: zero toggle carets, zero spacers, zero leaf dots, zero nested lists, 2-line metadata
       render(
@@ -2998,6 +3003,12 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(firstBtn.querySelector('.toc-item-title')?.textContent).toContain('Without Ellipsis');
       const metas = Array.from(firstBtn.querySelectorAll('.toc-item-meta')).map((el) => el.textContent);
       expect(metas).toEqual(['16 pp.', '0.0%, p. 1']);
+      // Opening the TOC scrolls the current chapter into view.
+      await vi.waitFor(() => {
+        expect(scrollIntoViewCalls.length).toBeGreaterThan(0);
+      });
+      expect(scrollIntoViewCalls[0]!.el.classList.contains('toc-item-active')).toBe(true);
+      expect(scrollIntoViewCalls[0]!.opts?.block).toBe('center');
 
       // 2) Hierarchical TOC: caret only on parent node, nested list indented, nested leaf has bullet dot
       render(null, host);
@@ -3020,7 +3031,14 @@ describe('reader metrics, anchoring, search & settings', () => {
       const dots = host.querySelectorAll('.toc-leaf-dot');
       expect(dots).toHaveLength(1);
       expect(dots[0]?.textContent).toBe('•');
+      // Nested current chapter is scrolled into view as well.
+      await vi.waitFor(() => {
+        expect(scrollIntoViewCalls.length).toBeGreaterThan(1);
+      });
+      const lastCall = scrollIntoViewCalls[scrollIntoViewCalls.length - 1]!;
+      expect(lastCall.el.textContent).toContain('Nested Leaf Chapter');
     } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
       render(null, host);
       host.remove();
     }

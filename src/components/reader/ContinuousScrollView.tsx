@@ -342,52 +342,73 @@ export function ContinuousScrollView({
     const scroller = scrollerRef.current;
     if (!scroller) return;
 
-    const pending = pendingScrollTargetRef.current;
-    if (!pending) return;
+    let rafId: number | null = null;
+    let cancelled = false;
+    const applyPending = (attempts: number): void => {
+      if (cancelled) return;
+      const pending = pendingScrollTargetRef.current;
+      if (!pending) return;
 
-    const targetChapter = loadedChapters.get(activeChapterIndex);
-    const sectionEl = sectionRefs.current.get(activeChapterIndex);
-    if (!targetChapter || !sectionEl) return;
+      const targetChapter = loadedChapters.get(activeChapterIndex);
+      const sectionEl = sectionRefs.current.get(activeChapterIndex);
+      if (!targetChapter || !sectionEl) return;
 
-    anchorStabilizeRef.current = null;
-    const viewportH = getDocumentViewportHeight();
-    const scrollY = getDocumentScrollY();
-    const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
-    if (pending.kind === 'end') {
-      const sRect = sectionEl.getBoundingClientRect();
-      setDocumentScrollY(Math.max(0, scrollY + (sRect.bottom - viewportH)));
-    } else if (pending.kind === 'fraction') {
-      const sRect = sectionEl.getBoundingClientRect();
-      const frac = Math.max(0, Math.min(1, pending.fraction ?? 0));
-      const offset = frac * Math.max(0, sRect.height - viewportH * 0.5);
-      setDocumentScrollY(Math.max(0, scrollY + (sRect.top - visibleTop) + offset));
-    } else if (pending.kind === 'anchor' || pending.kind === 'fragment') {
-      const rect = measureReaderTarget(sectionEl, pending);
-      if (rect) {
-        setDocumentScrollY(Math.max(0, scrollY + (rect.top - visibleTop) - 12));
+      anchorStabilizeRef.current = null;
+      const viewportH = getDocumentViewportHeight();
+      const scrollY = getDocumentScrollY();
+      const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
+      let desired: number;
+      if (pending.kind === 'end') {
+        const sRect = sectionEl.getBoundingClientRect();
+        desired = Math.max(0, scrollY + (sRect.bottom - viewportH));
+      } else if (pending.kind === 'fraction') {
+        const sRect = sectionEl.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, pending.fraction ?? 0));
+        const offset = frac * Math.max(0, sRect.height - viewportH * 0.5);
+        desired = Math.max(0, scrollY + (sRect.top - visibleTop) + offset);
+      } else if (pending.kind === 'anchor' || pending.kind === 'fragment') {
+        const rect = measureReaderTarget(sectionEl, pending);
+        if (rect) {
+          desired = Math.max(0, scrollY + (rect.top - visibleTop) - 12);
+        } else {
+          const sRect = sectionEl.getBoundingClientRect();
+          desired = Math.max(0, scrollY + (sRect.top - visibleTop));
+        }
       } else {
         const sRect = sectionEl.getBoundingClientRect();
-        setDocumentScrollY(Math.max(0, scrollY + (sRect.top - visibleTop)));
+        desired = Math.max(0, scrollY + (sRect.top - visibleTop));
       }
-    } else {
-      const sRect = sectionEl.getBoundingClientRect();
-      setDocumentScrollY(Math.max(0, scrollY + (sRect.top - visibleTop)));
-    }
-    lastScrollTopRef.current = getDocumentScrollY();
+      setDocumentScrollY(desired);
+      lastScrollTopRef.current = getDocumentScrollY();
 
-    // Keep re-anchoring until every chapter in [windowStart .. activeChapterIndex] has settled,
-    // so an earlier chapter finishing after the target chapter cannot push the target off-screen.
-    let allPrecedingSettled = true;
-    for (let i = windowStart; i <= activeChapterIndex; i++) {
-      if (!settledChaptersRef.current.has(i)) {
-        allPrecedingSettled = false;
-        break;
+      // The app shell flips to document-scroll via a passive effect after
+      // this layout effect on mode switches; an immediate scroll can be
+      // clamped to the old position. Re-apply across frames until it sticks
+      // (recomputing from fresh rects each attempt keeps it self-correcting).
+      if (Math.abs(getDocumentScrollY() - desired) > 2 && attempts < 15) {
+        rafId = requestAnimationFrame(() => applyPending(attempts + 1));
+        return;
       }
-    }
-    if (allPrecedingSettled) {
-      pendingScrollTargetRef.current = null;
-    }
-    emitLocation(activeChapterIndex);
+
+      // Keep re-anchoring until every chapter in [windowStart .. activeChapterIndex] has settled,
+      // so an earlier chapter finishing after the target chapter cannot push the target off-screen.
+      let allPrecedingSettled = true;
+      for (let i = windowStart; i <= activeChapterIndex; i++) {
+        if (!settledChaptersRef.current.has(i)) {
+          allPrecedingSettled = false;
+          break;
+        }
+      }
+      if (allPrecedingSettled) {
+        pendingScrollTargetRef.current = null;
+      }
+      emitLocation(activeChapterIndex);
+    };
+    applyPending(0);
+    return () => {
+      cancelled = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, [activeChapterIndex, loadedChapters, windowStart, initialTarget, emitLocation, getTopChromeInset]);
 
   // Keep the user's current active section pinned visually when chapters/heights change above it.

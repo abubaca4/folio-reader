@@ -14,6 +14,7 @@
 - [x] `src/styles/app.css` — paginated container no longer multicol; removed dead sentinel rule; stage `touch-action: none` for vertical line drag.
 - [x] Tests — paginated suite rewritten for the flow model (Y-scroll transforms, content-height page counts, anchor/preservation/boundary regressions); column-era helpers' tests removed.
 - [x] `package.json`, `package-lock.json`, `PROGRESS.md`, `AGENTS.md` — bump minor to `0.44.0`, run checks.
+- [x] Mode-switch/jump scroll restoration race (`0.44.1`): `ChapterScrollView`/`ContinuousScrollView` target positioning ran in layout effects before App flipped `app-shell-document-scroll` (passive effect), so the browser clamped the scroll to 0 — paginated→chapter-scroll reset to chapter start, and continuous TOC jumps didn't move. Both now re-apply the computed scroll across frames until it sticks (pending cleared only once reached in continuous mode). TOC modal scrolls the current chapter into view on open/tab return. Verified live on the real book in MCP Firefox (switch preserves block, TOC lands scrolled to current chapter, continuous TOC jump lands on the target chapter).
 
 - [x] `src/components/LibraryView.tsx` — dedupe history rows by contentHash (fallback bookId), keeping the latest-opened row's source/icon and merging cached/pinned flags.
 - [x] `src/sync/{localHistory,syncEngine}.ts` — adopt the tier-1 contentHash match even when a pathHash-derived syncBookId already exists; drop the loser progress entry locally.

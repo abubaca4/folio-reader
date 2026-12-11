@@ -127,31 +127,51 @@ export function ChapterScrollView({
     const prose = proseRef.current;
     if (!scroller) return;
 
+    let rafId: number | null = null;
+    let cancelled = false;
     if (
       initialTarget.chapterIndex === chapter.chapterIndex &&
       appliedRevisionRef.current !== initialTarget.revision
     ) {
       appliedRevisionRef.current = initialTarget.revision;
-      if (initialTarget.kind === 'end') {
-        setDocumentScrollY(getDocumentMaxScroll());
-      } else if (initialTarget.kind === 'fraction') {
-        const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
-        setDocumentScrollY(Math.round(frac * getDocumentMaxScroll()));
-      } else if ((initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') && prose) {
-        const rect = measureReaderTarget(prose, initialTarget);
-        const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
-        if (rect) {
-          setDocumentScrollY(Math.max(0, getDocumentScrollY() + (rect.top - visibleTop) - 12));
-        } else {
-          setDocumentScrollY(0);
+      const computeDesired = (): number | null => {
+        if (initialTarget.kind === 'end') {
+          return getDocumentMaxScroll();
         }
-      } else {
-        setDocumentScrollY(0);
-      }
-      lastScrollTopRef.current = getDocumentScrollY();
+        if (initialTarget.kind === 'fraction') {
+          const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
+          return Math.round(frac * getDocumentMaxScroll());
+        }
+        if ((initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') && prose) {
+          const rect = measureReaderTarget(prose, initialTarget);
+          const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
+          return rect ? Math.max(0, getDocumentScrollY() + (rect.top - visibleTop) - 12) : 0;
+        }
+        return 0;
+      };
+      // Retry across frames: on the switch commit the app shell may not yet
+      // have flipped to document-scroll (App state updates in a passive
+      // effect after this layout effect), so an immediate scroll can be
+      // clamped to 0 by the still-hidden overflow. Re-apply until it sticks.
+      let attempts = 0;
+      const applyTarget = () => {
+        if (cancelled) return;
+        const desired = computeDesired();
+        if (desired === null) return;
+        setDocumentScrollY(desired);
+        lastScrollTopRef.current = getDocumentScrollY();
+        if (Math.abs(getDocumentScrollY() - desired) > 2 && attempts++ < 15) {
+          rafId = requestAnimationFrame(applyTarget);
+        }
+      };
+      applyTarget();
     }
 
     emitCurrentLocation();
+    return () => {
+      cancelled = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, [chapter, initialTarget, fontSize, emitCurrentLocation, getTopChromeInset]);
 
   useEffect(() => {
