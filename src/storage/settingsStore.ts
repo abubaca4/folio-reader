@@ -13,6 +13,7 @@ import type {
   DesktopMaxWidthMode,
   DeviceLocalSettings,
   FontStyleSettings,
+  MetadataCatalogSourceFlag,
   ReaderSettings,
   SyncedReaderSettings,
   SyncedTypographySettings,
@@ -154,6 +155,7 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
     textAlign: DEFAULT_TYPOGRAPHY.textAlign,
     hyphenation: DEFAULT_TYPOGRAPHY.hyphenation,
   },
+  metadataCatalogSources: {},
 };
 
 export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
@@ -278,6 +280,39 @@ function sanitizeSyncedTypography(
   };
 }
 
+function sanitizeMetadataCatalogSources(
+  raw: Record<string, MetadataCatalogSourceFlag> | undefined
+): Record<string, MetadataCatalogSourceFlag> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, MetadataCatalogSourceFlag> = {};
+  for (const [key, entry] of Object.entries(raw)) {
+    if (!key.trim()) continue;
+    const e = entry as Partial<MetadataCatalogSourceFlag> | undefined;
+    if (!e || typeof e.enabled !== 'boolean') continue;
+    const updatedAt =
+      typeof e.updatedAt === 'number' && Number.isFinite(e.updatedAt) && e.updatedAt > 0
+        ? Math.floor(e.updatedAt)
+        : 0;
+    out[key] = { enabled: e.enabled, updatedAt };
+  }
+  return out;
+}
+
+/** Per-source newest-wins merge (remote wins ties) for catalog enable flags. */
+function mergeMetadataCatalogSourceFlags(
+  local: Record<string, MetadataCatalogSourceFlag> | undefined,
+  remote: Record<string, MetadataCatalogSourceFlag> | undefined
+): Record<string, MetadataCatalogSourceFlag> {
+  const merged = sanitizeMetadataCatalogSources(local);
+  for (const [key, entry] of Object.entries(sanitizeMetadataCatalogSources(remote))) {
+    const existing = merged[key];
+    if (!existing || entry.updatedAt >= existing.updatedAt) {
+      merged[key] = entry;
+    }
+  }
+  return merged;
+}
+
 function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined): SyncedReaderSettings {
   if (!raw) {
     return {
@@ -286,6 +321,7 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
       lightProfile: { ...THEME_PRESETS.day },
       darkProfile: { ...THEME_PRESETS.night },
       typography: sanitizeSyncedTypography(undefined),
+      metadataCatalogSources: {},
     };
   }
   const typography = sanitizeSyncedTypography(raw.typography);
@@ -331,6 +367,7 @@ function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined):
     lightProfile: sanitizeProfile(raw.lightProfile, THEME_PRESETS.day),
     darkProfile: sanitizeProfile(raw.darkProfile, THEME_PRESETS.night),
     typography,
+    metadataCatalogSources: sanitizeMetadataCatalogSources(raw.metadataCatalogSources),
   };
 }
 
@@ -482,6 +519,31 @@ export function saveSyncedSettings(synced: SyncedReaderSettings): void {
 }
 
 /**
+ * Records one source's extended-metadata-catalog enable status into synced
+ * settings (so the next settings push carries it through the active
+ * SyncProvider to other devices). A strictly older `updatedAt` than the
+ * stored entry is ignored; equal timestamps re-assert the flag.
+ */
+export function recordMetadataCatalogSourceFlag(
+  sourceKey: string,
+  enabled: boolean,
+  updatedAt: number = Date.now()
+): void {
+  if (!sourceKey.trim()) return;
+  const ts = Number.isFinite(updatedAt) && updatedAt > 0 ? Math.floor(updatedAt) : Date.now();
+  const current = loadSyncedSettings();
+  const existing = current.metadataCatalogSources?.[sourceKey];
+  if (existing && existing.updatedAt > ts) return;
+  saveSyncedSettings({
+    ...current,
+    metadataCatalogSources: {
+      ...(current.metadataCatalogSources ?? {}),
+      [sourceKey]: { enabled, updatedAt: ts },
+    },
+  });
+}
+
+/**
  * Applies settings downloaded from cloud sync (`settings.json`).
  * Device-local settings (desktop column width, cache quota limit, device margins/toggles)
  * are stored separately and are never overwritten.
@@ -517,6 +579,12 @@ export function applyRemoteSyncedSettings(
             : current.typography.statusAndNotes,
         }
       : current.typography,
+    // Catalog flags merge per source by timestamp instead of whole-blob
+    // replacement, so one device's toggle survives another's settings push.
+    metadataCatalogSources: mergeMetadataCatalogSourceFlags(
+      current.metadataCatalogSources,
+      remote.metadataCatalogSources
+    ),
   });
   writeRawToStorage(SETTINGS_STORAGE_KEY, JSON.stringify(merged), (v) => {
     syncedMemoryFallbackJson = v;

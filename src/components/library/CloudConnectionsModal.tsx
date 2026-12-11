@@ -454,31 +454,10 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     conn: DropboxConnectionConfig | WebDavConnectionConfig | OneDriveConnectionConfig,
     enabled: boolean
   ) => {
-    if (conn.providerType === 'webdav') {
-      connStore.upsertWebDavConnection({
-        sourceId: conn.sourceId,
-        baseUrl: conn.baseUrl,
-        metadataCatalogEnabled: enabled,
-      });
-      void connStore.persistCloudConfigForConnection(conn.sourceId);
-    } else if (conn.providerType === 'onedrive') {
-      void connStore
-        .updateOneDriveConnection({
-          sourceId: conn.sourceId,
-          booksRoot: conn.booksRoot ?? 'drive',
-          booksSubfolder: conn.booksSubfolder,
-          canWriteBooks: conn.canWriteBooks === true,
-          metadataCatalogEnabled: enabled,
-        })
-        .then(() => connStore.persistCloudConfigForConnection(conn.sourceId))
-        .catch(() => { /* Local preference is already saved by the update. */ });
-    } else {
-      connStore.upsertDropboxConnection({
-        sourceId: conn.sourceId,
-        metadataCatalogEnabled: enabled,
-      });
-      void connStore.persistCloudConfigForConnection(conn.sourceId);
-    }
+    // Applies locally, records the flag into synced settings so other
+    // devices learn it through the active SyncProvider, and persists the
+    // source's own cloud-config.
+    void connStore.setMetadataCatalogEnabled(conn.sourceId, enabled);
   };
 
   const renderMetadataCatalogControls = (conn: (typeof connState.connections)[number]) => (

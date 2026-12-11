@@ -171,6 +171,8 @@ export interface CloudSyncEngineOptions {
   onBookConflict?: (conflict: SyncConflictEvent) => void;
   onRemoteBookUpdated?: (meta: BookMetadata, state?: BookStateRecord) => void;
   onSyncUpdated?: (event: SyncUpdatedEvent) => void;
+  /** Called after remote synced settings are applied (e.g. to propagate per-source catalog flags to connections). */
+  onSyncedSettingsApplied?: (settings: SyncedReaderSettings) => void;
 }
 
 const SYNC_CACHE_PROGRESS_KEY = '__sync_cache_progress-index.json.gz';
@@ -325,6 +327,7 @@ export class CloudSyncEngine {
   private readonly onRemoteStateAdopted?: (state: BookStateRecord, previous?: BookStateRecord) => void;
   private readonly onRemoteBookUpdated?: (meta: BookMetadata, state?: BookStateRecord) => void;
   private readonly onSyncUpdatedCallback?: (event: SyncUpdatedEvent) => void;
+  private readonly onSyncedSettingsApplied?: (settings: SyncedReaderSettings) => void;
 
   private readonly eventSubscribers = new Set<{
     onStatusChange?: (status: SyncEngineStatus) => void;
@@ -365,6 +368,7 @@ export class CloudSyncEngine {
     this.onRemoteStateAdopted = options.onRemoteStateAdopted;
     this.onRemoteBookUpdated = options.onRemoteBookUpdated;
     this.onSyncUpdatedCallback = options.onSyncUpdated;
+    this.onSyncedSettingsApplied = options.onSyncedSettingsApplied;
     const initialProvider = this.getSyncProvider();
     this.status.lastSyncAt = readPersistedLastSyncAt(this.resolveBackendKey(initialProvider));
   }
@@ -904,6 +908,7 @@ export class CloudSyncEngine {
       if (remoteFile) {
         const effectiveRemoteTs = remoteFile.updatedAt > 0 ? remoteFile.updatedAt : this.now();
         applyRemoteSyncedSettings(remoteFile.settings, effectiveRemoteTs);
+        this.onSyncedSettingsApplied?.(loadSyncedSettings());
         if (
           remoteFile.language === 'auto' ||
           remoteFile.language === 'en' ||
@@ -935,6 +940,7 @@ export class CloudSyncEngine {
 
     if (remoteFile && remoteFile.updatedAt > localUpdatedAt) {
       applyRemoteSyncedSettings(remoteFile.settings, remoteFile.updatedAt);
+      this.onSyncedSettingsApplied?.(loadSyncedSettings());
       if (
         remoteFile.language === 'auto' ||
         remoteFile.language === 'en' ||

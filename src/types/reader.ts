@@ -56,6 +56,12 @@ export interface TypographySettings extends SyncedTypographySettings {
   wakeLock: boolean;
 }
 
+/** Per-source extended-metadata-catalog enable status, keyed by catalog sourceKey. */
+export interface MetadataCatalogSourceFlag {
+  enabled: boolean;
+  updatedAt: number;
+}
+
 export interface SyncedReaderSettings {
   readingMode: ReadingMode;
   pageTurnAnimation: PageTurnAnimation;
@@ -68,6 +74,13 @@ export interface SyncedReaderSettings {
   lightProfile: ThemeProfile;
   darkProfile: ThemeProfile;
   typography: SyncedTypographySettings;
+  /**
+   * Which book sources have the extended metadata catalog enabled, by
+   * catalog sourceKey. Rides in synced settings so the status reaches other
+   * devices through the active SyncProvider even when it never opens that
+   * source's own cloud-config. Merged per-source by `updatedAt`.
+   */
+  metadataCatalogSources?: Record<string, MetadataCatalogSourceFlag>;
 }
 
 export interface DeviceLocalSettings {

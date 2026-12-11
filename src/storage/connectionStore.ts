@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
+  computeCatalogSourceKey,
   parseCloudConfigJson,
   serializeCloudConfigJson,
 } from './cloudConfig';
@@ -19,6 +20,8 @@ import {
 import { getOneDriveAuthErrorCodes, isOneDriveClientId, type OneDriveBooksRoot, type OneDriveConnectionConfig } from './onedrive/config';
 import type { OneDriveProvider } from './onedrive/OneDriveProvider';
 import { normalizeRelativePosixPath } from './providers';
+import { recordMetadataCatalogSourceFlag } from './settingsStore';
+import type { MetadataCatalogSourceFlag } from '@/types/reader';
 import type {
   BookSourceProvider,
   CatalogSourceIdentity,
@@ -899,6 +902,7 @@ export class ConnectionStore {
             displayName: nextDisplayName,
             metadataCatalogEnabled: nextCatalogEnabled,
           });
+          this.recordCatalogFlagFromRemoteConfig(conn.sourceId, nextCatalogEnabled, remoteCfg.updatedAt);
         }
       } else if (conn.providerType === 'webdav') {
         const shouldApplySub =
@@ -917,11 +921,111 @@ export class ConnectionStore {
             booksRootPath: nextRoot,
             metadataCatalogEnabled: nextCatalogEnabled,
           });
+          this.recordCatalogFlagFromRemoteConfig(conn.sourceId, nextCatalogEnabled, remoteCfg.updatedAt);
         }
       }
       return { found: true, appliedSubfolder, remoteConfig: remoteCfg };
     } catch {
       return { found: false };
+    }
+  }
+
+  /** Stable cross-device catalog key for a connection (same identity the catalog sync paths use). */
+  private catalogSourceKeyForConnection(sourceId: string): string | null {
+    const provider = this.getProviderInstance(sourceId);
+    if (!provider) return null;
+    try {
+      const identity: CatalogSourceIdentity =
+        typeof (provider as BookSourceProvider).getCatalogSourceIdentity === 'function'
+          ? (provider as BookSourceProvider).getCatalogSourceIdentity!()
+          : {
+              providerType: provider.providerType,
+              accountIdOrUrl: provider.getAccountLabel?.() || provider.sourceId,
+              booksSubfolder: '',
+            };
+      return computeCatalogSourceKey(identity);
+    } catch {
+      return null;
+    }
+  }
+
+  private recordCatalogFlagFromRemoteConfig(sourceId: string, enabled: boolean, remoteUpdatedAt: number): void {
+    const key = this.catalogSourceKeyForConnection(sourceId);
+    if (!key) return;
+    recordMetadataCatalogSourceFlag(
+      key,
+      enabled,
+      remoteUpdatedAt > 0 ? remoteUpdatedAt : (this.providerFactoryOptions?.now ?? Date.now)()
+    );
+  }
+
+  /**
+   * Toggle the extended metadata catalog for one connection: applies the
+   * flag locally, records it in synced settings (so the status reaches
+   * other devices through the active SyncProvider on the next settings
+   * sync), and persists the source's own cloud-config as before.
+   */
+  async setMetadataCatalogEnabled(sourceId: string, enabled: boolean): Promise<void> {
+    const conn = this.getConnection(sourceId);
+    if (!conn) return;
+    if (conn.providerType === 'webdav') {
+      this.upsertWebDavConnection({ sourceId, baseUrl: conn.baseUrl, metadataCatalogEnabled: enabled });
+    } else if (conn.providerType === 'dropbox') {
+      this.upsertDropboxConnection({ sourceId, metadataCatalogEnabled: enabled });
+    } else {
+      const outcome = await this.updateOneDriveConnection({
+        sourceId,
+        booksRoot: conn.booksRoot ?? 'drive',
+        booksSubfolder: conn.booksSubfolder,
+        canWriteBooks: conn.canWriteBooks === true,
+        metadataCatalogEnabled: enabled,
+      });
+      if (outcome !== 'saved') return;
+    }
+    const key = this.catalogSourceKeyForConnection(sourceId);
+    if (key) {
+      recordMetadataCatalogSourceFlag(key, enabled, (this.providerFactoryOptions?.now ?? Date.now)());
+    }
+    void this.persistCloudConfigForConnection(sourceId);
+  }
+
+  /**
+   * Applies metadata-catalog enable flags carried by synced settings to
+   * matching local connections. Invoked after settings pulls and at startup,
+   * so a toggle made on any device enables (or disables) the catalog on
+   * every device sharing the same sync backend — no need to open that
+   * source's cloud browser or its cloud-config first.
+   */
+  applyMetadataCatalogFlags(
+    flags: Record<string, MetadataCatalogSourceFlag> | undefined
+  ): void {
+    if (!flags) return;
+    for (const conn of [...this.getState().connections]) {
+      const key = this.catalogSourceKeyForConnection(conn.sourceId);
+      if (!key) continue;
+      const entry = flags[key];
+      if (!entry || Boolean(conn.metadataCatalogEnabled) === entry.enabled) continue;
+      if (conn.providerType === 'webdav') {
+        this.upsertWebDavConnection({
+          sourceId: conn.sourceId,
+          baseUrl: conn.baseUrl,
+          metadataCatalogEnabled: entry.enabled,
+        });
+      } else if (conn.providerType === 'dropbox') {
+        this.upsertDropboxConnection({
+          sourceId: conn.sourceId,
+          metadataCatalogEnabled: entry.enabled,
+        });
+      } else {
+        void this.updateOneDriveConnection({
+          sourceId: conn.sourceId,
+          booksRoot: conn.booksRoot ?? 'drive',
+          booksSubfolder: conn.booksSubfolder,
+          canWriteBooks: conn.canWriteBooks === true,
+          metadataCatalogEnabled: entry.enabled,
+        }).catch(() => { /* Applied again on the next settings pull. */ });
+      }
+      void this.persistCloudConfigForConnection(conn.sourceId);
     }
   }
 

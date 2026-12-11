@@ -4,6 +4,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
+  applyRemoteSyncedSettings,
   clearFolioDBDataForTests,
   CacheManager,
   clearSyncQueue,
@@ -43,6 +44,7 @@ import {
   saveDeviceSettings,
   saveSyncedSettings,
 } from '@/storage';
+import { computeCatalogSourceKey } from '@/storage/cloudConfig';
 import type { CloudFileEntry, DropboxKeyValueStorage } from '@/storage';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
@@ -347,6 +349,63 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
     expect(outcome.handled).toBe(true);
     expect(outcome.error).toBeTruthy();
     expect(store.listConnections()).toEqual([]);
+  });
+
+  it('records the WebDAV catalog toggle in synced settings and applies pulled flags to the matching connection', async () => {
+    resetAllSettingsToDefaults();
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 200 }));
+    const makeStore = () =>
+      new ConnectionStore({
+        storage: createMemoryKV(),
+        sessionStorage: createMemoryKV(),
+        providerFactoryOptions: {
+          fetchFn: fetchMock,
+          tokenStorage: createMemoryKV(),
+          pkceStorage: createMemoryKV(),
+          now: () => 5000,
+        },
+      });
+    const sourceKey = computeCatalogSourceKey({
+      providerType: 'webdav',
+      accountIdOrUrl: 'https://nas.example.com/webdav',
+      booksSubfolder: 'Books',
+    });
+
+    // Device 1: enabling the catalog records the flag into synced settings
+    // (the payload that travels through the active Dropbox sync backend).
+    const device1 = makeStore();
+    device1.upsertWebDavConnection({
+      sourceId: 'webdav:nas',
+      baseUrl: 'https://nas.example.com/webdav/',
+      booksRootPath: 'Books',
+    });
+    await device1.setMetadataCatalogEnabled('webdav:nas', true);
+    expect(device1.getConnection('webdav:nas')?.metadataCatalogEnabled).toBe(true);
+    const payload = loadSyncedSettings();
+    expect(payload.metadataCatalogSources?.[sourceKey]).toEqual({ enabled: true, updatedAt: 5000 });
+
+    // Device 2: same WebDAV connection created before the toggle, syncing
+    // via Dropbox. Pulling the settings payload + applying flags enables it
+    // without opening the WebDAV cloud-config.
+    resetAllSettingsToDefaults();
+    const device2 = makeStore();
+    device2.upsertWebDavConnection({
+      sourceId: 'webdav:nas',
+      baseUrl: 'https://nas.example.com/webdav/',
+      booksRootPath: 'Books',
+    });
+    expect(device2.getConnection('webdav:nas')?.metadataCatalogEnabled).toBe(false);
+    applyRemoteSyncedSettings(payload, 5000);
+    device2.applyMetadataCatalogFlags(loadSyncedSettings().metadataCatalogSources);
+    expect(device2.getConnection('webdav:nas')?.metadataCatalogEnabled).toBe(true);
+
+    // A later remote disable propagates the same way.
+    await device1.setMetadataCatalogEnabled('webdav:nas', false);
+    const payload2 = loadSyncedSettings();
+    resetAllSettingsToDefaults();
+    applyRemoteSyncedSettings(payload2, 5000);
+    device2.applyMetadataCatalogFlags(loadSyncedSettings().metadataCatalogSources);
+    expect(device2.getConnection('webdav:nas')?.metadataCatalogEnabled).toBe(false);
   });
 });
 

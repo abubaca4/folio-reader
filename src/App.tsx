@@ -35,6 +35,7 @@ import {
   createBackgroundObjectUrl,
   getConnectionStore,
   listBooks,
+  loadSyncedSettings,
   registerAllStoredCustomFonts,
   subscribeCustomAssetsChanged,
   useReaderSettings,
@@ -377,6 +378,8 @@ export function App({
       getSyncProvider: () => store.getActiveSyncProvider(),
       getActiveSyncSourceId: () => store.getActiveSyncSourceId(),
       getBookSourceProvider: (sourceId) => store.getBookSourceProvider(sourceId),
+      onSyncedSettingsApplied: (synced) =>
+        store.applyMetadataCatalogFlags(synced.metadataCatalogSources),
     });
     const stopLifecycle = engine.startLifecycleListeners();
 
@@ -386,6 +389,11 @@ export function App({
 
       // Handle OAuth 2.0 PKCE redirects before restoring the initial route.
       const oauthOutcome = await store.completeOAuthRedirectCallback();
+      if (!active) return;
+
+      // Re-apply metadata-catalog enable flags already present in synced
+      // settings (e.g. a connection created after the last settings pull).
+      store.applyMetadataCatalogFlags(loadSyncedSettings().metadataCatalogSources);
       if (!active) return;
 
       if (oauthOutcome.providerType === 'onedrive') {

@@ -14,6 +14,7 @@ import {
   loadDeviceSettings,
   loadReaderSettings,
   loadSyncedSettings,
+  recordMetadataCatalogSourceFlag,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
   saveDeviceSettings,
@@ -418,6 +419,40 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       '0.45em'
     );
     expect(document.documentElement.dataset.extendedReadingArea).toBe('true');
+  });
+
+  it('merges metadata catalog flags per source by timestamp', () => {
+    recordMetadataCatalogSourceFlag('webdav-books-key', true, 2000);
+    // A strictly older local record must not overwrite the newer flag.
+    recordMetadataCatalogSourceFlag('webdav-books-key', false, 1000);
+    expect(loadSyncedSettings().metadataCatalogSources).toEqual({
+      'webdav-books-key': { enabled: true, updatedAt: 2000 },
+    });
+
+    // Remote older flag loses per-source; a new remote source merges in;
+    // malformed entries are dropped by sanitization.
+    const merged = applyRemoteSyncedSettings({
+      metadataCatalogSources: {
+        'webdav-books-key': { enabled: false, updatedAt: 1500 },
+        'dropbox-key': { enabled: true, updatedAt: 500 },
+        'bad-entry': { enabled: 'yes', updatedAt: 999 } as never,
+      },
+    });
+    expect(merged.metadataCatalogSources).toEqual({
+      'webdav-books-key': { enabled: true, updatedAt: 2000 },
+      'dropbox-key': { enabled: true, updatedAt: 500 },
+    });
+
+    // A newer remote disable wins.
+    const merged2 = applyRemoteSyncedSettings({
+      metadataCatalogSources: {
+        'webdav-books-key': { enabled: false, updatedAt: 3000 },
+      },
+    });
+    expect(merged2.metadataCatalogSources?.['webdav-books-key']).toEqual({
+      enabled: false,
+      updatedAt: 3000,
+    });
   });
 
   it('configures viewport-fit=cover and safe-area-inset protection across bottom bar, drawers, modals, and extended fullscreen CSS', () => {
