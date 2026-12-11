@@ -9,7 +9,7 @@ import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
 import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
 import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
-import { PaginatedView, type PaginatedViewProps } from '@/components/reader/PaginatedView';
+import { PaginatedView, computeForwardPageStart, type PaginatedViewProps } from '@/components/reader/PaginatedView';
 import { ReaderView, resolveDesktopExitFullscreenCompact } from '@/components/reader/ReaderView';
 import { TocModal } from '@/components/reader/TocModal';
 import { SettingsView } from '@/components/SettingsView';
@@ -146,6 +146,17 @@ describe('reader metrics, anchoring, search & settings', () => {
     expect(getChapterVirtualPage(metrics, 1, 0.5)).toEqual({ page: 1, total: 2 });
     expect(getChapterVirtualPage(metrics, 1, 1)).toEqual({ page: 2, total: 2 });
     expect(getChapterVirtualPage(metrics, 0, 0.75)).toEqual({ page: 1, total: 1 });
+  });
+
+  it('steps forward paging by line bottoms so the last line of a page never repeats on the next', () => {
+    // Page height 400: lines 0..3 fit (bottoms <= 400.5), line 4's top
+    // (405) is past pageH — a top-based step would reopen at line 3
+    // (top 300), duplicating it; the bottom-based step starts at line 4.
+    const tops = [0, 100, 200, 300, 405, 505];
+    const bottoms = [90, 190, 290, 390, 495, 595];
+    expect(computeForwardPageStart(tops, bottoms, 0, 400)).toBe(405);
+    expect(computeForwardPageStart(tops, bottoms, 405, 400)).toBe(505);
+    expect(computeForwardPageStart([], [], 120, 400)).toBe(520);
   });
 
   it('resolves ReadingAnchor by chapterId even if new prologue shifts chapterIndex', () => {

@@ -45,6 +45,37 @@ export function measureReaderTarget(container: HTMLElement, target: PaginatedTar
   return element?.getClientRects()[0] ?? null;
 }
 
+// Forward page step by line BOTTOMS (matching the snapped visible
+// height): the next page starts at the first line whose bottom is past
+// the current screenful. Stepping by line TOPS instead duplicated the
+// last line of a page whenever the following line's top fell just past
+// pageH while its predecessor's bottom still fit — the duplicated line
+// showed at the bottom of one page and the top of the next.
+export function computeForwardPageStart(
+  tops: number[],
+  bottoms: number[],
+  from: number,
+  pageH: number
+): number {
+  if (tops.length === 0) return from + pageH;
+  const limit = from + pageH + 0.5;
+  let lo = 0;
+  let hi = bottoms.length - 1;
+  let idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (bottoms[mid]! <= limit) {
+      idx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (idx < 0) return tops[0]!;
+  const nextIdx = idx + 1;
+  return nextIdx < tops.length ? tops[nextIdx]! : tops[tops.length - 1]!;
+}
+
 export interface PaginatedViewProps {
   book: BookMetadata;
   chapter: ChapterRecord;
@@ -255,8 +286,16 @@ export function PaginatedView({
     setScrollPxState(px);
   }, []);
 
+  const forwardPageStartPx = useCallback(
+    (from: number, pageH: number): number => {
+      const { tops, bottoms } = getLineRanges();
+      return computeForwardPageStart(tops, bottoms, from, pageH);
+    },
+    [getLineRanges]
+  );
+
   // Canonical segmentation of the chapter from its start: page starts are
-  // s0=0, s(k+1)=snapDown(s(k)+pageH) — exactly the sequence forward paging
+  // s0=0, s(k+1)=forwardPageStart(s(k)) — exactly the sequence forward paging
   // walks. The last canonical start is where an 'end' arrival (prev-turn
   // from the next chapter) must land so back-and-forth boundary crossings
   // are identity operations at unchanged screen size, with no remembered
@@ -272,13 +311,13 @@ export function PaginatedView({
       let start = 0;
       for (let i = 0; i < maxPages; i++) {
         if (start + pageH >= lastBottom - 0.5) return start;
-        const next = snapDownPx(start + pageH);
+        const next = forwardPageStartPx(start, pageH);
         if (next <= start) return start;
         start = next;
       }
       return start;
     },
-    [getContentHeight, getLineRanges, snapDownPx]
+    [getContentHeight, getLineRanges, forwardPageStartPx]
   );
 
   // Index of the largest line top at or before px (-1 when none).
@@ -314,13 +353,13 @@ export function PaginatedView({
       let idx = Math.max(0, lineIndexAtOrBefore(Math.max(0, cur - pageH)));
       for (let guard = 0; guard < 64; guard++) {
         const start = tops[idx]!;
-        if (snapDownPx(start + pageH) >= cur - 0.5) return start;
+        if (forwardPageStartPx(start, pageH) >= cur - 0.5) return start;
         if (idx >= tops.length - 1) return start;
         idx++;
       }
       return tops[idx]!;
     },
-    [getLineTops, lineIndexAtOrBefore, snapDownPx]
+    [getLineTops, lineIndexAtOrBefore, forwardPageStartPx]
   );
 
   // Viewport height snapped down to a line bottom so no partial line peeks
@@ -840,8 +879,7 @@ export function PaginatedView({
       // screenful step past the previous page start — it shows the final
       // lines at the top with empty space below, NOT clamped so the chapter
       // end sits at the viewport bottom.
-      const rawTarget = direction === 'next' ? cur + pageH : Math.max(0, cur - pageH);
-      const target = direction === 'next' ? snapDownPx(rawTarget) : pageStartBeforePx(cur, pageH);
+      const target = direction === 'next' ? forwardPageStartPx(cur, pageH) : pageStartBeforePx(cur, pageH);
       // Snapped target not past the current position (already on the final
       // partial page): cross into the next chapter instead of sticking.
       if (direction === 'next' && target <= cur) {
@@ -864,7 +902,7 @@ export function PaginatedView({
         setAnimateSlide(false);
       }
     },
-    [animation, applyScrollPx, book.chapterCount, chapter.chapterIndex, getContentHeight, getLineRanges, onRequestChapter, snapDownPx, pageStartBeforePx]
+    [animation, applyScrollPx, book.chapterCount, chapter.chapterIndex, getContentHeight, getLineRanges, onRequestChapter, forwardPageStartPx, pageStartBeforePx]
   );
 
   // Handle imperative page turn requests (keyboard shortcuts / toolbar / tap zones).
