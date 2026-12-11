@@ -984,6 +984,9 @@ describe('reader metrics, anchoring, search & settings', () => {
           expect(shell!.classList.contains('reader-shell-collapsible')).toBe(true);
           expect(shell!.classList.contains('reader-shell-document-scroll')).toBe(true);
           expect(shell!.style.getPropertyValue('--mobile-bottom-h')).toBe('76px');
+          // The window-scroll listener lives in ChapterScrollView: dispatching
+          // scroll before it mounts would be missed (flaky under load).
+          expect(host.querySelector('[data-testid="chapter-scroll-reader"]')).not.toBeNull();
         },
         { timeout: 5000, interval: 10 }
       );
@@ -1466,6 +1469,9 @@ describe('reader metrics, anchoring, search & settings', () => {
         () => {
           expect(appShell.classList.contains('app-shell-document-scroll')).toBe(true);
           expect(appShell.classList.contains('app-shell-collapsible')).toBe(true);
+          // Same precondition as the scroll-chrome test: the scroll listener
+          // is owned by ChapterScrollView, so wait until it has mounted.
+          expect(host.querySelector('[data-testid="chapter-scroll-reader"]')).not.toBeNull();
         },
         { timeout: 5000, interval: 20 }
       );
