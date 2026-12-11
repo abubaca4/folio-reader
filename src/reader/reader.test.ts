@@ -1112,15 +1112,25 @@ describe('reader metrics, anchoring, search & settings', () => {
     const metrics = buildChapterMetrics(meta);
     let stageH = 600;
     const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    // Transform-aware rects, like a real browser: block/prose rects move
+    // with the columns translateY (block 1 sits at prose offset 656, so
+    // it is the line at the viewport top after the 600px turn).
+    const getTy = () => {
+      const m = /translate3d\(0px,\s*(-?[\d.]+)px/.exec(
+        document.querySelector('[data-testid="paginated-columns"]')?.style.transform || ''
+      );
+      return m ? Number.parseFloat(m[1]!) : 0;
+    };
     HTMLElement.prototype.getBoundingClientRect = function () {
       const testId = this.getAttribute('data-testid');
-      if (this.getAttribute('data-block') === '1') return new DOMRect(0, 56, 760, 28);
-      if (this.getAttribute('data-block') === '0') return new DOMRect(0, 0, 760, 28);
+      const ty = getTy();
+      if (this.getAttribute('data-block') === '1') return new DOMRect(0, 656 + ty, 760, 28);
+      if (this.getAttribute('data-block') === '0') return new DOMRect(0, ty, 760, 28);
       if (this.classList.contains('paginated-stage') || testId === 'paginated-viewport') {
         return new DOMRect(0, 0, 760, stageH);
       }
-      if (testId === 'paginated-columns') return new DOMRect(0, 0, 2344, stageH);
-      if (testId === 'reader-chapter-content') return new DOMRect(0, 0, 760, 2400);
+      if (testId === 'paginated-columns') return new DOMRect(0, ty, 2344, stageH);
+      if (testId === 'reader-chapter-content') return new DOMRect(0, ty, 760, 2400);
       return new DOMRect(0, 0, 760, stageH);
     };
     // Caret probing always reports block 1: the captured snapshot anchor is
@@ -1160,12 +1170,12 @@ describe('reader metrics, anchoring, search & settings', () => {
         expect(getTx()).toContain('translate3d(0px, -600px');
       });
       // Taller stage: pixel-scaled fallback would keep 600px; the captured
-      // anchor (block 1 at 56px) must win instead.
+      // anchor (block 1 at prose offset 656px) must win instead.
       stageH = 900;
       window.dispatchEvent(new Event('resize'));
       await vi.waitFor(
         () => {
-          expect(getTx()).toContain('translate3d(0px, -56px');
+          expect(getTx()).toContain('translate3d(0px, -656px');
         },
         { timeout: 5000, interval: 10 }
       );

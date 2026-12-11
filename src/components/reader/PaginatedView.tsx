@@ -455,12 +455,15 @@ export function PaginatedView({
         // Capture the pre-transition position once, then resolve it a single
         // time after the size settles (see applyLayoutSnapshot).
         if (!layoutSnapshotRef.current) {
-          // Capture the anchor NOW, synchronously: the prose still carries
-          // the old layout inline styles (React has not committed the new
-          // size yet), so DOM probing sees the pre-transition position. The
-          // cached lastAnchorRef may already describe an intermediate size.
+          // Prefer the anchor from the last settled emit (lastAnchorRef):
+          // a fresh capture here runs AFTER the resize layout committed
+          // (ResizeObserver is post-layout), so the viewport top has
+          // already moved and the capture lands on the previous line —
+          // every fullscreen toggle then walks the anchor up a paragraph.
+          // The cached anchor's identity (block/char/context) is
+          // layout-independent and resolves correctly in the new layout.
           layoutSnapshotRef.current = {
-            anchor: captureAnchorRef.current?.() ?? lastAnchorRef.current,
+            anchor: lastAnchorRef.current ?? captureAnchorRef.current?.() ?? null,
             scrollPx: scrollPxRef.current,
             contentHeight: getContentHeight(),
             chapterIndex: chapterIndexRef.current,
@@ -739,12 +742,15 @@ export function PaginatedView({
         void cols.offsetHeight;
       }
       try {
-        return captureVerticalAnchor(
-          prose,
-          viewport.getBoundingClientRect().top,
-          chapter,
-          globalPercent
-        );
+        // Anchor at the first visible line's actual top (prose top +
+        // scroll offset), NOT the viewport box top: the stage padding
+        // offsets the first line below the viewport top by ~16px, so
+        // probing at the box top captures the PREVIOUS line — every
+        // fullscreen/resize snapshot then walks the position up a
+        // paragraph. Transform-independent, so it is also correct
+        // mid-slide-animation.
+        const topY = prose.getBoundingClientRect().top + scrollPxRef.current;
+        return captureVerticalAnchor(prose, topY, chapter, globalPercent);
       } finally {
         if (cols && prevTransition !== null) {
           cols.style.transition = prevTransition;
@@ -775,15 +781,22 @@ export function PaginatedView({
   // resizing the stage, rewrap), which strands a previously snapped
   // offset mid-line; aligning against live rects (not the cached ranges)
   // absorbs any such shift a beat after the last change.
-  const resnapScrollToAnchorLine = useCallback(() => {
+  // Returns false when deferred (slide/fade animation still running on
+  // the columns element — rects are mid-transition and any delta derived
+  // from them is garbage that would jump a whole page).
+  const resnapScrollToAnchorLine = useCallback((): boolean => {
     const prose = proseRef.current;
     const viewport = viewportRef.current;
-    if (!prose || !viewport) return;
+    if (!prose || !viewport) return true;
+    const cols = columnsRef.current;
+    if (cols && typeof cols.getAnimations === 'function') {
+      if (cols.getAnimations().some((a) => a.playState === 'running')) return false;
+    }
     const vpRect = viewport.getBoundingClientRect();
     const range = document.createRange();
     range.selectNodeContents(prose);
     const rects = Array.from(range.getClientRects()).filter((r) => r.height > 0);
-    if (rects.length === 0) return;
+    if (rects.length === 0) return true;
     // Bottom snap from live rects: viewport height ends exactly at the
     // last fully-visible line's bottom (no next-line peek).
     const pageH = Math.max(1, layoutRef.current.pageHeight || 520);
@@ -801,15 +814,16 @@ export function PaginatedView({
     // Mid-chapter, align the first visible line exactly to the viewport
     // top so the previous line's bottom sliver is clipped away instead
     // of showing as a cut half-line above it.
-    if (scrollPxRef.current <= 0) return;
+    if (scrollPxRef.current <= 0) return true;
     const targetTopWin = vpRect.top;
     const first = rects.find((r) => r.bottom > targetTopWin + 0.5);
-    if (!first) return;
+    if (!first) return true;
     const delta = first.top - targetTopWin;
     if (Math.abs(delta) > 0.5) {
       setAnimateSlide(false);
       setScrollPx(Math.max(0, scrollPxRef.current + delta));
     }
+    return true;
   }, [setScrollPx]);
 
   useEffect(() => {
@@ -821,8 +835,19 @@ export function PaginatedView({
 
   useEffect(() => {
     if (!layout.measured) return;
-    const timer = window.setTimeout(resnapScrollToAnchorLine, 450);
-    return () => window.clearTimeout(timer);
+    let retryTimer: number | null = null;
+    const tryResnap = () => {
+      // Animation still running: retry shortly instead of aligning
+      // against mid-transition rects.
+      if (!resnapScrollToAnchorLine()) {
+        retryTimer = window.setTimeout(tryResnap, 150);
+      }
+    };
+    const timer = window.setTimeout(tryResnap, 450);
+    return () => {
+      window.clearTimeout(timer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
   }, [scrollPx, layoutGen, layout.pageWidth, layout.pageHeight, fontSize, chapter.chapterIndex, layout.measured, resnapScrollToAnchorLine]);
 
   const emitCurrentLocation = useCallback(() => {
