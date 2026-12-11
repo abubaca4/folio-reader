@@ -407,6 +407,69 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
     device2.applyMetadataCatalogFlags(loadSyncedSettings().metadataCatalogSources);
     expect(device2.getConnection('webdav:nas')?.metadataCatalogEnabled).toBe(false);
   });
+
+  it('keeps a WebDAV connection listed when the server password changed (401 everywhere)', async () => {
+    const storage = createMemoryKV();
+    // Server-side password was rotated: every request with the stored
+    // credentials now fails authentication.
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response('Unauthorized', { status: 401 })
+    );
+    const factoryOptions = {
+      fetchFn: fetchMock,
+      tokenStorage: createMemoryKV(),
+      pkceStorage: createMemoryKV(),
+      now: () => 7000,
+    };
+    const store = new ConnectionStore({
+      storage,
+      sessionStorage: createMemoryKV(),
+      providerFactoryOptions: factoryOptions,
+    });
+    store.upsertWebDavConnection({
+      sourceId: 'webdav:nas',
+      baseUrl: 'https://nas.example.com/webdav',
+      booksRootPath: 'Books',
+      auth: { type: 'basic', username: 'alice', password: 'old-password' },
+    });
+    store.setActiveSyncSourceId('webdav:nas');
+
+    const provider = store.getBookSourceProvider('webdav:nas');
+    expect(provider).toBeTruthy();
+    await expect(provider!.authenticate()).rejects.toBeTruthy();
+
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => store.getSyncProvider('webdav:nas'),
+      getActiveSyncSourceId: () => store.getActiveSyncSourceId(),
+      getBookSourceProvider: (id) => store.getBookSourceProvider(id),
+      now: () => 7000,
+    });
+    await expect(
+      engine.probeSyncBackend(store.getSyncProvider('webdav:nas')!, 'webdav:nas')
+    ).rejects.toBeTruthy();
+
+    // Nothing removes or disables the connection on auth failure.
+    expect(store.listConnections()).toHaveLength(1);
+    expect(store.getConnection('webdav:nas')).toMatchObject({
+      providerType: 'webdav',
+      enabled: true,
+      auth: { type: 'basic', username: 'alice', password: 'old-password' },
+    });
+    expect(store.getBookSourceProviders()).toHaveLength(1);
+    expect(store.getActiveSyncSourceId()).toBe('webdav:nas');
+
+    // And it survives a registry reload (sanitize round-trip).
+    const reloaded = new ConnectionStore({
+      storage,
+      sessionStorage: createMemoryKV(),
+      providerFactoryOptions: factoryOptions,
+    });
+    expect(reloaded.getConnection('webdav:nas')).toMatchObject({
+      providerType: 'webdav',
+      enabled: true,
+    });
+    expect(reloaded.getActiveSyncSourceId()).toBe('webdav:nas');
+  });
 });
 
 describe('CloudSyncEngine', () => {
