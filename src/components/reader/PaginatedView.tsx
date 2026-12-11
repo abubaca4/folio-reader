@@ -255,6 +255,32 @@ export function PaginatedView({
     setScrollPxState(px);
   }, []);
 
+  // Canonical segmentation of the chapter from its start: page starts are
+  // s0=0, s(k+1)=snapDown(s(k)+pageH) — exactly the sequence forward paging
+  // walks. The last canonical start is where an 'end' arrival (prev-turn
+  // from the next chapter) must land so back-and-forth boundary crossings
+  // are identity operations at unchanged screen size, with no remembered
+  // positions. (Entries mid-chapter via TOC/bookmark can drift from this
+  // sequence by accumulated snap remainders, bounded by a few lines.)
+  const canonicalLastPageStartPx = useCallback(
+    (pageH: number): number => {
+      const contentH = getContentHeight();
+      if (contentH <= pageH) return 0;
+      const { bottoms } = getLineRanges();
+      const lastBottom = bottoms.length > 0 ? bottoms[bottoms.length - 1]! : contentH;
+      const maxPages = Math.ceil(contentH / pageH) + 2;
+      let start = 0;
+      for (let i = 0; i < maxPages; i++) {
+        if (start + pageH >= lastBottom - 0.5) return start;
+        const next = snapDownPx(start + pageH);
+        if (next <= start) return start;
+        start = next;
+      }
+      return start;
+    },
+    [getContentHeight, getLineRanges, snapDownPx]
+  );
+
   // Index of the largest line top at or before px (-1 when none).
   const lineIndexAtOrBefore = useCallback(
     (px: number): number => {
@@ -506,7 +532,7 @@ export function PaginatedView({
       setAnimateSlide(false);
       if (initialTarget.kind === 'end') {
         pendingAnchorRef.current = null;
-        nextPx = snapDownPx(maxScroll);
+        nextPx = canonicalLastPageStartPx(pageH);
       } else if (initialTarget.kind === 'fraction') {
         pendingAnchorRef.current = null;
         const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
@@ -537,7 +563,7 @@ export function PaginatedView({
     if (nextPx !== scrollPxRef.current) {
       setScrollPx(nextPx);
     }
-  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolveAnchorScrollPx, getContentHeight, setScrollPx, snapDownPx]);
+  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolveAnchorScrollPx, getContentHeight, setScrollPx, snapDownPx, canonicalLastPageStartPx]);
 
   // Hydrate inline images and re-measure totalPages once images finish loading.
   useEffect(() => {
