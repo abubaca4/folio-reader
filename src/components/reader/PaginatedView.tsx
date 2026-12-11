@@ -126,7 +126,6 @@ export function PaginatedView({
     anchor: ReadingAnchor | null;
     chapterIndex: number;
   } | null>(null);
-  const forcedBreakRef = useRef<number | null>(null);
   const layoutSettleTimerRef = useRef<number | null>(null);
   const totalPagesRef = useRef(1);
   const appliedRevisionRef = useRef(-1);
@@ -214,44 +213,33 @@ export function PaginatedView({
     []
   );
 
+  const delayedMeasureRef = useRef<number | null>(null);
+  const measureStageRef = useRef<() => void>(() => {});
+
   const cancelLayoutSnapshot = useCallback(() => {
     layoutSnapshotRef.current = null;
     if (layoutSettleTimerRef.current !== null) {
       window.clearTimeout(layoutSettleTimerRef.current);
       layoutSettleTimerRef.current = null;
     }
+    if (delayedMeasureRef.current !== null) {
+      window.clearTimeout(delayedMeasureRef.current);
+      delayedMeasureRef.current = null;
+    }
   }, []);
 
-  // Force a column break before the anchor block so the browser
-  // re-forms columns FROM the anchor line: the anchor page then starts
-  // at the anchor block and fills the full height below it with the
-  // following lines (the AlReader fullscreen behavior). Without this,
-  // preserving the anchor's within-column offset after a shrink leaves
-  // the page mostly empty (only the old column remainder shows), and
-  // canonical landing puts the anchor mid-page.
-  const applyForcedBreak = useCallback((blockIndex: number | null) => {
-    const prose = proseRef.current;
-    if (!prose) return;
-    if (forcedBreakRef.current !== null) {
-      const prev = prose.querySelector<HTMLElement>(`[data-block="${forcedBreakRef.current}"]`);
-      if (prev) prev.style.breakBefore = '';
-      forcedBreakRef.current = null;
-    }
-    if (blockIndex !== null && blockIndex > 0) {
-      const el = prose.querySelector<HTMLElement>(`[data-block="${blockIndex}"]`);
-      if (el) {
-        el.style.breakBefore = 'column';
-        forcedBreakRef.current = blockIndex;
-      }
-    }
-    // Force reflow so subsequent rects reflect the new breaks.
-    void prose.offsetHeight;
-  }, []);
+  // (Forced column breaks before the anchor block were tried here:
+  // Firefox rejects `break-before: column` outright, so the behavior
+  // would differ per engine — canonical landing is used unconditionally.)
 
   // Applies the pre-transition anchor snapshot once the stage size has
-  // settled: break columns at the anchor block, then land on its page
-  // with its exact within-block line offset — the page is full, the
-  // anchor line stays at the top, and fullscreen entry/exit coincide.
+  // settled: land at the START of the canonical page containing the
+  // anchor line in the new layout (browser column breaks from the
+  // chapter start at the new page height), so the page is full and the
+  // anchor line sits in its upper part. (Forced breaks before the anchor
+  // block were tried to also keep the anchor at the top: Firefox
+  // rejects `break-before: column`, so columns cannot re-form from the
+  // anchor there — canonical landing is used unconditionally.)
   // A pending initial-navigation anchor outranks the snapshot: the
   // snapshot's emit-based anchor may describe the wrong (pre-resolve)
   // page landed with the default layout.
@@ -261,7 +249,6 @@ export function PaginatedView({
     if (!snap || snap.chapterIndex !== chapter.chapterIndex) return;
     const anchor = pendingAnchorRef.current?.anchor ?? snap.anchor ?? lastAnchorRef.current;
     if (!anchor) return;
-    applyForcedBreak(anchor.blockIndex);
     const resolved = resolveAnchorPosition({
       kind: 'anchor',
       anchor,
@@ -273,9 +260,9 @@ export function PaginatedView({
       setTotalPages(count);
       totalPagesRef.current = count;
       setPageIndex(Math.min(Math.max(0, count - 1), resolved.page));
-      setLineOffset(resolved.offsetPx);
+      setLineOffset(0);
     }
-  }, [applyForcedBreak, chapter.chapterIndex, computePageCount, resolveAnchorPosition, setLineOffset]);
+  }, [chapter.chapterIndex, computePageCount, resolveAnchorPosition, setLineOffset]);
 
   const measureStage = useCallback(() => {
     const stage = stageRef.current;
@@ -315,6 +302,17 @@ export function PaginatedView({
         layoutSettleTimerRef.current = null;
         applyLayoutSnapshot();
       }, 180);
+      // Intermediate sizes during transitions (window resize, chrome
+      // show/hide) can be measured before the stage settles; one delayed
+      // re-measure converges to the final size instead of sticking at
+      // the intermediate column height (half-empty pages).
+      if (delayedMeasureRef.current !== null) {
+        window.clearTimeout(delayedMeasureRef.current);
+      }
+      delayedMeasureRef.current = window.setTimeout(() => {
+        delayedMeasureRef.current = null;
+        measureStageRef.current();
+      }, 350);
     } else if (layoutSnapshotRef.current) {
       // Snapshot already pending: restart its settle timer with the
       // CURRENT applyLayoutSnapshot closure (layout may have been
@@ -334,6 +332,7 @@ export function PaginatedView({
         : { pageWidth: nextW, pageHeight: nextH, measured: true }
     );
   }, [applyLayoutSnapshot, measureLineHeightPx]);
+  measureStageRef.current = measureStage;
 
   useLayoutEffect(() => {
     measureStage();
@@ -380,12 +379,6 @@ export function PaginatedView({
   useEffect(() => {
     return () => cancelLayoutSnapshot();
   }, [cancelLayoutSnapshot]);
-
-  // A forced break belongs to the chapter layout it was applied in; a
-  // new chapter renders fresh DOM without it.
-  useEffect(() => {
-    forcedBreakRef.current = null;
-  }, [chapter.chapterIndex]);
 
   // Measure pages & apply target position when chapter, layout, font size, or navigation target changes.
   useLayoutEffect(() => {
