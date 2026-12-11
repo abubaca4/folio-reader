@@ -73,6 +73,16 @@ export interface PendingOAuthSession {
   providerType: 'dropbox';
   createdAt: number;
   applyRemoteConfigIfEmpty?: boolean;
+  /**
+   * Config snapshot captured when the authorize request is created. The
+   * connection is persisted only after the redirect callback exchanges the
+   * code successfully — an aborted/blocked sign-in must not leave a zombie
+   * entry in the connection list.
+   */
+  appKey?: string;
+  displayName?: string;
+  booksSubfolder?: string;
+  isNewConnection?: boolean;
 }
 
 export interface OAuthCallbackOutcome {
@@ -776,7 +786,17 @@ export class ConnectionStore {
       return proxy;
     }
 
-    const existing = this.providerCache.get(sourceId);
+    return this.getOrCreateDropboxProvider(config);
+  }
+
+  /**
+   * Build (or reuse) the Dropbox provider for a config WITHOUT persisting
+   * the config. Used by the pending OAuth flow so the authorize request and
+   * the code exchange can run from the pending snapshot; the connection is
+   * saved to the registry only after a successful exchange.
+   */
+  private getOrCreateDropboxProvider(config: DropboxConnectionConfig): DropboxProvider {
+    const existing = this.providerCache.get(config.sourceId);
     if (existing instanceof DropboxProvider) {
       existing.setAppKey(config.appKey);
       existing.setBooksSubfolder(config.booksSubfolder);
@@ -808,13 +828,8 @@ export class ConnectionStore {
         }
       },
     });
-    this.providerCache.set(sourceId, provider);
+    this.providerCache.set(config.sourceId, provider);
     return provider;
-  }
-
-  private getDropboxProviderInstance(sourceId: string): DropboxProvider | undefined {
-    const instance = this.getProviderInstance(sourceId);
-    return instance instanceof DropboxProvider ? instance : undefined;
   }
 
   getBookSourceProviders(): BookSourceProvider[] {
@@ -965,34 +980,51 @@ export class ConnectionStore {
     redirectUri?: string;
   }): Promise<{ url: string; state: string; sourceId: string; redirectUri: string }> {
     const applyRemoteConfigIfEmpty = !options?.booksSubfolder?.trim();
-    const cfg = this.upsertDropboxConnection({
-      sourceId: options?.sourceId ?? 'dropbox:default',
-      appKey: options?.appKey,
-      displayName: options?.displayName,
-      booksSubfolder: options?.booksSubfolder,
+    const sourceId = options?.sourceId?.trim() || 'dropbox:default';
+    const existingRaw = this.getConnection(sourceId);
+    const existing = existingRaw?.providerType === 'dropbox' ? existingRaw : undefined;
+    // Snapshot the intended config into the pending session WITHOUT saving
+    // it to the registry (mirrors the OneDrive flow): if the redirect is
+    // blocked or the sign-in is abandoned, no zombie connection is left in
+    // the list. The callback persists it after a successful code exchange.
+    const cfg: DropboxConnectionConfig = {
+      sourceId,
+      providerType: 'dropbox',
+      displayName: options?.displayName?.trim() || existing?.displayName || 'Dropbox',
+      appKey: options?.appKey?.trim() || existing?.appKey?.trim() || DEFAULT_DROPBOX_APP_KEY,
+      booksSubfolder: options?.booksSubfolder ?? existing?.booksSubfolder ?? '',
+      syncFolder: existing?.syncFolder || '.cloudreader',
+      accountLabel: existing?.accountLabel,
       enabled: true,
-    });
-
-    const provider = this.getDropboxProviderInstance(cfg.sourceId);
-    if (!provider) {
-      throw new Error(`Unable to initialize DropboxProvider for ${cfg.sourceId}`);
-    }
+      metadataCatalogEnabled: existing?.metadataCatalogEnabled ?? false,
+      lastConnectedAt: existing?.lastConnectedAt,
+    };
+    const provider = this.getOrCreateDropboxProvider(cfg);
 
     const pending: PendingOAuthSession = {
       sourceId: cfg.sourceId,
       providerType: 'dropbox',
       createdAt: (this.providerFactoryOptions?.now ?? Date.now)(),
       applyRemoteConfigIfEmpty,
+      appKey: cfg.appKey,
+      displayName: cfg.displayName,
+      booksSubfolder: cfg.booksSubfolder,
+      isNewConnection: !existing,
     };
     this.sessionStorage.setItem(PENDING_OAUTH_STORAGE_KEY, JSON.stringify(pending));
 
-    const req = await provider.createAuthorizationRequest(
-      options?.redirectUri ?? computeRuntimeRedirectUri()
-    );
-    return {
-      ...req,
-      sourceId: cfg.sourceId,
-    };
+    try {
+      const req = await provider.createAuthorizationRequest(
+        options?.redirectUri ?? computeRuntimeRedirectUri()
+      );
+      return {
+        ...req,
+        sourceId: cfg.sourceId,
+      };
+    } catch (error) {
+      this.sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
+      throw error;
+    }
   }
 
   async createPendingOneDriveAuth({ clientId, booksSubfolder, sourceId, booksRoot, canWriteBooks, displayName }: {
@@ -1154,6 +1186,18 @@ export class ConnectionStore {
           providerType: 'dropbox',
           createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : 0,
           applyRemoteConfigIfEmpty: Boolean(parsed.applyRemoteConfigIfEmpty),
+          ...(typeof parsed.appKey === 'string' && parsed.appKey.trim()
+            ? { appKey: parsed.appKey.trim() }
+            : {}),
+          ...(typeof parsed.displayName === 'string' && parsed.displayName.trim()
+            ? { displayName: parsed.displayName.trim() }
+            : {}),
+          ...(typeof parsed.booksSubfolder === 'string'
+            ? { booksSubfolder: parsed.booksSubfolder }
+            : {}),
+          ...(typeof parsed.isNewConnection === 'boolean'
+            ? { isNewConnection: parsed.isNewConnection }
+            : {}),
         };
       }
       return null;
@@ -1222,40 +1266,47 @@ export class ConnectionStore {
 
     const targetSourceId =
       pending?.sourceId ?? this.getState().connections.find((conn) => conn.providerType === 'dropbox')?.sourceId ?? 'dropbox:default';
-    if (!this.getConnection(targetSourceId)) {
-      this.upsertDropboxConnection({ sourceId: targetSourceId, enabled: true });
-    }
-    const provider = this.getDropboxProviderInstance(targetSourceId);
-    if (!provider) {
-      applyCleanUrl(cleanUrl);
-      return {
-        handled: true,
-        sourceId: targetSourceId,
-        error: `Dropbox connection "${targetSourceId}" could not be initialized`,
-      };
-    }
+    const existingRaw = this.getConnection(targetSourceId);
+    const existingConn = existingRaw?.providerType === 'dropbox' ? existingRaw : undefined;
+    const pendingCfg = pending?.sourceId === targetSourceId ? pending : undefined;
+    // Build the provider from the pending snapshot (or the saved config for
+    // reconnects / legacy callbacks) WITHOUT persisting anything yet: a new
+    // connection enters the registry only after the code exchange below
+    // succeeds, and a failed reconnect leaves the previous config intact.
+    const cfg: DropboxConnectionConfig = {
+      sourceId: targetSourceId,
+      providerType: 'dropbox',
+      displayName: pendingCfg?.displayName?.trim() || existingConn?.displayName || 'Dropbox',
+      appKey: pendingCfg?.appKey?.trim() || existingConn?.appKey?.trim() || DEFAULT_DROPBOX_APP_KEY,
+      booksSubfolder: pendingCfg?.booksSubfolder ?? existingConn?.booksSubfolder ?? '',
+      syncFolder: existingConn?.syncFolder || '.cloudreader',
+      accountLabel: existingConn?.accountLabel,
+      enabled: true,
+      metadataCatalogEnabled: existingConn?.metadataCatalogEnabled ?? false,
+      lastConnectedAt: existingConn?.lastConnectedAt,
+    };
+    const provider = this.getOrCreateDropboxProvider(cfg);
 
     try {
       const tokens = await provider.handleOAuthCallback(href);
       applyCleanUrl(cleanUrl);
 
-      const latest = this.getState();
-      const idx = latest.connections.findIndex((c) => c.sourceId === targetSourceId);
-      const nextConnections = [...latest.connections];
-      const existingConn = idx >= 0 ? nextConnections[idx] : undefined;
-      if (existingConn && existingConn.providerType === 'dropbox') {
-        nextConnections[idx] = {
-          ...existingConn,
-          enabled: true,
-          accountLabel: tokens.accountLabel ?? provider.getAccountLabel(),
-          lastConnectedAt: (this.providerFactoryOptions?.now ?? Date.now)(),
-        };
-      }
-      const nextSyncId = latest.activeSyncSourceId ?? targetSourceId;
-      this.saveState({
-        connections: nextConnections,
-        activeSyncSourceId: nextSyncId,
+      this.upsertDropboxConnection({
+        sourceId: cfg.sourceId,
+        displayName: cfg.displayName,
+        appKey: cfg.appKey,
+        booksSubfolder: cfg.booksSubfolder,
+        syncFolder: cfg.syncFolder,
+        enabled: true,
+        metadataCatalogEnabled: cfg.metadataCatalogEnabled,
+        accountLabel: tokens.accountLabel ?? provider.getAccountLabel(),
+        lastConnectedAt: (this.providerFactoryOptions?.now ?? Date.now)(),
       });
+      const latest = this.getState();
+      const nextSyncId = latest.activeSyncSourceId ?? targetSourceId;
+      if (latest.activeSyncSourceId !== nextSyncId) {
+        this.saveState({ ...latest, activeSyncSourceId: nextSyncId });
+      }
 
       let appliedCloudConfigSubfolder: string | undefined;
       const allowAutoSub = pending?.applyRemoteConfigIfEmpty ?? !(existingConn?.providerType === 'dropbox' && existingConn.booksSubfolder.trim());

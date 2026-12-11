@@ -250,7 +250,10 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
       appKey: 'key-personal',
       redirectUri: 'https://user.github.io/folio-reader/',
     });
-    expect(store.getBookSourceProviders()).toHaveLength(2);
+    // Pending sign-in must not appear in the registry until the OAuth
+    // callback succeeds (an aborted redirect leaves no zombie connection).
+    expect(store.getConnection('dropbox:personal')).toBeUndefined();
+    expect(store.getBookSourceProviders()).toHaveLength(1);
 
     const replacedUrls: string[] = [];
     const callbackUrl = `https://user.github.io/folio-reader/?code=pkce_code_99&state=${encodeURIComponent(
@@ -263,6 +266,11 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
     expect(result).toEqual({ handled: true, sourceId: 'dropbox:personal' });
     expect(replacedUrls).toEqual(['/folio-reader/#/settings']);
     expect(store.getActiveSyncSourceId()).toBe('dropbox:personal');
+    expect(store.getConnection('dropbox:personal')).toMatchObject({
+      displayName: 'Personal Dropbox',
+      appKey: 'key-personal',
+    });
+    expect(store.getBookSourceProviders()).toHaveLength(2);
     expect(await store.getBookSourceProvider('dropbox:personal')?.isAuthenticated()).toBe(true);
     expect(store.getActiveSyncProvider()?.providerType).toBe('dropbox');
 
@@ -270,6 +278,75 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
     expect(
       await store.completeOAuthRedirectCallback('https://user.github.io/folio-reader/#/library')
     ).toEqual({ handled: false });
+  });
+
+  it('leaves no Dropbox connection when the sign-in is abandoned or denied', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(
+        JSON.stringify({ access_token: 'tok', expires_in: 14400 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const store = new ConnectionStore({
+      storage: createMemoryKV(),
+      sessionStorage: createMemoryKV(),
+      providerFactoryOptions: {
+        fetchFn: fetchMock,
+        tokenStorage: createMemoryKV(),
+        pkceStorage: createMemoryKV(),
+        now: () => 1_000_000,
+      },
+    });
+
+    const pending = await store.createPendingDropboxAuth({
+      sourceId: 'dropbox:personal',
+      displayName: 'Personal Dropbox',
+      appKey: 'key-personal',
+      booksSubfolder: 'Books',
+    });
+    // Redirect has not happened/completed yet (e.g. corporate firewall
+    // blocked it): nothing may be persisted to the connection list.
+    expect(store.listConnections()).toEqual([]);
+
+    const state = new URL(pending.url).searchParams.get('state')!;
+    const outcome = await store.completeOAuthRedirectCallback(
+      `http://localhost:5173/?error=access_denied&error_description=user+denied&state=${encodeURIComponent(state)}`,
+      () => {}
+    );
+    expect(outcome.handled).toBe(true);
+    expect(outcome.error).toBeTruthy();
+    expect(store.listConnections()).toEqual([]);
+    expect(store.getBookSourceProviders()).toEqual([]);
+  });
+
+  it('leaves no new Dropbox connection when the code exchange fails', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response('{"error":"invalid_grant"}', { status: 400, headers: { 'Content-Type': 'application/json' } })
+    );
+    const store = new ConnectionStore({
+      storage: createMemoryKV(),
+      sessionStorage: createMemoryKV(),
+      providerFactoryOptions: {
+        fetchFn: fetchMock,
+        tokenStorage: createMemoryKV(),
+        pkceStorage: createMemoryKV(),
+        now: () => 1_000_000,
+      },
+    });
+
+    const pending = await store.createPendingDropboxAuth({
+      sourceId: 'dropbox:personal',
+      appKey: 'key-personal',
+      booksSubfolder: 'Books',
+    });
+    const state = new URL(pending.url).searchParams.get('state')!;
+    const outcome = await store.completeOAuthRedirectCallback(
+      `http://localhost:5173/?code=bad_code&state=${encodeURIComponent(state)}`,
+      () => {}
+    );
+    expect(outcome.handled).toBe(true);
+    expect(outcome.error).toBeTruthy();
+    expect(store.listConnections()).toEqual([]);
   });
 });
 
