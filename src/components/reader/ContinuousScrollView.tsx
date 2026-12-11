@@ -191,6 +191,23 @@ export function ContinuousScrollView({
   const sectionRefs = useRef<Map<number, HTMLElement>>(new Map());
   const loadedChaptersRef = useRef<Map<number, ChapterRecord>>(new Map());
   const pendingStableDesiredRef = useRef<number | null>(null);
+  const pendingStableHeightsRef = useRef<number | null>(null);
+  const pendingStableCountRef = useRef(0);
+  // Independent pending-landing loop (see the tick implementation below):
+  // a rAF chain driven purely by refs, not by layout-effect cleanup cycles.
+  const pendingLoopRafRef = useRef<number | null>(null);
+  const pendingLoopFramesRef = useRef(0);
+  // Top chrome inset frozen at navigation registration: the header
+  // measurement lands in a parent layout effect after the landing kick,
+  // and a mid-landing inset flip (0 -> measured) would shift the desired
+  // scroll by the inset amount and destabilize the landing.
+  const pendingInsetRef = useRef(0);
+  const heightsStampRef = useRef(0);
+  const pendingTickRef = useRef<((fromRaf?: boolean) => void) | null>(null);
+  const pendingDeadlineRef = useRef(0);
+  const emitLocationRef = useRef<((idx: number) => void) | null>(null);
+  const bookRef = useRef(book);
+  bookRef.current = book;
   const appliedRevisionRef = useRef(-1);
   const pendingScrollTargetRef = useRef<PaginatedTarget | null>(null);
   const anchorStabilizeRef = useRef<{ chapterIndex: number; prevTop: number } | null>(null);
@@ -230,6 +247,10 @@ export function ContinuousScrollView({
     appliedRevisionRef.current = initialTarget.revision;
     pendingScrollTargetRef.current = initialTarget;
     pendingStableDesiredRef.current = null;
+    pendingStableHeightsRef.current = null;
+    pendingLoopFramesRef.current = 0;
+    pendingDeadlineRef.current = Date.now() + 3000;
+    pendingInsetRef.current = getTopChromeInset?.() ?? 0;
     anchorStabilizeRef.current = null;
     effectiveActiveChapter = initialChapterIndex;
     if (activeChapterIndex !== initialChapterIndex) {
@@ -315,11 +336,14 @@ export function ContinuousScrollView({
         })
         .catch(() => {
           loadingSetRef.current.delete(idx);
-          // The pending target chapter itself failed to load: release it so
-          // scroll probing is not suppressed forever.
-          if (pendingScrollTargetRef.current?.chapterIndex === idx) {
+          // The pending target (or a chapter in its ±1 window) failed to
+          // load: release the target so scroll probing is not suppressed
+          // forever — the landing gate below waits for the full window.
+          const pendingTarget = pendingScrollTargetRef.current;
+          if (pendingTarget && Math.abs(idx - pendingTarget.chapterIndex) <= 1) {
             pendingScrollTargetRef.current = null;
             pendingStableDesiredRef.current = null;
+            pendingStableHeightsRef.current = null;
           }
         });
     }
@@ -365,6 +389,7 @@ export function ContinuousScrollView({
     },
     [getTopChromeInset, loadedChapters, metrics, onLocationChange]
   );
+  emitLocationRef.current = emitLocation;
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const scroller = scrollerRef.current;
@@ -413,33 +438,63 @@ export function ContinuousScrollView({
     };
   }, [anchorCaptureRef, captureCurrentAnchor]);
 
-  // Target positioning when chapter window updates (bounded dependencies to prevent setLocation loops).
-  useLayoutEffect(() => {
+  // Pending-target landing loop (continuous mode only). Driven purely by
+  // refs and its own rAF chain, independent of layout-effect cleanup
+  // cycles: effect-instance retry chains kept disappearing between reruns
+  // (cleanup cancelling the pending retry while the rerun raced chapter
+  // loads), leaving the target stuck after the browser's native
+  // post-layout scroll adjustment teleported the scroll back toward the
+  // pre-jump position. Chapter-scroll has no window/spacers and keeps its
+  // own retry-until-sticks mechanism; paginated mode positions by snapped
+  // screenfuls — each mode lands differently by design.
+  const schedulePendingTick = useCallback(() => {
+    if (pendingLoopRafRef.current === null) {
+      pendingLoopRafRef.current = requestAnimationFrame(() => {
+        pendingLoopRafRef.current = null;
+        pendingTickRef.current?.(true);
+      });
+    }
+  }, []);
+
+  pendingTickRef.current = (fromRaf = false) => {
+    const pending = pendingScrollTargetRef.current;
+    if (!pending) return;
     const scroller = scrollerRef.current;
-    if (!scroller) return;
-
-    let rafId: number | null = null;
-    let cancelled = false;
-    const applyPending = (attempts: number): void => {
-      if (cancelled) return;
-      const pending = pendingScrollTargetRef.current;
-      if (!pending) return;
-
-      const targetChapter = loadedChapters.get(activeChapterIndex);
-      const sectionEl = sectionRefs.current.get(activeChapterIndex);
-      if (!targetChapter || !sectionEl) {
-        // Waiting phase (continuous mode only; chapter-scroll has no window
-        // to load): do NOT burn attempts here. The loadedChapters dep
-        // re-runs this effect when the chapter arrives, and sections are
-        // registered via callback refs in the same commit. A failed load
-        // releases the target from the load effect's catch handler.
-        return;
-      }
+    if (!scroller) {
+      schedulePendingTick();
+      return;
+    }
+    // Budget is wall-clock based and only RAF-driven ticks count toward
+    // stability/bookkeeping: synchronous kick ticks on every render must
+    // not burn the budget before slow chapter loads arrive.
+    if (fromRaf) pendingLoopFramesRef.current += 1;
+    if (Date.now() > pendingDeadlineRef.current) {
+      // Landing never stabilized (heights keep shifting): release the
+      // target so free scrolling is not suppressed forever.
+      pendingScrollTargetRef.current = null;
+      pendingStableDesiredRef.current = null;
+      pendingStableHeightsRef.current = null;
+      emitLocationRef.current?.(pending.chapterIndex);
+      return;
+    }
+    const targetIdx = pending.chapterIndex;
+    const targetChapter = loadedChaptersRef.current.get(targetIdx);
+    const sectionEl = sectionRefs.current.get(targetIdx);
+    if (!targetChapter || !sectionEl) {
+      // Waiting for the target chapter to load/mount; sections register
+      // via callback refs in the commit they mount and the loop simply
+      // re-checks next frame. A failed load releases the target from the
+      // load effect's catch handler.
+      pendingStableDesiredRef.current = null;
+      pendingStableHeightsRef.current = null;
+      schedulePendingTick();
+      return;
+    }
 
       anchorStabilizeRef.current = null;
       const viewportH = getDocumentViewportHeight();
       const scrollY = getDocumentScrollY();
-      const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
+      const visibleTop = Math.max(pendingInsetRef.current, scroller.getBoundingClientRect().top);
       let desired: number;
       if (pending.kind === 'end') {
         const sRect = sectionEl.getBoundingClientRect();
@@ -465,45 +520,94 @@ export function ContinuousScrollView({
       lastScrollTopRef.current = getDocumentScrollY();
 
       // The app shell flips to document-scroll via a passive effect after
-      // this layout effect on mode switches; an immediate scroll can be
-      // clamped to the old position. Re-apply across frames until it sticks
-      // (recomputing from fresh rects each attempt keeps it self-correcting).
-      if (Math.abs(getDocumentScrollY() - desired) > 2 && attempts < 15) {
-        rafId = requestAnimationFrame(() => applyPending(attempts + 1));
+      // layout effects on mode switches; an immediate scroll can be
+      // clamped to the old position. Re-apply next frame (recomputing
+      // from fresh rects keeps it self-correcting).
+      if (Math.abs(getDocumentScrollY() - desired) > 2) {
+        pendingStableDesiredRef.current = null;
+        pendingStableHeightsRef.current = null;
+        schedulePendingTick();
         return;
       }
 
-      // Clear the pending target only once the landing is stable: two
-      // consecutive applies (across frames / height refinements) computing
-      // the same desired position. Earlier chapters finishing after the
-      // target chapter keep changing heights (and thus the desired scroll)
-      // until they settle; clearing on first reach — or on a pre-existing
-      // "settled" mark from an earlier visit to those chapters — let the
-      // scroll probe revert the active chapter to the wrong place.
-      const prevDesired = pendingStableDesiredRef.current;
-      if (prevDesired !== null && Math.abs(desired - prevDesired) <= 2) {
-        pendingScrollTargetRef.current = null;
+      // Clear the pending target only once the landing is stable:
+      // the WHOLE window around the target has loaded (checked against
+      // the current navigation's state, never remembered marks), heights
+      // have not changed since the previous tick, and two consecutive
+      // ticks compute the same desired position. A neighbor chapter
+      // loading after an early stable pair used to shift the layout (and
+      // trigger the browser's native scroll adjustment back toward the
+      // pre-jump position) after the target was released; the scroll
+      // probe then reverted the active chapter. While pending, the loop
+      // keeps re-asserting the landing across frames and layout
+      // replacements until it genuinely stabilizes.
+      const winStart = Math.max(0, targetIdx - 1);
+      const winEnd = Math.min(Math.max(0, bookRef.current.chapterCount - 1), targetIdx + 1);
+      let windowLoaded = true;
+      for (let i = winStart; i <= winEnd; i++) {
+        if (!loadedChaptersRef.current.has(i)) {
+          windowLoaded = false;
+          break;
+        }
+      }
+      if (!windowLoaded) {
         pendingStableDesiredRef.current = null;
-      } else {
-        pendingStableDesiredRef.current = desired;
-        if (attempts < 30) {
-          rafId = requestAnimationFrame(() => applyPending(attempts + 1));
-          emitLocation(activeChapterIndex);
+        pendingStableHeightsRef.current = null;
+        emitLocationRef.current?.(targetIdx);
+        schedulePendingTick();
+        return;
+      }
+      const prevDesired = pendingStableDesiredRef.current;
+      const prevHeights = pendingStableHeightsRef.current;
+      const stamp = heightsStampRef.current;
+      // A single stable pair is not enough: the browser's native
+      // post-layout scroll adjustment can teleport the scroll back toward
+      // the pre-jump position a frame or two after an early stable pair
+      // (neighbor chapter load/image hydration shifting the layout), and
+      // the probe then reverts the active chapter. Require the landing
+      // to sit perfectly still — same desired, unchanged heights, and
+      // the scroll already there before this tick (no corrective move
+      // needed) — for several consecutive frames.
+      if (
+        prevDesired !== null &&
+        prevHeights === stamp &&
+        Math.abs(desired - prevDesired) <= 2 &&
+        Math.abs(scrollY - desired) <= 2
+      ) {
+        if (fromRaf) pendingStableCountRef.current += 1;
+        if (pendingStableCountRef.current >= 8) {
+          pendingScrollTargetRef.current = null;
+          pendingStableDesiredRef.current = null;
+          pendingStableHeightsRef.current = null;
+          pendingStableCountRef.current = 0;
+          emitLocationRef.current?.(targetIdx);
           return;
         }
-        // Heights kept shifting past the budget: release the target so
-        // free scrolling is not suppressed forever.
-        pendingScrollTargetRef.current = null;
-        pendingStableDesiredRef.current = null;
+      } else {
+        pendingStableCountRef.current = 0;
+        pendingStableDesiredRef.current = desired;
+        pendingStableHeightsRef.current = stamp;
       }
-      emitLocation(activeChapterIndex);
+      emitLocationRef.current?.(targetIdx);
+      schedulePendingTick();
     };
-    applyPending(0);
-    return () => {
-      cancelled = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
-  }, [activeChapterIndex, loadedChapters, windowStart, initialTarget, emitLocation, getTopChromeInset, heightsVersion]);
+
+    // Kick the loop synchronously in layout (same commit as the chapter
+    // registration) whenever positioning inputs change; the loop's own
+    // rAF chain carries it across frames and layout replacements.
+    useLayoutEffect(() => {
+      pendingTickRef.current?.();
+    }, [activeChapterIndex, loadedChapters, windowStart, initialTarget, emitLocation, getTopChromeInset, heightsVersion]);
+
+    // Stop the loop on unmount (mode switch away / book close).
+    useEffect(() => {
+      return () => {
+        if (pendingLoopRafRef.current !== null) {
+          cancelAnimationFrame(pendingLoopRafRef.current);
+          pendingLoopRafRef.current = null;
+        }
+      };
+    }, []);
 
   // Keep the user's current active section pinned visually when chapters/heights change above it.
   useLayoutEffect(() => {
@@ -528,6 +632,7 @@ export function ContinuousScrollView({
       const prev = measuredHeightsRef.current.get(idx);
       if (prev === height || height <= 0) return;
       measuredHeightsRef.current.set(idx, height);
+      heightsStampRef.current += 1;
       if (pendingScrollTargetRef.current === null && idx < activeChapterIndex) {
         const activeEl = sectionRefs.current.get(activeChapterIndex);
         if (activeEl) {
@@ -590,6 +695,17 @@ export function ContinuousScrollView({
           setActiveChapterIndex(matchedIdx);
         }
         emitLocation(matchedIdx);
+        return;
+      }
+
+      // Transient scroll-to-top (fullscreen/resize layout flips can
+      // momentarily report scrollY 0 while the window is mid-book):
+      // mapping that through the spacer heights would jump the window
+      // to chapter 0 and emit it as the reading position. Keep the
+      // current chapter; a genuine drag to the top still resolves via
+      // the fallback as soon as scrollY is nonzero again.
+      if (getDocumentScrollY() <= 0 && activeChapterIndex !== 0) {
+        emitLocation(activeChapterIndex);
         return;
       }
 

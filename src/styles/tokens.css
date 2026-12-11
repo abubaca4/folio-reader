@@ -87,6 +87,12 @@ body {
   font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
+  /* The document is the scroller in scroll reading modes and the app
+     positions it precisely (virtualized spacers in continuous mode);
+     native scroll anchoring in both engines otherwise "corrects" a
+     programmatic landing back toward the pre-jump position whenever
+     neighboring chapters load/measure after the jump. */
+  overflow-anchor: none;
 }
 
 button,
