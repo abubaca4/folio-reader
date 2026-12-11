@@ -255,6 +255,48 @@ export function PaginatedView({
     setScrollPxState(px);
   }, []);
 
+  // Index of the largest line top at or before px (-1 when none).
+  const lineIndexAtOrBefore = useCallback(
+    (px: number): number => {
+      const tops = getLineTops();
+      let lo = 0;
+      let hi = tops.length - 1;
+      let ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (tops[mid]! <= px) {
+          ans = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      return ans;
+    },
+    [getLineTops]
+  );
+
+  // Inverse of the forward page step: the page start whose forward step
+  // lands exactly on cur. Plain snapDown(cur - pageH) undershoots by up to
+  // a line (the forward snap already discarded the remainder), so repeated
+  // back/forward cycles would creep earlier every time. Advance line by
+  // line until the forward step from the candidate reaches cur.
+  const pageStartBeforePx = useCallback(
+    (cur: number, pageH: number): number => {
+      const tops = getLineTops();
+      if (tops.length === 0) return Math.max(0, cur - pageH);
+      let idx = Math.max(0, lineIndexAtOrBefore(Math.max(0, cur - pageH)));
+      for (let guard = 0; guard < 64; guard++) {
+        const start = tops[idx]!;
+        if (snapDownPx(start + pageH) >= cur - 0.5) return start;
+        if (idx >= tops.length - 1) return start;
+        idx++;
+      }
+      return tops[idx]!;
+    },
+    [getLineTops, lineIndexAtOrBefore, snapDownPx]
+  );
+
   // Viewport height snapped down to a line bottom so no partial line peeks
   // at the bottom edge (the flow has no column breaks to align to). Falls
   // back to the full page height when line geometry is unavailable.
@@ -707,7 +749,11 @@ export function PaginatedView({
       const snapped = snapDownPx(targetPx);
       // Already at the last line top and trying to move further: cross into
       // the next chapter instead of sticking at the chapter end forever.
-      if (snapped === cur && targetPx > cur) return requestNext();
+      // (A mid-chapter no-op snap — e.g. a one-line step smaller than the
+      // line pitch including margins — must NOT cross chapters.)
+      if (snapped === cur && targetPx > cur && cur >= snapDownPx(contentH) - 0.5) {
+        return requestNext();
+      }
       setScrollPx(snapped);
       return { crossed: false };
     },
@@ -719,9 +765,23 @@ export function PaginatedView({
       setAnimateSlide(false);
       const locked = measureLineHeightPx() ?? lineHeightRef.current;
       lineHeightRef.current = locked;
+      // Step by whole lines via the line-top cache when available: pixel
+      // steps of one line height can land inside the same line (paragraph
+      // margins make the pitch larger than the line height).
+      const tops = getLineTops();
+      if (tops.length > 0) {
+        const curIdx = Math.max(0, lineIndexAtOrBefore(scrollPxRef.current));
+        const targetIdx = Math.max(0, Math.min(tops.length - 1, curIdx + deltaLines));
+        if (targetIdx !== curIdx) {
+          applyScrollPx(tops[targetIdx]!);
+          return;
+        }
+        // At the first/last line: fall through to the pixel path so the
+        // chapter-boundary crossing logic fires.
+      }
       applyScrollPx(scrollPxRef.current + deltaLines * locked);
     },
-    [applyScrollPx, measureLineHeightPx]
+    [applyScrollPx, measureLineHeightPx, getLineTops, lineIndexAtOrBefore]
   );
 
   const turnPage = useCallback(
@@ -742,7 +802,7 @@ export function PaginatedView({
       // lines at the top with empty space below, NOT clamped so the chapter
       // end sits at the viewport bottom.
       const rawTarget = direction === 'next' ? cur + pageH : Math.max(0, cur - pageH);
-      const target = snapDownPx(rawTarget);
+      const target = direction === 'next' ? snapDownPx(rawTarget) : pageStartBeforePx(cur, pageH);
       // Snapped target not past the current position (already on the final
       // partial page): cross into the next chapter instead of sticking.
       if (direction === 'next' && target <= cur) {
@@ -765,7 +825,7 @@ export function PaginatedView({
         setAnimateSlide(false);
       }
     },
-    [animation, applyScrollPx, book.chapterCount, chapter.chapterIndex, onRequestChapter, snapDownPx]
+    [animation, applyScrollPx, book.chapterCount, chapter.chapterIndex, onRequestChapter, snapDownPx, pageStartBeforePx]
   );
 
   // Handle imperative page turn requests (keyboard shortcuts / toolbar / tap zones).
