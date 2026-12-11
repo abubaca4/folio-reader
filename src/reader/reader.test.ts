@@ -1117,7 +1117,7 @@ describe('reader metrics, anchoring, search & settings', () => {
     // it is the line at the viewport top after the 600px turn).
     const getTy = () => {
       const m = /translate3d\(0px,\s*(-?[\d.]+)px/.exec(
-        document.querySelector('[data-testid="paginated-columns"]')?.style.transform || ''
+        document.querySelector<HTMLElement>('[data-testid="paginated-columns"]')?.style.transform || ''
       );
       return m ? Number.parseFloat(m[1]!) : 0;
     };
