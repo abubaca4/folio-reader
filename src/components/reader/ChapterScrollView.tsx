@@ -6,7 +6,7 @@ import {
 
 } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
-import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import { type BookChapterMetrics, computeGlobalPercent, getChapterVirtualPage } from '@/reader/chapterMetrics';
 import {
   getDocumentMaxScroll,
   getDocumentScrollY,
@@ -65,6 +65,8 @@ export function ChapterScrollView({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
   const appliedRevisionRef = useRef(-1);
+  const mountedRef = useRef(true);
+  const userScrollIntentRef = useRef(0);
   const rafPendingRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
   const touchTapRef = useRef({ x: 0, y: 0, moved: false, multi: false });
@@ -89,6 +91,56 @@ export function ChapterScrollView({
     return buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
   }, [chapter, getTopChromeInset, metrics]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Scroll-gesture intent (wheel, touch/pointer drag, tap-turn inside the
+  // viewport, scroll keys) cancels the landing retry loop below so it
+  // never fights the user's own scrolling right after a mode switch.
+  useEffect(() => {
+    const mark = () => {
+      userScrollIntentRef.current = Date.now();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'PageDown' || e.key === 'PageUp' || e.key === ' ') {
+        mark();
+      }
+    };
+    let downPos: { x: number; y: number } | null = null;
+    const onPointerDown = (e: PointerEvent) => {
+      downPos = { x: e.clientX, y: e.clientY };
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 10) mark();
+    };
+    const onPointerEnd = (e: PointerEvent) => {
+      if (downPos && (e.target as Element | null)?.closest?.('[data-testid="chapter-scroll-reader"]')) {
+        mark();
+      }
+      downPos = null;
+    };
+    window.addEventListener('wheel', mark, { passive: true });
+    window.addEventListener('touchmove', mark, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerEnd, { passive: true });
+    window.addEventListener('pointercancel', onPointerEnd, { passive: true });
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('wheel', mark);
+      window.removeEventListener('touchmove', mark);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
   useLayoutEffect(() => {
     if (!anchorCaptureRef) return;
     anchorCaptureRef.current = captureCurrentAnchor;
@@ -110,14 +162,15 @@ export function ChapterScrollView({
     const anchor =
       captureCurrentAnchor() ??
       buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
+    const virtualPage = getChapterVirtualPage(metrics, chapter.chapterIndex, fraction);
 
     onLocationChange({
       chapterIndex: chapter.chapterIndex,
       chapterTitle: chapter.title,
       chapterFraction: fraction,
       globalPercent,
-      pageInChapter: 1,
-      totalPagesInChapter: 1,
+      pageInChapter: virtualPage.page,
+      totalPagesInChapter: virtualPage.total,
       anchor,
     });
   }, [captureCurrentAnchor, chapter, metrics, onLocationChange]);
@@ -132,23 +185,84 @@ export function ChapterScrollView({
       appliedRevisionRef.current !== initialTarget.revision
     ) {
       appliedRevisionRef.current = initialTarget.revision;
-      if (initialTarget.kind === 'end') {
-        setDocumentScrollY(getDocumentMaxScroll());
-      } else if (initialTarget.kind === 'fraction') {
-        const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
-        setDocumentScrollY(Math.round(frac * getDocumentMaxScroll()));
-      } else if ((initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') && prose) {
-        const rect = measureReaderTarget(prose, initialTarget);
-        const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
-        if (rect) {
-          setDocumentScrollY(Math.max(0, getDocumentScrollY() + (rect.top - visibleTop) - 12));
-        } else {
-          setDocumentScrollY(0);
+      const computeDesired = (): number | null => {
+        if (initialTarget.kind === 'end') {
+          return getDocumentMaxScroll();
         }
-      } else {
-        setDocumentScrollY(0);
-      }
-      lastScrollTopRef.current = getDocumentScrollY();
+        if (initialTarget.kind === 'fraction') {
+          const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
+          return Math.round(frac * getDocumentMaxScroll());
+        }
+        if ((initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') && prose) {
+          const rect = measureReaderTarget(prose, initialTarget);
+          const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
+          return rect ? Math.max(0, getDocumentScrollY() + (rect.top - visibleTop)) : 0;
+        }
+        return 0;
+      };
+      // Retry across frames until the desired position is stable: on the
+      // switch commit layout is still settling (shell flip, chapter
+      // mount), so an immediate scroll can be clamped; the top chrome
+      // inset is measured in a parent layout effect after this one, so a
+      // desired computed with inset 0 must be re-applied once the real
+      // inset lands; and the browser's native post-layout adjustment can
+      // teleport the scroll back to 0 a few frames after an early stable
+      // pair (the anchor was picked at scroll 0 during mount). So keep
+      // re-applying while the scroll does not stick, the desired keeps
+      // changing, or fewer than 20 consecutive attempts found the scroll
+      // already sitting at a stable desired (any teleport resets the
+      // count via the stick check and gets re-applied next frame).
+      let attempts = 0;
+      let lastDesired: number | null = null;
+      let stableCount = 0;
+      const loopStartedAt = Date.now();
+      const watchUntil = loopStartedAt + 10000;
+      const startSy = getDocumentScrollY();
+      const applyTarget = () => {
+        // The retry chain deliberately survives effect cleanups: this
+        // effect reruns on every location emit (dep changes), and
+        // cancelling the chain there killed the landing after the first
+        // stable pair — the rerun then skipped re-applying because the
+        // revision was already marked applied. The chain stops only on
+        // unmount, a superseding revision, or user scroll intent. After
+        // the landing stabilizes it keeps watching for ~10s: the
+        // browser's native adjustment can teleport the scroll back to 0
+        // (the mount-time position) on late layout changes, and the next
+        // attempt simply re-applies the recomputed desired.
+        if (!mountedRef.current) return;
+        if (appliedRevisionRef.current !== initialTarget.revision) return;
+        if (userScrollIntentRef.current > loopStartedAt) return;
+        const desired = computeDesired();
+        if (desired === null) return;
+        // Watch phase (landing already stable): only re-apply on the
+        // native teleport signature — the scroll snapped back to the
+        // loop's start position. Ordinary scrolling (user gestures via
+        // intent listeners above, or programmatic scrolls elsewhere)
+        // must not be fought for the whole watch window.
+        if (stableCount >= 20) {
+          const sy = getDocumentScrollY();
+          const teleported = Math.abs(sy - startSy) <= 2 && Math.abs(sy - desired) > 2;
+          if (!teleported) {
+            if (Date.now() > watchUntil) return;
+            if (attempts++ < 1800) requestAnimationFrame(applyTarget);
+            return;
+          }
+          stableCount = 0;
+        }
+        setDocumentScrollY(desired);
+        lastScrollTopRef.current = getDocumentScrollY();
+        const sticks = Math.abs(getDocumentScrollY() - desired) <= 2;
+        const stable = lastDesired !== null && Math.abs(desired - lastDesired) <= 2;
+        lastDesired = desired;
+        stableCount = sticks && stable ? stableCount + 1 : 0;
+        const now = Date.now();
+        if (stableCount >= 20 && now > watchUntil) return;
+        if (now > loopStartedAt + 30000) return;
+        if (attempts++ < 1800) {
+          requestAnimationFrame(applyTarget);
+        }
+      };
+      applyTarget();
     }
 
     emitCurrentLocation();

@@ -70,7 +70,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
         await vi.waitFor(() => {
           if (readingMode === 'paginated') {
             expect(host.querySelector<HTMLElement>('.paginated-columns')?.style.transform)
-              .toBe(`translate3d(-${stride * page}px, 0, 0)`);
+              .toBe(`translate3d(-${stride * page}px, 0px, 0)`);
           } else {
             const start = readingMode === 'continuous-scroll' ? chapterHeight : 0;
             const targetTop = start + page * 400 - getDocumentScrollY();

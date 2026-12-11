@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { type BookChapterMetrics, getChapterTocStats } from '@/reader/chapterMetrics';
 import type { BookmarkItem, BookMetadata, TocItem } from '@/types/book';
@@ -146,6 +146,18 @@ export function TocModal({
 }: TocModalProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<'toc' | 'bookmarks'>('toc');
+  const tocScrollRef = useRef<HTMLDivElement>(null);
+
+  // On open (and when returning to the TOC tab), scroll the list so the
+  // current chapter is visible instead of always starting at the top.
+  useEffect(() => {
+    if (tab !== 'toc') return;
+    const raf = requestAnimationFrame(() => {
+      const active = tocScrollRef.current?.querySelector<HTMLElement>('.toc-item-active');
+      active?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [tab]);
 
   const allExpandableIds = useMemo(() => {
     const s = new Set<string>();
@@ -248,7 +260,7 @@ export function TocModal({
               </div>
             )}
 
-            <div class="modal-scroll-body">
+            <div class="modal-scroll-body" ref={tocScrollRef}>
               {book.toc.length === 0 ? (
                 <p class="muted">{t('reader.tocEmpty')}</p>
               ) : (

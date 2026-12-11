@@ -129,6 +129,20 @@ export function getChapterTocStats(
   return { startPercent, startPage, pageLength };
 }
 
+// Virtual page within a chapter (1-based) for scroll modes, mirroring
+// paginated mode's real page count: total from the chapter's virtual
+// page length, current page from the in-chapter fraction.
+export function getChapterVirtualPage(
+  metrics: BookChapterMetrics,
+  chapterIndex: number,
+  fraction: number
+): { page: number; total: number } {
+  const total = Math.max(1, getChapterTocStats(metrics, chapterIndex).pageLength);
+  const clamped = Math.max(0, Math.min(1, fraction));
+  const page = Math.max(1, Math.min(total, Math.floor(clamped * (total - 1)) + 1));
+  return { page, total };
+}
+
 export function getChapterTickPercents(metrics: BookChapterMetrics, maxTicks = 120): number[] {
   if (metrics.chapterCount <= 1) return [];
   const boundaries = metrics.chapterCount - 1;
