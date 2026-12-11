@@ -629,25 +629,44 @@ export function ReaderView({
     };
   }, [book, chapterIndex, settings.readingMode]);
 
-  // Ensure visibilitychange & unmount flush current reading state.
+  // Ensure visibilitychange/pagehide/unmount persist the current position
+  // and THEN flush it: the engine's own hidden-flush listener is registered
+  // earlier and would otherwise race ahead of this persist, leaving the
+  // freshest position queued until the next periodic tick.
   useEffect(() => {
+    const persistThenFlush = () => {
+      void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirty());
+    };
     const onVis = () => {
       if (document.visibilityState === 'hidden') {
-        void persistBookStateNow();
+        persistThenFlush();
       }
     };
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', persistThenFlush);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', persistThenFlush);
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
-      void persistBookStateNow();
+      persistThenFlush();
     };
   }, [persistBookStateNow]);
+
+  // Chapter boundary crossed: once the settled position is persisted, push
+  // it promptly (throttled in the engine) instead of waiting for the
+  // periodic tick — other devices then see the new percent right away.
+  const prevChapterSyncRef = useRef<{ pathHash: string | undefined; chapterIndex: number } | null>(null);
+  useEffect(() => {
+    const prev = prevChapterSyncRef.current;
+    prevChapterSyncRef.current = { pathHash, chapterIndex };
+    if (!prev || prev.pathHash !== pathHash || prev.chapterIndex === chapterIndex) return;
+    void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirtyThrottled(30_000));
+  }, [chapterIndex, pathHash, persistBookStateNow]);
 
   const handleLocationChange = useCallback(
     (loc: ReaderLocationUpdate) => {

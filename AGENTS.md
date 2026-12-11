@@ -198,7 +198,7 @@ All sync files live in the active `SyncProvider` (e.g., `/.cloudreader/` in Drop
 
 * **Periodic & Event-Driven Sync & Per-Backend Baselines**:
 
-  * Sync dirty book state + `progress-index.json.gz` periodically while reading (e.g., every 60s when dirty, on `visibilitychange` / page hide, and on book close).
+  * Sync dirty book state + `progress-index.json.gz` periodically while reading (every 60s when dirty via a self-rescheduling timer that any completed sync cycle — manual, forced, or flushed — postpones by a full interval; on `visibilitychange` hidden/visible (visible is a throttled pull), page hide, book close/unmount, chapter boundaries (30s-throttled flush after the de-bounced persist), and after cloud uploads that recalculated a known book's percent/anchor). Reader-side hidden/pagehide handling persists first and only then flushes, so the engine's earlier-registered flush cannot race ahead of the enqueue.
 
   * If offline or network fails, **silently no-op** and keep the pending change flagged dirty in IndexedDB; flush automatically once connectivity returns.
 

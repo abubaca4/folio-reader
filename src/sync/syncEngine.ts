@@ -341,7 +341,9 @@ export class CloudSyncEngine {
   private activeSyncPromise: Promise<SyncCycleResult> | null = null;
   private openedBookPull: Promise<SyncCycleResult> | null = null;
   private lastBackgroundPullAt = 0;
-  private timerId: ReturnType<typeof setInterval> | null = null;
+  private timerId: ReturnType<typeof setTimeout> | null = null;
+  private periodicSyncActive = false;
+  private lastThrottledFlushAt = 0;
   private cleanupListeners: (() => void) | null = null;
   private cachedProgressIndex: ProgressIndexEntry[] | null = null;
 
@@ -1002,6 +1004,11 @@ export class CloudSyncEngine {
       return await this.activeSyncPromise;
     } finally {
       this.activeSyncPromise = null;
+      // Any completed (forced/manual or flushed) cycle postpones the next
+      // periodic background sync by a full interval instead of letting the
+      // fixed schedule fire right after it.
+      this.lastThrottledFlushAt = this.now();
+      this.schedulePeriodicSync();
     }
   }
 
@@ -1017,6 +1024,48 @@ export class CloudSyncEngine {
       };
     }
     return this.syncNow();
+  }
+
+  /**
+   * Throttled flush for high-frequency triggers (e.g. chapter changes):
+   * syncs at most once per `minIntervalMs` no matter how often it is called;
+   * dirty items skipped by the throttle stay queued for the periodic tick.
+   */
+  async flushIfDirtyThrottled(minIntervalMs = 30_000): Promise<SyncCycleResult> {
+    const queue = await listSyncQueue();
+    if (queue.length === 0) {
+      return {
+        outcome: 'noop-clean',
+        lastSyncAt: this.status.lastSyncAt,
+        syncedBooks: 0,
+        pulledBooks: 0,
+        conflicts: 0,
+      };
+    }
+    const now = this.now();
+    if (this.lastThrottledFlushAt > 0 && now - this.lastThrottledFlushAt < minIntervalMs) {
+      return {
+        outcome: 'noop-clean',
+        lastSyncAt: this.status.lastSyncAt,
+        syncedBooks: 0,
+        pulledBooks: 0,
+        conflicts: 0,
+      };
+    }
+    this.lastThrottledFlushAt = now;
+    return this.syncNow();
+  }
+
+  /** (Re)schedules the next periodic background flush one full interval out. */
+  private schedulePeriodicSync(): void {
+    if (!this.periodicSyncActive) return;
+    if (this.timerId !== null) {
+      clearTimeout(this.timerId);
+    }
+    this.timerId = setTimeout(() => {
+      this.timerId = null;
+      void this.flushIfDirty().finally(() => this.schedulePeriodicSync());
+    }, this.syncIntervalMs);
   }
 
   /**
@@ -2058,8 +2107,12 @@ export class CloudSyncEngine {
     }
 
     const onVisibilityChange = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'hidden') {
         void this.flushIfDirty();
+      } else if (document.visibilityState === 'visible') {
+        // Returning to the app: pull anything changed elsewhere (throttled).
+        void this.syncIfStale();
       }
     };
     const onPageHide = () => {
@@ -2081,13 +2134,13 @@ export class CloudSyncEngine {
       void this.markSettingsDirty();
     });
 
-    this.timerId = setInterval(() => {
-      void this.flushIfDirty();
-    }, this.syncIntervalMs);
+    this.periodicSyncActive = true;
+    this.schedulePeriodicSync();
 
     const stop = () => {
+      this.periodicSyncActive = false;
       if (this.timerId !== null) {
-        clearInterval(this.timerId);
+        clearTimeout(this.timerId);
         this.timerId = null;
       }
       if (typeof document !== 'undefined') {

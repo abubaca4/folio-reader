@@ -1478,6 +1478,10 @@ export function CloudBrowserView({
         }
         if (refreshedAnyHistoryOrCache) {
           onLibraryRefresh?.();
+          // Uploads that matched reading history recalculated percent/anchor
+          // and queued the book dirty; flush now so other devices see the
+          // updated file + position without waiting for the periodic tick.
+          void getCloudSyncEngine()?.flushIfDirty();
         }
       }
       if (failures.length) setErrorMsg(failures.join('\n'));

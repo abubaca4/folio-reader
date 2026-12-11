@@ -613,6 +613,59 @@ describe('CloudSyncEngine', () => {
     expect(await getPersistedProgressIndex()).toMatchObject([{ p: 30 }]);
   });
 
+  it('postpones the periodic background sync after a forced sync', async () => {
+    const provider = createMemorySyncProvider();
+    const interval = 61_234;
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => provider,
+      compute: nodeCompute,
+      syncIntervalMs: interval,
+    });
+    const stop = engine.startLifecycleListeners();
+    try {
+      const scheduled = () => setTimeoutSpy.mock.calls.filter((c) => c[1] === interval).length;
+      expect(scheduled()).toBe(1);
+      expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+      // Completing the forced cycle cleared and re-scheduled the periodic
+      // timer a full interval out instead of leaving the fixed schedule.
+      expect(scheduled()).toBeGreaterThanOrEqual(2);
+      expect(clearTimeoutSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      stop();
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
+    }
+  });
+
+  it('throttles chapter-triggered flushes via flushIfDirtyThrottled', async () => {
+    const provider = createMemorySyncProvider();
+    const book = makeBook();
+    await putBookMetadata(book);
+    await putBookState({ pathHash: book.pathHash, updatedAt: 100, percent: 50 });
+    let clock = 100_000;
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => provider,
+      compute: nodeCompute,
+      now: () => clock,
+    });
+
+    await engine.markBookStateDirty(book.pathHash);
+    expect((await engine.flushIfDirtyThrottled(30_000)).outcome).toBe('synced');
+    expect((await listSyncQueue()).length).toBe(0);
+
+    // Immediately re-dirtied: inside the throttle window the flush is
+    // skipped and the item stays queued for the periodic tick.
+    await engine.markBookStateDirty(book.pathHash);
+    expect((await engine.flushIfDirtyThrottled(30_000)).outcome).toBe('noop-clean');
+    expect((await listSyncQueue()).length).toBe(1);
+
+    clock += 30_001;
+    expect((await engine.flushIfDirtyThrottled(30_000)).outcome).toBe('synced');
+    expect((await listSyncQueue()).length).toBe(0);
+  });
+
   it('rejects upload-local if another device initialized the probed backend', async () => {
     const provider = withCreateOnlyHistory();
     const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
