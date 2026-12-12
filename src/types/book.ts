@@ -51,6 +51,7 @@ export interface BookMetadata {
   textEncoding?: string;
   textEncodingUpdatedAt?: number;
   textEncodingFingerprint?: string;
+  djvuOutlineChecked?: boolean;
   epubOpfDir?: string;
   spineHrefs?: string[];
   chapterWeights?: number[];

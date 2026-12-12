@@ -19,9 +19,8 @@ import {
   TocIcon,
 } from '@/components/icons';
 import { getRegisteredLocales, type LanguagePreference, useI18n } from '@/i18n';
-import { PARSER_VERSION } from '@/parsers';
 import { BookParseError } from '@/parsers/bookParseError';
-import { ensureLatestParserVersion, translateTextState } from '@/parsers/parserClient';
+import { ensureLatestParserVersion, needsParserRefresh, translateTextState } from '@/parsers/parserClient';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
 import {
@@ -551,7 +550,7 @@ export function ReaderView({
           return;
         }
 
-        if (meta.parserVersion !== PARSER_VERSION || meta.format === 'txt') {
+        if (needsParserRefresh(meta)) {
           const name = meta.fileName;
           meta = await ensureLatestParserVersion(meta).catch((err: unknown) => { throw new BookParseError(name, err); });
           if (!active) return;

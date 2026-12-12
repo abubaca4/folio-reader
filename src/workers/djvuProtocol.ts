@@ -1,3 +1,5 @@
+import type { TocItem } from '@/types/book';
+
 export interface DjvuPageInfo {
   width: number;
   height: number;
@@ -25,12 +27,13 @@ export interface DjvuBitmap {
 
 export type DjvuAction =
   | { type: 'open'; blob: Blob }
+  | { type: 'outline'; blob: Blob; numPages: number }
   | { type: 'page'; index: number }
   | { type: 'render'; index: number; info: DjvuPageInfo; width: number; height: number }
   | { type: 'text'; index: number };
 
 export type DjvuRequest = { id: number } & (DjvuAction | { type: 'cancel'; requestId: number });
 
-export type DjvuWorkerData = number | DjvuPageInfo | DjvuBitmap | DjvuText | undefined;
+export type DjvuWorkerData = number | DjvuPageInfo | DjvuBitmap | DjvuText | TocItem[] | undefined;
 
 export type DjvuResponse = { id: number } & ({ result: DjvuWorkerData } | { error: string });

@@ -1,5 +1,6 @@
-import { putBookMetadata } from '@/storage/db';
-import type { BookMetadata } from '@/types/book';
+import { getPlatform } from '@/platform';
+import { getBookMetadata, getFolioDB, putBookMetadata } from '@/storage/db';
+import type { BookMetadata, TocItem } from '@/types/book';
 import { renderDjvuTextLayer } from '@/components/reader/djvuTextLayer';
 import type {
   DjvuAction, DjvuBitmap, DjvuPageInfo, DjvuRequest, DjvuResponse, DjvuText, DjvuWorkerData,
@@ -124,28 +125,57 @@ export async function openDjvu(blob: Blob): Promise<DjvuDocument> {
   }
 }
 
+export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<BookMetadata> {
+  const book = await getBookMetadata(meta.pathHash);
+  if (book?.format !== 'djvu' || book.djvuOutlineChecked || !book.opfsKey) return book ?? meta;
+  const blob = await getPlatform().fileStore.getFile(book.opfsKey);
+  if (!blob) return book;
+
+  const client = new DjvuWorkerClient();
+  let toc: TocItem[];
+  try {
+    toc = await client.request<TocItem[]>({ type: 'outline', blob, numPages: book.chapterCount });
+  } finally {
+    client.destroy();
+  }
+
+  const db = await getFolioDB();
+  const tx = db.transaction('books', 'readwrite');
+  const current = await tx.store.get(book.pathHash);
+  if (current?.format === 'djvu' && current.opfsKey === book.opfsKey &&
+      current.chapterCount === book.chapterCount && !current.djvuOutlineChecked) {
+    current.toc = toc;
+    current.djvuOutlineChecked = true;
+    await tx.store.put(current);
+  }
+  await tx.done;
+  return current ?? book;
+}
+
 export class DjvuParser implements BookFormatParser {
   readonly format = 'djvu' as const;
   readonly extensions = ['.djvu', '.djv'] as const;
   canParse(fileName: string) { return /\.djvu?$/i.test(fileName); }
 
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    const document = await openDjvu(ctx.blob);
+    const client = new DjvuWorkerClient();
     try {
+      const numPages = await client.request<number>({ type: 'open', blob: ctx.blob });
       ctx.onProgress?.({ stage: 'parsing', percent: 60 });
+      const toc = await client.request<TocItem[]>({ type: 'outline', blob: ctx.blob, numPages }).catch(() => undefined);
       const now = Date.now();
       const book: BookMetadata = {
         pathHash: ctx.pathHash, relativePath: ctx.relativePath, fileName: ctx.fileName,
         fileSize: ctx.fileSize, opfsKey: ctx.opfsKey, format: 'djvu', parserVersion: PARSER_VERSION,
         title: ctx.fileName.replace(/\.djvu?$/i, ''), authors: [], genres: [],
-        chapterCount: document.numPages, totalChars: 0, toc: [],
+        chapterCount: numPages, totalChars: 0, toc: toc ?? [], djvuOutlineChecked: toc !== undefined,
         isPinned: false, addedAt: now, lastOpenedAt: now,
       };
       await putBookMetadata(book);
       ctx.onProgress?.({ stage: 'saving', percent: 100 });
       return book;
     } finally {
-      document.destroy();
+      client.destroy();
     }
   }
 }

@@ -11,10 +11,11 @@ PDF and DjVu display one page at a time. Tall diagrams open at full width.
 Use the horizontal arrows to fit the width or press the percentage button
 to see the whole page. Point at a detail and use Ctrl + mouse wheel to zoom.
 Scroll or drag a blank area to pan. Touchscreens support browser pinch zoom.
-Use the contents menu for embedded PDF outlines. Drag across text on the
+Use the contents menu for embedded PDF and DjVu outlines. Previously imported
+DjVu files gain their outline the next time you open them. Drag across text on the
 current page and copy with Ctrl+C or the browser menu. Scans need an existing
 OCR text layer. The reader opens standalone and bundled DjVu files (.djvu
-or .djv). DjVu outlines, multi-file editions, fixed-page search and password
+or .djv). Multi-file editions, fixed-page search and password
 prompts are currently unsupported.
 
 When opening a TXT file, check the text preview. Accept the detected encoding or

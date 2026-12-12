@@ -3,9 +3,14 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Large PDF pages, copied text, DjVu support and offline notice cleanup verified locally.
+- **Active Task**: Embedded DjVu outlines verified for new and previously imported books.
 
 ## Active Work Plan (File-Level)
+
+- [x] DjVu outlines
+  - [x] Decode NAVM and resolve page destinations in the DjVu worker.
+  - [x] Persist the TOC and refresh only old DjVu metadata.
+  - [x] Check sample jumps, existing cache and offline use, tests, docs and version.
 
 - [x] Fixed layout documents
   - [x] Diagnose PDF spacing and update text copying and tests.
@@ -300,6 +305,14 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.50.0, master**. Typecheck, 446 watchdog tests in 41 files, build and
+  bundle analysis passed. Startup JS 262.61 kB raw and 74.33 kB gzip.
+  Precache 3,719.93 KiB. Firefox opened the previously cached 226-page DjVu
+  and navigated to all six outline destinations (1, 9, 73, 151, 215, 225).
+  The /reader/ build upgraded the cached outline offline, retained page 11
+  and opened page 73 via TOC search. Verified the 390 × 844 layout and
+  hidden TOC on the two-page sample. No console errors or failed assets.
 
 - **0.49.0, master**. Typecheck, 441 tests in 39 files, production build and
   bundle analysis passed. Startup JS 262.21 kB raw and 74.20 kB gzip.

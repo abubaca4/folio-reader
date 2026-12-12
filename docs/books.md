@@ -24,6 +24,13 @@
   reads INFO and TXT chunks separately for OCR, skipping shared dictionaries,
   thumbnails and scan payloads. Preserve physical page order and the bitmap
   if optional text decoding fails. Multi-file editions are outside this path.
+  The [outline reader](../src/workers/djvuOutline.ts) decodes the optional
+  BZZ-compressed NAVM after DIRM ([DjVu v3, sections 8.3.2–8.3.3](https://www.epapyrus.jp/docs/techinfo/DjVu3Spec.pdf#page=13)).
+  Convert one-based page numbers to physical indices. Read directory names
+  only for named links and exclude dictionaries and thumbnails from numbering.
+  A missing or malformed outline leaves the scan readable. Refresh previously
+  unchecked DjVu metadata once from cached bytes, preserving the current
+  reading position, bookmarks and cloud identifiers.
 
 Follow a book from [the parser client](../src/parsers/parserClient.ts) through
 [the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/ingestService.ts).

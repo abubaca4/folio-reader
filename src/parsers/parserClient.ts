@@ -302,18 +302,28 @@ export async function importArchiveEntryFromOpfs(options: {
 }
 
 /**
- * Reparse only on parser upgrades, a newer synced decoder or an explicit edit.
+ * Refresh format-specific metadata and reparse stale parser or text decoder output.
  */
 export async function ensureLatestParserVersion(
   meta: BookMetadata,
   onProgress?: (progress: ParseProgress) => void
 ): Promise<BookMetadata> {
   if (meta.parserVersion === PARSER_VERSION) {
+    if (meta.format === 'djvu' && !meta.djvuOutlineChecked) {
+      return import('./djvuParser')
+        .then(({ refreshCachedDjvuOutline }) => refreshCachedDjvuOutline(meta))
+        .catch(() => meta);
+    }
     if (meta.format !== 'txt') return meta;
     const choice = findProgressTextEncoding(await getPersistedProgressIndex(), meta.contentHash, meta.textEncodingFingerprint);
     if (meta.textEncodingUpdatedAt !== undefined && (!choice || choice.textEncodingUpdatedAt <= meta.textEncodingUpdatedAt)) return meta;
   }
   return reparseCachedBook(meta, false, onProgress);
+}
+
+export function needsParserRefresh(meta: BookMetadata): boolean {
+  return meta.parserVersion !== PARSER_VERSION || meta.format === 'txt' ||
+    (meta.format === 'djvu' && !meta.djvuOutlineChecked);
 }
 
 export async function editTextEncoding(meta: BookMetadata, signal?: AbortSignal) {
