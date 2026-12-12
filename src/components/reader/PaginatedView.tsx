@@ -122,6 +122,8 @@ export function PaginatedView({
   const [origin, setOrigin] = useState<{ page: number; progress: number; anchor: ReadingAnchor } | null>(null);
   const restorePrefix = useRef<(() => void) | null>(null);
   const [geometryRevision, setGeometryRevision] = useState(0);
+  const measuredRevision = useRef(0);
+  const layoutTarget = useRef<PaginatedTarget | null>(null);
   const [totalPages, setTotalPages] = useState(1);
   const [animateSlide, setAnimateSlide] = useState(false);
   const slideFromNextColumn = useRef(false);
@@ -212,6 +214,7 @@ export function PaginatedView({
   // Rebuild columns from the exact leading character. The hidden prefix remains
   // searchable and is restored before resolving a new chapter-relative target.
   const position = useCallback((target: PaginatedTarget) => {
+    layoutTarget.current = target;
     resetOrigin();
     setAnimateSlide(false);
     const prose = proseRef.current;
@@ -312,15 +315,32 @@ export function PaginatedView({
   useLayoutEffect(() => {
     if (!layout.measured || initialTarget.chapterIndex !== chapter.chapterIndex) return;
     const fresh = appliedRevisionRef.current !== initialTarget.revision;
+    const assetsChanged = measuredRevision.current !== geometryRevision;
+    measuredRevision.current = geometryRevision;
     if (fresh) {
       appliedRevisionRef.current = initialTarget.revision;
       lastAnchorRef.current = null;
+    } else if (assetsChanged) {
+      // The top line measured before an illustration loaded is provisional.
+      // In particular, "end" must still mean the last full-layout column.
+      if (layoutTarget.current) {
+        position(layoutTarget.current);
+      } else {
+        // A normal turn superseded that target. Keep the current column.
+        const count = computePageCount();
+        const page = Math.min(pageIndexRef.current, count - 1);
+        pageIndexRef.current = page;
+        totalPagesRef.current = count;
+        setPageIndex(page);
+        setTotalPages(count);
+      }
+      return;
     }
     const anchor = lastAnchorRef.current;
     position(anchor && anchor.chapterIndex === chapter.chapterIndex
       ? { ...initialTarget, kind: 'anchor', anchor }
       : initialTarget);
-  }, [chapter, layout, layoutSignature, fontSize, initialTarget.revision, position, geometryRevision]);
+  }, [chapter, layout, layoutSignature, fontSize, initialTarget.revision, position, geometryRevision, computePageCount]);
 
   // Coalesce late image/font measurements without polling or moving the page
   // after ordinary turns. Keep the same prose DOM for the lifetime of a chapter.
@@ -516,7 +536,7 @@ export function PaginatedView({
       }
     }
     emitCurrentLocation();
-  }, [layout, pageIndex, origin, totalPages, emitCurrentLocation, animateSlide]);
+  }, [layout, pageIndex, origin, totalPages, emitCurrentLocation, animateSlide, geometryRevision]);
 
   const moveLines = useCallback((steps: number, previousPage = false) => {
     const prose = proseRef.current;
@@ -547,6 +567,7 @@ export function PaginatedView({
         if (index >= 0 && index < book.chapterCount) onRequestChapter(index, backwards);
         return;
       } else {
+        layoutTarget.current = null;
         setPageIndex(destination);
       }
       setAnimateSlide(animation === 'slide');

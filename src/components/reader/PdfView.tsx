@@ -2,9 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
 import { useI18n } from '@/i18n';
 import { getPlatform } from '@/platform';
-import { resolveTapZoneFromPoint } from '@/reader/tapZones';
 import type { BookMetadata } from '@/types/book';
-import type { ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
+import type { ReaderLocationUpdate } from '@/types/reader';
 import './PdfView.css';
 
 interface Props {
@@ -12,13 +11,16 @@ interface Props {
   index: number;
   onPage: (index: number) => void;
   onLocationChange: (loc: ReaderLocationUpdate) => void;
-  onTapZone?: (zone: TapZoneKey) => void;
 }
 
-export function PdfView({ book, index, onPage, onLocationChange, onTapZone }: Props) {
+const WHEEL_TURN_INTERVAL = 280;
+const WHEEL_PAN_IDLE = 150;
+
+export function PdfView({ book, index, onPage, onLocationChange }: Props) {
   const { t } = useI18n();
   const viewport = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
+  const wheelGesture = useRef({ lastAt: -Infinity, lastTurnAt: -Infinity, panned: false });
   const [doc, setDoc] = useState<PDFDocumentProxy>();
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -48,17 +50,47 @@ export function PdfView({ book, index, onPage, onLocationChange, onTapZone }: Pr
     const el = viewport.current!;
     const observer = new ResizeObserver(() => setSize({ width: el.clientWidth, height: el.clientHeight }));
     observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = viewport.current!;
     const wheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
+      let delta = event.deltaY;
+      if (!Number.isFinite(delta) || delta === 0) return;
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        changeZoom(delta < 0 ? 1.2 : 1 / 1.2);
+        return;
+      }
+      if (event.shiftKey || event.altKey || Math.abs(event.deltaX) > Math.abs(delta) * 1.5) return;
+
+      const now = Date.now();
+      const gesture = wheelGesture.current;
+      if (now - gesture.lastAt >= WHEEL_PAN_IDLE) gesture.panned = false;
+      gesture.lastAt = now;
+      const down = delta > 0;
+      const maxScrollTop = el.scrollHeight - el.clientHeight;
+      if (down ? el.scrollTop < maxScrollTop - 1 : el.scrollTop > 1) {
+        gesture.panned = true;
+        return;
+      }
+
+      if (event.deltaMode === 1) delta *= 16;
+      else if (event.deltaMode === 2) delta *= 400;
+      if (Math.abs(delta) < 18) return;
+
       event.preventDefault();
-      changeZoom(event.deltaY < 0 ? 1.2 : 1 / 1.2);
+      // Finish the current pan gesture before turning from the page edge.
+      if (gesture.panned || now - gesture.lastTurnAt < WHEEL_TURN_INTERVAL) return;
+      const next = index + (down ? 1 : -1);
+      if (next < 0 || next >= book.chapterCount) return;
+      gesture.lastTurnAt = now;
+      onPage(next);
     };
     el.addEventListener('wheel', wheel, { passive: false });
-    return () => {
-      observer.disconnect();
-      el.removeEventListener('wheel', wheel);
-    };
-  }, []);
+    return () => el.removeEventListener('wheel', wheel);
+  }, [index, book.chapterCount, onPage]);
 
   useLayoutEffect(() => {
     surface.current!.replaceChildren();
@@ -117,10 +149,7 @@ export function PdfView({ book, index, onPage, onLocationChange, onTapZone }: Pr
 
   return (
     <div class="pdf-reader" data-testid="pdf-reader">
-      <div class="pdf-viewport" ref={viewport} onClick={event => {
-        const zone = resolveTapZoneFromPoint(event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
-        if (zone && zoom === 1) onTapZone?.(zone);
-      }}>
+      <div class="pdf-viewport" ref={viewport}>
         <div class="pdf-surface" ref={surface} data-loading={failed ? '' : t('common.loading')} />
       </div>
       {failed && <div class="error-banner" role="alert">{t('library.unreadableBook', { name: book.fileName })}</div>}

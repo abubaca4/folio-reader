@@ -3,9 +3,14 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: DOCX, DOC, RTF and fixed-page PDF reading verified locally.
+- **Active Task**: PDF input and stable pagination after images load verified locally.
 
 ## Active Work Plan (File-Level)
+
+- [x] Fix PDF input and illustrated chapter navigation
+  - [x] ReaderView and PdfView controls and tests.
+  - [x] Check four turns each way at 2560 × 1440 and correct paginated layout.
+  - [x] Verify browsers, update reader guide, version and checks.
 
 - [x] Additional document formats
   - [x] Add Word and RTF parsers, registry, supported extensions and import tests.
@@ -284,6 +289,16 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.47.1, master**. Reproduced the illustrated RTF returning to 1.58% after
+  four turns forward and four back. Fixed late layout measurements in the
+  shared paginated view. All four return pages matched the original block
+  and image rectangles in Firefox and Edge at 2560 × 1440. Also verified
+  Firefox fullscreen at 2048 × 1152 CSS pixels and the illustrated DOC.
+  Checked PDF clicks, wheel turns, Ctrl + wheel zoom and zoomed page scrolling
+  in Firefox and Edge, including 390 × 844 and 1280 × 800 layouts. No console
+  errors. Typecheck, 428 tests in 36 files and production build passed.
+  Startup JS 262.24 kB raw, 74.19 kB gzip. No outstanding local blockers.
 
 - **0.47.0, master**. Typecheck, 424 watchdog tests in 35 files with a blank
   Dropbox key, production build and bundle analysis passed. Startup JS 262.25 kB

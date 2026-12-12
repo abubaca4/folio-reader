@@ -8,8 +8,10 @@
   break across page columns.
 - [PDF view](../src/components/reader/PdfView.tsx) fits one physical page to
   the available area. Navigation, outline, saved position and bookmarks use
-  the page index independently of text settings. Ctrl + wheel and the buttons
-  zoom the canvas, and touch allows native pinch zoom. Cancel superseded
+  the page index independently of text settings. A plain click on the page
+  leaves fullscreen unchanged. The wheel turns pages at fit size. When zoomed,
+  scroll within the page first and start a fresh gesture at the edge to turn.
+  Ctrl + wheel and the buttons zoom the canvas, and touch allows native pinch zoom. Cancel superseded
   renders and bound canvas allocation when zooming. Hide reflow controls
   and text search. Keep bookmarks available without an outline.
 
@@ -32,7 +34,11 @@ typography changes and mode switches.
   When turning back past the new first column, restore the preceding text
   and apply the selected page animation even if the column index stays zero.
   Count the prose fragments without a trailing marker. Restore normal layout
-  at chapter start and on chapter changes. Leave unused space after the last
+  at chapter start and on chapter changes. When illustrations or fonts load,
+  reapply the requested destination until the next turn. Returning to the
+  previous chapter must reach its final column after layout settles. Avoid
+  anchoring to a provisional line measured before images load.
+  Leave unused space after the last
   line of the chapter. A footnote preview may resize the page after a slide
   reaches its destination.
 - [Chapter scroll](../src/components/reader/ChapterScrollView.tsx) shows one

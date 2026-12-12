@@ -653,6 +653,50 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
+  it('recomputes the previous chapter end after an image loads without pinning the provisional text', async () => {
+    const book = makeMeta({ pathHash: 'illustrated', chapterCount: 1, chapterWeights: [40] });
+    const chapter: ChapterRecord = {
+      pathHash: book.pathHash, chapterIndex: 0, chapterId: 'ch-0', title: 'Illustrated',
+      html: '<div data-block="0"><img data-asset="a"></div><p data-block="1">Body</p>',
+      charCount: 4, cumulativeCharOffset: 0, blockCount: 2,
+    };
+    await putAssetsBatch([{ pathHash: book.pathHash, assetId: 'a', mimeType: 'image/png', blob: new Blob(['image']) }]);
+    const original = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:picture';
+    URL.revokeObjectURL = () => {};
+    let pages = 2;
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.classList.contains('paginated-prose') ? pages * 792 - 32 : 760, 600);
+    });
+    const host = document.body.appendChild(document.createElement('div'));
+    const onLocationChange = vi.fn();
+    try {
+      render(h(PaginatedView, {
+        book, chapter, metrics: buildChapterMetrics(book), animation: 'none', fontSize: 18,
+        initialTarget: { kind: 'end', chapterIndex: 0, revision: 1 }, turnRequest: null,
+        enableTapZones: false, enableSwipe: false, enablePinchZoom: false, onLocationChange,
+        onRequestChapter: vi.fn(), onOpenFootnote: vi.fn(), onTapZone: vi.fn(), onFontSizeChange: vi.fn(),
+      }), host);
+      await vi.waitFor(() => {
+        expect(host.querySelector('img')?.src).toBe('blob:picture');
+        expect(onLocationChange).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 2 }));
+      });
+      pages = 3;
+      host.querySelector('img')!.dispatchEvent(new Event('load'));
+      await vi.waitFor(() => expect(onLocationChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pageInChapter: 3, totalPagesInChapter: 3 })
+      ));
+      expect(host.querySelector('[hidden]')).toBeNull();
+    } finally {
+      render(null, host);
+      host.remove();
+      rect.mockRestore();
+      URL.createObjectURL = original;
+      URL.revokeObjectURL = revoke;
+    }
+  });
+
   it('supports desktop Paginated wheel paging (with cooldown + threshold) and left/right 30% click zones', async () => {
     const meta = makeMeta({
       pathHash: 'desktop-ux-book',

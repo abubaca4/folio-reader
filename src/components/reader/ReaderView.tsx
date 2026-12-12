@@ -1341,8 +1341,7 @@ export function ReaderView({
           <PdfView key={[book.pathHash, book.opfsKey, book.contentHash, book.providerHash, book.addedAt].join(':')}
             book={book} index={chapterIndex}
             onPage={index => navigateToTarget(index, { kind: 'start' }, false)}
-            onLocationChange={handleLocationChange}
-            onTapZone={settings.enableTapZones ? handleTapZone : undefined} />
+            onLocationChange={handleLocationChange} />
         )}
 
         {book && !isPdf && !errorMsg && settings.readingMode === 'paginated' && chapter && chapter.chapterIndex === chapterIndex && (
