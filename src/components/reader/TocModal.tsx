@@ -119,9 +119,9 @@ function TocBranch({
               >
                 <span class="toc-item-title">{item.title}</span>
                 <span class="toc-item-meta-row">
-                  <span class="toc-item-meta">
+                  {!metrics.fixedPages && <span class="toc-item-meta">
                     {t('reader.tocEntryLength', { length: stats.pageLength })}
-                  </span>
+                  </span>}
                   <span class="toc-item-meta">
                     {t('reader.tocEntryPosition', {
                       percent: stats.startPercent.toFixed(1),

@@ -1,5 +1,18 @@
 # Reader and library behavior
 
+## Document navigation
+
+- DOCX, DOC and RTF use all three text modes. Follow the heading fragment even
+  when multiple headings share one chapter. Intercept DOCX bookmark links
+  before the browser can replace the hash route. Allow long table cells to
+  break across page columns.
+- [PDF view](../src/components/reader/PdfView.tsx) fits one physical page to
+  the available area. Navigation, outline, saved position and bookmarks use
+  the page index independently of text settings. Ctrl + wheel and the buttons
+  zoom the canvas, and touch allows native pinch zoom. Cancel superseded
+  renders and bound canvas allocation when zooming. Hide reflow controls
+  and text search. Keep bookmarks available without an outline.
+
 ## Reading modes
 
 Keep [the reader](../src/components/reader/ReaderView.tsx) on the same

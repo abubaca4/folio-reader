@@ -6,6 +6,11 @@
   color: var(--color-text);
 }
 
+[data-format="docx"] .reader-prose {
+  tab-size: 2;
+  overflow-wrap: anywhere;
+}
+
 .app-shell:not(.app-shell-reader) {
   width: 100%;
   overflow-x: clip;
@@ -990,6 +995,31 @@
 .paginated-prose blockquote,
 .paginated-prose table {
   break-inside: avoid;
+}
+
+/* Word often wraps entire code listings in a single table cell. */
+[data-format="docx"] .reader-prose table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  break-inside: auto;
+}
+
+[data-format="docx"] .reader-prose :is(td, th) {
+  vertical-align: top;
+  padding: 0.2em;
+  border: 1px solid var(--color-border);
+}
+
+[data-format="docx"] .reader-prose :is(td, th) p {
+  text-indent: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+[data-format="docx"] .reader-prose table:has(> tbody > tr:only-child > td:only-child),
+[data-format="docx"] .reader-prose table:has(> tbody > tr:only-child > td:only-child) :is(tbody, tr, td) {
+  display: block;
 }
 
 .paginated-footnote-preview {

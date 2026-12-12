@@ -1,6 +1,17 @@
 # Folio Reader
 
-Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2**, **EPUB** and **TXT** (including `.zip` / `.fb2.zip` archives), built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
+Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2**, **EPUB**, **TXT**, **DOCX**, **DOC**, **RTF** and **PDF**, built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
+
+Open Word, RTF and PDF documents directly. ZIP and FB2.ZIP archives support
+FB2, EPUB and TXT members. Word and RTF text adapts to the reader's font and
+screen size. Use the contents menu to jump to headings or follow links in a
+Word-generated DOCX table of contents. Complex print layouts can differ from Word.
+
+PDFs open one full page at a time. Use Ctrl + mouse wheel or the plus and minus
+buttons to zoom, then scroll to pan. Press the percentage button to fit the
+page again. Browser pinch zoom remains available on touchscreens. Use the
+contents menu for embedded PDF outlines. PDF search, selection and passwords
+are currently unsupported.
 
 When opening a TXT file, check the text preview. Accept the detected encoding or
 search the list (for example, `cp1251` or `KOI8-R`) and select another one.

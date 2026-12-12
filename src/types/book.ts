@@ -1,4 +1,4 @@
-export type BookFormat = 'fb2' | 'epub' | 'txt';
+export type BookFormat = 'fb2' | 'epub' | 'txt' | 'docx' | 'doc' | 'rtf' | 'pdf';
 
 export type ZipCodepage = 'auto' | 'utf-8' | 'cp866' | 'windows-1251';
 

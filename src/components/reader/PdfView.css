@@ -1,0 +1,40 @@
+.reader-shell.reader-pdf .reader-article-frame {
+  max-width: 100%;
+  width: 100%;
+  touch-action: auto;
+}
+.pdf-reader {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--color-surface-elevated);
+}
+.pdf-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  touch-action: pan-x pan-y pinch-zoom;
+  overscroll-behavior: contain;
+}
+.pdf-surface {
+  display: grid;
+  place-items: center;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+.pdf-surface:empty::before { content: attr(data-loading); }
+.pdf-surface canvas { display: block; max-width: none; }
+.pdf-controls {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: .4rem;
+  padding: 3px 0;
+  background: var(--color-surface);
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-controls .nav-btn { min-width: 2rem; padding: .35rem .55rem; }
+.pdf-controls .nav-btn:nth-of-type(3) { margin-left: min(3vw, 1.5rem); }

@@ -1887,12 +1887,12 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   it('displays unsupported-format stub entries cleanly and shows toast without error when clicked', async () => {
     await putPersistedProgressIndex([
       {
-        bookId: 'bk_stub_docx',
-        contentHash: 'hash_stub_docx',
-        pathSuffix: 'docs/отчёт.docx',
-        fileName: 'отчёт.docx',
-        sourceUri: 'local:/Docs/отчёт.docx',
-        format: 'docx',
+        bookId: 'bk_stub_odt',
+        contentHash: 'hash_stub_odt',
+        pathSuffix: 'docs/отчёт.odt',
+        fileName: 'отчёт.odt',
+        sourceUri: 'local:/Docs/отчёт.odt',
+        format: 'odt',
         title: 'отчёт',
         p: 38.4,
         t: 50_000,
@@ -1901,16 +1901,16 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     render(h(LibraryView, {}), host);
     await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="book-row-cloud:bk_stub_docx"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="book-row-cloud:bk_stub_odt"]')).not.toBeNull();
     });
 
-    const stubRow = host.querySelector('[data-testid="book-row-cloud:bk_stub_docx"]') as HTMLElement;
-    expect(stubRow.querySelector('.book-cover-placeholder')?.textContent?.trim()).toBe('DOCX');
+    const stubRow = host.querySelector('[data-testid="book-row-cloud:bk_stub_odt"]') as HTMLElement;
+    expect(stubRow.querySelector('.book-cover-placeholder')?.textContent?.trim()).toBe('ODT');
     expect(stubRow.textContent).toContain('38.4%');
 
     stubRow.click();
     await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain('.docx');
+      expect(host.querySelector('[data-testid="library-toast"]')?.textContent).toContain('.odt');
     });
 
     expect(host.querySelector('[data-testid="parse-error"]')).toBeNull();
@@ -2881,7 +2881,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     // stay restricted to book extensions: without it Android Firefox
     // receives a */* picker intent and prompts for media permissions.
     const uploadInput = host.querySelector('[data-testid="cloud-upload-file-input"]') as HTMLInputElement;
-    expect(uploadInput.accept).toBe('.fb2,.epub,.txt,.zip,.fb2.zip');
+    expect(uploadInput.accept).toBe('.fb2,.epub,.txt,.docx,.doc,.rtf,.pdf,.zip,.fb2.zip');
     const uploadFile = new File([new Uint8Array([1, 2, 3])], 'Uploaded.fb2', { type: 'text/xml' });
     Object.defineProperty(uploadInput, 'files', { value: [uploadFile], configurable: true });
     uploadInput.dispatchEvent(new Event('change', { bubbles: true }));

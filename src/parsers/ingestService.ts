@@ -151,7 +151,7 @@ async function ingest(
     req.onProgress?.({ stage: 'reading', percent: 5 });
     const entries = await inspectZipArchive(rawBlob, codepage);
     if (entries.length === 0) {
-      throw new Error(`Archive "${req.fileName}" contains no supported FB2, EPUB or TXT books`);
+      throw new Error(`Archive "${req.fileName}" contains no supported books`);
     }
 
     const baseArchivePath = req.relativePath.includes('::')

@@ -55,6 +55,10 @@ export function inferBookFormatFromFileName(fileName: string): BookFormat | unde
   if (lower.endsWith('.fb2') || lower.endsWith('.fb2.zip')) return 'fb2';
   if (lower.endsWith('.epub')) return 'epub';
   if (lower.endsWith('.txt')) return 'txt';
+  if (lower.endsWith('.docx')) return 'docx';
+  if (lower.endsWith('.doc')) return 'doc';
+  if (lower.endsWith('.rtf')) return 'rtf';
+  if (lower.endsWith('.pdf')) return 'pdf';
   return undefined;
 }
 
@@ -73,6 +77,15 @@ class ParserRegistry {
     const existing = this.parsers.get(format);
     if (existing) return existing;
 
+    if (format === 'docx' || format === 'doc' || format === 'rtf' || format === 'pdf') {
+      const Parser = format === 'docx' ? (await import('./docxParser')).DocxParser
+        : format === 'doc' ? (await import('./docParser')).DocParser
+        : format === 'rtf' ? (await import('./rtfParser')).RtfParser
+        : (await import('./pdfParser')).PdfParser;
+      const parser = new Parser();
+      this.register(parser);
+      return parser;
+    }
     if (format === 'fb2') {
       const { Fb2Parser } = await import('./fb2Parser');
       const parser = new Fb2Parser();

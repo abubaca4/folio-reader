@@ -226,14 +226,14 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
-  it.each(['fb2', 'epub'] as const)('hides the single fallback TOC entry for %s', async (format) => {
+  it.each(['fb2', 'epub', 'doc', 'rtf', 'docx'] as const)('distinguishes fallback TOC entries from actual headings in %s', async (format) => {
     const chapterId = format === 'fb2' ? 'intro' : 'body.xhtml';
     const book = makeMeta({
       format,
       chapterCount: 1,
       chapterIds: [chapterId],
       chapterWeights: [4],
-      toc: [{ id: chapterId, title: 'Body', chapterIndex: 0, anchorId: format === 'fb2' ? chapterId : undefined, children: [] }],
+      toc: [{ id: chapterId, title: 'Body', chapterIndex: 0, anchorId: format === 'epub' ? undefined : chapterId, children: [] }],
     });
     await putBookMetadata(book);
     await putChaptersBatch([{
@@ -248,7 +248,12 @@ describe('reader metrics, anchoring, search & settings', () => {
         isFullscreen: false, onFullscreenChange: () => {},
       }), host);
       await waitForReaderLoaded(host);
-      expect(host.querySelector('[data-testid="toggle-toc-btn"]')).toBeNull();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', cancelable: true }));
+      if (format === 'fb2' || format === 'epub') {
+        expect(host.querySelector('[data-testid="toggle-toc-btn"]')).toBeNull();
+      } else {
+        await vi.waitFor(() => expect(host.querySelector('.toc-item-btn')?.textContent).toContain('Body'));
+      }
     } finally {
       render(null, host);
       host.remove();
@@ -1266,31 +1271,30 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // Stepper buttons adjust by 64
       incBtn.click();
-      await new Promise((r) => setTimeout(r, 15));
-      expect(loadReaderSettings().charsPerPage).toBe(2112);
+      await vi.waitFor(() => expect(loadReaderSettings().charsPerPage).toBe(2112));
 
       decBtn.click();
-      await new Promise((r) => setTimeout(r, 15));
-      expect(loadReaderSettings().charsPerPage).toBe(2048);
+      await vi.waitFor(() => expect(loadReaderSettings().charsPerPage).toBe(2048));
 
       // Direct integer input
       spinInput.value = '1500';
       spinInput.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 15));
-      expect(loadReaderSettings().charsPerPage).toBe(1500);
+      await vi.waitFor(() => expect(loadReaderSettings().charsPerPage).toBe(1500));
 
       // Out-of-range values clamp cleanly on blur/change
       spinInput.value = '100';
       spinInput.dispatchEvent(new Event('blur', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 15));
-      expect(loadReaderSettings().charsPerPage).toBe(256);
-      expect(spinInput.value).toBe('256');
+      await vi.waitFor(() => {
+        expect(loadReaderSettings().charsPerPage).toBe(256);
+        expect(spinInput.value).toBe('256');
+      });
 
       spinInput.value = '20000';
       spinInput.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 15));
-      expect(loadReaderSettings().charsPerPage).toBe(8192);
-      expect(spinInput.value).toBe('8192');
+      await vi.waitFor(() => {
+        expect(loadReaderSettings().charsPerPage).toBe(8192);
+        expect(spinInput.value).toBe('8192');
+      });
     } finally {
       render(null, host);
       host.remove();

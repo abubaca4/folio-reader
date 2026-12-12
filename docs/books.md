@@ -1,5 +1,24 @@
 # Book ingestion, cache and reading position
 
+## Word, RTF and PDF
+
+- [DOCX](../src/parsers/docxParser.ts) reads the OOXML package directly. Resolve
+  TOC hyperlinks to Word bookmarks and use heading styles and outline levels
+  for structure. Keep generated internal links local to the reader. Preserve
+  list numbering, tables and supported embedded raster images.
+- [Word 97–2003](../src/parsers/docParser.ts) reads the compound file and text
+  piece table. [RTF](../src/parsers/rtfParser.ts) decodes code page and Unicode
+  escapes. Both load the source into worker memory and produce bounded
+  [chapters](../src/parsers/legacyWordBook.ts). Nearby headings can share a
+  chapter, so retain their fragment IDs. Omit punctuation-only scene breaks
+  from navigation. Very large inputs and floating objects remain limitations.
+- Open standalone [PDF](../src/parsers/pdfParser.ts) from the window with the
+  local PDF.js worker and OPFS byte ranges. Precache both .mjs assets. There
+  are no HTML chapter rows. Map outline destinations to zero-based physical
+  pages. Skip broken links without discarding valid children. The original
+  file must remain available. Documents relying on external CMaps or special
+  image decoders can render incompletely.
+
 Follow a book from [the parser client](../src/parsers/parserClient.ts) through
 [the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/ingestService.ts).
 Keep the worker dispatcher small. Load format handlers through the

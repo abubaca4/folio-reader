@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Completed the OAuth return-route test fix for CI without Dropbox configuration.
+- **Active Task**: DOCX, DOC, RTF and fixed-page PDF reading verified locally.
 
 ## Active Work Plan (File-Level)
+
+- [x] Additional document formats
+  - [x] Add Word and RTF parsers, registry, supported extensions and import tests.
+  - [x] Implement DOCX TOC and internal link navigation in ReaderView.
+  - [x] Add PDF parser, whole-page reader, outline, page navigation and zoom.
+  - [x] Verify the supplied files in both browsers, offline cache, tests, guides and version.
 
 - [x] OAuth return-route CI regression
   - [x] Reproduce the missing Dropbox App Key failure with a blank environment key.
@@ -278,6 +284,19 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.47.0, master**. Typecheck, 424 watchdog tests in 35 files with a blank
+  Dropbox key, production build and bundle analysis passed. Startup JS 262.25 kB
+  raw, 74.20 kB gzip. Workbox precache 3,119.46 KiB, including the two PDF.js
+  modules (1,865,360 bytes raw, 553,523 gzip).
+  Firefox and Edge opened all four standalone samples at /reader/ in English
+  and Russian across 390 × 844 and 1280 × 800 layouts. Verified DOCX links
+  to a third-level heading, 23 outline entries, nine images, table wrapping
+  and scroll navigation. Verified Cyrillic and images in DOC and RTF.
+  PDF had 115 pages and 14 outline entries. Tested outline jump, Ctrl + wheel,
+  page fit, offline reload, restored position and offline page turns.
+  Remaining checks need a physical touchscreen for pinch zoom and live cloud
+  accounts for end-to-end replacement. See docs/books.md for format limitations.
 
 - **0.46.0, test-only**. Reproduced the missing Dropbox key failure and verified
   the fix locally with CI enabled and a blank `VITE_DROPBOX_APP_KEY`. All 406

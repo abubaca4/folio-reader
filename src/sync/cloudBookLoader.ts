@@ -1,4 +1,5 @@
 import type { ParseProgress } from '@/parsers';
+import { inferBookFormatFromFileName } from '@/parsers/registry';
 import { BookParseError } from '@/parsers/bookParseError';
 import { importBookFromOpfsFile } from '@/parsers/parserClient';
 import { getPlatform } from '@/platform';
@@ -310,7 +311,7 @@ export async function handleUploadedCloudBookFile(params: {
       opfsKey: `raw_${expectedHash}_${entry.name}`,
       relativePath: localRelPath,
       fileName: entry.name,
-      format: /\.txt$/i.test(entry.name) ? 'txt' : /\.epub$/i.test(entry.name) ? 'epub' : 'fb2',
+      format: inferBookFormatFromFileName(entry.name) ?? 'fb2',
       title: matchedProgress.entry.title || entry.name,
       authors: matchedProgress.entry.author ? [matchedProgress.entry.author] : [],
       genres: [],

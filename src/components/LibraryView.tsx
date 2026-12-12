@@ -90,7 +90,7 @@ function inferFormatFromName(fileName: string, explicitFormat?: string): string 
 
 function isSupportedReaderFormat(format: string): boolean {
   const lower = format.trim().toLowerCase();
-  return lower === 'fb2' || lower === 'epub' || lower === 'txt';
+  return ['fb2', 'epub', 'txt', 'docx', 'doc', 'rtf', 'pdf'].includes(lower);
 }
 
 export { formatShortDate };
@@ -1202,7 +1202,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".fb2,.epub,.txt,.zip,.fb2.zip"
+        accept=".fb2,.epub,.txt,.docx,.doc,.rtf,.pdf,.zip,.fb2.zip"
         class="sr-only"
         data-testid="file-input"
         onClick={() => {

@@ -37,9 +37,9 @@ Every format parser MUST live in its own **lazy-loaded ES chunk** (`await import
 | Format | Priority | Parsing Strategy (Browser) | Key Nuances & Edge Cases |
 | :--- | :--- | :--- | :--- |
 | **Other plain text** (`.log`, `.json`, `.md`, `.ini`, `.csv`) | **High** | Reuse the [TXT parser](books.md) | Offer opening other text-like extensions as plain text with an optional monospace font. |
-| **`.docx`** (Word OpenXML) | **High** | Reuse existing `@zip.js/zip.js` + `saxes` XML parser on `word/document.xml`, `word/footnotes.xml`, `word/styles.xml`, `word/media/*` | **TOC Extraction**: Parse paragraphs with outline styles (`Heading1`–`Heading6`, `Заголовок 1`–`6`, `<w:outlineLvl>`) into hierarchical TOC + chapters (verify against user's thesis `.docx` in `test-books/`). **Footnotes**: Parse `word/footnotes.xml` and link `<w:footnoteReference w:id="..."/>` directly to Folio Reader's existing inline blue superscript + footnote overlay system! Extract embedded images from `word/media/` via `word/_rels/document.xml.rels`. |
-| **`.rtf`** | **Medium** | Lightweight streaming RTF tokenizer | Handle `\ansicpg1251` (Windows-1251) + hex byte escapes `\'xx` + Unicode `\uN?` escapes, skip control groups (`{\*\...}`, fonttbl, colortbl), preserve paragraphs, bold, italic, and headings. |
-| **`.doc`** (Legacy Binary Word 97–2003) | **Medium** | Lazy OLE2/CFB container reader + Word FIB/Piece-Table text extractor (`cfb` + lightweight binary parser) | Legacy `.doc` is a proprietary binary stream (`WordDocument` + `0Table`/`1Table`). Reliable extraction of plain Russian/UTF-16LE/CP1251 prose and paragraphs works well in browser; complex tables/floating layouts degrade gracefully to clean paragraphs. (In Tauri v2, can be further hardened in Rust.) |
+| **`.docx`** | **High** | Extend the [Word parser](books.md) | Map Word footnote references to the reader overlay and expand support for drawing formats. |
+| **`.rtf`** | **Medium** | Incremental tokenizer | Reduce peak memory for large illustrated files. |
+| **`.doc`** | **Medium** | Extend the binary Word parser | Improve floating objects, complex tables and style support. |
 | **`.fb3`** (FictionBook 3) | **Low** | Reuse `@zip.js/zip.js` + `saxes` | FB3 is a ZIP package (like EPUB) containing `fb3/description.xml`, `fb3/body.xml`, and `fb3/img/*`. Very close to FB2 semantics (`<section>`, `<title>`, `<note>`), easy to add once needed. |
 | **`.odt`** (OpenDocument Text) | **Low** | Reuse `@zip.js/zip.js` + `saxes` on `content.xml` + `meta.xml` | Standard ZIP + XML (`<text:h text:outline-level>`, `<text:p>`, `<text:note>`). |
 | **`.mobi` / `.azw3` / `.kf8`** | **Low** | Lazy PalmDOC / KF8 binary unpacker (DRM-free only) | Unpacks LZ77/HuffCDIC records into HTML chapters; DRM-protected Kindle files cannot be opened (show clear error). |
@@ -47,11 +47,11 @@ Every format parser MUST live in its own **lazy-loaded ES chunk** (`await import
 
 ### 2.2 Fixed-Layout Formats (Dedicated Canvas / Tile Viewer Mode)
 
-Fixed-layout formats **cannot** use CSS multi-column text reflow — they require a dedicated **Fixed-Page Viewer** (`src/components/FixedPageReader.tsx`, lazy-loaded) with smooth pan, zoom, and fit modes:
+Extend the [fixed-page PDF view](reader.md) for other fixed-layout formats where practical.
 
 | Format | Priority | Strategy | Key Nuances & Edge Cases |
 | :--- | :--- | :--- | :--- |
-| **`.pdf`** | **Medium** | Lazy-loaded `pdfjs-dist` (worker + canvas) | **Non-standard / Giant Pages** (e.g., ultra-tall visual novel decision flowcharts): Standard "Fit Page" shrinks a 10,000px-tall flowchart into an unreadable sliver! Support **3 explicit Fit Modes**: **Fit Width** (default for tall pages, smooth vertical scroll), **Fit Page** (standard book pages), and **Free Pan & Zoom** (pinch/wheel zoom up to 400%+ with **tiled canvas rendering** so a giant zoomed page never blows up mobile GPU texture limits / OOM on Cortex-A53). Also extract PDF outline (`getOutline()`) for TOC and text layer for search. |
+| **`.pdf`** | **Medium** | Extend PDF.js support | Add fit-width, tiled zoom for giant pages, optional CMaps and a searchable text layer. |
 | **`.djvu`** | **Low** | Lazy-loaded `djvu.js` (WASM/Worker) | Used heavily for scanned technical/academic Russian books. Renders pages to `<canvas>` inside the same `FixedPageReader` shell (Fit Width / Fit Page / Pan & Zoom). |
 | **`.cbz` / `.cbr` / `.cb7`** (Comics / Manga) | **Low** | Reuse ZIP / lazy 7z-WASM + image sequence viewer | Renders sorted images inside `FixedPageReader` (single-page / vertical webtoon scroll / RTL manga option). |
 
