@@ -1,0 +1,57 @@
+/* PDF.js sets each run's position, font height and transform variables. */
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  /* Starting in a gap must not select from the beginning of the page. */
+  -webkit-user-select: none;
+  user-select: none;
+  z-index: 0;
+  text-align: initial;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.pdf-text-layer[data-main-rotation='90'] { transform: rotate(90deg) translateY(-100%); }
+.pdf-text-layer[data-main-rotation='180'] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-text-layer[data-main-rotation='270'] { transform: rotate(270deg) translateX(-100%); }
+
+.pdf-text-layer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.pdf-text-layer > :not(.markedContent),
+.pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pdf-text-layer .markedContent { display: contents; }
+
+.pdf-text-layer ::selection {
+  background: rgb(0 0 255 / 25%);
+  background: color-mix(in srgb, AccentColor, transparent 50%);
+  color: transparent;
+}
+
+.pdf-text-layer br::selection { background: transparent; }

@@ -11,8 +11,11 @@
   the page index independently of text settings. A plain click on the page
   leaves fullscreen unchanged. The wheel turns pages at fit size. When zoomed,
   scroll within the page first and start a fresh gesture at the edge to turn.
-  Ctrl + wheel and the buttons zoom the canvas, and touch allows native pinch zoom. Cancel superseded
-  renders and bound canvas allocation when zooming. Hide reflow controls
+  Ctrl + wheel anchors the page point under the pointer, including when the
+  page has side margins. Buttons zoom from the center. Touch allows native
+  pinch zoom. Render a selectable [PDF.js text layer](../src/components/reader/pdfTextLayer.ts)
+  at CSS scale on the current page only. Keep the canvas usable if text is
+  missing. Cancel superseded renders and bound canvas allocation. Hide reflow controls
   and text search. Keep bookmarks available without an outline.
 
 ## Reading modes

@@ -51,7 +51,7 @@ Extend the [fixed-page PDF view](reader.md) for other fixed-layout formats where
 
 | Format | Priority | Strategy | Key Nuances & Edge Cases |
 | :--- | :--- | :--- | :--- |
-| **`.pdf`** | **Medium** | Extend PDF.js support | Add fit-width, tiled zoom for giant pages, optional CMaps and a searchable text layer. |
+| **`.pdf`** | **Medium** | Extend PDF.js support | Add fit-width, tiled zoom for giant pages, optional CMaps and document-wide search. |
 | **`.djvu`** | **Low** | Lazy-loaded `djvu.js` (WASM/Worker) | Used heavily for scanned technical/academic Russian books. Renders pages to `<canvas>` inside the same `FixedPageReader` shell (Fit Width / Fit Page / Pan & Zoom). |
 | **`.cbz` / `.cbr` / `.cb7`** (Comics / Manga) | **Low** | Reuse ZIP / lazy 7z-WASM + image sequence viewer | Renders sorted images inside `FixedPageReader` (single-page / vertical webtoon scroll / RTL manga option). |
 

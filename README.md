@@ -7,11 +7,12 @@ FB2, EPUB and TXT members. Word and RTF text adapts to the reader's font and
 screen size. Use the contents menu to jump to headings or follow links in a
 Word-generated DOCX table of contents. Complex print layouts can differ from Word.
 
-PDFs open one full page at a time. Use Ctrl + mouse wheel or the plus and minus
-buttons to zoom, then scroll to pan. Press the percentage button to fit the
-page again. Browser pinch zoom remains available on touchscreens. Use the
-contents menu for embedded PDF outlines. PDF search, selection and passwords
-are currently unsupported.
+PDFs open one full page at a time. Point at a detail and use Ctrl + mouse
+wheel to zoom around it. Scroll to pan and press the percentage button to
+fit the page again. Touchscreens support browser pinch zoom. Use the contents
+menu for embedded PDF outlines. Drag across text on the current page and
+copy it with Ctrl+C or the browser menu. Image-only scans need an existing
+OCR text layer. PDF search and passwords are currently unsupported.
 
 When opening a TXT file, check the text preview. Accept the detected encoding or
 search the list (for example, `cp1251` or `KOI8-R`) and select another one.

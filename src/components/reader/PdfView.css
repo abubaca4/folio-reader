@@ -11,6 +11,7 @@
   background: var(--color-surface-elevated);
 }
 .pdf-viewport {
+  overflow-anchor: none;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -25,6 +26,7 @@
   min-height: 100%;
 }
 .pdf-surface:empty::before { content: attr(data-loading); }
+.pdf-page { position: relative; overflow: clip; }
 .pdf-surface canvas { display: block; max-width: none; }
 .pdf-controls {
   display: flex;

@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BookMetadata } from '@/types/book';
-import { PdfView } from './PdfView';
+import { PdfView, pdfZoomAxis } from './PdfView';
 
 const book: BookMetadata = {
   pathHash: 'pdf-test',
@@ -54,6 +54,18 @@ function wheel(viewport: HTMLElement, deltaY: number, options: WheelEventInit = 
   act(() => { viewport.dispatchEvent(event); });
   return event;
 }
+
+it.each([
+  [460, 0.25, 600, 1200],
+  [460, 0.25, 1250, 1200],
+  [90, 0.75, 2100, 800],
+  [640, 0.8, 600, 800],
+])('keeps the document point at cursor %i through gutter and scroll changes', (pointer, fraction, size, viewport) => {
+  const { before, after, scroll } = pdfZoomAxis(pointer, fraction, size, viewport);
+  expect(before + fraction * size - scroll).toBeCloseTo(pointer);
+  expect(before + size + after - viewport).toBeGreaterThanOrEqual(scroll);
+  expect(Math.min(before, after, scroll)).toBeGreaterThanOrEqual(0);
+});
 
 it('turns in both directions, throttles repeat wheel input across page changes and respects book ends', () => {
   const { onPage, showPage, viewport } = mount();

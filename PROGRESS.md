@@ -3,9 +3,13 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: PDF input and stable pagination after images load verified locally.
+- **Active Task**: PDF cursor zoom and native text selection verified locally.
 
 ## Active Work Plan (File-Level)
+
+- [x] PDF interaction
+  - [x] PdfView cursor anchoring, text layer and tests.
+  - [x] Browser verification, guides, version and checks.
 
 - [x] Fix PDF input and illustrated chapter navigation
   - [x] ReaderView and PdfView controls and tests.
@@ -289,6 +293,16 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.48.0, master**. Typecheck, 434 tests in 37 files, production build and
+  bundle analysis passed. Startup JS 262.24 kB raw and 74.19 kB gzip.
+  Precache 3,122.16 KiB. Firefox and Edge at 1280 × 800 kept the pointer
+  within two CSS pixels of the original PDF point across six Ctrl-wheel
+  zoom steps in each direction. Verified Cyrillic drag selection and the
+  native copy event at fit size and after zoom. Prevented system clipboard
+  writes during automation. Also verified offline after reload at /reader/
+  in Firefox at 390 × 844. No console errors. Image-only pages require OCR
+  outside the app. Selection is limited to the current page.
 
 - **0.47.1, master**. Reproduced the illustrated RTF returning to 1.58% after
   four turns forward and four back. Fixed late layout measurements in the

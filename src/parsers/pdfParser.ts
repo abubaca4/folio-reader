@@ -5,10 +5,14 @@ import { putBookMetadata } from '@/storage/db';
 import type { BookMetadata, TocItem } from '@/types/book';
 import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
 
+export function loadPdfModule(): Promise<typeof import('pdfjs-dist')> {
+  return import(/* @vite-ignore */ pdfModuleUrl);
+}
+
 // Use the same local, prebuilt modules in dev and the offline PWA. PDF.js
 // owns its worker. Only the requested ranges of the source enter JS memory.
 export async function openPdf(blob: Blob) {
-  const pdf: typeof import('pdfjs-dist') = await import(/* @vite-ignore */ pdfModuleUrl);
+  const pdf = await loadPdfModule();
   pdf.GlobalWorkerOptions.workerSrc = workerUrl;
   const chunk = 128 * 1024;
   const initial = new Uint8Array(await blob.slice(0, chunk).arrayBuffer());
