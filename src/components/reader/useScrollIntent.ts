@@ -5,8 +5,14 @@ import type { PaginatedTarget } from './PaginatedView';
 // At the end of a chapter the browser may clamp the requested scroll position.
 // A different line wrap can also put more words before the target. Preserve
 // the original character until input cancels alignment or the document moves.
-export function modeSwitchAnchor(target: PaginatedTarget | null, lastScrollY: number) {
-  return target?.fromModeSwitch && lastScrollY === getDocumentScrollY() ? target.anchor : undefined;
+export function retainedScrollAnchor(
+  target: PaginatedTarget | null,
+  lastScrollY: number,
+  preserveTarget = false
+) {
+  return target && (preserveTarget || target.fromModeSwitch) && lastScrollY === getDocumentScrollY()
+    ? target.anchor
+    : undefined;
 }
 
 const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);

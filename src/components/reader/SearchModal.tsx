@@ -145,7 +145,9 @@ export function SearchModal({
         <div class="search-results-toolbar">
           <span class="muted" data-testid="search-count">
             {searching && progress
-              ? t('reader.searchingProgress', { done: progress.done, total: progress.total })
+              ? book.format === 'txt'
+                ? t('reader.searchingTextProgress', { percent: Math.round(100 * progress.done / progress.total) })
+                : t('reader.searchingProgress', { done: progress.done, total: progress.total })
               : t('reader.searchResultsCount', { count: matches.length })}
           </span>
           {matches.length > 0 && (
@@ -184,7 +186,7 @@ export function SearchModal({
                     onClick={() => onSelectMatch(m, idx)}
                   >
                     <div class="search-match-header">
-                      <span>{m.chapterTitle}</span>
+                      {m.chapterTitle && <span>{m.chapterTitle}</span>}
                       <span class="muted">{m.globalPercent.toFixed(1)}%</span>
                     </div>
                     <div class="search-match-snippet">{m.snippet}</div>

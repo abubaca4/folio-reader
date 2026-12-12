@@ -83,10 +83,38 @@ function dispatch<K extends keyof ParserJobs>(
   });
 }
 
-function runWorkerIngest(payload: ParserJobs['ingest']['payload'], onProgress?: (progress: ParseProgress) => void) {
+async function runWorkerIngest(
+  payload: ParserJobs['ingest']['payload'], onProgress?: (progress: ParseProgress) => void,
+  interactive = false, signal?: AbortSignal
+) {
   const worker = getParserWorker();
-  if (worker) return dispatch(worker, 'ingest', payload, { onProgress });
-  return import('./ingestService').then(({ ingestFromOpfs }) => ingestFromOpfs({ ...payload, onProgress }));
+  const channel = interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
+  let promptError: unknown;
+  if (channel) {
+    payload.encodingPort = channel.port2;
+    channel.port1.onmessage = async ({ data }) => {
+      try {
+        const { promptTextEncoding } = await import('@/components/TextEncodingDialog');
+        channel.port1.postMessage(await promptTextEncoding(data, signal));
+      } catch (error) {
+        promptError = error;
+        channel.port1.postMessage(null);
+      }
+    };
+  }
+  try {
+    if (worker) return await dispatch(worker, 'ingest', payload, { onProgress, transfer: channel ? [channel.port2] : [] });
+    const { ingestFromOpfs } = await import('./ingestService');
+    return await ingestFromOpfs({ ...payload, onProgress });
+  } catch (error) {
+    if (promptError && payload.archiveEntryIndex === undefined && !payload.archiveInnerPath) {
+      await getPlatform().fileStore.deleteFile(payload.opfsKey).catch(() => {});
+    }
+    throw promptError ?? error;
+  } finally {
+    channel?.port1.close();
+    channel?.port2.close();
+  }
 }
 
 export function runWorkerChapter(book: BookMetadata, chapterIndex: number) {
@@ -133,6 +161,7 @@ export function runWorkerSearch(options: SearchBookOptions) {
  * books in JS heap), then triggers the Parser Web Worker and manages LRU cache quota.
  */
 export async function importBookStream(options: {
+  signal?: AbortSignal;
   relativePath: string;
   fileName: string;
   stream: ReadableStream<Uint8Array>;
@@ -146,7 +175,11 @@ export async function importBookStream(options: {
   void cache.ensurePersistentStorage();
 
   const baseHash = await computePathHash(options.relativePath);
-  const opfsKey = `raw_${baseHash}_${options.fileName}`;
+  let opfsKey = `raw_${baseHash}_${options.fileName}`;
+  // Keep the previous bytes intact until the user accepts the encoding.
+  if (/\.(txt|zip)$/i.test(options.fileName) && await platform.fileStore.exists(opfsKey)) {
+    opfsKey = `raw_${baseHash}_${Date.now()}_${options.fileName}`;
+  }
 
   await cache.runWithQuotaRecovery(async () => {
     await platform.fileStore.writeFromStream(opfsKey, options.stream, (written) => {
@@ -169,7 +202,7 @@ export async function importBookStream(options: {
       (prog) => {
         const scaled = 20 + Math.round(prog.percent * 0.8);
         options.onProgress?.({ stage: prog.stage, percent: Math.min(100, scaled) });
-      }
+      }, true, options.signal
     )
   );
 
@@ -184,6 +217,8 @@ export async function importBookStream(options: {
  * directly in the Parser Web Worker and applies LRU cache limits.
  */
 export async function importBookFromOpfsFile(options: {
+  interactive?: boolean;
+  signal?: AbortSignal;
   opfsKey: string;
   relativePath: string;
   fileName: string;
@@ -208,7 +243,7 @@ export async function importBookFromOpfsFile(options: {
       (prog) => {
         const scaled = 20 + Math.round(prog.percent * 0.8);
         options.onProgress?.({ stage: prog.stage, percent: Math.min(100, scaled) });
-      }
+      }, options.interactive, options.signal
     )
   );
 
@@ -222,6 +257,7 @@ export async function importBookFromOpfsFile(options: {
  * Imports a specific book from an already-cached multi-book archive in OPFS.
  */
 export async function importArchiveEntryFromOpfs(options: {
+  signal?: AbortSignal;
   opfsKey: string;
   relativePath: string;
   fileName: string;
@@ -239,7 +275,7 @@ export async function importArchiveEntryFromOpfs(options: {
         zipCodepage: options.zipCodepage,
         archiveEntryIndex: options.archiveEntryIndex,
       },
-      options.onProgress
+      options.onProgress, true, options.signal
     )
   );
   if (result.kind === 'book') {

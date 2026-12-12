@@ -230,6 +230,7 @@ export function App({
             lastOpenedPathHash = res.metadata.pathHash;
           }
         } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') continue;
           setGlobalDropError(
             t('library.parseError', {
               message: err instanceof Error ? err.message : String(err),
@@ -271,6 +272,7 @@ export function App({
         navigateTo({ name: 'reader', pathHash: linked.pathHash });
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setGlobalDropError(
         t('library.parseError', {
           message: err instanceof Error ? err.message : String(err),
@@ -426,6 +428,11 @@ export function App({
         void engine.flushIfDirty();
       }
 
+      if (oauthOutcome.handled) {
+        // replaceState cleans the callback URL without firing hashchange.
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        return;
+      }
       const initialHash = window.location.hash;
       if (initialHash.replace(/^#\/?/, '').trim()) return;
 

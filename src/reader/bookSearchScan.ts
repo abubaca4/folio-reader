@@ -45,11 +45,27 @@ function extractBlocksFromHtml(html: string): Array<{ blockIndex: number; text: 
   return blocks.length ? blocks : [{ blockIndex: 0, text: unmarked }];
 }
 
+function lowercaseOffsets(text: string, foldedLength: number): Uint32Array | undefined {
+  if (foldedLength === text.length) return;
+  const offsets = new Uint32Array(foldedLength);
+  let original = 0;
+  let folded = 0;
+  for (const char of text) {
+    const width = char.toLowerCase().length;
+    for (let i = 0; i < width; i++) {
+      offsets[folded++] = original + Math.min(i, char.length - 1);
+    }
+    original += char.length;
+  }
+  return offsets;
+}
+
 export function searchChapterRecord(
   chapter: ChapterRecord,
   lowerQuery: string,
   metrics: BookChapterMetrics,
-  remainingLimit: number
+  remainingLimit: number,
+  followingText?: string
 ): SearchMatch[] {
   if (!lowerQuery || remainingLimit <= 0) return [];
   const matches: SearchMatch[] = [];
@@ -58,26 +74,36 @@ export function searchChapterRecord(
 
   for (let b = 0; b < blocks.length; b++) {
     const block = blocks[b]!;
-    const lowerText = block.text.toLowerCase();
+    // TXT has one block per segment. Overlap makes the original text searchable
+    // across parser boundaries while each match belongs to its starting block.
+    const text = block.text + (followingText ?? '');
+    const lowerText = text.toLowerCase();
+    const offsets = followingText === undefined ? undefined : lowercaseOffsets(text, lowerText.length);
     let searchFrom = 0;
 
     while (searchFrom <= lowerText.length - queryLen) {
-      const idx = lowerText.indexOf(lowerQuery, searchFrom);
-      if (idx < 0) break;
+      const foldedIdx = lowerText.indexOf(lowerQuery, searchFrom);
+      if (foldedIdx < 0) break;
+      const idx = offsets?.[foldedIdx] ?? foldedIdx;
+      if (idx >= block.text.length) break;
+      const foldedEnd = foldedIdx + queryLen;
+      const end = (offsets?.[foldedEnd - 1] ?? foldedEnd - 1) + 1;
 
       const contextBefore = block.text.slice(Math.max(0, idx - 20), idx);
-      const matchText = block.text.slice(idx, idx + queryLen);
+      const matchText = text.slice(idx, end);
       const contextAfter = block.text.slice(
         idx,
         Math.min(block.text.length, idx + 20)
       );
       const snippetStart = Math.max(0, idx - 36);
-      const snippetEnd = Math.min(block.text.length, idx + queryLen + 48);
+      const snippetEnd = Math.min(text.length, end + 48);
       const prefix = snippetStart > 0 ? '…' : '';
-      const suffix = snippetEnd < block.text.length ? '…' : '';
-      const snippet = `${prefix}${block.text.slice(snippetStart, snippetEnd).trim()}${suffix}`;
+      const suffix = snippetEnd < text.length ? '…' : '';
+      const snippet = `${prefix}${text.slice(snippetStart, snippetEnd).trim()}${suffix}`;
 
-      const chFrac = blocks.length <= 1 ? 0 : b / Math.max(1, blocks.length - 1);
+      const chFrac = followingText !== undefined
+        ? idx / Math.max(1, chapter.charCount)
+        : blocks.length <= 1 ? 0 : b / (blocks.length - 1);
       const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, chFrac);
 
       matches.push({
@@ -96,11 +122,29 @@ export function searchChapterRecord(
       if (matches.length >= remainingLimit) {
         return matches;
       }
-      searchFrom = idx + Math.max(1, queryLen);
+      searchFrom = foldedEnd;
+      while (offsets?.[searchFrom] === idx) searchFrom++;
     }
   }
 
   return matches;
+}
+
+async function readTextOverlap(
+  book: BookMetadata,
+  chapterIndex: number,
+  limit: number,
+  signal?: AbortSignal
+): Promise<string> {
+  let overlap = '';
+  for (let idx = chapterIndex + 1; idx < book.chapterCount && overlap.length < limit; idx++) {
+    if (signal?.aborted) break;
+    const chapter = await getChapter(book.pathHash, idx);
+    if (!chapter) break;
+    const text = extractBlocksFromHtml(chapter.html)[0]?.text ?? '';
+    overlap += text.slice(0, limit - overlap.length);
+  }
+  return overlap;
 }
 
 export async function scanBook(options: SearchBookOptions, fileStore?: LocalFileStore): Promise<SearchMatch[]> {
@@ -158,11 +202,16 @@ export async function scanBook(options: SearchBookOptions, fileStore?: LocalFile
     const chapter = await getChapter(book.pathHash, chIdx);
     scanned += 1;
     if (chapter) {
+      const followingText = book.format === 'txt'
+        ? await readTextOverlap(book, chIdx, lowerQuery.length - 1, signal)
+        : undefined;
+      if (signal?.aborted) break;
       const found = searchChapterRecord(
         chapter,
         lowerQuery,
         metrics,
-        maxResults - results.length
+        maxResults - results.length,
+        followingText
       );
       results.push(...found);
     }

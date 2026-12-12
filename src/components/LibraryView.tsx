@@ -90,7 +90,7 @@ function inferFormatFromName(fileName: string, explicitFormat?: string): string 
 
 function isSupportedReaderFormat(format: string): boolean {
   const lower = format.trim().toLowerCase();
-  return lower === 'fb2' || lower === 'epub';
+  return lower === 'fb2' || lower === 'epub' || lower === 'txt';
 }
 
 export { formatShortDate };
@@ -755,13 +755,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           relativePath: `local/${file.name}`,
           fileName: file.name,
           stream: file.stream(),
+          signal: intent.signal,
           totalSizeHint: file.size,
           zipCodepage,
           onProgress,
         });
         await handleIngestResult(intent, result, files.length === 1, i === 0 ? match : null);
       } catch (err) {
-        if (intent.current()) {
+        if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError')) {
           setErrorMsg(parseError(err));
           await refreshLibrary();
         }
@@ -788,13 +789,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
             relativePath: `test-books/${entry.name}`,
             fileName: entry.name,
             stream: res.body,
+            signal: intent.signal,
             totalSizeHint: entry.size,
             zipCodepage,
             onProgress,
           });
           await handleIngestResult(intent, result, true);
         } catch (err) {
-          if (intent.current()) setErrorMsg(parseError(err));
+          if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError')) setErrorMsg(parseError(err));
         } finally {
           if (intent.current()) setBusyLabel(null);
         }
@@ -813,13 +815,14 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         fileName: archiveChoice.archiveName,
         zipCodepage,
         archiveEntryIndex: entry.entryIndex,
+        signal: intent.signal,
         onProgress,
       });
       if (!intent.current()) return;
       setArchiveChoice(null);
       await handleIngestResult(intent, result, true);
     } catch (err) {
-      if (intent.current()) setErrorMsg(parseError(err));
+      if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError')) setErrorMsg(parseError(err));
     } finally {
       if (intent.current()) setBusyLabel(null);
     }
@@ -1199,7 +1202,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".fb2,.epub,.zip,.fb2.zip"
+        accept=".fb2,.epub,.txt,.zip,.fb2.zip"
         class="sr-only"
         data-testid="file-input"
         onClick={() => {

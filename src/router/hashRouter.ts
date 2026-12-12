@@ -71,6 +71,19 @@ export function formatHashRoute(route: AppRoute): string {
   }
 }
 
+export function getAppRouteHash(hash: unknown): string | undefined {
+  if (typeof hash !== 'string' || !hash.startsWith('#')) return;
+  const cleaned = hash.replace(/^#\/?/, '').trim();
+  if (cleaned === 'library' || cleaned === 'settings' || parseCloudHashRoute(hash)) return hash;
+  if (cleaned === 'reader' || cleaned.startsWith('reader/')) {
+    try {
+      if (parseHashRoute(hash).name === 'reader') return hash;
+    } catch {
+      // Malformed URI escapes are not an app route.
+    }
+  }
+}
+
 // The browser stores this mode on each session history entry. Reader entries
 // restore a text anchor, while the library and settings keep native Back scroll.
 export function setScrollRestorationForRoute(route: AppRoute): void {

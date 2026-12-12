@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Completed animated backward turns after fullscreen, reading position retention across mode switches and chapter-title search in the TOC.
+- **Active Task**: Completed OAuth route restoration and large plain text support.
 
 ## Active Work Plan (File-Level)
+
+- [x] Restore OAuth return routes and support large plain text books.
+  - [x] Trace OneDrive and Dropbox callbacks, fix routing in App / connectionStore and cover return paths.
+  - [x] Add worker TXT detection and streaming segmentation, registry, metadata and ingestion tests.
+  - [x] Connect local, cloud and archive open paths to a searchable encoding dialog. Keep internal segments out of navigation.
+  - [x] Check generated multilingual fixtures and the local 1.3 MB TXT. Update guides, versions and verify the build.
 
 - [x] Reader navigation and chapter search
   - [x] `PaginatedView.tsx`, column layout and tests — animate a backward turn across a reflow boundary.
@@ -262,6 +268,21 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.45.0, master**. OneDrive and Dropbox callbacks restore the initiating route.
+  Tests cover success, cancellation, errors and navigation during login. Live
+  provider sign-in remains a manual check with a configured account.
+- TXT import, selectable encoding, bounded segments and cross-segment search
+  passed typecheck, all 384 tests in 31 files, production build and bundle analysis.
+  Startup JS measured 256.38 kB raw and 72.47 kB gzip. The separate detector
+  adds 709.27 kB gzip to offline precaching. Firefox recognized all 14 fixtures.
+  A 1,323,162-byte UTF-8 book round-tripped through 19 segments, preserving
+  normalized line breaks. A 3 MiB single line reached its last marker in segment 77.
+- Firefox and Edge at 1280 × 800 and 390 × 844 showed preserved blank lines
+  and restored 55% offline under `/reader/`. Verified RU and EN, encoding
+  selection, cancellation and immediate reload after deliberate jumps.
+  No console errors or failed assets. Live cloud authorization, real low-end
+  hardware and battery usage were not measured.
 
 - **0.44.0, master**. Reused the TOC search idea from `2b7ab9e` with ancestor paths and preserved expansion. Restored slide, fade and cover turns after reflow. Both scroll views use glyph rectangles, matching text widths and the incoming position until scrolling. Reuse an open chapter when switching layouts.
 - Typecheck, 355 watchdog tests in 30 files and production build passed. Startup JS 253.14 kB raw and 71.44 kB gzip. Firefox at 1280 x 800 and 390 x 844 preserved the top word across fullscreen and seven consecutive mode switches. Verified backward turns in all animation settings, scroll gestures, English and Russian title search, clearing, no matches, chapter selection and offline reload under `/reader/`. No console errors or failed assets. Firefox logged a warning about pending permissions during fullscreen.

@@ -3,9 +3,9 @@ import { buildChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetri
 import { ensureCoverThumbnailForBook } from '@/storage/coverThumbnails';
 import {
   getBookMetadata,
+  getBookChapters,
+  getChapter,
   getFolioDB,
-
-
 } from '@/storage/db';
 import { formatSourceUri, parseSourceUri, stripLocalCloudCachePrefix } from '@/storage/providers';
 import type { BookMetadata, BookStateRecord, ChapterRecord, ReadingAnchor } from '@/types/book';
@@ -183,6 +183,15 @@ function resolveAnchorPositionInChapterHtml(
   }
 
   return null;
+}
+
+export async function readReplacementChapters(book: BookMetadata, state?: BookStateRecord): Promise<ChapterRecord[]> {
+  const anchor = state?.anchor;
+  if (!anchor) return [];
+  if (book.format !== 'txt') return getBookChapters(book.pathHash).catch(() => []);
+  // TXT ids are positional. Only the segment containing the anchor is needed.
+  const segment = await getChapter(book.pathHash, anchor.chapterIndex).catch(() => undefined);
+  return segment ? [segment] : [];
 }
 
 export function recalculateBookStateAfterReplace(

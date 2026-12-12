@@ -614,7 +614,7 @@ export async function runIncrementalMetadataCatalogScan(params: {
         format: file.name.toLowerCase().endsWith('.fb2.zip')
           ? 'fb2.zip'
           : file.name.split('.').pop()?.toLowerCase() || 'book',
-        title: file.name.replace(/\.(fb2\.zip|fb2|epub|zip|7z|rar)$/i, ''),
+        title: file.name.replace(/\.(fb2\.zip|fb2|epub|txt|zip|7z|rar)$/i, ''),
         authors: [],
         indexedAt: now(),
       });

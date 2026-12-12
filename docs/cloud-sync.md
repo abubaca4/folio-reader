@@ -116,6 +116,12 @@ retry when connectivity returns.
 
 ## Provider-specific constraints
 
+Save the initiating app route in the tab's pending OAuth session for OneDrive
+and Dropbox, including reconnect and consent requests. Clean callback parameters
+on the same history entry and restore the route after the provider finishes.
+Use Library as the fallback. Preserve newer navigation during login. Only an
+ordinary launch with an empty route can resume the last book automatically.
+
 - [Dropbox](../src/storage/dropbox/DropboxProvider.ts) uses OAuth PKCE with
   offline refresh and `/.cloudreader/` for sync. Default the editable books
   subfolder to `Books`. List before creating missing folders or fetching

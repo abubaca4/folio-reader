@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BookParseError } from '@/parsers/bookParseError';
 import { importSingleLocalFile } from '@/parsers/localImportHelper';
 import { CloudSyncEngine } from './syncEngine';
@@ -127,9 +127,44 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       getFileMeta: async () => entry(), listDirectory: async () => [entry()],
       downloadFileStream: async () => file.stream(),
     };
-    return { provider, entry, replace(text: string) { revision++; return file = new File([text], name); },
+    return { provider, entry, replace(text: BlobPart) { revision++; return file = new File([text], name); },
       open: () => openOrCacheCloudBook({ sourceProvider: provider, entry: entry() }) };
   }
+
+  it('previews changed TXT encoding, keeps the old file on cancel and releases it after confirmation', async () => {
+    const remote = remoteFixture('Novel.txt');
+    remote.replace('Initial text');
+    const firstOpen = remote.open();
+    const confirm = async () => {
+      await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeTruthy());
+      document.querySelector<HTMLButtonElement>('[data-testid=encoding-open]')!.click();
+    };
+    await confirm();
+    const first = await firstOpen;
+    if (first.kind !== 'book') throw new Error('Expected TXT');
+    const { pathHash, opfsKey } = first.metadata;
+    const saved = await getBookMetadata(pathHash);
+    expect(first.metadata.textEncoding).toBe('utf-8');
+    remote.replace(new Uint8Array([207, 240, 232, 226, 229, 242]));
+    const cancelled = expect(remote.open()).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeTruthy());
+    document.querySelector<HTMLButtonElement>('dialog footer button')!.click();
+    await cancelled;
+    expect(await getBookMetadata(pathHash)).toEqual(saved);
+    expect(await getPlatform().fileStore.exists(opfsKey!)).toBe(true);
+    const replacement = remote.open();
+    await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeTruthy());
+    const input = document.querySelector<HTMLInputElement>('dialog input[type=search]')!;
+    input.value = 'cp1251';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelectorAll('dialog label')).toHaveLength(1));
+    document.querySelector<HTMLInputElement>('dialog input[value=windows-1251]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('dialog pre')?.textContent).toBe('Привет'));
+    await confirm();
+    expect(await replacement).toMatchObject({ metadata: { textEncoding: 'windows-1251' } });
+    expect((await getBookChapters(pathHash))[0]?.html).toContain('Привет');
+    expect(await getPlatform().fileStore.exists(opfsKey!)).toBe(false);
+  });
 
   it.each(['download', 'upload', 'background'] as const)('rejects a corrupt %s replacement and restores the corrected book without resetting history', async (mode) => {
     const remote = remoteFixture();

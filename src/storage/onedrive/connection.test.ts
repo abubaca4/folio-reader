@@ -27,12 +27,17 @@ function setup() {
   return { options, store: new ConnectionStore(options) };
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.history.replaceState(null, '', '/');
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe('OneDrive connection registry', () => {
   it('hydrates a Microsoft fragment across reload, keeps sync opt-in, and binds auth to the selected account', async () => {
     const { store, options } = setup();
+    const returnHash = '#/cloud/onedrive%3Aprevious?path=Fiction%2FBooks';
+    window.history.replaceState(null, '', returnHash);
     await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '/Книги//' });
     expect(startOneDriveLogin).toHaveBeenCalledWith(clientId, expect.stringMatching(/\/$/), undefined, false, 'app');
     expect(store.listConnections()).toEqual([]);
@@ -41,7 +46,8 @@ describe('OneDrive connection registry', () => {
     const replace = vi.fn();
     const outcome = await restarted.completeOAuthRedirectCallback(callback, replace);
     expect(outcome).toMatchObject({ handled: true, providerType: 'onedrive', sourceId: expect.stringMatching(/^onedrive:/) });
-    expect(replace).toHaveBeenCalledWith('/nested/folio/?keep=yes');
+    expect(replace).toHaveBeenNthCalledWith(1, '/nested/folio/?keep=yes');
+    expect(replace).toHaveBeenLastCalledWith(`/nested/folio/?keep=yes${returnHash}`);
     expect(finishOneDriveLogin).toHaveBeenCalledWith(clientId, 'https://reader.test/nested/folio/', '#code=some-code&state=msal-state&session_state=session');
     const sourceId = outcome.sourceId!;
     expect(restarted.getConnection(sourceId)).toMatchObject({ accountId: 'account-one', booksRoot: 'app', booksSubfolder: 'Книги' });
@@ -80,9 +86,11 @@ describe('OneDrive connection registry', () => {
     vi.mocked(finishOneDriveLogin).mockResolvedValueOnce({ accountId: 'account-one', canReadDrive: true, canWriteBooks: false });
     const { sourceId } = await store.completeOAuthRedirectCallback(callback, replace);
     store.setActiveSyncSourceId(sourceId!);
+    window.history.replaceState(null, '', '#/settings');
     await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '', sourceId, canWriteBooks: true });
     expect(startOneDriveLogin).toHaveBeenLastCalledWith(clientId, expect.any(String), 'account-one', true, 'drive');
     expect(await store.completeOAuthRedirectCallback(callback, replace)).toMatchObject({ error: 'write_not_granted' });
+    expect(replace).toHaveBeenLastCalledWith('/nested/folio/?keep=yes#/settings');
     expect(store.getBookSourceProvider(sourceId!)?.canWrite).toBe(false);
     await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '', sourceId, canWriteBooks: true });
     vi.mocked(finishOneDriveLogin).mockResolvedValueOnce({ accountId: 'account-one', canReadDrive: true, canWriteBooks: true });
@@ -155,11 +163,48 @@ describe('OneDrive connection registry', () => {
     const replace = vi.fn();
     const outcome = await store.completeOAuthRedirectCallback('https://reader.test/folio/?state=msal&error=invalid_request&session_state=session', replace);
     expect(outcome).toEqual({ handled: true, providerType: 'onedrive', error: 'AADSTS50011' });
-    expect(replace).toHaveBeenCalledWith('/folio/');
+    expect(replace).toHaveBeenCalledWith('/folio/#/library');
     expect(warn).toHaveBeenCalledExactlyOnceWith('[OneDrive] Microsoft callback failed', {
       stage: 'msal_callback', redirectUri: 'https://reader.test/folio/',
       microsoftCode: 'AADSTS50011', msalCode: 'invalid_request',
     });
     expect(store.listConnections()).toEqual([]);
+  });
+
+  it('returns to the library after Microsoft cancellation or a callback without a pending session', async () => {
+    const { store } = setup();
+    const replace = vi.fn();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    window.history.replaceState(null, '', '#/library');
+    await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '' });
+    vi.mocked(finishOneDriveLogin).mockRejectedValueOnce(new Error('User cancelled sign-in'));
+
+    const cancelled = 'https://reader.test/folio/?keep=yes#error=access_denied&state=msal';
+    await expect(store.completeOAuthRedirectCallback(cancelled, replace)).resolves.toMatchObject({ handled: true, error: 'login_failed' });
+    expect(replace).toHaveBeenLastCalledWith('/folio/?keep=yes#/library');
+
+    await expect(store.completeOAuthRedirectCallback(callback, replace)).resolves.toMatchObject({ handled: true, error: 'login_failed' });
+    expect(replace).toHaveBeenLastCalledWith('/nested/folio/?keep=yes#/library');
+    expect(finishOneDriveLogin).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps app navigation chosen while Microsoft completes sign-in', async () => {
+    const { store } = setup();
+    window.history.replaceState(null, '', '#/library');
+    await store.createPendingOneDriveAuth({ clientId, booksSubfolder: '' });
+    window.history.replaceState(null, '', '/folio/?keep=yes#code=some-code&state=msal-state');
+    vi.mocked(finishOneDriveLogin).mockImplementationOnce(async () => {
+      expect(window.location.hash).toBe('');
+      window.history.replaceState(null, '', '#/settings');
+      const newURL = window.location.href;
+      // MSAL can clear a new hash during its asynchronous initialization.
+      window.history.replaceState(null, '', '/folio/?keep=yes');
+      window.dispatchEvent(new HashChangeEvent('hashchange', { newURL }));
+      return { accountId: 'account-one', canReadDrive: false, canWriteBooks: false };
+    });
+
+    await expect(store.completeOAuthRedirectCallback()).resolves.toMatchObject({ handled: true, providerType: 'onedrive' });
+    expect(window.location.hash).toBe('#/settings');
+    expect(window.location.search).toBe('?keep=yes');
   });
 });

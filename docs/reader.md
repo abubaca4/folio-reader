@@ -52,6 +52,10 @@ Avoid polling scroll position after a jump.
   containing markers. Keep the scrollable overlay fullscreen on mobile and
   centered on desktop, with progress and a close control. Test Escape and
   backdrop dismissal on desktop.
+- Hide the TOC and ignore its shortcuts for books without chapter navigation.
+  Keep bookmarks in the reader menu. TXT uses whole-book progress and preserves
+  line breaks, blank lines and spaces. Search includes matches across internal
+  segment boundaries. Chapter scroll offers previous and next text controls.
 - Preserve hierarchy, current chapter, expansion controls and progress in the
   TOC. Filter chapter titles without regard to case, including collapsed
   branches. Show the ancestors of matching chapters. Clearing the search

@@ -23,6 +23,7 @@ import {
   DEFAULT_TAP_ZONES,
   getBookMetadata,
   getBookState,
+  getConnectionStore,
   IndexedDBFallbackFileStore,
   listCustomAssets,
   loadDeviceSettings,
@@ -142,6 +143,145 @@ describe('reader metrics, anchoring, search & settings', () => {
       pageLength: 2,
     });
     expect(getChapterTickPercents(metrics)).toEqual([25, 75]);
+  });
+
+  it('navigates plain text by book progress and keeps bookmarks available without a TOC', async () => {
+    const book = makeMeta({
+      format: 'txt',
+      fileName: 'book.txt',
+      title: 'Plain text',
+      chapterCount: 2,
+      chapterIds: ['txt-0', 'txt-1'],
+      chapterWeights: [12, 12],
+      totalChars: 24,
+    });
+    await putBookMetadata(book);
+    await putChaptersBatch(['line1\n\nline2', '123456needle'].map((text, chapterIndex) => ({
+      pathHash: book.pathHash,
+      chapterIndex,
+      chapterId: book.chapterIds![chapterIndex]!,
+      title: '',
+      html: `<div class="txt-block" data-block="0">${text}</div>`,
+      charCount: text.length,
+      cumulativeCharOffset: chapterIndex * 12,
+      blockCount: 1,
+    })));
+    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
+    const host = document.body.appendChild(document.createElement('div'));
+    const button = (testId: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!;
+    try {
+      render(h(ReaderView, {
+        pathHash: book.pathHash, themeMode: 'light', onCycleTheme: () => {},
+        isFullscreen: false, onFullscreenChange: () => {},
+      }), host);
+      await waitForReaderLoaded(host);
+      expect(host.querySelector('.txt-block')?.textContent).toBe('line1\n\nline2');
+      expect(host.querySelector('.reader-progress-tick')).toBeNull();
+      expect(button('toggle-toc-btn')).toBeNull();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', cancelable: true }));
+
+      button('scroll-next-chapter-btn').click();
+      await vi.waitFor(() => expect(host.querySelector('.txt-block')?.textContent).toBe('123456needle'));
+      expect(host.querySelector('[data-testid="toc-panel"]')).toBeNull();
+      expect(button('scroll-prev-chapter-btn').textContent).not.toContain('Chapter');
+      button('scroll-prev-chapter-btn').click();
+      await vi.waitFor(() => expect(host.querySelector('.txt-block')?.textContent).toBe('line1\n\nline2'));
+
+      button('status-progress-btn').click();
+      const input = await vi.waitFor(() => {
+        const found = host.querySelector<HTMLInputElement>('[data-testid="jump-percent-input"]');
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      input.value = '75';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await vi.waitFor(() => expect(host.querySelector<HTMLInputElement>('[data-testid="jump-slider"]')?.value).toBe('75'));
+      button('jump-apply-btn').form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(host.querySelector('.txt-block')?.textContent).toBe('123456needle'));
+      await vi.waitFor(() => expect(button('status-progress-btn').textContent).toContain('75.00%'));
+      await vi.waitFor(async () => {
+        expect((await getBookState(book.pathHash))?.anchor?.charOffset).toBe(6);
+      }, { timeout: 300 });
+
+      button('reader-bookmark-btn').click();
+      await vi.waitFor(async () => {
+        expect((await getBookState(book.pathHash))?.bookmarks?.[0]?.anchor.charOffset).toBe(6);
+      });
+      button('reader-menu-btn').click();
+      await vi.waitFor(() => expect(button('reader-bookmarks-btn')).not.toBeNull());
+      button('reader-bookmarks-btn').click();
+      await vi.waitFor(() => {
+        const panel = host.querySelector('[data-testid="bookmarks-panel"]');
+        expect(panel?.querySelector('.bookmark-row')?.textContent).toContain('Plain text');
+        expect(panel?.querySelector('[role="tablist"]')).toBeNull();
+      });
+
+      const matches = await searchBook({
+        book, metrics: buildChapterMetrics(book), query: 'needle', fromBeginning: true, currentChapterIndex: 0,
+      });
+      expect(matches).toMatchObject([{ chapterIndex: 1, charOffset: 6, globalPercent: 75 }]);
+    } finally {
+      render(null, host);
+      host.remove();
+    }
+  });
+
+  it.each(['fb2', 'epub'] as const)('hides the single fallback TOC entry for %s', async (format) => {
+    const chapterId = format === 'fb2' ? 'intro' : 'body.xhtml';
+    const book = makeMeta({
+      format,
+      chapterCount: 1,
+      chapterIds: [chapterId],
+      chapterWeights: [4],
+      toc: [{ id: chapterId, title: 'Body', chapterIndex: 0, anchorId: format === 'fb2' ? chapterId : undefined, children: [] }],
+    });
+    await putBookMetadata(book);
+    await putChaptersBatch([{
+      pathHash: book.pathHash, chapterIndex: 0, chapterId, title: 'Body',
+      html: '<p data-block="0">Body</p>', charCount: 4, cumulativeCharOffset: 0, blockCount: 1,
+    }]);
+    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
+    const host = document.body.appendChild(document.createElement('div'));
+    try {
+      render(h(ReaderView, {
+        pathHash: book.pathHash, themeMode: 'light', onCycleTheme: () => {},
+        isFullscreen: false, onFullscreenChange: () => {},
+      }), host);
+      await waitForReaderLoaded(host);
+      expect(host.querySelector('[data-testid="toggle-toc-btn"]')).toBeNull();
+    } finally {
+      render(null, host);
+      host.remove();
+    }
+  });
+
+  it('searches TXT across segment boundaries with chapter-local anchor offsets', async () => {
+    const segments = ['İXNE', 'ED', 'LE needle'];
+    const book = makeMeta({
+      format: 'txt',
+      chapterIds: ['txt-0', 'txt-1', 'txt-2'],
+      chapterWeights: segments.map((text) => text.length),
+      totalChars: 15,
+    });
+    await putBookMetadata(book);
+    let cumulativeCharOffset = 0;
+    await putChaptersBatch(segments.map((text, chapterIndex) => {
+      const record = {
+        pathHash: book.pathHash, chapterIndex, chapterId: book.chapterIds![chapterIndex]!, title: '',
+        html: `<div class="txt-block" data-block="0">${text}</div>`,
+        charCount: text.length, cumulativeCharOffset, blockCount: 1,
+      };
+      cumulativeCharOffset += text.length;
+      return record;
+    }));
+    const options = {
+      book, metrics: buildChapterMetrics(book), query: 'needle', fromBeginning: false, currentChapterIndex: 1,
+    };
+    expect(await searchBook(options)).toMatchObject([
+      { chapterIndex: 2, charOffset: 3, matchText: 'needle' },
+      { chapterIndex: 0, charOffset: 2, matchText: 'NEEDLE', contextBefore: 'İX', contextAfter: 'NE' },
+    ]);
+    expect(await searchBook({ ...options, query: 'needleİX' })).toEqual([]);
   });
 
   it('resolves ReadingAnchor by chapterId even if new prologue shifts chapterIndex', () => {
@@ -2052,6 +2192,32 @@ describe('reader metrics, anchoring, search & settings', () => {
     } finally {
       render(null, host);
       host.remove();
+    }
+  });
+
+  it('applies the OAuth return route before considering the last opened book', async () => {
+    const originalUrl = window.location.href;
+    const store = getConnectionStore();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      await putBookMetadata(makeMeta({ pathHash: 'oauth-startup-book', lastOpenedAt: Date.now() }));
+      window.history.replaceState(null, '', '/folio/#/settings');
+      await store.createPendingDropboxAuth();
+      window.history.replaceState(null, '', '/folio/?error=access_denied');
+
+      render(h(App, { offlineReady: false, needRefresh: false }), host);
+
+      await vi.waitFor(() => {
+        expect(window.location.hash).toBe('#/settings');
+        expect(host.querySelector('[data-testid="settings-view"]')).not.toBeNull();
+      });
+      expect(window.location.search).toBe('');
+      expect(host.querySelector('[data-testid="reader-view"]')).toBeNull();
+    } finally {
+      render(null, host);
+      host.remove();
+      window.history.replaceState(null, '', originalUrl);
     }
   });
 

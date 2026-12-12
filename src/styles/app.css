@@ -1078,6 +1078,12 @@
   justify-content: center;
 }
 
+.continuous-text-section {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
 .continuous-spacer {
   width: 100%;
   pointer-events: none;
@@ -1099,6 +1105,12 @@
 .reader-prose p {
   margin: 0 0 var(--reader-paragraph-spacing, 0.20em);
   text-indent: var(--reader-indent);
+}
+
+.reader-prose .txt-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
 }
 
 .reader-prose h1,

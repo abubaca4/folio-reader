@@ -23,6 +23,7 @@ export const SUPPORTED_CLOUD_BOOK_EXTENSIONS = [
   '.fb2.zip',
   '.fb2',
   '.epub',
+  '.txt',
   '.zip',
   '.7z',
   '.rar',

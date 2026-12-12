@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { getAppRouteHash } from '../router/hashRouter';
 import {
   computeCatalogSourceKey,
   parseCloudConfigJson,
@@ -49,6 +50,7 @@ interface PendingOneDriveLogin {
   booksRoot?: OneDriveBooksRoot;
   canWriteBooks?: boolean;
   displayName?: string;
+  returnHash?: string;
 }
 
 export interface DropboxConnectionConfig {
@@ -86,6 +88,8 @@ export interface PendingOAuthSession {
   displayName?: string;
   booksSubfolder?: string;
   isNewConnection?: boolean;
+  state?: string;
+  returnHash?: string;
 }
 
 export interface OAuthCallbackOutcome {
@@ -1132,13 +1136,15 @@ export class ConnectionStore {
       displayName: cfg.displayName,
       booksSubfolder: cfg.booksSubfolder,
       isNewConnection: !existing,
+      returnHash: typeof window !== 'undefined' ? getAppRouteHash(window.location.hash) : undefined,
     };
-    this.sessionStorage.setItem(PENDING_OAUTH_STORAGE_KEY, JSON.stringify(pending));
 
     try {
       const req = await provider.createAuthorizationRequest(
         options?.redirectUri ?? computeRuntimeRedirectUri()
       );
+      this.sessionStorage.removeItem(PENDING_ONEDRIVE_KEY);
+      this.sessionStorage.setItem(PENDING_OAUTH_STORAGE_KEY, JSON.stringify({ ...pending, state: req.state }));
       return {
         ...req,
         sourceId: cfg.sourceId,
@@ -1232,6 +1238,7 @@ export class ConnectionStore {
     const key = pending.clientId.trim().toLowerCase();
     if (!isOneDriveClientId(key)) throw new Error('Invalid Microsoft application client ID');
     pending.clientId = key;
+    pending.returnHash = typeof window !== 'undefined' ? getAppRouteHash(window.location.hash) : undefined;
     const { startOneDriveLogin } = await import('./onedrive/oneDriveAuth');
     this.sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
     this.sessionStorage.setItem(PENDING_ONEDRIVE_KEY, JSON.stringify(pending));
@@ -1243,16 +1250,22 @@ export class ConnectionStore {
     }
   }
 
-  private async completeOneDriveLogin(pendingJson: string, url: URL, response: URLSearchParams): Promise<OAuthCallbackOutcome> {
-    this.sessionStorage.removeItem(PENDING_ONEDRIVE_KEY);
+  private readPendingOneDriveLogin(raw: string): PendingOneDriveLogin | null {
+    try {
+      const pending = JSON.parse(raw) as PendingOneDriveLogin;
+      const age = Date.now() - pending.startedAt;
+      return isOneDriveClientId(pending.clientId) && Number.isFinite(age) && age >= 0 && age <= ONEDRIVE_LOGIN_TIMEOUT
+        ? pending : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async completeOneDriveLogin(pending: PendingOneDriveLogin | null, url: URL, response: URLSearchParams): Promise<OAuthCallbackOutcome> {
     const redirectUri = computeRuntimeRedirectUri(url.href);
     let stage = 'pending_session';
     try {
-      const pending = JSON.parse(pendingJson) as PendingOneDriveLogin;
-      const age = Date.now() - pending.startedAt;
-      if (!isOneDriveClientId(pending.clientId) || !Number.isFinite(age) || age < 0 || age > ONEDRIVE_LOGIN_TIMEOUT) {
-        throw new Error('Expired Microsoft sign-in');
-      }
+      if (!pending) throw new Error('Expired Microsoft sign-in');
       stage = 'msal_callback';
       const { finishOneDriveLogin } = await import('./onedrive/oneDriveAuth');
       const { accountId, canReadDrive, canWriteBooks } = await finishOneDriveLogin(pending.clientId, redirectUri, `#${response}`);
@@ -1320,6 +1333,8 @@ export class ConnectionStore {
           ...(typeof parsed.isNewConnection === 'boolean'
             ? { isNewConnection: parsed.isNewConnection }
             : {}),
+          state: typeof parsed.state === 'string' ? parsed.state : undefined,
+          returnHash: getAppRouteHash(parsed.returnHash),
         };
       }
       return null;
@@ -1329,8 +1344,7 @@ export class ConnectionStore {
   }
 
   /**
-   * Complete a Dropbox OAuth 2.0 PKCE redirect callback (`?code=...&state=...`) on startup.
-   * Strips OAuth query parameters via `history.replaceState` while preserving hash routes.
+   * Complete an interactive OAuth callback and restore the app route on the same history entry.
    */
   async completeOAuthRedirectCallback(
     currentUrl?: string,
@@ -1342,41 +1356,56 @@ export class ConnectionStore {
     const fragment = new URLSearchParams(parsedUrl.hash.slice(1));
     const pendingOneDrive = this.sessionStorage.getItem(PENDING_ONEDRIVE_KEY);
     const isMicrosoftFragment = fragment.has('state') && (fragment.has('code') || fragment.has('error'));
-    const isOAuthQuery = parsedUrl.searchParams.has('state') && (parsedUrl.searchParams.has('code') || parsedUrl.searchParams.has('error'));
-    if (isMicrosoftFragment || (pendingOneDrive && isOAuthQuery && !this.readPendingOAuth())) {
-      // MSAL's parent window must read a silent iframe response itself.
-      if (!currentUrl && typeof window !== 'undefined' && window.self !== window.top) return { handled: false };
-      const response = isMicrosoftFragment ? fragment : parsedUrl.searchParams;
-      if (isMicrosoftFragment) parsedUrl.hash = '';
-      parsedUrl.searchParams.delete('session_state');
+    const hasCode = parsedUrl.searchParams.has('code');
+    const hasError = parsedUrl.searchParams.has('error');
+    if (!isMicrosoftFragment && !hasCode && !hasError) return { handled: false };
+
+    const isOAuthQuery = parsedUrl.searchParams.has('state') && (hasCode || hasError);
+    const pending = isMicrosoftFragment ? null : this.readPendingOAuth();
+    const explicitHash = getAppRouteHash(parsedUrl.hash);
+    const replaceCallbackUrl = (hash: string) => {
+      parsedUrl.hash = hash;
       const cleanUrl = buildCleanUrlWithoutOAuthParams(parsedUrl.href);
       if (replaceUrlFn) replaceUrlFn(cleanUrl);
       else if (typeof window !== 'undefined') window.history.replaceState(null, '', cleanUrl);
-      if (pendingOneDrive) return this.completeOneDriveLogin(pendingOneDrive, parsedUrl, response);
+    };
+    if (isMicrosoftFragment || (pendingOneDrive && isOAuthQuery && !pending)) {
+      // MSAL's parent window must read a silent iframe response itself.
+      if (!currentUrl && typeof window !== 'undefined' && window.self !== window.top) return { handled: false };
+      const response = isMicrosoftFragment ? fragment : parsedUrl.searchParams;
+      parsedUrl.searchParams.delete('session_state');
+      const login = pendingOneDrive ? this.readPendingOneDriveLogin(pendingOneDrive) : null;
+      const returnHash = explicitHash ?? getAppRouteHash(login?.returnHash) ?? '#/library';
+      if (pendingOneDrive) {
+        this.sessionStorage.removeItem(PENDING_ONEDRIVE_KEY);
+        // MSAL clears the hash while processing the response. Remove the OAuth
+        // parameters first, then restore the route after MSAL has finished.
+        replaceCallbackUrl('');
+        const browser = !currentUrl && typeof window !== 'undefined' ? window : undefined;
+        let latestRoute = returnHash;
+        const rememberRoute = (event: HashChangeEvent) => {
+          const hash = event.newURL ? new URL(event.newURL).hash : browser?.location.hash;
+          latestRoute = getAppRouteHash(hash) ?? latestRoute;
+        };
+        browser?.addEventListener('hashchange', rememberRoute);
+        try {
+          return await this.completeOneDriveLogin(login, parsedUrl, response);
+        } finally {
+          browser?.removeEventListener('hashchange', rememberRoute);
+          if (!getAppRouteHash(browser?.location.hash)) replaceCallbackUrl(latestRoute);
+        }
+      }
+      replaceCallbackUrl(returnHash);
       console.warn('[OneDrive] Microsoft callback rejected', { reason: 'missing_pending_session' });
       return { handled: true, providerType: 'onedrive', error: 'login_failed' };
     }
-    const hasCode = parsedUrl.searchParams.has('code');
-    const hasError = parsedUrl.searchParams.has('error');
-
-    if (!hasCode && !hasError) {
-      return { handled: false };
-    }
-
-    const pending = this.readPendingOAuth();
     this.sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
-
-    const cleanUrl = buildCleanUrlWithoutOAuthParams(href);
-    const applyCleanUrl =
-      replaceUrlFn ??
-      ((nextUrl: string) => {
-        if (typeof window !== 'undefined' && typeof window.history?.replaceState === 'function') {
-          window.history.replaceState(null, '', nextUrl);
-        }
-      });
+    const callbackState = parsedUrl.searchParams.get('state');
+    const matchesPending = pending?.state === callbackState || (hasError && callbackState === null);
+    const returnHash = matchesPending ? pending?.returnHash : undefined;
+    replaceCallbackUrl(explicitHash ?? returnHash ?? '#/library');
 
     if (hasError) {
-      applyCleanUrl(cleanUrl);
       const errCode = parsedUrl.searchParams.get('error') ?? 'oauth_error';
       const errDesc = parsedUrl.searchParams.get('error_description') ?? errCode;
       return {
@@ -1411,7 +1440,6 @@ export class ConnectionStore {
 
     try {
       const tokens = await provider.handleOAuthCallback(href);
-      applyCleanUrl(cleanUrl);
 
       this.upsertDropboxConnection({
         sourceId: cfg.sourceId,
@@ -1447,7 +1475,6 @@ export class ConnectionStore {
         ...(appliedCloudConfigSubfolder ? { appliedCloudConfigSubfolder } : {}),
       };
     } catch (err) {
-      applyCleanUrl(cleanUrl);
       return {
         handled: true,
         sourceId: targetSourceId,

@@ -25,7 +25,7 @@ const endDescription = /<\/(?:[a-z0-9_-]+:)?description\s*>/i;
 
 export function stripStem(fileName: string): string {
   return fileName
-    .replace(/\.(fb2\.zip|fb2|epub|zip|7z|rar)$/i, '')
+    .replace(/\.(fb2\.zip|fb2|epub|txt|zip|7z|rar)$/i, '')
     .trim() || fileName;
 }
 

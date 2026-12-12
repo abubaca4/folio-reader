@@ -25,7 +25,7 @@ import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection'
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
-import { modeSwitchAnchor, useScrollIntent } from './useScrollIntent';
+import { retainedScrollAnchor, useScrollIntent } from './useScrollIntent';
 
 export interface ContinuousScrollViewProps {
   book: BookMetadata;
@@ -143,7 +143,7 @@ function MountedChapterSection({
   if (!chapter) {
     return (
       <section ref={setSectionRef} class="continuous-chapter continuous-chapter-loading">
-        <p class="muted">{t('reader.loadingChapter')}</p>
+        <p class="muted">{t(book.format === 'txt' ? 'reader.loadingText' : 'reader.loadingChapter')}</p>
       </section>
     );
   }
@@ -151,7 +151,7 @@ function MountedChapterSection({
   return (
     <section
       ref={setSectionRef}
-      class="continuous-chapter"
+      class={book.format === 'txt' ? 'continuous-chapter continuous-text-section' : 'continuous-chapter'}
       data-continuous-chapter={chapter.chapterIndex}
     >
       <div
@@ -366,7 +366,7 @@ export function ContinuousScrollView({
       }
 
       const globalPercent = computeGlobalPercent(metrics, targetIdx, fraction);
-      const retained = modeSwitchAnchor(scrollTargetRef.current, lastScrollTopRef.current);
+      const retained = retainedScrollAnchor(scrollTargetRef.current, lastScrollTopRef.current, book.format === 'txt');
       const anchor: ReadingAnchor = retained ?? (sectionEl
         ? captureVerticalAnchor(sectionEl, visibleTop, chapter, globalPercent)
         : buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent));
@@ -382,13 +382,13 @@ export function ContinuousScrollView({
         anchor,
       });
     },
-    [getTopChromeInset, loadedChapters, metrics, onLocationChange]
+    [book.format, getTopChromeInset, loadedChapters, metrics, onLocationChange]
   );
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const pending = pendingScrollTargetRef.current;
     if (pending?.anchor) return pending.anchor;
-    const retained = modeSwitchAnchor(scrollTargetRef.current, lastScrollTopRef.current);
+    const retained = retainedScrollAnchor(scrollTargetRef.current, lastScrollTopRef.current, book.format === 'txt');
     if (retained) return retained;
     const scroller = scrollerRef.current;
     if (!scroller) return null;
@@ -422,7 +422,7 @@ export function ContinuousScrollView({
     const fraction = Math.max(0, Math.min(1, (visibleTop - sRect.top) / Math.max(1, sRect.height)));
     const globalPercent = computeGlobalPercent(metrics, targetIdx, fraction);
     return captureVerticalAnchor(sectionEl, visibleTop, targetChapter, globalPercent);
-  }, [activeChapterIndex, getTopChromeInset, metrics, windowStart, windowEnd]);
+  }, [activeChapterIndex, book.format, getTopChromeInset, metrics, windowStart, windowEnd]);
 
   useLayoutEffect(() => {
     if (!anchorCaptureRef) return;

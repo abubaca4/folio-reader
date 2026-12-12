@@ -434,7 +434,12 @@ export function PaginatedView({
     const idx = Math.min(pageIndexRef.current, count - 1);
     const fraction = chapterFraction(idx, count);
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
-    if (origin && idx === 0) return { ...origin.anchor, globalPercent };
+    if (origin && idx === 0) {
+      const percent = book.format === 'txt'
+        ? computeGlobalPercent(metrics, chapter.chapterIndex, origin.anchor.charOffset / Math.max(1, chapter.charCount))
+        : globalPercent;
+      return { ...origin.anchor, globalPercent: percent };
+    }
 
     if (prose && viewport) {
       let prevTransition: string | null = null;
@@ -455,7 +460,7 @@ export function PaginatedView({
 
     const dummy = document.createElement('div');
     return buildAnchorFromBlock(chapter, dummy, 0, globalPercent);
-  }, [chapter, metrics, chapterFraction, origin]);
+  }, [book.format, chapter, metrics, chapterFraction, origin]);
 
   useLayoutEffect(() => {
     if (!anchorCaptureRef) return;
@@ -479,7 +484,6 @@ export function PaginatedView({
     const count = Math.max(1, totalPagesRef.current);
     const idx = Math.min(pageIndexRef.current, count - 1);
     const fraction = chapterFraction(idx, count);
-    const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
     const anchor = captureCurrentAnchor();
     lastAnchorRef.current = anchor;
 
@@ -487,12 +491,12 @@ export function PaginatedView({
       chapterIndex: chapter.chapterIndex,
       chapterTitle: chapter.title,
       chapterFraction: fraction,
-      globalPercent,
+      globalPercent: anchor.globalPercent,
       pageInChapter: (origin?.page ?? 0) + idx + 1,
       totalPagesInChapter: (origin?.page ?? 0) + count,
       anchor,
     });
-  }, [captureCurrentAnchor, chapter, metrics, onLocationChange, origin, chapterFraction]);
+  }, [captureCurrentAnchor, chapter, onLocationChange, origin, chapterFraction]);
 
   useLayoutEffect(() => {
     if (!layout.measured || pageIndex !== pageIndexRef.current || totalPages !== totalPagesRef.current ||

@@ -128,6 +128,7 @@ export function detectBookFormatFromName(fileName: string): BookFormat | null {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.fb2')) return 'fb2';
   if (lower.endsWith('.epub')) return 'epub';
+  if (lower.endsWith('.txt')) return 'txt';
   return null;
 }
 
@@ -173,7 +174,10 @@ export async function inspectZipArchive(
         compressedSize: entry.compressedSize,
       });
     }
-    return books;
+    // Common sidecars should not turn a single packaged ebook into a collection.
+    return books.some(book => book.format !== 'txt')
+      ? books.filter(book => !/^(?:read[ _-]?me|licen[cs]e|copyright|changelog)\.txt$/i.test(book.fileName))
+      : books;
   } finally {
     await reader.close();
   }

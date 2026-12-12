@@ -21,6 +21,9 @@ export interface ParseContext {
   opfsKey?: string;
   archiveInnerPath?: string;
   zipCodepage?: ZipCodepage;
+  textEncoding?: string;
+  /** When replacing a TXT, keep its old rows readable until the new stream completes. */
+  stagedTextKey?: string;
   onProgress?: (progress: ParseProgress) => void;
 }
 
@@ -48,6 +51,7 @@ export function inferBookFormatFromFileName(fileName: string): BookFormat | unde
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.fb2') || lower.endsWith('.fb2.zip')) return 'fb2';
   if (lower.endsWith('.epub')) return 'epub';
+  if (lower.endsWith('.txt')) return 'txt';
   return undefined;
 }
 
@@ -75,6 +79,12 @@ class ParserRegistry {
     if (format === 'epub') {
       const { EpubParser } = await import('./epubParser');
       const parser = new EpubParser();
+      this.register(parser);
+      return parser;
+    }
+    if (format === 'txt') {
+      const { TxtParser } = await import('./txtParser');
+      const parser = new TxtParser();
       this.register(parser);
       return parser;
     }

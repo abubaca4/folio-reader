@@ -10,7 +10,6 @@ import {
   ensureCoverThumbnailFromBlob,
   getAsset,
   deleteBookContentData,
-  getBookChapters,
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
@@ -34,6 +33,7 @@ import {
 } from './bookIdentity';
 import {
   recalculateBookStateAfterReplace,
+  readReplacementChapters,
   upsertLocalProgressIndexForBook,
 } from './localHistory';
 import {
@@ -47,6 +47,7 @@ async function parseDownloadedBook(options: Parameters<typeof importBookFromOpfs
   try {
     return await importBookFromOpfsFile(options);
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new BookParseError(options.fileName, error);
   }
 }
@@ -202,10 +203,7 @@ export async function refreshCachedCloudBookFromFile(params: {
   });
   await putBookMetadata(updatedMeta);
 
-  const [existingLocalState, parsedChapters] = await Promise.all([
-    getBookState(existingMeta.pathHash),
-    getBookChapters(updatedMeta.pathHash).catch(() => []),
-  ]);
+  const existingLocalState = await getBookState(existingMeta.pathHash);
   const prevState: BookStateRecord | undefined =
     existingLocalState ??
     (fallbackProgressEntry
@@ -226,7 +224,7 @@ export async function refreshCachedCloudBookFromFile(params: {
     updatedMeta,
     prevState,
     Date.now(),
-    parsedChapters
+    await readReplacementChapters(updatedMeta, prevState)
   );
   if (updatedState) {
     await putBookState(updatedState);
@@ -311,7 +309,7 @@ export async function handleUploadedCloudBookFile(params: {
       opfsKey: `raw_${expectedHash}_${entry.name}`,
       relativePath: localRelPath,
       fileName: entry.name,
-      format: entry.name.toLowerCase().endsWith('.epub') ? 'epub' : 'fb2',
+      format: /\.txt$/i.test(entry.name) ? 'txt' : /\.epub$/i.test(entry.name) ? 'epub' : 'fb2',
       title: matchedProgress.entry.title || entry.name,
       authors: matchedProgress.entry.author ? [matchedProgress.entry.author] : [],
       genres: [],
@@ -433,7 +431,10 @@ export async function openOrCacheCloudBook(
 
     // Remote file changed: download & re-parse while preserving reading anchor & recalculating %/fileSize
     onProgress?.({ stage: 'reading', percent: 2 });
-    const finalOpfsKey = latestMeta.opfsKey || `raw_${expectedPathHash}_${effectiveEntry.name}`;
+    const interactive = latestMeta.format === 'txt';
+    const finalOpfsKey = interactive
+      ? `raw_${expectedPathHash}_${Date.now()}_${effectiveEntry.name}`
+      : latestMeta.opfsKey || `raw_${expectedPathHash}_${effectiveEntry.name}`;
     let dl;
     try {
       dl = await downloadCloudFileResumable({
@@ -451,11 +452,13 @@ export async function openOrCacheCloudBook(
     } catch (err) {
       if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
       // Download writes a separate .part first. Only a still-cached book is a fallback.
-      if (!(await getBookMetadata(expectedPathHash)) || !(await platform.fileStore.exists(finalOpfsKey))) throw err;
+      if (!(await getBookMetadata(expectedPathHash)) || !(await platform.fileStore.exists(latestMeta.opfsKey || finalOpfsKey))) throw err;
       return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
     }
     const reparsed = await parseDownloadedBook({
         opfsKey: dl.opfsKey,
+        interactive,
+        signal,
         relativePath: localRelPath,
         fileName: effectiveEntry.name,
         zipCodepage,
@@ -473,7 +476,7 @@ export async function openOrCacheCloudBook(
         });
         await putBookMetadata(updatedMeta);
 
-        const parsedChapters = await getBookChapters(updatedMeta.pathHash).catch(() => []);
+        const parsedChapters = await readReplacementChapters(updatedMeta, existingState);
         const updatedState = recalculateBookStateAfterReplace(
           latestMeta,
           updatedMeta,
@@ -506,7 +509,12 @@ export async function openOrCacheCloudBook(
   }
 
   onProgress?.({ stage: 'reading', percent: 2 });
-  const finalOpfsKey = `raw_${expectedPathHash}_${entry.name}`;
+  // A previous ZIP member can own the raw archive even when the outer path
+  // has no metadata. Cancelling a TXT preview must leave those bytes alone.
+  const baseKey = `raw_${expectedPathHash}_${entry.name}`;
+  const finalOpfsKey = /\.zip$/i.test(entry.name) && await platform.fileStore.exists(baseKey)
+    ? `raw_${expectedPathHash}_${Date.now()}_${entry.name}`
+    : baseKey;
   const downloadRes = await downloadCloudFileResumable({
     sourceProvider,
     entry: { ...entry, relativePath: cleanRemotePath },
@@ -522,6 +530,8 @@ export async function openOrCacheCloudBook(
 
   const ingestRes = await parseDownloadedBook({
     opfsKey: downloadRes.opfsKey,
+    interactive: true,
+    signal,
     relativePath: localRelPath,
     fileName: entry.name,
     zipCodepage,

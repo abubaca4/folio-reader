@@ -22,7 +22,7 @@ import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection'
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
-import { modeSwitchAnchor, useScrollIntent } from './useScrollIntent';
+import { retainedScrollAnchor, useScrollIntent } from './useScrollIntent';
 
 export interface ChapterScrollViewProps {
   book: BookMetadata;
@@ -74,7 +74,7 @@ export function ChapterScrollView({
   const longPress = useTouchLongPressSelection(proseRef);
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
-    const retained = modeSwitchAnchor(scrollTargetRef.current, lastScrollTopRef.current);
+    const retained = retainedScrollAnchor(scrollTargetRef.current, lastScrollTopRef.current, book.format === 'txt');
     if (retained) return retained;
     const prose = proseRef.current;
     const scroller = scrollerRef.current;
@@ -91,7 +91,7 @@ export function ChapterScrollView({
       return captureVerticalAnchor(prose, topY, chapter, globalPercent);
     }
     return buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
-  }, [chapter, getTopChromeInset, metrics]);
+  }, [book.format, chapter, getTopChromeInset, metrics]);
 
   const cancelTarget = useCallback(() => {
     scrollTargetRef.current = null;
@@ -345,7 +345,7 @@ export function ChapterScrollView({
               data-testid="scroll-prev-chapter-btn"
               onClick={() => onRequestChapter(chapter.chapterIndex - 1, true)}
             >
-              ← {t('reader.prevChapter')}
+              ← {t(book.format === 'txt' ? 'reader.prevText' : 'reader.prevChapter')}
             </button>
           </div>
         )}
@@ -367,7 +367,7 @@ export function ChapterScrollView({
               data-testid="scroll-next-chapter-btn"
               onClick={() => onRequestChapter(chapter.chapterIndex + 1, false)}
             >
-              {t('reader.nextChapter')} →
+              {t(book.format === 'txt' ? 'reader.nextText' : 'reader.nextChapter')} →
             </button>
           </div>
         )}

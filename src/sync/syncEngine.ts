@@ -14,7 +14,6 @@ import {
   deleteCoverThumbnail,
   deleteSyncQueueItems,
   enqueueSyncItem,
-  getBookChapters,
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
@@ -65,6 +64,7 @@ import {
   extractCleanRemotePath,
   getProviderTypeFromSourceId,
   recalculateBookStateAfterReplace,
+  readReplacementChapters,
   sortProgressIndexEntries,
   upsertLocalProgressIndexForBook,
 } from './localHistory';
@@ -1950,10 +1950,8 @@ export class CloudSyncEngine {
     };
     await putBookMetadata(updatedMeta);
 
-    const [savedState, parsedChapters] = await Promise.all([
-      getBookState(updatedMeta.pathHash),
-      getBookChapters(updatedMeta.pathHash).catch(() => []),
-    ]);
+    const savedState = await getBookState(updatedMeta.pathHash);
+    const parsedChapters = await readReplacementChapters(updatedMeta, savedState);
     const updatedState = recalculateBookStateAfterReplace(
       book,
       updatedMeta,

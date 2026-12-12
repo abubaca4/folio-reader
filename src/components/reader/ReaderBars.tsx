@@ -10,13 +10,15 @@ import type { BookMetadata } from '@/types/book';
 export function ChapterTickProgressBar({
   metrics,
   globalPercent,
+  showTicks = true,
   onClick,
 }: {
   metrics: BookChapterMetrics;
   globalPercent: number;
+  showTicks?: boolean;
   onClick?: () => void;
 }) {
-  const ticks = getChapterTickPercents(metrics, 120);
+  const ticks = showTicks ? getChapterTickPercents(metrics, 120) : [];
   const clamped = Math.max(0, Math.min(100, globalPercent));
 
   return (

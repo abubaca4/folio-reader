@@ -1701,7 +1701,7 @@ export function CloudBrowserView({
           ref={uploadFileInputRef}
           type="file"
           multiple
-          accept=".fb2,.epub,.zip,.fb2.zip"
+          accept=".fb2,.epub,.txt,.zip,.fb2.zip"
           class="sr-only"
           data-testid="cloud-upload-file-input"
           onChange={(e) => {

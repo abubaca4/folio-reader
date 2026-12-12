@@ -1,6 +1,10 @@
 # Folio Reader
 
-Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2** and **EPUB** (including `.zip` / `.fb2.zip` archives), built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
+Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2**, **EPUB** and **TXT** (including `.zip` / `.fb2.zip` archives), built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
+
+When opening a TXT file, check the text preview. Accept the detected encoding or
+search the list (for example, `cp1251` or `KOI8-R`) and select another one.
+The cached book remembers your choice. Reimport the file to choose again.
 
 **Live App**: [https://abubaca4.github.io/folio-reader/](https://abubaca4.github.io/folio-reader/)
 

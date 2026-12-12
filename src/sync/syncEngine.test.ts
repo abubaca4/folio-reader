@@ -215,7 +215,9 @@ function makeBook(overrides: Partial<BookMetadata> = {}): BookMetadata {
 }
 
 describe('ConnectionStore & OAuth PKCE callback', () => {
-  it('registers multiple sources, handles startup OAuth callback, and cleans URL preserving hash', async () => {
+  beforeEach(() => window.history.replaceState(null, '', '/'));
+
+  it('registers multiple sources and restores the app route after the Dropbox callback', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(
         JSON.stringify({
@@ -247,6 +249,7 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
       booksSubfolder: 'WorkBooks',
     });
 
+    window.history.replaceState(null, '', '#/settings');
     const authReq = await store.createPendingDropboxAuth({
       sourceId: 'dropbox:personal',
       displayName: 'Personal Dropbox',
@@ -261,7 +264,7 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
     const replacedUrls: string[] = [];
     const callbackUrl = `https://user.github.io/folio-reader/?code=pkce_code_99&state=${encodeURIComponent(
       authReq.state
-    )}#/settings`;
+    )}`;
     const result = await store.completeOAuthRedirectCallback(callbackUrl, (next) => {
       replacedUrls.push(next);
     });
@@ -301,6 +304,7 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
       },
     });
 
+    window.history.replaceState(null, '', '#/library');
     const pending = await store.createPendingDropboxAuth({
       sourceId: 'dropbox:personal',
       displayName: 'Personal Dropbox',
@@ -312,12 +316,14 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
     expect(store.listConnections()).toEqual([]);
 
     const state = new URL(pending.url).searchParams.get('state')!;
+    const replace = vi.fn();
     const outcome = await store.completeOAuthRedirectCallback(
-      `http://localhost:5173/?error=access_denied&error_description=user+denied&state=${encodeURIComponent(state)}`,
-      () => {}
+      `http://localhost:5173/?keep=yes&error=access_denied&error_description=user+denied&state=${encodeURIComponent(state)}#/cloud/dropbox%3Aother?path=Books`,
+      replace
     );
     expect(outcome.handled).toBe(true);
     expect(outcome.error).toBeTruthy();
+    expect(replace).toHaveBeenCalledWith('/?keep=yes#/cloud/dropbox%3Aother?path=Books');
     expect(store.listConnections()).toEqual([]);
     expect(store.getBookSourceProviders()).toEqual([]);
   });
@@ -337,18 +343,22 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
       },
     });
 
+    const returnHash = '#/cloud/dropbox%3Aother?path=Books%2FSeries';
+    window.history.replaceState(null, '', returnHash);
     const pending = await store.createPendingDropboxAuth({
       sourceId: 'dropbox:personal',
       appKey: 'key-personal',
       booksSubfolder: 'Books',
     });
     const state = new URL(pending.url).searchParams.get('state')!;
+    const replace = vi.fn();
     const outcome = await store.completeOAuthRedirectCallback(
       `http://localhost:5173/?code=bad_code&state=${encodeURIComponent(state)}`,
-      () => {}
+      replace
     );
     expect(outcome.handled).toBe(true);
     expect(outcome.error).toBeTruthy();
+    expect(replace).toHaveBeenCalledExactlyOnceWith(`/${returnHash}`);
     expect(store.listConnections()).toEqual([]);
   });
 

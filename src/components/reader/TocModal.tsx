@@ -8,6 +8,7 @@ export interface TocModalProps {
   metrics: BookChapterMetrics;
   currentChapterIndex: number;
   bookmarks: BookmarkItem[];
+  bookmarksOnly?: boolean;
   onSelectChapter: (chapterIndex: number, anchorId?: string) => void;
   onSelectBookmark: (bookmark: BookmarkItem) => void;
   onDeleteBookmark: (bookmarkId: string) => void;
@@ -155,13 +156,15 @@ export function TocModal({
   metrics,
   currentChapterIndex,
   bookmarks,
+  bookmarksOnly = false,
   onSelectChapter,
   onSelectBookmark,
   onDeleteBookmark,
   onClose,
 }: TocModalProps) {
   const { t } = useI18n();
-  const [tab, setTab] = useState<'toc' | 'bookmarks'>('toc');
+  const [selectedTab, setTab] = useState<'toc' | 'bookmarks'>('toc');
+  const tab = bookmarksOnly ? 'bookmarks' : selectedTab;
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim().toLowerCase();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -231,35 +234,39 @@ export function TocModal({
       class="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={t('reader.toc')}
-      data-testid="toc-panel"
+      aria-label={t(bookmarksOnly ? 'reader.bookmarks' : 'reader.toc')}
+      data-testid={bookmarksOnly ? 'bookmarks-panel' : 'toc-panel'}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div class="modal-dialog card toc-modal-dialog">
         <div class="modal-header-row">
-          <div class="modal-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'toc'}
-              class={`nav-btn ${tab === 'toc' ? 'nav-btn-active' : ''}`}
-              onClick={() => setTab('toc')}
-            >
-              {t('reader.toc')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'bookmarks'}
-              class={`nav-btn ${tab === 'bookmarks' ? 'nav-btn-active' : ''}`}
-              data-testid="toc-bookmarks-tab"
-              onClick={() => setTab('bookmarks')}
-            >
-              {t('reader.bookmarks')} ({bookmarks.length})
-            </button>
-          </div>
+          {bookmarksOnly ? (
+            <strong>{t('reader.bookmarks')} ({bookmarks.length})</strong>
+          ) : (
+            <div class="modal-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'toc'}
+                class={`nav-btn ${tab === 'toc' ? 'nav-btn-active' : ''}`}
+                onClick={() => setTab('toc')}
+              >
+                {t('reader.toc')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'bookmarks'}
+                class={`nav-btn ${tab === 'bookmarks' ? 'nav-btn-active' : ''}`}
+                data-testid="toc-bookmarks-tab"
+                onClick={() => setTab('bookmarks')}
+              >
+                {t('reader.bookmarks')} ({bookmarks.length})
+              </button>
+            </div>
+          )}
           <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onClose}>
             ×
           </button>

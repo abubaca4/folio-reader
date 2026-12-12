@@ -18,6 +18,20 @@ chunks available offline. [Book types](../src/types/book.ts) and the
   and report the outer file size in metadata and history. For multiple books,
   return a virtual directory, use the selected member's size and keep each
   `archive.zip::member` path distinct. Members share the raw archive.
+  Ignore common README, license, copyright and changelog TXT sidecars alongside
+  FB2/EPUB books. Keep them available in text-only archives.
+- [TXT](../src/parsers/txtParser.ts) decodes a stream with one decoder, normalizes
+  CRLF/CR to LF and escapes markup. Split at line or space boundaries where
+  possible, with a hard limit of 40,960 UTF-16 units per segment. Keep surrogate
+  pairs intact. Persist lengths and stable segment IDs for navigation.
+  ZIP members still go through the shared archive extractor first.
+- [Detection](../src/parsers/textEncoding.ts) samples up to 64 KiB in the worker.
+  A BOM, UTF-16 zero-byte pattern or valid UTF-8 can identify the encoding.
+  Statistical guesses can be ambiguous, especially for short samples.
+  Confirm through the [preview](../src/components/TextEncodingDialog.tsx) on
+  interactive import. Cached reparses retain the selected text encoding.
+  ZIP filename decoding is independent. Run `node scripts/generate-encoding-fixtures.mjs`
+  to recreate the multilingual samples under `test-books/encodings/`.
 - [FB2](../src/parsers/fb2Parser.ts) uses a tolerant SAX stream. Never build a
   whole-book DOM. Preserve title information, section hierarchy, notes and cover
   references. Batch sanitized chapters, footnotes and assets into IndexedDB.

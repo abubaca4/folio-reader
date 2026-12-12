@@ -1,0 +1,39 @@
+.encoding-dialog {
+  width: min(32rem, 94vw);
+  max-height: 90dvh;
+  padding: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.encoding-dialog[open] {
+  display: grid;
+  gap: .75rem;
+}
+
+.encoding-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+
+.encoding-dialog pre, .encoding-dialog input[type="search"], .encoding-list {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  padding: .5rem;
+  background: var(--color-bg);
+  color: inherit;
+  font: inherit;
+}
+
+.encoding-dialog pre {
+  margin: 0;
+  white-space: pre-wrap;
+  height: min(9rem, 18dvh);
+  overflow: auto;
+}
+
+.encoding-list { height: min(13rem, 26dvh); overflow: auto; }
+.encoding-list label { display: flex; gap: .6rem; padding: .55rem; cursor: pointer; }
+.encoding-list label:has(:checked) { color: var(--color-accent); font-weight: 600; }
+.encoding-dialog footer { display: flex; justify-content: flex-end; gap: .5rem; flex-wrap: wrap; }

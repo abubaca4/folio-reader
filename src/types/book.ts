@@ -1,4 +1,4 @@
-export type BookFormat = 'fb2' | 'epub';
+export type BookFormat = 'fb2' | 'epub' | 'txt';
 
 export type ZipCodepage = 'auto' | 'utf-8' | 'cp866' | 'windows-1251';
 
@@ -44,6 +44,7 @@ export interface BookMetadata {
   opfsKey?: string;
   archiveInnerPath?: string;
   zipCodepage?: ZipCodepage;
+  textEncoding?: string;
   epubOpfDir?: string;
   spineHrefs?: string[];
   chapterWeights?: number[];

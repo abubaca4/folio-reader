@@ -26,6 +26,8 @@ import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoade
 import {
   type BookChapterMetrics,
   buildChapterMetrics,
+  computeGlobalPercent,
+  getVirtualPageNumber,
   globalPercentToLocation,
   virtualPageToLocation,
 } from '@/reader/chapterMetrics';
@@ -200,7 +202,13 @@ export function ReaderView({
   const [navHistory, setNavHistory] = useState<ReadingAnchor[]>([]);
 
   const [showDrawer, setShowDrawer] = useState(false);
-  const [showToc, setShowToc] = useState(false);
+  const [showNavigation, setShowNavigation] = useState(false);
+  const isPlainText = book?.format === 'txt';
+  const firstTocItem = book?.toc[0];
+  const hasToc = !!book && !isPlainText && (
+    book.chapterCount > 1 || book.toc.length > 1 || !!firstTocItem?.children.length ||
+    (book.format === 'epub' && !!firstTocItem?.anchorId)
+  );
   const [showSearch, setShowSearch] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
@@ -210,7 +218,7 @@ export function ReaderView({
   } | null>(null);
 
   useOverlayBackHandler(Boolean(book && showDrawer), () => setShowDrawer(false));
-  useOverlayBackHandler(Boolean(book && showToc), () => setShowToc(false));
+  useOverlayBackHandler(Boolean(book && showNavigation), () => setShowNavigation(false));
   useOverlayBackHandler(Boolean(book && showSearch), () => setShowSearch(false));
   useOverlayBackHandler(Boolean(book && showJump), () => setShowJump(false));
   useOverlayBackHandler(Boolean(book && showInfo), () => setShowInfo(false));
@@ -256,6 +264,7 @@ export function ReaderView({
   const handledRemoteRef = useRef<BookStateRecord | null>(null);
   const settledChapterRef = useRef<number | null>(null);
   const chapterFlushPendingRef = useRef(false);
+  const pendingJumpChapter = useRef<number | null>(null);
 
   bookRef.current = book;
   bookmarksRef.current = bookmarks;
@@ -506,7 +515,7 @@ export function ReaderView({
     setChapter(null);
     setMetricsChapters(undefined);
     setShowDrawer(false);
-    setShowToc(false);
+    setShowNavigation(false);
     setShowSearch(false);
     setShowJump(false);
     setShowInfo(false);
@@ -517,6 +526,7 @@ export function ReaderView({
     setLocation(null);
     settledChapterRef.current = null;
     chapterFlushPendingRef.current = false;
+    pendingJumpChapter.current = null;
 
     void (async () => {
       try {
@@ -703,6 +713,12 @@ export function ReaderView({
 
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
+      }
+      // A deliberate jump has one destination. Save it as soon as it renders,
+      // even if the tab reloads before the normal scroll debounce expires.
+      if (pendingJumpChapter.current === loc.chapterIndex && nextSig) {
+        pendingJumpChapter.current = null;
+        void persistBookStateNow();
       }
       saveTimerRef.current = window.setTimeout(() => {
         saveTimerRef.current = null;
@@ -917,7 +933,9 @@ export function ReaderView({
     } else {
       const bm: BookmarkItem = {
         id: crypto.randomUUID(),
-        label: loc.chapterTitle || t('reader.chapterOf', { current: loc.chapterIndex + 1, total: book?.chapterCount ?? 1 }),
+        label: isPlainText
+          ? book.title
+          : loc.chapterTitle || t('reader.chapterOf', { current: loc.chapterIndex + 1, total: book?.chapterCount ?? 1 }),
         anchor: loc.anchor,
         createdAt: Date.now(),
       };
@@ -929,7 +947,7 @@ export function ReaderView({
     const now = Date.now();
     localUpdatedAtRef.current = now;
     void persistBookStateNow(next, now);
-  }, [bookmarks, book?.chapterCount, persistBookStateNow, showToast, t]);
+  }, [bookmarks, book, isPlainText, persistBookStateNow, showToast, t]);
 
   const handleDeleteBookmark = useCallback(
     (bmId: string) => {
@@ -1026,7 +1044,7 @@ export function ReaderView({
           handleNavBack();
           break;
         case 'toc':
-          setShowToc(true);
+          if (hasToc) setShowNavigation(true);
           break;
         case 'search':
           setShowSearch(true);
@@ -1047,6 +1065,7 @@ export function ReaderView({
       resetMobileChromeOffset,
       handleNavBack,
       handleToggleBookmark,
+      hasToc,
     ]
   );
 
@@ -1061,7 +1080,7 @@ export function ReaderView({
   useEffect(() => {
     if (!book) return;
     const anyModalOpen = Boolean(
-      activeFootnote || showToc || showSearch || showJump || showInfo || showDrawer
+      activeFootnote || showNavigation || showSearch || showJump || showInfo || showDrawer
     );
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1102,9 +1121,9 @@ export function ReaderView({
         // One-line step in paginated mode; native scrolling in scroll modes.
         e.preventDefault();
         requestPageTurn(e.key === 'ArrowDown' ? 'next' : 'prev', 1);
-      } else if (e.key.toLowerCase() === 't') {
+      } else if (hasToc && e.key.toLowerCase() === 't') {
         e.preventDefault();
-        setShowToc((v) => !v);
+        setShowNavigation(true);
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         onFullscreenChange(!isFullscreen);
@@ -1119,7 +1138,8 @@ export function ReaderView({
   }, [
     book,
     activeFootnote,
-    showToc,
+    showNavigation,
+    hasToc,
     showSearch,
     showJump,
     showInfo,
@@ -1155,10 +1175,42 @@ export function ReaderView({
     (book ? findTocTitle(book.toc, chapterIndex) : undefined) ||
     t('reader.chapterOf', { current: chapterIndex + 1, total: Math.max(1, book?.chapterCount ?? 1) });
 
-  const headerIndicator =
-    settings.readingMode === 'paginated' && location
+  const headerIndicator = isPlainText
+    ? `[${getVirtualPageNumber(metrics, currentPercent)}/${metrics.totalVirtualPages}] ${book.title}`
+    : settings.readingMode === 'paginated' && location
       ? `[${location.pageInChapter}/${location.totalPagesInChapter}] ${currentChapterTitle}`
       : `[${chapterIndex + 1}/${Math.max(1, book?.chapterCount ?? 1)}] ${currentChapterTitle}`;
+
+  const jumpToLocation = ({ chapterIndex: idx, chapterFraction: fraction }: ReturnType<typeof globalPercentToLocation>) => {
+    pendingJumpChapter.current = idx;
+    if (!isPlainText) {
+      navigateToTarget(idx, { kind: 'fraction', fraction });
+      return;
+    }
+    const charCount = metrics.weights[idx] ?? 1;
+    const charOffset = Math.round(charCount * fraction);
+    if (charOffset <= 0 || charOffset >= charCount) {
+      if (charOffset <= 0) navigateToTarget(idx, { kind: 'start' });
+      else if (idx + 1 < metrics.chapterCount) {
+        pendingJumpChapter.current = idx + 1;
+        navigateToTarget(idx + 1, { kind: 'start' });
+      } else navigateToTarget(idx, { kind: 'end' });
+      return;
+    }
+    navigateToTarget(idx, {
+      kind: 'anchor',
+      anchor: {
+        chapterId: book.chapterIds?.[idx] ?? '',
+        chapterIndex: idx,
+        blockIndex: 0,
+        charOffset,
+        contextBefore: '',
+        contextAfter: '',
+        globalPercent: computeGlobalPercent(metrics, idx, charOffset / charCount),
+        updatedAt: Date.now(),
+      },
+    });
+  };
 
   const layoutSignature = [
     settings.typography.body.fontFamily,
@@ -1237,7 +1289,7 @@ export function ReaderView({
           </div>
         )}
 
-        {loading && <p class="reader-loading-state">{t('reader.loadingChapter')}</p>}
+        {loading && <p class="reader-loading-state">{t(isPlainText ? 'reader.loadingText' : 'reader.loadingChapter')}</p>}
         {errorMsg && <div class="error-banner">{errorMsg}</div>}
 
         {book && !errorMsg && settings.readingMode === 'paginated' && chapter && chapter.chapterIndex === chapterIndex && (
@@ -1310,6 +1362,7 @@ export function ReaderView({
             <ChapterTickProgressBar
               metrics={metrics}
               globalPercent={currentPercent}
+              showTicks={!isPlainText}
               onClick={() => setShowJump(true)}
             />
           )}
@@ -1421,20 +1474,22 @@ export function ReaderView({
                   <ThemeModeIcon mode={themeMode} className="bar-icon" />
                   <span class="bottom-bar-label">{t(`theme.${themeMode}`)}</span>
                 </button>
-                <button
-                  type="button"
-                  class="nav-btn bar-icon-btn"
-                  data-testid="toggle-toc-btn"
-                  aria-label={t('reader.toc')}
-                  title={t('reader.toc')}
-                  onClick={(e) => {
-                    (e.currentTarget as HTMLButtonElement).blur();
-                    setShowToc(true);
-                  }}
-                >
-                  <TocIcon className="bar-icon" />
-                  <span class="bottom-bar-label">{t('reader.tocShort')}</span>
-                </button>
+                {hasToc && (
+                  <button
+                    type="button"
+                    class="nav-btn bar-icon-btn"
+                    data-testid="toggle-toc-btn"
+                    aria-label={t('reader.toc')}
+                    title={t('reader.toc')}
+                    onClick={(e) => {
+                      (e.currentTarget as HTMLButtonElement).blur();
+                      setShowNavigation(true);
+                    }}
+                  >
+                    <TocIcon className="bar-icon" />
+                    <span class="bottom-bar-label">{t('reader.tocShort')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   class="nav-btn bar-icon-btn"
@@ -1498,6 +1553,20 @@ export function ReaderView({
             </div>
 
             <div class="drawer-actions-col">
+              {!hasToc && (
+                <button
+                  type="button"
+                  class="nav-btn drawer-action-btn"
+                  data-testid="reader-bookmarks-btn"
+                  onClick={() => {
+                    setShowDrawer(false);
+                    setShowNavigation(true);
+                  }}
+                >
+                  <BookmarkIcon active={false} className="bar-icon" />
+                  <span>{t('reader.bookmarks')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 class="nav-btn drawer-action-btn"
@@ -1530,7 +1599,7 @@ export function ReaderView({
                   }}
                 >
                   <option value="paginated">{t('reader.modePaginated')}</option>
-                  <option value="chapter-scroll">{t('reader.modeChapterScroll')}</option>
+                  <option value="chapter-scroll">{t(isPlainText ? 'reader.modeTextScroll' : 'reader.modeChapterScroll')}</option>
                   <option value="continuous-scroll">{t('reader.modeContinuousScroll')}</option>
                 </select>
               </label>
@@ -1586,34 +1655,36 @@ export function ReaderView({
                 </select>
               </label>
 
-              <div class="drawer-inline-row">
-                <button
-                  type="button"
-                  class="nav-btn drawer-action-btn"
-                  data-testid="prev-chapter-btn"
-                  disabled={chapterIndex <= 0}
-                  onClick={() => {
-                    setShowDrawer(false);
-                    navigateToTarget(chapterIndex - 1, { kind: 'start' });
-                  }}
-                >
-                  <PrevChapterIcon className="bar-icon" />
-                  <span>{t('reader.prevChapter')}</span>
-                </button>
-                <button
-                  type="button"
-                  class="nav-btn drawer-action-btn"
-                  data-testid="next-chapter-btn"
-                  disabled={chapterIndex >= book.chapterCount - 1}
-                  onClick={() => {
-                    setShowDrawer(false);
-                    navigateToTarget(chapterIndex + 1, { kind: 'start' });
-                  }}
-                >
-                  <span>{t('reader.nextChapter')}</span>
-                  <NextChapterIcon className="bar-icon" />
-                </button>
-              </div>
+              {!isPlainText && book.chapterCount > 1 && (
+                <div class="drawer-inline-row">
+                  <button
+                    type="button"
+                    class="nav-btn drawer-action-btn"
+                    data-testid="prev-chapter-btn"
+                    disabled={chapterIndex <= 0}
+                    onClick={() => {
+                      setShowDrawer(false);
+                      navigateToTarget(chapterIndex - 1, { kind: 'start' });
+                    }}
+                  >
+                    <PrevChapterIcon className="bar-icon" />
+                    <span>{t('reader.prevChapter')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="nav-btn drawer-action-btn"
+                    data-testid="next-chapter-btn"
+                    disabled={chapterIndex >= book.chapterCount - 1}
+                    onClick={() => {
+                      setShowDrawer(false);
+                      navigateToTarget(chapterIndex + 1, { kind: 'start' });
+                    }}
+                  >
+                    <span>{t('reader.nextChapter')}</span>
+                    <NextChapterIcon className="bar-icon" />
+                  </button>
+                </div>
+              )}
 
               <div class="drawer-inline-row">
                 <span class="drawer-control-label">
@@ -1646,10 +1717,11 @@ export function ReaderView({
         </div>
       )}
 
-      {book && showToc && (
+      {book && showNavigation && (
         <TocModal
           book={book}
           metrics={metrics}
+          bookmarksOnly={!hasToc}
           currentChapterIndex={chapterIndex}
           bookmarks={bookmarks}
           onSelectChapter={(idx, anchorId) => navigateToTarget(idx,
@@ -1660,7 +1732,7 @@ export function ReaderView({
             navigateToTarget(idx, { kind: 'anchor', anchor: bm.anchor });
           }}
           onDeleteBookmark={handleDeleteBookmark}
-          onClose={() => setShowToc(false)}
+          onClose={() => setShowNavigation(false)}
         />
       )}
 
@@ -1702,20 +1774,8 @@ export function ReaderView({
         <JumpToModal
           metrics={metrics}
           currentPercent={currentPercent}
-          onJumpToPercent={(pct) => {
-            const loc = globalPercentToLocation(metrics, pct);
-            navigateToTarget(loc.chapterIndex, {
-              kind: 'fraction',
-              fraction: loc.chapterFraction,
-            });
-          }}
-          onJumpToPage={(pageOneBased) => {
-            const loc = virtualPageToLocation(metrics, pageOneBased);
-            navigateToTarget(loc.chapterIndex, {
-              kind: 'fraction',
-              fraction: loc.chapterFraction,
-            });
-          }}
+          onJumpToPercent={(pct) => jumpToLocation(globalPercentToLocation(metrics, pct))}
+          onJumpToPage={(pageOneBased) => jumpToLocation(virtualPageToLocation(metrics, pageOneBased))}
           onClose={() => setShowJump(false)}
         />
       )}
