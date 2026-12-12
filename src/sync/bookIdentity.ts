@@ -16,6 +16,12 @@ export interface ProgressIndexEntry {
   /** Provider-computed content hashes (e.g. `{ dropbox: '...' }` or `{ 'dropbox:main': '...' }`) */
   providerHashes?: Record<string, string>;
   format?: string;
+  /** Explicitly confirmed decoder for this TXT content hash. */
+  textEncoding?: string;
+  textEncodingUpdatedAt?: number;
+  /** Verifies TXT bytes beyond the content hash samples for large files. */
+  textEncodingFingerprint?: string;
+  archiveInnerPath?: string;
   fileSize?: number;
   title?: string;
   author?: string;
@@ -42,6 +48,8 @@ export interface BookIdentityQuery {
   /** Accepts either a canonical `sourceUri` (`user@dropbox:/books/Dune.epub`) or a relative POSIX path */
   pathOrUri?: string;
   fileName?: string;
+  /** Scope metadata and provider-hash fallbacks to this member of an archive. */
+  archiveInnerPath?: string;
   fileSize?: number;
   title?: string;
   author?: string;
@@ -53,6 +61,50 @@ export interface BookIdentityMatchResult {
   entry: ProgressIndexEntry;
   tier: BookIdentityMatchTier;
   matchedSegments?: number;
+}
+
+export interface ProgressTextEncoding {
+  textEncoding: string;
+  textEncodingUpdatedAt: number;
+}
+
+export function findProgressTextEncoding(
+  entries: readonly ProgressIndexEntry[],
+  contentHash: string | undefined,
+  textEncodingFingerprint?: string
+): ProgressTextEncoding | undefined {
+  if (!contentHash) return undefined;
+  const hash = contentHash.toLowerCase();
+  let best: ProgressTextEncoding | undefined;
+  for (const entry of entries) {
+    const { format, textEncoding, textEncodingUpdatedAt } = entry;
+    if (format !== 'txt' || typeof entry.contentHash !== 'string' || entry.contentHash.toLowerCase() !== hash ||
+      entry.textEncodingFingerprint !== textEncodingFingerprint ||
+      typeof textEncoding !== 'string' || typeof textEncodingUpdatedAt !== 'number' ||
+      !Number.isFinite(textEncodingUpdatedAt) || textEncodingUpdatedAt <= 0 ||
+      (best && textEncodingUpdatedAt < best.textEncodingUpdatedAt)) continue;
+    try {
+      const encoding = new TextDecoder(textEncoding).encoding;
+      if (!best || textEncodingUpdatedAt > best.textEncodingUpdatedAt || encoding > best.textEncoding) {
+        best = { textEncoding: encoding, textEncodingUpdatedAt };
+      }
+    } catch {
+      // Older or malformed remote entries may contain an unsupported decoder label.
+    }
+  }
+  return best;
+}
+
+export function mergeProgressTextEncoding(preferred: ProgressIndexEntry, other: ProgressIndexEntry) {
+  const identity = preferred.contentHash ? preferred : other;
+  const textEncodingFingerprint = identity.textEncodingFingerprint ??
+    (preferred.contentHash === other.contentHash ? other.textEncodingFingerprint : undefined);
+  const choice = findProgressTextEncoding([preferred, other], identity.contentHash, textEncodingFingerprint);
+  return {
+    textEncoding: choice?.textEncoding,
+    textEncodingUpdatedAt: choice?.textEncodingUpdatedAt,
+    textEncodingFingerprint,
+  };
 }
 
 function bytesToHex(buffer: ArrayBuffer): string {
@@ -301,10 +353,20 @@ export function matchBookIdentity(
     }
   }
 
+  const archiveInnerPath = query.archiveInnerPath;
+  const candidates = archiveInnerPath
+    ? entries.filter(entry => {
+        if (entry.archiveInnerPath) return entry.archiveInnerPath === archiveInnerPath;
+        const path = entry.sourceUri || entry.pathSuffix || '';
+        const memberAt = path.indexOf('::');
+        return memberAt >= 0 && path.slice(memberAt + 2) === archiveInnerPath;
+      })
+    : entries;
+
   // Priority 1b: Provider content hash match (download-free cloud matching, handles renames/moves)
   if (query.providerHash?.trim()) {
     let bestProviderEntry: ProgressIndexEntry | null = null;
-    for (const entry of entries) {
+    for (const entry of candidates) {
       if (resolveProviderHashMatch(entry, query)) {
         if (!bestProviderEntry || entry.t > bestProviderEntry.t) {
           bestProviderEntry = entry;
@@ -327,7 +389,7 @@ export function matchBookIdentity(
       metaScore: number;
     } | null = null;
 
-    for (const entry of entries) {
+    for (const entry of candidates) {
       const entryPath = normalizePathSuffix(entry.pathSuffix || entry.sourceUri || entry.fileName);
       const entrySegments = splitPathSegments(entryPath);
       const common = commonTrailingSegments(querySegments, entrySegments);
@@ -372,7 +434,7 @@ export function matchBookIdentity(
       metaScore: number;
     } | null = null;
 
-    for (const entry of entries) {
+    for (const entry of candidates) {
       const entryFileName = normalizeFileName(entry.fileName || entry.pathSuffix || entry.sourceUri || '');
       if (entryFileName !== queryFileName) continue;
 

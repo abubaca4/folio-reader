@@ -8,6 +8,7 @@ import {
 import {
   computeSampledContentHash,
   computeSampledHashFromSliceReader,
+  findProgressTextEncoding,
   FULL_CONTENT_HASH_THRESHOLD_BYTES,
   matchBookIdentity,
   matchRemoteEntryProgress,
@@ -28,6 +29,31 @@ function makeIndexEntry(overrides: Partial<ProgressIndexEntry>): ProgressIndexEn
     ...overrides,
   };
 }
+
+describe('synced TXT encoding', () => {
+  it('uses the newest supported explicit choice for the same bytes', () => {
+    const entry = makeIndexEntry({ format: 'txt', contentHash: 'same-bytes', textEncoding: 'utf-8', textEncodingUpdatedAt: 4 });
+    const entries = [
+      entry,
+      { ...entry, textEncoding: 'cp1251', textEncodingUpdatedAt: 5 },
+      { ...entry, textEncoding: 'unsupported-encoding', textEncodingUpdatedAt: 6 },
+      { ...entry, contentHash: 'other-bytes', textEncodingUpdatedAt: 7 },
+    ];
+    expect(findProgressTextEncoding(entries, 'same-bytes')).toEqual({
+      textEncoding: 'windows-1251',
+      textEncodingUpdatedAt: 5,
+    });
+    expect(findProgressTextEncoding(entries, 'unknown-bytes')).toBeUndefined();
+  });
+
+  it('requires the large-file fingerprint even when sampled hashes match', () => {
+    const entry = makeIndexEntry({ format: 'txt', contentHash: 'same-samples', textEncoding: 'utf-8',
+      textEncodingUpdatedAt: 4, textEncodingFingerprint: 'all-bytes' });
+    expect(findProgressTextEncoding([entry], 'same-samples', 'all-bytes')?.textEncoding).toBe('utf-8');
+    expect(findProgressTextEncoding([entry], 'same-samples', 'changed-outside-samples')).toBeUndefined();
+    expect(findProgressTextEncoding([entry], 'same-samples')).toBeUndefined();
+  });
+});
 
 describe('canonical sourceUri helpers', () => {
   it('formats, parses, and strips canonical <accountOrLabel>@<providerType>:/<relativePath> URIs', () => {

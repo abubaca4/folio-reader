@@ -45,6 +45,8 @@ export interface BookMetadata {
   archiveInnerPath?: string;
   zipCodepage?: ZipCodepage;
   textEncoding?: string;
+  textEncodingUpdatedAt?: number;
+  textEncodingFingerprint?: string;
   epubOpfDir?: string;
   spineHrefs?: string[];
   chapterWeights?: number[];
@@ -79,6 +81,9 @@ export interface AssetRecord {
 }
 
 export interface ReadingAnchor {
+  /** TXT positions can arrive independently of a newer decoder preference. */
+  textEncoding?: string;
+  textOffset?: number;
   chapterId: string;
   chapterIndex: number;
   blockIndex: number;

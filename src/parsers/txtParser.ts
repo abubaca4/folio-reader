@@ -2,7 +2,6 @@ import { putBookMetadata, putChaptersBatch } from '@/storage/db';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import { escapeHtml } from '@/utils/xmlSanitize';
 import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
-import { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } from './textEncoding';
 
 const SEGMENT_CHARS = 40 * 1024;
 const CHAPTER_BATCH_SIZE = 8;
@@ -32,9 +31,11 @@ export class TxtParser implements BookFormatParser {
 
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
     const { blob, pathHash, relativePath, fileName, fileSize, opfsKey, archiveInnerPath, zipCodepage } = ctx;
-    const encoding = ctx.textEncoding ?? detectTextEncoding(
-      new Uint8Array(await blob.slice(0, TEXT_ENCODING_SAMPLE_BYTES).arrayBuffer())
-    );
+    let encoding = ctx.textEncoding;
+    if (!encoding) {
+      const { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } = await import('./textEncoding');
+      encoding = detectTextEncoding(new Uint8Array(await blob.slice(0, TEXT_ENCODING_SAMPLE_BYTES).arrayBuffer()));
+    }
     const decoder = new TextDecoder(encoding);
     const chapterWeights: number[] = [];
     const chapterIds: string[] = [];
@@ -118,6 +119,9 @@ export class TxtParser implements BookFormatParser {
       archiveInnerPath,
       zipCodepage,
       textEncoding: decoder.encoding,
+      textEncodingUpdatedAt: ctx.textEncodingUpdatedAt ?? 0,
+      textEncodingFingerprint: ctx.textEncodingFingerprint,
+      contentHash: ctx.contentHash,
       chapterWeights,
       chapterIds,
       toc: [],

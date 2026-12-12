@@ -1,10 +1,11 @@
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import { isQuotaExceededError } from '@/storage/cacheManager';
-import { deleteBookContentData, deleteChaptersFrom, getBookMetadata, getFolioDB, putBookMetadata } from '@/storage/db';
+import { deleteBookContentData, deleteChaptersFrom, getBookMetadata, getBookState, getFolioDB, putBookMetadata } from '@/storage/db';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { type IngestResult, type ParseProgress, parserRegistry } from './registry';
+import { chooseEncoding } from './textEncodingChoice';
 
 export interface IngestRequest {
   opfsKey: string;
@@ -14,27 +15,15 @@ export interface IngestRequest {
   archiveEntryIndex?: number;
   archiveInnerPath?: string;
   encodingPort?: MessagePort;
+  encodingAction?: 'edit' | 'refresh';
   onProgress?: (progress: ParseProgress) => void;
-}
-
-async function chooseEncoding(req: IngestRequest, blob: Blob, fileName: string, existing?: BookMetadata) {
-  const port = req.encodingPort;
-  if (!port) return existing?.textEncoding;
-  const { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } = await import('./textEncoding');
-  const sample = new Uint8Array(await blob.slice(0, TEXT_ENCODING_SAMPLE_BYTES).arrayBuffer());
-  const detected = detectTextEncoding(sample);
-  const choice = await new Promise<string | null>((resolve) => {
-    port.onmessage = event => resolve(event.data);
-    port.postMessage({ detected, fileName, sample }, [sample.buffer]);
-  });
-  if (!choice) throw new DOMException('Encoding selection cancelled', 'AbortError');
-  return choice;
 }
 
 async function preserveExistingMetadataAndCleanChapters(
   metadata: BookMetadata,
   existing: BookMetadata | undefined,
   fileStore: LocalFileStore,
+  source: Blob,
   stagedTextKey?: string
 ): Promise<BookMetadata> {
   if (!existing) {
@@ -53,7 +42,7 @@ async function preserveExistingMetadataAndCleanChapters(
     addedAt: existing.addedAt,
     sourceId: existing.sourceId,
     sourceUri: existing.sourceUri,
-    contentHash: existing.contentHash,
+    contentHash: metadata.contentHash ?? existing.contentHash,
     providerHash: existing.providerHash,
     syncBookId: existing.syncBookId,
     remoteEtag: existing.remoteEtag,
@@ -63,8 +52,26 @@ async function preserveExistingMetadataAndCleanChapters(
     remoteLastModified: existing.remoteLastModified,
   };
   if (stagedTextKey) {
+    const sameSource = existing.opfsKey === metadata.opfsKey ||
+      (existing.contentHash === metadata.contentHash && existing.textEncodingFingerprint === metadata.textEncodingFingerprint);
+    const changingDecoder = sameSource && existing.textEncoding !== merged.textEncoding;
+    const state = changingDecoder ? await getBookState(merged.pathHash) : undefined;
+    const originalState = JSON.stringify(state);
+    const remapped = state && await (await import('./textEncodingAnchors')).remapTextAnchors(source, existing, merged, state);
     const db = await getFolioDB();
-    const tx = db.transaction(['chapters', 'books'], 'readwrite');
+    const tx = db.transaction(['chapters', 'books', 'states'], 'readwrite');
+    const current = await tx.objectStore('books').get(merged.pathHash);
+    if (!current || current.opfsKey !== existing.opfsKey || current.textEncodingUpdatedAt !== existing.textEncodingUpdatedAt) {
+      await tx.done;
+      throw new DOMException('Cached book changed', 'AbortError');
+    }
+    if (changingDecoder && JSON.stringify(await tx.objectStore('states').get(merged.pathHash)) !== originalState) {
+      await tx.done;
+      throw new Error('Reading position changed during encoding conversion');
+    }
+    if (remapped) await tx.objectStore('states').put(remapped);
+    merged.isPinned = current.isPinned;
+    merged.lastOpenedAt = current.lastOpenedAt;
     const chapters = tx.objectStore('chapters');
     await chapters.delete(IDBKeyRange.bound([merged.pathHash, 0], [merged.pathHash, Infinity]));
     let cursor = await chapters.index('by-pathHash').openCursor(stagedTextKey);
@@ -95,12 +102,19 @@ export async function ingestFromOpfs(
   let stagedTextKey: string | undefined;
   try {
     return await ingest(req, fileStore, (path) => { parsedPath = path; }, (existing) => {
-      if (existing?.format === 'txt' && existing.opfsKey !== req.opfsKey) {
+      if (req.encodingAction && (!existing || existing.opfsKey !== req.opfsKey || existing.format !== 'txt')) {
+        throw new DOMException('Cached book changed', 'AbortError');
+      }
+      if (existing?.format === 'txt' && (req.encodingAction || existing.opfsKey !== req.opfsKey)) {
         stagedTextKey = `staged:${existing.pathHash}:${crypto.randomUUID()}`;
       }
       return stagedTextKey;
     });
   } catch (error) {
+    if (req.encodingAction) {
+      if (stagedTextKey) await deleteChaptersFrom(stagedTextKey, 0);
+      throw error;
+    }
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     // The source has already been written. Never serve old metadata or partial chapters
     // against those bytes. Leave states, progressIndex and coverThumbnails alone.
@@ -183,7 +197,7 @@ async function ingest(
     const metadata = await parser.ingest({
       blob: extractedBlob,
       stagedTextKey,
-      textEncoding: chosen.format === 'txt' ? await chooseEncoding(req, extractedBlob, chosen.fileName, existing) : undefined,
+      ...(chosen.format === 'txt' && await chooseEncoding(req, extractedBlob, chosen.fileName, existing)),
       pathHash,
       relativePath: virtualPath,
       fileName: chosen.fileName,
@@ -196,7 +210,7 @@ async function ingest(
     });
     return {
       kind: 'book',
-      metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing, fileStore, stagedTextKey),
+      metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing, fileStore, extractedBlob, stagedTextKey),
     };
   }
 
@@ -211,7 +225,7 @@ async function ingest(
   const metadata = await parser.ingest({
     blob: rawBlob,
     stagedTextKey,
-    textEncoding: parser.format === 'txt' ? await chooseEncoding(req, rawBlob, req.fileName, existing) : undefined,
+    ...(parser.format === 'txt' && await chooseEncoding(req, rawBlob, req.fileName, existing)),
     pathHash,
     relativePath: req.relativePath,
     fileName: req.fileName,
@@ -223,6 +237,6 @@ async function ingest(
 
   return {
     kind: 'book',
-    metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing, fileStore, stagedTextKey),
+    metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing, fileStore, rawBlob, stagedTextKey),
   };
 }

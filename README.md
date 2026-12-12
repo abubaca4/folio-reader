@@ -4,7 +4,9 @@ Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2**, *
 
 When opening a TXT file, check the text preview. Accept the detected encoding or
 search the list (for example, `cp1251` or `KOI8-R`) and select another one.
-The cached book remembers your choice. Reimport the file to choose again.
+The reader remembers confirmed choices in the progress index. After sync,
+another device can open the same text without asking again. To change the
+encoding, open **Book properties → Text encoding** in the library or reader.
 
 **Live App**: [https://abubaca4.github.io/folio-reader/](https://abubaca4.github.io/folio-reader/)
 

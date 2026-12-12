@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Completed OAuth route restoration and large plain text support.
+- **Active Task**: Completed compact TXT detection, synced encoding choices and book properties editing.
 
 ## Active Work Plan (File-Level)
+
+- [x] TXT encoding handoff and correction
+  - [x] Replace the large detector in textEncoding.ts, compare accuracy and remove unused package data.
+  - [x] Sync confirmed choices via bookIdentity, localHistory and syncEngine. Match content and archive member before decoding.
+  - [x] Connect ingestion, parserClient, BookPropertiesModal, library and reader. Preserve progress and bookmarks during reparse.
+  - [x] Check both browsers, test sync and replacement, update guides, version and bundle report.
 
 - [x] Restore OAuth return routes and support large plain text books.
   - [x] Trace OneDrive and Dropbox callbacks, fix routing in App / connectionStore and cover return paths.
@@ -268,6 +274,19 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.46.0, master**. Typecheck, 406 watchdog tests in 32 files, production
+  build and bundle analysis passed. Detector 9,377 bytes raw and 5,484 gzip.
+  Startup JS 260.46 kB raw, 73.67 kB gzip. Workbox precache 1,204.78 KiB.
+  The compact detector decoded 38/38 regression samples after tuning, compared
+  with 35/38 on 5794aff. Both Firefox and Edge recognized all 14 generated files.
+- Verified library and reader editing, cancellation and offline reload under
+  `/reader/` on desktop and mobile, RU and EN. A UTF-8 → Windows-1251 → UTF-8
+  round trip preserved offset 314005 and the bookmark. Transferred the Firefox
+  index entry to a clean Edge profile. The same file resumed at 42% with the
+  bookmark and no prompt. Gzip sync covered by an in-memory provider. No live
+  account used. Firefox recorded dev icon 404s during server updates, both
+  icons served 200 on recheck from dev and preview. No console errors.
 
 - **0.45.0, master**. OneDrive and Dropbox callbacks restore the initiating route.
   Tests cover success, cancellation, errors and navigation during login. Live

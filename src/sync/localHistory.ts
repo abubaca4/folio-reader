@@ -12,6 +12,7 @@ import type { BookMetadata, BookStateRecord, ChapterRecord, ReadingAnchor } from
 import {
   computeSampledContentHash,
   matchBookIdentity,
+  mergeProgressTextEncoding,
   normalizeFileName,
   normalizePathSuffix,
   type ProgressIndexEntry,
@@ -409,6 +410,12 @@ export function buildLocalProgressIndexEntry(
     sourceId: meta.sourceId || undefined,
     providerHashes,
     format: meta.format,
+    ...(meta.format === 'txt' && contentHash && meta.contentHash === contentHash ? {
+      textEncoding: meta.textEncodingUpdatedAt ? meta.textEncoding : undefined,
+      textEncodingUpdatedAt: meta.textEncodingUpdatedAt,
+      textEncodingFingerprint: meta.textEncodingFingerprint,
+      archiveInnerPath: meta.archiveInnerPath,
+    } : {}),
     fileSize: meta.fileSize > 0 ? meta.fileSize : undefined,
     title: meta.title || undefined,
     author: meta.authors[0] || undefined,
@@ -472,6 +479,7 @@ export async function upsertLocalProgressIndexForBook(
       providerHashKey: meta.sourceId ?? providerType,
       pathOrUri: sourceUri,
       fileName: meta.fileName,
+      archiveInnerPath: meta.format === 'txt' ? meta.archiveInnerPath : undefined,
       title: meta.title,
       author: meta.authors[0],
     });
@@ -531,8 +539,8 @@ export async function upsertLocalProgressIndexForBook(
 
   const deletions = (deletionRow?.value ?? {}) as Record<string, number>;
   if (deletions[bookId] !== undefined && nextEntry.t <= deletions[bookId]!) return null;
-  if (prevEntry) Object.assign(nextEntry, mergeBookmarks(prevEntry, nextEntry));
-  if (loserEntry) Object.assign(nextEntry, mergeBookmarks(loserEntry, nextEntry));
+  if (prevEntry) Object.assign(nextEntry, mergeBookmarks(prevEntry, nextEntry), mergeProgressTextEncoding(nextEntry, prevEntry));
+  if (loserEntry) Object.assign(nextEntry, mergeBookmarks(loserEntry, nextEntry), mergeProgressTextEncoding(nextEntry, loserEntry));
   const filtered = existingList.filter((e) => e.bookId !== bookId && e.bookId !== loserEntry?.bookId);
   filtered.push(nextEntry);
   const sorted = sortProgressIndexEntries(filtered);

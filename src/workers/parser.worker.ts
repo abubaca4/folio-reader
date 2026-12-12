@@ -6,10 +6,11 @@ import type { IngestResult, ParseProgress } from '@/parsers/registry';
 import type { SearchBookOptions } from '@/reader/bookSearchScan';
 import { IndexedDBFallbackFileStore } from '@/storage/db';
 import { OPFSFileStore } from '@/storage/opfsStore';
-import type { ChapterRecord, ZipCodepage } from '@/types/book';
+import type { BookMetadata, BookStateRecord, ChapterRecord, ZipCodepage } from '@/types/book';
 import type { SearchMatch } from '@/types/reader';
 
 export interface ParserJobs {
+  translateAnchors: { payload: { book: BookMetadata; state: BookStateRecord }; result: BookStateRecord };
   cover: { payload: { file: Blob; fileName: string; zipCodepage: ZipCodepage }; result: Blob | null };
   catalog: { payload: { info: HeaderInfo } & ({ port: MessagePort } | { blob: Blob }); result: ExtractedCloudBookMetadata };
   ingest: { payload: Omit<IngestRequest, 'onProgress'>; result: IngestResult };
@@ -34,6 +35,12 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
   const { id } = job;
   try {
     switch (job.type) {
+      case 'translateAnchors': {
+        const { translateSyncedAnchors } = await import('@/parsers/textEncodingAnchors');
+        const { book, state } = job.payload;
+        send({ id, type: 'result', result: await translateSyncedAnchors(book, state, workerFileStore) });
+        return;
+      }
       case 'cancel-search':
         searches.get(id)?.abort();
         return;

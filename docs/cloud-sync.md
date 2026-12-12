@@ -114,6 +114,19 @@ retry when connectivity returns.
   first open. Keep identity, progress, anchors, bookmarks and deletion records
   for recovery when a corrected file opens.
 
+## TXT encoding handoff
+
+Store the confirmed `textEncoding` and its `textEncodingUpdatedAt` in
+`progress-index.json.gz`. Merge the choice by its own timestamp independently
+of reading progress. Unknown labels and missing choices fall back to detection.
+Match the actual TXT bytes, including individual ZIP members. For files over
+256 KiB, additionally require `textEncodingFingerprint`, SHA-256 over the
+concatenated SHA-256 digests of consecutive 1 MiB chunks. This covers changes
+outside the sampled book identity hash. The fingerprint travels with the choice.
+Each new TXT anchor records its decoder and absolute normalized text offset
+so offline edits still resolve after a different device changes the encoding.
+Apply synced corrections on the next open of a cached book.
+
 ## Provider-specific constraints
 
 Save the initiating app route in the tab's pending OAuth session for OneDrive

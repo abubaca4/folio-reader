@@ -1,7 +1,10 @@
 import { getPlatform } from '@/platform';
 import { CacheManager } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
-import type { BookMetadata, ZipCodepage } from '@/types/book';
+import { getPersistedProgressIndex } from '@/storage/db';
+import { findProgressTextEncoding } from '@/sync/bookIdentity';
+import { getCloudSyncEngine } from '@/sync/syncEngine';
+import type { BookMetadata, BookStateRecord, ReadingAnchor, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import type { SearchBookOptions } from '@/reader/bookSearchScan';
 import type { ParserJobs, ParserRequest, WorkerOutboundMessage } from '@/workers/parser.worker';
@@ -91,6 +94,9 @@ async function runWorkerIngest(
   const channel = interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
   let promptError: unknown;
   if (channel) {
+    // Bootstrap an empty device's index before the worker looks for a choice.
+    // Reading an existing index is local, including when the app is offline.
+    if (!payload.encodingAction) await getCloudSyncEngine()?.getCachedOrLoadProgressIndex().catch(() => {});
     payload.encodingPort = channel.port2;
     channel.port1.onmessage = async ({ data }) => {
       try {
@@ -107,7 +113,7 @@ async function runWorkerIngest(
     const { ingestFromOpfs } = await import('./ingestService');
     return await ingestFromOpfs({ ...payload, onProgress });
   } catch (error) {
-    if (promptError && payload.archiveEntryIndex === undefined && !payload.archiveInnerPath) {
+    if (promptError && !payload.encodingAction && payload.archiveEntryIndex === undefined && !payload.archiveInnerPath) {
       await getPlatform().fileStore.deleteFile(payload.opfsKey).catch(() => {});
     }
     throw promptError ?? error;
@@ -121,6 +127,16 @@ export function runWorkerChapter(book: BookMetadata, chapterIndex: number) {
   const worker = getParserWorker();
   if (worker) return dispatch(worker, 'chapter', epubChapterRequest(book, chapterIndex));
   return import('./epubParser').then(({ loadEpubChapter }) => loadEpubChapter(book, chapterIndex));
+}
+
+export function translateTextState(book: BookMetadata, state: BookStateRecord): Promise<BookStateRecord> | undefined {
+  if (book.format !== 'txt' || !book.textEncoding) return;
+  const differs = (anchor?: ReadingAnchor) => anchor?.textEncoding && anchor.textEncoding !== book.textEncoding;
+  if (!differs(state.anchor) && !state.bookmarks?.some(mark => differs(mark.anchor))) return;
+  const worker = getParserWorker();
+  if (worker) return dispatch(worker, 'translateAnchors', { book, state });
+  return import('./textEncodingAnchors').then(({ translateSyncedAnchors }) =>
+    translateSyncedAnchors(book, structuredClone(state), getPlatform().fileStore));
 }
 
 export function runWorkerCover(file: File, zipCodepage: ZipCodepage = 'auto') {
@@ -285,21 +301,37 @@ export async function importArchiveEntryFromOpfs(options: {
 }
 
 /**
- * Re-parses a cached book inside the Parser Web Worker when `cached.parserVersion !== PARSER_VERSION`
- * and its raw source file is still present in OPFS. Preserves `states` (ReadingAnchor & bookmarks)
- * and existing pinning/sync metadata.
+ * Reparse only on parser upgrades, a newer synced decoder or an explicit edit.
  */
 export async function ensureLatestParserVersion(
   meta: BookMetadata,
   onProgress?: (progress: ParseProgress) => void
 ): Promise<BookMetadata> {
-  if (meta.parserVersion === PARSER_VERSION || !meta.opfsKey) {
-    return meta;
+  if (meta.parserVersion === PARSER_VERSION) {
+    if (meta.format !== 'txt') return meta;
+    const choice = findProgressTextEncoding(await getPersistedProgressIndex(), meta.contentHash, meta.textEncodingFingerprint);
+    if (meta.textEncodingUpdatedAt !== undefined && (!choice || choice.textEncodingUpdatedAt <= meta.textEncodingUpdatedAt)) return meta;
   }
+  return reparseCachedBook(meta, false, onProgress);
+}
 
-  const platform = getPlatform();
-  const hasRaw = await platform.fileStore.exists(meta.opfsKey);
-  if (!hasRaw) {
+export async function editTextEncoding(meta: BookMetadata, signal?: AbortSignal) {
+  const updated = await reparseCachedBook(meta, true, undefined, signal);
+  const { upsertLocalProgressIndexForBook } = await import('@/sync/localHistory');
+  await upsertLocalProgressIndexForBook(updated.pathHash);
+  const engine = getCloudSyncEngine();
+  if (engine) {
+    await engine.markProgressIndexDirty();
+    void engine.flushIfDirty().catch(() => {});
+  }
+  return updated;
+}
+
+async function reparseCachedBook(
+  meta: BookMetadata, edit: boolean, onProgress?: (progress: ParseProgress) => void, signal?: AbortSignal
+): Promise<BookMetadata> {
+  if (!meta.opfsKey || !await getPlatform().fileStore.exists(meta.opfsKey)) {
+    if (edit) throw new Error('Source no longer cached');
     return meta;
   }
 
@@ -318,8 +350,9 @@ export async function ensureLatestParserVersion(
       fileName,
       zipCodepage: meta.zipCodepage,
       archiveInnerPath: meta.archiveInnerPath,
+      encodingAction: meta.format === 'txt' ? (edit ? 'edit' : 'refresh') : undefined,
     },
-    onProgress
+    onProgress, edit, signal
   );
 
   return result.kind === 'book' ? result.metadata : meta;

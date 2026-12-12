@@ -49,7 +49,8 @@ import { computeCatalogSourceKey, serializeCloudConfigJson } from '@/storage/clo
 import type { CloudFileEntry, DropboxKeyValueStorage } from '@/storage';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
-import type { ProgressIndexEntry } from './bookIdentity';
+import { findProgressTextEncoding, type ProgressIndexEntry } from './bookIdentity';
+import { upsertLocalProgressIndexForBook } from './localHistory';
 import {
   ASSETS_MANIFEST_PATH,
   mergeAssetManifests,
@@ -661,6 +662,29 @@ describe('CloudSyncEngine', () => {
     const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
     expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
     expect(await getPersistedProgressIndex()).toMatchObject([{ p: 30 }]);
+  });
+
+  it('syncs an explicit TXT encoding independently of the winning reading position', async () => {
+    const provider = createMemorySyncProvider();
+    const book = makeBook({ fileName: 'novel.txt', format: 'txt', syncBookId: 'book', contentHash: 'same-bytes',
+      textEncoding: 'windows-1251', textEncodingUpdatedAt: 300, lastOpenedAt: 100, addedAt: 100 });
+    await putBookMetadata(book);
+    const local = await upsertLocalProgressIndexForBook(book);
+    expect(local?.textEncoding).toBe('windows-1251');
+    provider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify([
+      { ...local, textEncoding: 'utf-8', textEncodingUpdatedAt: 200, p: 60, t: 400, stateUpdatedAt: 400 },
+    ])));
+    const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
+    await engine.markProgressIndexDirty();
+
+    expect((await engine.flushIfDirty()).outcome).toBe('synced');
+    const entries = await engine.readRemoteProgressIndex(provider);
+    expect(entries).toMatchObject([{ p: 60, stateUpdatedAt: 400 }]);
+    expect(findProgressTextEncoding(entries, book.contentHash)).toEqual({
+      textEncoding: 'windows-1251',
+      textEncodingUpdatedAt: 300,
+    });
+    expect(await getPersistedProgressIndex()).toMatchObject([{ textEncoding: 'windows-1251' }]);
   });
 
   it('postpones the periodic background sync after a forced sync', async () => {

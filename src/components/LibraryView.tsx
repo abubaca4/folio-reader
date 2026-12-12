@@ -1684,6 +1684,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       {propertiesBook && (
         <BookPropertiesModal
           book={propertiesBook}
+          onEncodingChange={updated => {
+            setPropertiesBook(updated);
+            void refreshLibrary();
+          }}
           onTogglePin={async () => {
             const item = historyItems.find(row => row.localBook?.pathHash === propertiesBook.pathHash);
             if (!item) return;

@@ -53,6 +53,7 @@ import { type AssetSyncResult, syncCustomAssetsWithProvider } from './assetSync'
 import {
   computeSampledContentHash,
   matchBookIdentity,
+  mergeProgressTextEncoding,
   type ProgressIndexEntry,
 } from './bookIdentity';
 import { mergeBookmarks, resolveStateConflict } from './conflictResolution';
@@ -303,12 +304,14 @@ function mergeProgressEntry(
     sourceId: winner.sourceId ?? loser.sourceId,
     providerHashes: mergedHashes,
     format: winner.format ?? loser.format,
+    archiveInnerPath: winner.archiveInnerPath ?? loser.archiveInnerPath,
     title: winner.title ?? loser.title,
     author: winner.author ?? loser.author,
     t: Math.max(base.t, incoming.t),
     stateUpdatedAt: winner.stateUpdatedAt ?? winner.t,
     anchor: winner.anchor,
     ...mergeBookmarks(base, incoming),
+    ...mergeProgressTextEncoding(winner, loser),
     perBookOverrides: winner.perBookOverrides ?? loser.perBookOverrides,
   };
 }
@@ -534,6 +537,7 @@ export class CloudSyncEngine {
         providerHashKey: meta.sourceId ?? providerType,
         pathOrUri: sourceUri,
         fileName: meta.fileName,
+        archiveInnerPath: meta.format === 'txt' ? meta.archiveInnerPath : undefined,
         title: meta.title,
         author: meta.authors[0],
       });
@@ -563,6 +567,7 @@ export class CloudSyncEngine {
       if (!latestMeta) {
         return { bookId, contentHash, updatedMeta: meta };
       }
+      if (latestMeta.format === 'txt' && latestMeta.contentHash) contentHash = latestMeta.contentHash;
       const updatedMeta: BookMetadata = {
         ...latestMeta,
         // Respect a syncBookId changed concurrently after our snapshot, but
@@ -688,7 +693,7 @@ export class CloudSyncEngine {
         if (JSON.stringify(beforeEdit) !== JSON.stringify(entry)) {
           const ack = entries.get(entry.bookId);
           entries.set(entry.bookId, ack && beforeEdit ? mergeProgressEntry(entry, ack, beforeEdit) :
-            ack ? { ...entry, ...mergeBookmarks(ack, entry) } : entry);
+            ack ? { ...entry, ...mergeBookmarks(ack, entry), ...mergeProgressTextEncoding(entry, ack) } : entry);
         }
         initial.delete(entry.bookId);
       }
@@ -757,7 +762,8 @@ export class CloudSyncEngine {
         if (other && other.t > (mergedTombstones[id] ?? -1)) {
           // Opening a cached book with no saved state is not a rewind to zero.
           next = placeholders.has(id)
-            ? { ...other, t: Math.max(entry.t, other.t), stateUpdatedAt: other.stateUpdatedAt ?? other.t }
+            ? { ...other, t: Math.max(entry.t, other.t), stateUpdatedAt: other.stateUpdatedAt ?? other.t,
+                ...mergeProgressTextEncoding(other, entry) }
             : mergeProgressEntry(entry, other, ancestors.get(id) ?? sessionBases.get(id));
         }
         merged.set(id, next);
@@ -1298,23 +1304,23 @@ export class CloudSyncEngine {
             []
           );
           const prevEntry = prevByBookId.get(bookId);
-          cachedOnlyEntries.push(
-            this.buildProgressIndexEntry(
-              updatedMeta,
-              st ?? {
-                pathHash: updatedMeta.pathHash,
-                updatedAt: prevEntry?.stateUpdatedAt ?? prevEntry?.t ?? updatedMeta.lastOpenedAt ?? 0,
-                percent: prevEntry?.p ?? 0,
-                anchor: prevEntry?.anchor,
-                bookmarks: prevEntry?.bookmarks,
-                bookmarkTombstones: prevEntry?.bookmarkTombstones,
-                syncBookId: bookId,
-                perBookOverrides: prevEntry?.perBookOverrides,
-              },
-              bookId,
-              contentHash || prevEntry?.contentHash || ''
-            )
+          const localEntry = this.buildProgressIndexEntry(
+            updatedMeta,
+            st ?? {
+              pathHash: updatedMeta.pathHash,
+              updatedAt: prevEntry?.stateUpdatedAt ?? prevEntry?.t ?? updatedMeta.lastOpenedAt ?? 0,
+              percent: prevEntry?.p ?? 0,
+              anchor: prevEntry?.anchor,
+              bookmarks: prevEntry?.bookmarks,
+              bookmarkTombstones: prevEntry?.bookmarkTombstones,
+              syncBookId: bookId,
+              perBookOverrides: prevEntry?.perBookOverrides,
+            },
+            bookId,
+            contentHash || prevEntry?.contentHash || ''
           );
+          if (prevEntry) Object.assign(localEntry, mergeProgressTextEncoding(localEntry, prevEntry));
+          cachedOnlyEntries.push(localEntry);
         }
 
         await this.commitHistory({ entries: localIndexBefore, tombstones: localTombstones }, { entries: cachedOnlyEntries, tombstones: {} });
@@ -1605,7 +1611,8 @@ export class CloudSyncEngine {
           contentHash
         );
         const existing = indexMap.get(bookId);
-        const included = existing && !st ? { ...existing, t: Math.max(existing.t, localTs), stateUpdatedAt: existing.stateUpdatedAt ?? existing.t } :
+        const included = existing && !st ? { ...existing, t: Math.max(existing.t, localTs), stateUpdatedAt: existing.stateUpdatedAt ?? existing.t,
+          ...mergeProgressTextEncoding(existing, localEntry) } :
           existing ? mergeProgressEntry(localEntry, existing) : localEntry;
         indexMap.set(bookId, included);
         acknowledgements.set(updatedMeta.pathHash, included.stateUpdatedAt ?? included.t);
@@ -1901,9 +1908,6 @@ export class CloudSyncEngine {
     const stream = await sourceProvider.downloadFileStream(outerRelativePath, signal);
     await this.fileStore.writeFromStream(book.opfsKey, stream);
 
-    const updatedBlob = await this.fileStore.getFile(book.opfsKey);
-    const newContentHash = updatedBlob ? await computeSampledContentHash(updatedBlob) : book.contentHash;
-
     const reparse =
       this.reparseBookOverride ??
       (async (target: BookMetadata): Promise<BookMetadata> => {
@@ -1933,6 +1937,9 @@ export class CloudSyncEngine {
       await removeBookPayload(book.pathHash, this.fileStore);
       throw new BookParseError(book.fileName, error);
     });
+    const parsedHash = reparsed.format === 'txt' ? reparsed.contentHash : undefined;
+    const updatedBlob = parsedHash ? undefined : await this.fileStore.getFile(book.opfsKey);
+    const newContentHash = parsedHash ?? (updatedBlob ? await computeSampledContentHash(updatedBlob) : book.contentHash);
     const latestBook = await getBookMetadata(book.pathHash);
     const updatedMeta: BookMetadata = {
       ...reparsed,

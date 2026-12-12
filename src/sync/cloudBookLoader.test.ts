@@ -1,8 +1,13 @@
 import 'fake-indexeddb/auto';
+import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
+import { createHash } from 'node:crypto';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BookParseError } from '@/parsers/bookParseError';
-import { importSingleLocalFile } from '@/parsers/localImportHelper';
-import { CloudSyncEngine } from './syncEngine';
+import { importSingleLocalFile, linkImportedLocalBook } from '@/parsers/localImportHelper';
+import { importBookFromOpfsFile } from '@/parsers/parserClient';
+import { computeSampledContentHash } from './bookIdentity';
+import { CloudSyncEngine, PROGRESS_INDEX_PATH } from './syncEngine';
 import { upsertLocalProgressIndexForBook } from './localHistory';
 import { getPlatform, setPlatformFileStore } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
@@ -164,6 +169,61 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     expect(await replacement).toMatchObject({ metadata: { textEncoding: 'windows-1251' } });
     expect((await getBookChapters(pathHash))[0]?.html).toContain('Привет');
     expect(await getPlatform().fileStore.exists(opfsKey!)).toBe(false);
+  });
+
+  it('reuses a synced TXT encoding when a different device downloads a renamed book', async () => {
+    const remote = remoteFixture('Renamed.txt');
+    const bytes = new Uint8Array([207, 240, 232, 226, 229, 242]);
+    remote.replace(bytes);
+    const contentHash = await computeSampledContentHash(bytes);
+    let remoteIndex: Uint8Array = gzipSync(JSON.stringify([
+      { bookId: 'shared', contentHash, format: 'txt', fileName: 'old.txt', pathSuffix: 'old.txt',
+        p: 0, t: 100, textEncoding: 'windows-1251', textEncodingUpdatedAt: 100 },
+    ]));
+    const syncProvider = {
+      ...remote.provider,
+      readSyncFile: async (path: string) => path === PROGRESS_INDEX_PATH ? remoteIndex : null,
+      writeSyncFile: async (path: string, data: Uint8Array) => {
+        if (path === PROGRESS_INDEX_PATH) remoteIndex = data;
+      },
+      deleteSyncFile: async () => {},
+    };
+    const syncEngine = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      compute: {
+        sha256Hex: async input => createHash('sha256').update(input).digest('hex'),
+        gzipCompress: async data => gzipSync(data),
+        gzipDecompress: async data => gunzipSync(data),
+      },
+    });
+    const result = await openOrCacheCloudBook({ sourceProvider: remote.provider, entry: remote.entry(), syncEngine });
+    expect(result).toMatchObject({ kind: 'book', metadata: {
+      syncBookId: 'shared', contentHash, textEncoding: 'windows-1251', textEncodingUpdatedAt: 100,
+    } });
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    if (result.kind === 'book') {
+      expect((await getBookChapters(result.metadata.pathHash))[0]?.html).toContain('\u041f\u0440\u0438\u0432\u0435\u0442');
+    }
+  });
+
+  it('keeps separate TXT progress identities for different members of one archive', async () => {
+    const writer = new ZipWriter(new BlobWriter(), { level: 0, useWebWorkers: false });
+    for (const [fileName, raw] of [['first/story.txt', 'First book'], ['second/story.txt', 'Second book']] as const) {
+      await writer.add(fileName, new TextReader(raw));
+    }
+    const archive = await writer.close();
+    await getPlatform().fileStore.writeFromStream('archive', archive.stream());
+    for (const archiveInnerPath of ['first/story.txt', 'second/story.txt']) {
+      const result = await importBookFromOpfsFile({
+        opfsKey: 'archive', relativePath: 'local/stories.zip', fileName: 'stories.zip', archiveInnerPath,
+      });
+      if (result.kind !== 'book') throw new Error('Expected TXT archive member');
+      await linkImportedLocalBook(result.metadata);
+    }
+    const entries = await getPersistedProgressIndex();
+    expect(entries).toHaveLength(2);
+    expect(new Set(entries.map(entry => entry.bookId)).size).toBe(2);
+    expect(new Set(entries.map(entry => entry.contentHash)).size).toBe(2);
   });
 
   it.each(['download', 'upload', 'background'] as const)('rejects a corrupt %s replacement and restores the corrected book without resetting history', async (mode) => {

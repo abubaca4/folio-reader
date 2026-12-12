@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
+import iconv from 'iconv-lite';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { getBookChapters, getBookMetadata, IndexedDBFallbackFileStore, putBookMetadata } from '@/storage/db';
 import { ingestFromOpfs } from './ingestService';
@@ -61,6 +62,40 @@ describe('TXT encoding detection', () => {
   it('recognizes short UTF-16 files without a BOM', () => {
     expect(detectTextEncoding(Uint8Array.of(0, 72, 0, 105))).toBe('utf-16be');
     expect(detectTextEncoding(Uint8Array.of(72, 0, 105, 0))).toBe('utf-16le');
+  });
+
+  it.each([
+    ['utf-16be', 'utf-16be', 'Путник остановился у ворот. Ветер шелестел листвой.'],
+    ['utf-16le', 'utf-16le', 'وجدت الرسالة فوق الطاولة وقرأت السطر الأول مرتين.'],
+    ['ibm866', 'ibm866', 'Съешь же ещё этих мягких французских булок, да выпей чаю.'],
+    ['maccyrillic', 'x-mac-cyrillic', 'За окном снег, а дома горит свет. Скоро все сядут ужинать.'],
+    ['koi8-u', 'koi8-u', 'Вулицею поволі їхав велосипедист. Він привітався із сусідкою.'],
+    ['windows-1252', 'windows-1252', 'El sábado por la mañana escuché una canción de mi niñez.'],
+    ['iso-8859-2', 'iso-8859-2', 'Včelí úly stály v řadě u plotu. Děti je chvíli pozorovaly, než se rozběhly k louce.'],
+    ['windows-1254', 'windows-1254', 'Köyün girişindeki dükkân açıktı. İçeri girip sıcak bir çay ve iki simit aldık.'],
+    ['windows-1254', 'windows-1254', 'İstanbul’da yaşamak çok güzel. Çocuklar okula gidiyorlar ve öğretmenleriyle konuşuyorlar. '.repeat(10)],
+    ['windows-1258', 'windows-1258', 'Tôi đang ho\u0323c tiê\u0301ng Viê\u0323t ơ\u0309 Ha\u0300 Nô\u0323i.'],
+    ['windows-874', 'windows-874', 'คุณแม่ทำข้าวต้มไว้ให้ทุกคนก่อนออกจากบ้าน พ่อบอกว่าเราจะไปเยี่ยมยายตอนบ่าย'],
+    ['euc-kr', 'euc-kr', '친구가 창문을 열자 시원한 바람이 방 안으로 들어왔다. 우리는 음식을 나누어 먹으며 이야기를 했다.'],
+  ])('detects %s in an independent text sample', (codec, label, text) => {
+    const bytes = new Uint8Array(iconv.encode(text, codec));
+    const detected = detectTextEncoding(bytes);
+    expect(detected).toBe(label);
+    expect(new TextDecoder(detected).decode(bytes)).toBe(text);
+  });
+
+  it('recognizes an ISO-2022-JP shift sequence amid ASCII', () => {
+    const bytes = new TextEncoder().encode('Chapter 1: \x1b$BF|K\\\x1b(B\n');
+    expect(detectTextEncoding(bytes)).toBe('iso-2022-jp');
+    expect(new TextDecoder('iso-2022-jp').decode(bytes)).toBe('Chapter 1: 日本\n');
+  });
+
+  it('detects legacy text after an ASCII preamble and tolerates a clipped multibyte character', () => {
+    const text = iconv.encode('窓を開けると冷たい風が吹き込んできました。', 'shift_jis');
+    const sample = new Uint8Array(TEXT_ENCODING_SAMPLE_BYTES).fill(0x20);
+    sample.set(text, sample.length - text.length - 1);
+    sample[sample.length - 1] = 0x82;
+    expect(detectTextEncoding(sample)).toBe('shift_jis');
   });
 });
 

@@ -191,8 +191,9 @@ export async function refreshCachedCloudBookFromFile(params: {
     throw new BookParseError(entry.name, 'Expected one book, got a multi-book archive');
   }
 
-  const blob = await platform.fileStore.getFile(targetOpfsKey);
-  const newContentHash = blob ? await computeSampledContentHash(blob) : existingMeta.contentHash;
+  const parsedHash = ingestRes.metadata.format === 'txt' ? ingestRes.metadata.contentHash : undefined;
+  const blob = parsedHash ? undefined : await platform.fileStore.getFile(targetOpfsKey);
+  const newContentHash = parsedHash ?? (blob ? await computeSampledContentHash(blob) : existingMeta.contentHash);
   const freshMeta = (await getBookMetadata(existingMeta.pathHash)) ?? existingMeta;
   const resolvedSyncBookId = freshMeta.syncBookId ?? fallbackProgressEntry?.bookId;
   const updatedMeta = withRemoteVersionFields(ingestRes.metadata, sourceProvider, entry, {
@@ -455,6 +456,7 @@ export async function openOrCacheCloudBook(
       if (!(await getBookMetadata(expectedPathHash)) || !(await platform.fileStore.exists(latestMeta.opfsKey || finalOpfsKey))) throw err;
       return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
     }
+    if (interactive) await syncEngine?.getCachedOrLoadProgressIndex();
     const reparsed = await parseDownloadedBook({
         opfsKey: dl.opfsKey,
         interactive,
@@ -465,8 +467,9 @@ export async function openOrCacheCloudBook(
         onProgress,
       });
       if (reparsed.kind === 'book') {
-        const blob = await platform.fileStore.getFile(dl.opfsKey);
-        const newContentHash = blob ? await computeSampledContentHash(blob) : latestMeta.contentHash;
+        const parsedHash = reparsed.metadata.format === 'txt' ? reparsed.metadata.contentHash : undefined;
+        const blob = parsedHash ? undefined : await platform.fileStore.getFile(dl.opfsKey);
+        const newContentHash = parsedHash ?? (blob ? await computeSampledContentHash(blob) : latestMeta.contentHash);
         const freshMeta = (await getBookMetadata(latestMeta.pathHash)) ?? latestMeta;
         const updatedMeta = withRemoteVersionFields(reparsed.metadata, sourceProvider, effectiveEntry, {
           sourceUri: freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
@@ -528,6 +531,7 @@ export async function openOrCacheCloudBook(
     },
   });
 
+  if (/\.(txt|zip)$/i.test(entry.name)) await syncEngine?.getCachedOrLoadProgressIndex();
   const ingestRes = await parseDownloadedBook({
     opfsKey: downloadRes.opfsKey,
     interactive: true,
@@ -549,6 +553,7 @@ export async function openOrCacheCloudBook(
   }
 
   let meta = ingestRes.metadata;
+  const archiveInnerPath = meta.format === 'txt' ? meta.archiveInnerPath : undefined;
   const sourceUri = resolveSourceUri(sourceProvider, cleanRemotePath);
 
   let contentHash = meta.contentHash ?? '';
@@ -576,7 +581,8 @@ export async function openOrCacheCloudBook(
       providerHash: entry.providerHash,
       providerHashKey: sourceProvider.sourceId,
       pathOrUri: sourceUri,
-      fileName: entry.name,
+      fileName: archiveInnerPath ? meta.fileName : entry.name,
+      archiveInnerPath,
       title: meta.title,
       author: meta.authors[0],
     });
@@ -637,6 +643,7 @@ export async function openOrCacheCloudBook(
     await putBookState(restoredState);
   }
   await upsertLocalProgressIndexForBook(meta, restoredState).catch(() => {});
+  if (meta.textEncodingUpdatedAt) await syncEngine?.markProgressIndexDirty().catch(() => {});
 
   return {
     kind: 'book',

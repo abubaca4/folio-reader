@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { editTextEncoding } from '@/parsers/parserClient';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import { getAsset, getCoverThumbnail, subscribeCoverThumbnailsUpdated } from '@/storage';
@@ -8,18 +9,44 @@ import { formatBytes } from '@/utils/formatBytes';
 export interface BookPropertiesModalProps {
   book: BookMetadata;
   onTogglePin: () => void;
+  beforeEncodingChange?: () => Promise<void>;
+  onEncodingChange?: (book: BookMetadata) => void;
   onClose: () => void;
 }
 
 export function BookPropertiesModal({
   book,
   onTogglePin,
+  beforeEncodingChange,
+  onEncodingChange,
   onClose,
 }: BookPropertiesModalProps) {
   const { t } = useI18n();
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [coverExpanded, setCoverExpanded] = useState(false);
   const [thumbRev, setThumbRev] = useState(0);
+  const pending = useRef<AbortController | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => () => pending.current?.abort(), [book.pathHash]);
+
+  async function changeEncoding() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setEditing(true);
+    setFailed(false);
+    try {
+      await beforeEncodingChange?.();
+      const updated = await editTextEncoding(book, controller.signal);
+      if (!controller.signal.aborted) onEncodingChange?.(updated);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setFailed(true);
+    } finally {
+      pending.current = null;
+      setEditing(false);
+    }
+  }
 
   useOverlayBackHandler(Boolean(coverExpanded && coverUrl), () => setCoverExpanded(false));
 
@@ -64,7 +91,7 @@ export function BookPropertiesModal({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !pending.current) {
         e.preventDefault();
         e.stopPropagation();
         if (coverExpanded) {
@@ -134,6 +161,19 @@ export function BookPropertiesModal({
           <dl class="properties-dl">
             <dt>{t('reader.format')}</dt>
             <dd>{book.format.toUpperCase()}</dd>
+
+            {book.format === 'txt' && book.opfsKey && book.textEncoding && (
+              <>
+                <dt>{t('encoding.title')}</dt>
+                <dd>
+                  <button type="button" class="nav-btn" data-testid="properties-encoding-btn"
+                    disabled={editing} onClick={changeEncoding}>
+                    {book.textEncoding.toUpperCase()} · {t('encoding.change')}
+                  </button>
+                  {failed && <p role="alert">{t('encoding.failed')}</p>}
+                </dd>
+              </>
+            )}
 
             <dt>{t('reader.fileSize')}</dt>
             <dd>{formatBytes(book.fileSize)}</dd>

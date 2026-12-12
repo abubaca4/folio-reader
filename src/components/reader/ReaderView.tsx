@@ -20,7 +20,7 @@ import {
 import { getRegisteredLocales, type LanguagePreference, useI18n } from '@/i18n';
 import { PARSER_VERSION } from '@/parsers';
 import { BookParseError } from '@/parsers/bookParseError';
-import { ensureLatestParserVersion } from '@/parsers/parserClient';
+import { ensureLatestParserVersion, translateTextState } from '@/parsers/parserClient';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
 import {
@@ -175,6 +175,7 @@ export function ReaderView({
     return { ...prev, [key]: Math.max(min, Math.min(max, update(size))) };
   });
   const [book, setBook] = useState<BookMetadata | null>(null);
+  const [encodingRevision, setEncodingRevision] = useState(0);
   const [metricsChapters, setMetricsChapters] = useState<ChapterRecord[] | undefined>(undefined);
   const [chapterIndex, setChapterIndex] = useState(0);
   const [chapter, setChapter] = useState<ChapterRecord | null>(null);
@@ -544,13 +545,13 @@ export function ReaderView({
           return;
         }
 
-        if (meta.parserVersion !== PARSER_VERSION) {
+        if (meta.parserVersion !== PARSER_VERSION || meta.format === 'txt') {
           const name = meta.fileName;
           meta = await ensureLatestParserVersion(meta).catch((err: unknown) => { throw new BookParseError(name, err); });
           if (!active) return;
         }
 
-        const [savedState, legacyChapters] = await Promise.all([
+        const [storedState, legacyChapters] = await Promise.all([
           getBookState(meta.pathHash),
           meta.format === 'fb2' && !meta.chapterWeights
             ? getBookChapters(meta.pathHash)
@@ -558,6 +559,8 @@ export function ReaderView({
         ]);
         if (!active) return;
 
+        const savedState = storedState && (await translateTextState(meta, storedState) ?? storedState);
+        if (!active) return;
         setMetricsChapters(legacyChapters);
         bookmarkTombstonesRef.current = savedState?.bookmarkTombstones;
         bookmarksRef.current = savedState?.bookmarks ?? [];
@@ -624,7 +627,7 @@ export function ReaderView({
       }
       void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirty());
     };
-  }, [pathHash, persistBookStateNow]);
+  }, [pathHash, persistBookStateNow, encodingRevision]);
 
   // Load current chapter for Paginated and Chapter Scroll modes.
   useEffect(() => {
@@ -691,6 +694,12 @@ export function ReaderView({
 
   const handleLocationChange = useCallback(
     (loc: ReaderLocationUpdate) => {
+      if (book?.format === 'txt') {
+        loc = { ...loc, anchor: {
+          ...loc.anchor, textEncoding: book.textEncoding,
+          textOffset: (metrics.cumulativeStarts[loc.chapterIndex] ?? 0) + loc.anchor.charOffset,
+        } };
+      }
       locationRef.current = loc;
       setLocation(loc);
       if (loc.chapterIndex !== chapterIndexRef.current && settings.readingMode === 'continuous-scroll') {
@@ -739,7 +748,7 @@ export function ReaderView({
         });
       }, 450);
     },
-    [settings.readingMode, persistBookStateNow]
+    [book, metrics, settings.readingMode, persistBookStateNow]
   );
 
   const navigateToTarget = useCallback(
@@ -766,7 +775,7 @@ export function ReaderView({
     [book]
   );
 
-  const applyAdoptedRemoteState = useCallback(
+  const applyReaderState = useCallback(
     (remote: BookStateRecord, previous?: BookStateRecord) => {
       if (!book) return;
       const movedDuringSync = unsavedPosition.current && (!previous || localUpdatedAtRef.current > previous.updatedAt);
@@ -795,6 +804,19 @@ export function ReaderView({
       }
     },
     [book, metrics, navigateToTarget]
+  );
+
+  const applyAdoptedRemoteState = useCallback(
+    (remote: BookStateRecord, previous?: BookStateRecord) => {
+      const translated = book && translateTextState(book, remote);
+      if (!translated) return applyReaderState(remote, previous);
+      const startedAt = localUpdatedAtRef.current;
+      void translated.then(state => {
+        if (bookRef.current === book && localUpdatedAtRef.current === startedAt) applyReaderState(state, previous);
+      }).catch(() => {
+        if (bookRef.current === book && localUpdatedAtRef.current === startedAt) applyReaderState(remote, previous);
+      });
+    }, [book, applyReaderState]
   );
 
   useEffect(() => {
@@ -1783,6 +1805,8 @@ export function ReaderView({
       {book && showInfo && (
         <BookPropertiesModal
           book={book}
+          beforeEncodingChange={() => persistBookStateNow()}
+          onEncodingChange={() => setEncodingRevision(value => value + 1)}
           onTogglePin={() => void handleTogglePin()}
           onClose={() => setShowInfo(false)}
         />

@@ -56,6 +56,9 @@ Avoid polling scroll position after a jump.
   Keep bookmarks in the reader menu. TXT uses whole-book progress and preserves
   line breaks, blank lines and spaces. Search includes matches across internal
   segment boundaries. Chapter scroll offers previous and next text controls.
+  Book properties in the library and reader let users preview and correct
+  the encoding of a cached TXT. Save the current position before reparsing.
+  Reopen with the updated text and keep bookmarks attached to the same bytes.
 - Preserve hierarchy, current chapter, expansion controls and progress in the
   TOC. Filter chapter titles without regard to case, including collapsed
   branches. Show the ancestors of matching chapters. Clearing the search

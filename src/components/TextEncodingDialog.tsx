@@ -7,6 +7,7 @@ interface EncodingSample {
   fileName: string;
   sample: Uint8Array;
   detected: string;
+  editing?: boolean;
 }
 
 const labels = [
@@ -22,7 +23,7 @@ const labels = [
 
 const normalize = (s: string) => s.toLowerCase().replace(/[-_ ]/g, '');
 
-function EncodingPicker({ fileName, detected, sample, finish }: EncodingSample & {
+function EncodingPicker({ fileName, detected, sample, editing, finish }: EncodingSample & {
   finish: (label?: string) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -35,7 +36,7 @@ function EncodingPicker({ fileName, detected, sample, finish }: EncodingSample &
   return (
     <>
       <strong id="encoding-title">{t('encoding.title')} · {fileName}</strong>
-      <span>{t('encoding.detected', { encoding: detected.toUpperCase() })}</span>
+      <span>{t(editing ? 'encoding.current' : 'encoding.detected', { encoding: detected.toUpperCase() })}</span>
       <pre dir="auto">{preview}</pre>
       <input type="search" aria-label={t('encoding.search')} placeholder={t('encoding.search')}
         value={query} onInput={event => setQuery(event.currentTarget.value)} />
@@ -52,7 +53,7 @@ function EncodingPicker({ fileName, detected, sample, finish }: EncodingSample &
       <footer>
         <button class="nav-btn" onClick={() => finish()}>{t('common.cancel')}</button>
         <button class="nav-btn active" data-testid="encoding-open" onClick={() => finish(choice)}>
-          {t('common.open')} · {choice.toUpperCase()}
+          {t(editing ? 'library.save' : 'common.open')} · {choice.toUpperCase()}
         </button>
       </footer>
     </>

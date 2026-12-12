@@ -27,11 +27,20 @@ chunks available offline. [Book types](../src/types/book.ts) and the
   ZIP members still go through the shared archive extractor first.
 - [Detection](../src/parsers/textEncoding.ts) samples up to 64 KiB in the worker.
   A BOM, UTF-16 zero-byte pattern or valid UTF-8 can identify the encoding.
-  Statistical guesses can be ambiguous, especially for short samples.
-  Confirm through the [preview](../src/components/TextEncodingDialog.tsx) on
-  interactive import. Cached reparses retain the selected text encoding.
+  The detector scores scripts and letter pairs using built-in browser decoders.
+  Guesses can be ambiguous, especially for short samples and UTF-16 without a BOM.
+  Run `node scripts/compare-text-encodings.mjs` for the regression corpus and
+  the recorded jschardet baseline. On interactive import, check the
+  [saved choice](../src/parsers/textEncodingChoice.ts) before loading the
+  detector. Show the [preview](../src/components/TextEncodingDialog.tsx)
+  when no confirmed choice matches the bytes.
   ZIP filename decoding is independent. Run `node scripts/generate-encoding-fixtures.mjs`
   to recreate the multilingual samples under `test-books/encodings/`.
+- When changing a cached TXT decoder, keep the original bytes and stage new
+  segments. [Map anchors](../src/parsers/textEncodingAnchors.ts) by decoding
+  the same byte prefixes with both decoders. Swap segments, metadata and
+  position together. If progress changes while staging, preserve the newer
+  state and leave the old book intact.
 - [FB2](../src/parsers/fb2Parser.ts) uses a tolerant SAX stream. Never build a
   whole-book DOM. Preserve title information, section hierarchy, notes and cover
   references. Batch sanitized chapters, footnotes and assets into IndexedDB.

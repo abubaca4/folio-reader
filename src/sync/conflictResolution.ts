@@ -14,7 +14,8 @@ export function mergeBookmarks(a: Marks, b: Marks): Marks {
   for (const mark of [...(a.bookmarks ?? []), ...(b.bookmarks ?? [])]) {
     const prev = live.get(mark.id);
     if (!deleted.has(mark.id) && (!prev || mark.createdAt > prev.createdAt ||
-      (mark.createdAt === prev.createdAt && JSON.stringify(mark) > JSON.stringify(prev)))) {
+      (mark.createdAt === prev.createdAt && (mark.anchor.updatedAt > prev.anchor.updatedAt ||
+        (mark.anchor.updatedAt === prev.anchor.updatedAt && JSON.stringify(mark) > JSON.stringify(prev)))))) {
       live.set(mark.id, mark);
     }
   }
