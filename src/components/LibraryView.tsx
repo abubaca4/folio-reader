@@ -96,6 +96,7 @@ function isSupportedReaderFormat(format: string): boolean {
 export { formatShortDate };
 
 interface UnifiedHistoryItem {
+  copies?: UnifiedHistoryItem[];
   key: string;
   title: string;
   author?: string;
@@ -638,6 +639,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         deduped.push(item);
         continue;
       }
+      // Preserve per-copy paths/IDs before combining the badges and cached fallback.
+      (existing.copies ??= [{ ...existing }]).push(item);
       existing.isPinned = existing.isPinned || item.isPinned;
       existing.isCached = existing.isCached || item.isCached;
       if (!existing.localBook && item.localBook) existing.localBook = item.localBook;
@@ -1092,12 +1095,24 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     await openUncachedHistoryItem(intent, item, false);
   };
 
+  const toggleCachedPin = async (item: UnifiedHistoryItem) => {
+    if (!item.localBook) return;
+    const cache = new CacheManager();
+    // One pinned copy is enough for offline reading. Unpin all copies represented
+    // by the active badge, including an older source that is no longer visible.
+    const targets = item.isPinned
+      ? (item.copies ?? [item]).filter(copy => copy.localBook?.isPinned)
+      : [item];
+    for (const copy of targets) {
+      if (copy.localBook) await cache.setPinned(copy.localBook.pathHash, !item.isPinned);
+    }
+    await refreshLibrary();
+  };
+
   const handleTogglePinHistoryItem = async (item: UnifiedHistoryItem) => {
     const intent = beginOpen();
-    const cacheMgr = new CacheManager();
     if (item.localBook) {
-      await cacheMgr.setPinned(item.localBook.pathHash, !item.localBook.isPinned);
-      await refreshLibrary();
+      await toggleCachedPin(item);
       return;
     }
     await openUncachedHistoryItem(intent, item, true);
@@ -1586,7 +1601,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           isCached={contextItem.isCached}
           onBookProperties={() => {
             if (contextItem.localBook) {
-              setPropertiesBook(contextItem.localBook);
+              setPropertiesBook({ ...contextItem.localBook, isPinned: contextItem.isPinned });
               return;
             }
             setPropertiesBook({
@@ -1611,45 +1626,51 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           }}
           onRemoveFromCache={async () => {
             if (contextItem.localBook) {
-              await cache.evictBook(contextItem.localBook.pathHash);
+              // Retain progress from the most recently read copy last.
+              for (const copy of [...(contextItem.copies ?? [contextItem])].reverse()) {
+                if (copy.localBook) await cache.evictBook(copy.localBook.pathHash);
+              }
               await refreshLibrary();
             }
           }}
           onRemoveFromHistory={async () => {
-            const effectiveBookId =
-              contextItem.bookId ??
-              contextItem.localBook?.syncBookId ??
-              (contextItem.localBook
-                ? `bk_${(contextItem.localBook.contentHash || contextItem.localBook.pathHash).slice(0, 24)}`
-                : undefined);
-            if (contextItem.localBook) {
-              await cache.removeFromHistory(contextItem.localBook.pathHash);
+            const copies = contextItem.copies ?? [contextItem];
+            for (const copy of copies) {
+              if (copy.localBook) await cache.removeFromHistory(copy.localBook.pathHash);
             }
             const syncEngine = getCloudSyncEngine();
-            if (syncEngine) {
-              await syncEngine.removeBookFromHistory({
-                bookId: effectiveBookId,
-                sourceUri: contextItem.sourceUri,
-                pathSuffix: contextItem.relativePath,
-                pathHash: contextItem.localBook?.pathHash,
-              });
-            } else {
-              await deleteCoverThumbnailForBook({
-                bookId: effectiveBookId,
-                pathHash: contextItem.localBook?.pathHash,
-                sourcePathKey: resolveCloudSourcePathKey({
-                  sourceId: contextItem.sourceId ?? contextItem.localBook?.sourceId,
-                  relativePath: contextItem.relativePath ?? contextItem.localBook?.relativePath,
-                  sourceUri: contextItem.sourceUri ?? contextItem.localBook?.sourceUri,
-                }),
-              }).catch(() => {});
-              await removeLocalProgressIndexEntries({
-                bookId: effectiveBookId,
-                sourceUri: contextItem.sourceUri,
-                pathSuffix: contextItem.relativePath
-                  ? normalizePathSuffix(contextItem.relativePath)
-                  : undefined,
-              });
+            const removed = new Set<string>();
+            for (const copy of copies) {
+              const effectiveBookId = copy.bookId ?? copy.localBook?.syncBookId ?? (copy.localBook
+                ? `bk_${(copy.localBook.contentHash || copy.localBook.pathHash).slice(0, 24)}`
+                : undefined);
+              if (effectiveBookId && removed.has(effectiveBookId)) continue;
+              if (effectiveBookId) removed.add(effectiveBookId);
+              if (syncEngine) {
+                await syncEngine.removeBookFromHistory({
+                  bookId: effectiveBookId,
+                  sourceUri: copy.localBook?.archiveInnerPath ? undefined : copy.sourceUri,
+                  pathSuffix: copy.relativePath,
+                  pathHash: copy.localBook?.pathHash,
+                });
+              } else {
+                await deleteCoverThumbnailForBook({
+                  bookId: effectiveBookId,
+                  pathHash: copy.localBook?.pathHash,
+                  sourcePathKey: resolveCloudSourcePathKey({
+                    sourceId: copy.sourceId ?? copy.localBook?.sourceId,
+                    relativePath: copy.relativePath ?? copy.localBook?.relativePath,
+                    sourceUri: copy.sourceUri ?? copy.localBook?.sourceUri,
+                  }),
+                }).catch(() => {});
+                await removeLocalProgressIndexEntries({
+                  bookId: effectiveBookId,
+                  sourceUri: copy.localBook?.archiveInnerPath ? undefined : copy.sourceUri,
+                  pathSuffix: copy.relativePath
+                    ? normalizePathSuffix(copy.relativePath)
+                    : undefined,
+                });
+              }
             }
             await refreshLibrary();
           }}
@@ -1661,16 +1682,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         <BookPropertiesModal
           book={propertiesBook}
           onTogglePin={async () => {
-            const existsLocally = books.some((b) => b.pathHash === propertiesBook.pathHash);
-            if (!existsLocally) return;
-            const updated = await cache.setPinned(
-              propertiesBook.pathHash,
-              !propertiesBook.isPinned
-            );
-            if (updated) {
-              setPropertiesBook(updated);
-              await refreshLibrary();
-            }
+            const item = historyItems.find(row => row.localBook?.pathHash === propertiesBook.pathHash);
+            if (!item) return;
+            await toggleCachedPin(item);
+            setPropertiesBook(current => current === propertiesBook ? { ...current, isPinned: !item.isPinned } : current);
           }}
           onClose={() => setPropertiesBook(null)}
         />

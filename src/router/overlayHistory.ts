@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
+import { parseHashRoute, setScrollRestorationForRoute } from './hashRouter';
 
 interface OverlayEntry {
   id: string;
@@ -105,6 +106,9 @@ export function pushOverlayHistoryEntry(onBackClose: () => void): string {
   }
 
   ensurePopstateListener();
+  // Both the base entry restored by Back and the overlay entry need the same mode.
+  const route = parseHashRoute(window.location.hash);
+  setScrollRestorationForRoute(route);
   const currentUrl = window.location.href;
   const currentDepth = getStateDepth(window.history.state);
   const baseState =
@@ -139,6 +143,7 @@ export function pushOverlayHistoryEntry(onBackClose: () => void): string {
       '',
       currentUrl
     );
+    setScrollRestorationForRoute(route);
   } catch {
     // Ignore restricted history API errors.
   }

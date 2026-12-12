@@ -170,19 +170,17 @@ function parsePropfindXmlResponses(params: {
   booksRootDecodedPath: string;
   queriedDecodedPath: string;
   skipQueriedSelf: boolean;
+  requireResourceType?: boolean;
 }): CloudFileEntry[] {
   if (typeof DOMParser === 'undefined') {
     throw new WebDavApiError('DOMParser is unavailable for WebDAV PROPFIND parsing', 0, 'UNKNOWN');
   }
   const doc = new DOMParser().parseFromString(params.xmlText, 'text/xml');
-  const allElements = doc.getElementsByTagName('*');
-  const responses: Element[] = [];
-  for (let i = 0; i < allElements.length; i++) {
-    const el = allElements[i];
-    if (el && xmlLocalName(el) === 'response') {
-      responses.push(el);
-    }
+  const root = doc.documentElement;
+  if (!root || xmlLocalName(root) !== 'multistatus' || findDescendantByLocalName(root, 'parsererror')) {
+    throw new WebDavApiError('Invalid WebDAV PROPFIND response', 0, 'UNKNOWN');
   }
+  const responses = findDirectChildrenByLocalName(root, 'response');
 
   const out: CloudFileEntry[] = [];
   const rootPrefix = params.booksRootDecodedPath ? `${params.booksRootDecodedPath}/` : '/';
@@ -190,7 +188,12 @@ function parsePropfindXmlResponses(params: {
   for (const respEl of responses) {
     const hrefEl = findDirectChildByLocalName(respEl, 'href') ?? findDescendantByLocalName(respEl, 'href');
     const rawHref = hrefEl?.textContent?.trim();
-    if (!rawHref) continue;
+    if (!rawHref) {
+      if (params.requireResourceType) {
+        throw new WebDavApiError('WebDAV PROPFIND response is missing a resource URL', 0, 'UNKNOWN');
+      }
+      continue;
+    }
 
     let hrefPathname = '';
     try {
@@ -226,6 +229,7 @@ function parsePropfindXmlResponses(params: {
     }
 
     let isFolder = false;
+    let hasResourceType = false;
     let size = 0;
     let mtime = 0;
     let eTag: string | undefined;
@@ -250,6 +254,7 @@ function parsePropfindXmlResponses(params: {
     for (const propEl of validProps) {
       const resTypeEl = findDirectChildByLocalName(propEl, 'resourcetype');
       if (resTypeEl) {
+        hasResourceType = true;
         if (findDirectChildByLocalName(resTypeEl, 'collection')) {
           isFolder = true;
         }
@@ -257,6 +262,7 @@ function parsePropfindXmlResponses(params: {
       const contentTypeEl = findDirectChildByLocalName(propEl, 'getcontenttype');
       if (contentTypeEl?.textContent?.toLowerCase().includes('unix-directory')) {
         isFolder = true;
+        hasResourceType = true;
       }
       const lenEl = findDirectChildByLocalName(propEl, 'getcontentlength');
       if (lenEl?.textContent) {
@@ -271,6 +277,10 @@ function parsePropfindXmlResponses(params: {
       if (etagEl?.textContent) {
         eTag = normalizeEtag(etagEl.textContent);
       }
+    }
+    const responseStatus = findDirectChildByLocalName(respEl, 'status')?.textContent?.trim();
+    if (params.requireResourceType && (!hasResourceType || (responseStatus && !/\s2\d\d\b/.test(responseStatus)))) {
+      throw new WebDavApiError('WebDAV PROPFIND did not verify the resource type', 0, 'UNKNOWN');
     }
 
     const name = relativePath.split('/').pop() || relativePath || '/';
@@ -465,15 +475,7 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
 
     let response: Response;
     try {
-      response = await this.performFetch(parentUrl, {
-        method: 'PROPFIND',
-        headers: {
-          ...this.getAuthHeaders(),
-          Depth: '1',
-          'Content-Type': 'application/xml; charset=utf-8',
-        },
-        body: PROPFIND_BODY,
-      });
+      response = await this.performFetch(parentUrl, this.collectionPropfindInit('1'));
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw err;
       return null;
@@ -481,31 +483,77 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     if (!response.ok && response.status !== 207) {
       return null;
     }
-    const xmlText = await response.text();
     try {
-      return parsePropfindXmlResponses({
-        xmlText,
+      const decodedParent = normalizeDecodedCollectionPath(decodePathname(parentPath));
+      const self = (entry: CloudFileEntry) => normalizeDecodedCollectionPath(entry.id) === decodedParent;
+      const entries = parsePropfindXmlResponses({
+        xmlText: await response.text(),
         requestUrl: parentUrl,
-        booksRootDecodedPath: decodePathname(parentPath).replace(/\/+$/, ''),
-        queriedDecodedPath: decodePathname(parentPath),
-        skipQueriedSelf: true,
+        booksRootDecodedPath: decodedParent === '/' ? '' : decodedParent,
+        queriedDecodedPath: decodedParent,
+        skipQueriedSelf: false,
+        requireResourceType: true,
       });
+      return entries.find(self)?.isFolder ? entries.filter((entry) => !self(entry)) : null;
     } catch {
       return null;
     }
   }
 
   /**
-   * Whether `collectionUrl` appears in its parent collection's listing:
-   * `true`/`false` from a successful listing, `null` when indeterminate.
+   * Whether the parent listing verifies the target as a collection, a file
+   * or absent. Return null when the listing cannot establish the result.
    * Listing the (existing) parent instead of probing the collection itself
    * keeps both the exists and absent cases free of error-status requests.
    */
-  private async collectionExistsInParentListing(collectionUrl: string): Promise<boolean | null> {
+  private async collectionExistsInParentListing(collectionUrl: string): Promise<boolean | 'file' | null> {
     const entries = await this.listParentCollectionEntries(collectionUrl);
     if (!entries) return null;
     const target = normalizeDecodedCollectionPath(decodePathname(new URL(collectionUrl).pathname));
-    return entries.some((entry) => normalizeDecodedCollectionPath(entry.id) === target);
+    const entry = entries.find((candidate) => normalizeDecodedCollectionPath(candidate.id) === target);
+    if (!entry) return false;
+    return entry.isFolder ? true : 'file';
+  }
+
+  private collectionPropfindInit(depth: '0' | '1'): RequestInit {
+    return {
+      method: 'PROPFIND',
+      headers: {
+        ...this.getAuthHeaders(),
+        Depth: depth,
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      body: PROPFIND_BODY,
+    };
+  }
+
+  private async probeCollection(url: string, kind: 'base' | 'subfolder' = 'subfolder'): Promise<boolean> {
+    const response = await this.performFetch(url, this.collectionPropfindInit('0'));
+    if (response.status === 404 && kind === 'subfolder') return false;
+    if (!response.ok) throw await this.buildHttpError(response, `testConnection(${kind})`);
+    const decodedPath = decodePathname(new URL(url).pathname);
+    const target = normalizeDecodedCollectionPath(decodedPath);
+    const entries = parsePropfindXmlResponses({
+      xmlText: await response.text(),
+      requestUrl: url,
+      booksRootDecodedPath: target === '/' ? '' : target,
+      queriedDecodedPath: decodedPath,
+      skipQueriedSelf: false,
+      requireResourceType: true,
+    });
+    const entry = entries.find((candidate) => normalizeDecodedCollectionPath(candidate.id) === target);
+    if (!entry?.isFolder) {
+      throw new WebDavApiError('The WebDAV path is not a verified collection', response.status, 'INVALID_PATH');
+    }
+    return true;
+  }
+
+  private async booksCollectionExists(url: string): Promise<boolean> {
+    const listed = await this.collectionExistsInParentListing(url);
+    if (listed === 'file') {
+      throw new WebDavApiError('The WebDAV books path refers to a file', 409, 'INVALID_PATH');
+    }
+    return listed ?? this.probeCollection(url);
   }
 
   /** Marks every sync subfolder found in a parent listing as already ensured. */
@@ -544,62 +592,27 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
    *    `SUBFOLDER_CREATE_FAILED` error on read-only `403` failures).
    */
   async testConnection(): Promise<void> {
-    const propfindInit = (): RequestInit => ({
-      method: 'PROPFIND',
-      headers: {
-        ...this.getAuthHeaders(),
-        Depth: '0',
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      body: PROPFIND_BODY,
-    });
-
-    const baseResp = await this.performFetch(this.buildBaseRootCollectionUrl(), propfindInit());
-    if (!baseResp.ok && baseResp.status !== 207) {
-      throw await this.buildHttpError(baseResp, 'testConnection(base)');
-    }
+    await this.probeCollection(this.buildBaseRootCollectionUrl(), 'base');
 
     if (!this.booksRootPath) {
       return;
     }
 
     const subfolderUrl = this.buildSubpathCollectionUrl(this.booksRootPath);
-    const subfolderKnown = await this.collectionExistsInParentListing(subfolderUrl);
-    if (subfolderKnown === true) {
-      return;
-    }
-    if (subfolderKnown === null) {
-      const subResp = await this.performFetch(subfolderUrl, propfindInit());
-      if (subResp.ok || subResp.status === 207) {
-        return;
-      }
-      if (subResp.status !== 404) {
-        throw await this.buildHttpError(subResp, 'testConnection(subfolder)');
-      }
-    }
+    if (await this.booksCollectionExists(subfolderUrl)) return;
 
     const segments = this.booksRootPath.split('/').filter(Boolean);
-    let saw405 = false;
     for (let i = 0; i < segments.length; i++) {
       const prefix = segments.slice(0, i + 1).join('/');
       const mkUrl = this.buildSubpathCollectionUrl(prefix);
-      if ((await this.collectionExistsInParentListing(mkUrl)) === true) {
-        saw405 = false;
-        continue;
-      }
+      if (mkUrl !== subfolderUrl && await this.booksCollectionExists(mkUrl)) continue;
       const mkResp = await this.performFetch(mkUrl, {
         method: 'MKCOL',
         headers: this.getAuthHeaders(),
       });
-      if (mkResp.ok || mkResp.status === 201 || mkResp.status === 204) {
-        saw405 = false;
-        continue;
-      }
-      if (mkResp.status === 405) {
-        saw405 = true;
-        continue;
-      }
-      if (mkResp.status === 403 || mkResp.status === 409) {
+      if (mkResp.ok) continue;
+      if (mkResp.status === 405 && await this.probeCollection(mkUrl)) continue;
+      if (mkResp.status === 403 || mkResp.status === 405 || mkResp.status === 409) {
         throw new WebDavApiError(
           `Unable to create WebDAV subfolder "${this.booksRootPath}" (${mkResp.status})`,
           mkResp.status,
@@ -608,18 +621,6 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
         );
       }
       throw await this.buildHttpError(mkResp, `testConnection(MKCOL ${prefix})`);
-    }
-
-    if (saw405) {
-      const verifyResp = await this.performFetch(subfolderUrl, propfindInit());
-      if (!verifyResp.ok && verifyResp.status !== 207) {
-        throw new WebDavApiError(
-          `Unable to create WebDAV subfolder "${this.booksRootPath}" (405)`,
-          405,
-          'SUBFOLDER_CREATE_FAILED',
-          `MKCOL 405 + verify ${verifyResp.status}`
-        );
-      }
     }
   }
 
@@ -783,7 +784,8 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     }
     const targetRel = joinRelativePosixPath(parentPath, validName);
     const url = this.buildBooksUrl(targetRel, true);
-    if ((await this.collectionExistsInParentListing(url)) === true) {
+    const existing = await this.collectionExistsInParentListing(url);
+    if (existing === true || existing === 'file') {
       throw new WebDavApiError(`Folder already exists: ${targetRel}`, 405, 'CONFLICT');
     }
     const response = await this.performFetch(url, {

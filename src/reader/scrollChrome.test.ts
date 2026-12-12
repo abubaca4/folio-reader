@@ -21,6 +21,10 @@ afterEach(() => {
 });
 
 describe('clampToScreenSize', () => {
+  it('keeps measured dimensions during lagging fullscreen screen reports', () => {
+    stubScreen(400, 800);
+    expect(clampToScreenSize(430, 900)).toEqual([430, 900]);
+  });
   it('clamps an expanded full-page-screenshot viewport to the physical screen', () => {
     stubScreen(400, 800, 1);
     expect(clampToScreenSize(400, 3000)).toEqual([400, 800]);

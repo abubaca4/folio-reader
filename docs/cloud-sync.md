@@ -27,7 +27,9 @@ IndexedDB. For read-only sources or HTTP 403/405, use the active sync backend.
 If none exists, save locally and show a localized notice.
 
 Sync the enable flag through `settings.json` even when the catalog lives
-elsewhere. Merge the latest flag per source key. Apply on startup and after
+elsewhere. Merge the latest flag per source key independently of the timestamp
+for general preferences. Ignore older or mismatched folder flags from
+`cloud-config.json`. Apply on startup and after
 settings pulls. Check timestamps or ETags once per account open to refresh an
 existing catalog. Start scans only on user request. Compare file versions,
 show estimated traffic and skipped counts before scanning, then fetch headers
@@ -121,7 +123,9 @@ retry when connectivity returns.
   Use revisions for history updates and create-only mode for absent history.
 - [WebDAV](../src/storage/webdav/WebDavProvider.ts) defaults PROPFIND, HEAD
   and GET to `no-store`. List the parent at depth one before MKCOL and keep
-  the 405 race fallback. Respect read-only mode. Require a strong quoted ETag
+  the 405 race fallback. When testing a books path, verify an ambiguous listing
+  with a depth-zero request and reject a same-name file. Confirm that the
+  collection exists after a 405. Respect read-only mode. Require a strong quoted ETag
   from GET for existing history and send it unchanged in `If-Match`. Create
   missing history with `If-None-Match: *`.
 - [OneDrive Personal](../src/storage/onedrive/OneDriveProvider.ts) uses MSAL
@@ -137,4 +141,6 @@ retry when connectivity returns.
   For larger files create the target by parent ID, handle existing-file
   conflicts and open a session by item ID. Personal drives can reject sessions
   addressed by filename. Use aligned 10 MiB fragments, retry against
-  `nextExpectedRanges` and recreate expired sessions.
+  `nextExpectedRanges` and recreate expired sessions on fragment or probe 404.
+  On failure, clean up only a confirmed newly created empty file, by ID with
+  its original strong ETag in `If-Match`. Never delete an existing upload target.

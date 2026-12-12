@@ -3,7 +3,6 @@ import { useI18n } from '@/i18n';
 import {
   buildAnchorFromBlock,
   captureVerticalAnchor,
-
 } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
 import { type BookChapterMetrics, computeGlobalPercent, getChapterVirtualPage } from '@/reader/chapterMetrics';
@@ -23,6 +22,7 @@ import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection'
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
+import { useScrollIntent } from './useScrollIntent';
 
 export interface ChapterScrollViewProps {
   book: BookMetadata;
@@ -65,8 +65,8 @@ export function ChapterScrollView({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
   const appliedRevisionRef = useRef(-1);
-  const mountedRef = useRef(true);
-  const userScrollIntentRef = useRef(0);
+  const scrollTargetRef = useRef<PaginatedTarget | null>(null);
+  const alignmentFrameRef = useRef<number | null>(null);
   const rafPendingRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
   const touchTapRef = useRef({ x: 0, y: 0, moved: false, multi: false });
@@ -91,55 +91,10 @@ export function ChapterScrollView({
     return buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
   }, [chapter, getTopChromeInset, metrics]);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
+  const cancelTarget = useCallback(() => {
+    scrollTargetRef.current = null;
   }, []);
-
-  // Scroll-gesture intent (wheel, touch/pointer drag, tap-turn inside the
-  // viewport, scroll keys) cancels the landing retry loop below so it
-  // never fights the user's own scrolling right after a mode switch.
-  useEffect(() => {
-    const mark = () => {
-      userScrollIntentRef.current = Date.now();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'PageDown' || e.key === 'PageUp' || e.key === ' ') {
-        mark();
-      }
-    };
-    let downPos: { x: number; y: number } | null = null;
-    const onPointerDown = (e: PointerEvent) => {
-      downPos = { x: e.clientX, y: e.clientY };
-    };
-    const onPointerMove = (e: PointerEvent) => {
-      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 10) mark();
-    };
-    const onPointerEnd = (e: PointerEvent) => {
-      if (downPos && (e.target as Element | null)?.closest?.('[data-testid="chapter-scroll-reader"]')) {
-        mark();
-      }
-      downPos = null;
-    };
-    window.addEventListener('wheel', mark, { passive: true });
-    window.addEventListener('touchmove', mark, { passive: true });
-    window.addEventListener('pointerdown', onPointerDown, { passive: true });
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerup', onPointerEnd, { passive: true });
-    window.addEventListener('pointercancel', onPointerEnd, { passive: true });
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('wheel', mark);
-      window.removeEventListener('touchmove', mark);
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerEnd);
-      window.removeEventListener('pointercancel', onPointerEnd);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, []);
+  useScrollIntent(scrollerRef, cancelTarget);
 
   useLayoutEffect(() => {
     if (!anchorCaptureRef) return;
@@ -175,106 +130,81 @@ export function ChapterScrollView({
     });
   }, [captureCurrentAnchor, chapter, metrics, onLocationChange]);
 
-  useLayoutEffect(() => {
+  const emitLocationRef = useRef(emitCurrentLocation);
+  emitLocationRef.current = emitCurrentLocation;
+
+  const alignTarget = useCallback(() => {
+    const target = scrollTargetRef.current;
     const scroller = scrollerRef.current;
     const prose = proseRef.current;
-    if (!scroller) return;
+    if (!target || !scroller || !prose) return;
 
-    if (
-      initialTarget.chapterIndex === chapter.chapterIndex &&
-      appliedRevisionRef.current !== initialTarget.revision
-    ) {
-      appliedRevisionRef.current = initialTarget.revision;
-      const computeDesired = (): number | null => {
-        if (initialTarget.kind === 'end') {
-          return getDocumentMaxScroll();
-        }
-        if (initialTarget.kind === 'fraction') {
-          const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
-          return Math.round(frac * getDocumentMaxScroll());
-        }
-        if ((initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') && prose) {
-          const rect = measureReaderTarget(prose, initialTarget);
-          const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
-          return rect ? Math.max(0, getDocumentScrollY() + (rect.top - visibleTop)) : 0;
-        }
-        return 0;
-      };
-      // Retry across frames until the desired position is stable: on the
-      // switch commit layout is still settling (shell flip, chapter
-      // mount), so an immediate scroll can be clamped; the top chrome
-      // inset is measured in a parent layout effect after this one, so a
-      // desired computed with inset 0 must be re-applied once the real
-      // inset lands; and the browser's native post-layout adjustment can
-      // teleport the scroll back to 0 a few frames after an early stable
-      // pair (the anchor was picked at scroll 0 during mount). So keep
-      // re-applying while the scroll does not stick, the desired keeps
-      // changing, or fewer than 20 consecutive attempts found the scroll
-      // already sitting at a stable desired (any teleport resets the
-      // count via the stick check and gets re-applied next frame).
-      let attempts = 0;
-      let lastDesired: number | null = null;
-      let stableCount = 0;
-      const loopStartedAt = Date.now();
-      const watchUntil = loopStartedAt + 10000;
-      const startSy = getDocumentScrollY();
-      const applyTarget = () => {
-        // The retry chain deliberately survives effect cleanups: this
-        // effect reruns on every location emit (dep changes), and
-        // cancelling the chain there killed the landing after the first
-        // stable pair — the rerun then skipped re-applying because the
-        // revision was already marked applied. The chain stops only on
-        // unmount, a superseding revision, or user scroll intent. After
-        // the landing stabilizes it keeps watching for ~10s: the
-        // browser's native adjustment can teleport the scroll back to 0
-        // (the mount-time position) on late layout changes, and the next
-        // attempt simply re-applies the recomputed desired.
-        if (!mountedRef.current) return;
-        if (appliedRevisionRef.current !== initialTarget.revision) return;
-        if (userScrollIntentRef.current > loopStartedAt) return;
-        const desired = computeDesired();
-        if (desired === null) return;
-        // Watch phase (landing already stable): only re-apply on the
-        // native teleport signature — the scroll snapped back to the
-        // loop's start position. Ordinary scrolling (user gestures via
-        // intent listeners above, or programmatic scrolls elsewhere)
-        // must not be fought for the whole watch window.
-        if (stableCount >= 20) {
-          const sy = getDocumentScrollY();
-          const teleported = Math.abs(sy - startSy) <= 2 && Math.abs(sy - desired) > 2;
-          if (!teleported) {
-            if (Date.now() > watchUntil) return;
-            if (attempts++ < 1800) requestAnimationFrame(applyTarget);
-            return;
-          }
-          stableCount = 0;
-        }
-        setDocumentScrollY(desired);
-        lastScrollTopRef.current = getDocumentScrollY();
-        const sticks = Math.abs(getDocumentScrollY() - desired) <= 2;
-        const stable = lastDesired !== null && Math.abs(desired - lastDesired) <= 2;
-        lastDesired = desired;
-        stableCount = sticks && stable ? stableCount + 1 : 0;
-        const now = Date.now();
-        if (stableCount >= 20 && now > watchUntil) return;
-        if (now > loopStartedAt + 30000) return;
-        if (attempts++ < 1800) {
-          requestAnimationFrame(applyTarget);
-        }
-      };
-      applyTarget();
+    const current = getDocumentScrollY();
+    const maxScroll = getDocumentMaxScroll();
+    let desired = 0;
+    if (target.kind === 'end') {
+      desired = maxScroll;
+    } else if (target.kind === 'fraction') {
+      desired = Math.round(Math.max(0, Math.min(1, target.fraction ?? 0)) * maxScroll);
+    } else if (target.kind === 'anchor' || target.kind === 'fragment') {
+      const rect = measureReaderTarget(prose, target);
+      const visibleTop = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
+      if (rect) desired = Math.max(0, current + rect.top - visibleTop);
     }
+    if (Math.abs(desired - current) > 1) setDocumentScrollY(desired);
+    lastScrollTopRef.current = getDocumentScrollY();
+    emitLocationRef.current();
+  }, [getTopChromeInset]);
+  const alignTargetRef = useRef(alignTarget);
+  alignTargetRef.current = alignTarget;
 
-    emitCurrentLocation();
-  }, [chapter, initialTarget, fontSize, emitCurrentLocation, getTopChromeInset]);
+  // Wait for parent layout and coalesce resize and image notifications into one frame.
+  const scheduleAlignment = useCallback(() => {
+    if (!scrollTargetRef.current || alignmentFrameRef.current !== null) return;
+    alignmentFrameRef.current = requestAnimationFrame(() => {
+      alignmentFrameRef.current = null;
+      alignTargetRef.current();
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (initialTarget.chapterIndex !== chapter.chapterIndex ||
+        appliedRevisionRef.current === initialTarget.revision) return;
+    appliedRevisionRef.current = initialTarget.revision;
+    scrollTargetRef.current = initialTarget;
+    scheduleAlignment();
+  }, [chapter.chapterIndex, initialTarget, scheduleAlignment]);
+
+  useLayoutEffect(() => {
+    scheduleAlignment();
+  }, [fontSize, scheduleAlignment]);
+
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleAlignment);
+    observer?.observe(scroller, { box: 'border-box' });
+    window.addEventListener('resize', scheduleAlignment);
+    window.visualViewport?.addEventListener('resize', scheduleAlignment);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleAlignment);
+      window.visualViewport?.removeEventListener('resize', scheduleAlignment);
+      if (alignmentFrameRef.current !== null) {
+        cancelAnimationFrame(alignmentFrameRef.current);
+        alignmentFrameRef.current = null;
+      }
+    };
+  }, [scheduleAlignment]);
 
   useEffect(() => {
     const prose = proseRef.current;
     if (!prose) return;
     return hydrateChapterImages(prose, book.pathHash, () => {
-      emitCurrentLocation();
+      if (scrollTargetRef.current) scheduleAlignment();
+      else emitLocationRef.current();
     });
-  }, [book.pathHash, chapter, emitCurrentLocation]);
+  }, [book.pathHash, chapter, scheduleAlignment]);
 
   useEffect(() => {
     return () => {
@@ -288,6 +218,7 @@ export function ChapterScrollView({
   useEffect(() => {
     if (!turnRequest || turnRequest.seq === handledTurnSeqRef.current) return;
     handledTurnSeqRef.current = turnRequest.seq;
+    cancelTarget();
     if (!scrollerRef.current) return;
     const viewportH = getDocumentViewportHeight();
     const step = Math.round(viewportH * 0.9);
@@ -311,14 +242,16 @@ export function ChapterScrollView({
         scrollDocumentBy(-step, behavior);
       }
     }
-  }, [turnRequest, animation, book.chapterCount, chapter.chapterIndex, onRequestChapter]);
+  }, [turnRequest, animation, book.chapterCount, chapter.chapterIndex, onRequestChapter, cancelTarget]);
 
   const handleWindowScrollRef = useRef<() => void>(() => {});
   handleWindowScrollRef.current = () => {
     const st = getDocumentScrollY();
     const delta = st - lastScrollTopRef.current;
     lastScrollTopRef.current = st;
+    if (delta === 0 && scrollTargetRef.current) return;
     if (delta !== 0) {
+      if (alignmentFrameRef.current === null) cancelTarget();
       onScrollDelta?.(delta, st);
     }
     if (rafPendingRef.current !== null) return;

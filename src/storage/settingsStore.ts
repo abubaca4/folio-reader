@@ -284,7 +284,7 @@ function sanitizeMetadataCatalogSources(
   raw: Record<string, MetadataCatalogSourceFlag> | undefined
 ): Record<string, MetadataCatalogSourceFlag> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const out: Record<string, MetadataCatalogSourceFlag> = {};
+  const out: Record<string, MetadataCatalogSourceFlag> = Object.create(null);
   for (const [key, entry] of Object.entries(raw)) {
     if (!key.trim()) continue;
     const e = entry as Partial<MetadataCatalogSourceFlag> | undefined;
@@ -299,7 +299,7 @@ function sanitizeMetadataCatalogSources(
 }
 
 /** Per-source newest-wins merge (remote wins ties) for catalog enable flags. */
-function mergeMetadataCatalogSourceFlags(
+export function mergeMetadataCatalogSourceFlags(
   local: Record<string, MetadataCatalogSourceFlag> | undefined,
   remote: Record<string, MetadataCatalogSourceFlag> | undefined
 ): Record<string, MetadataCatalogSourceFlag> {
@@ -530,7 +530,7 @@ export function recordMetadataCatalogSourceFlag(
   updatedAt: number = Date.now()
 ): void {
   if (!sourceKey.trim()) return;
-  const ts = Number.isFinite(updatedAt) && updatedAt > 0 ? Math.floor(updatedAt) : Date.now();
+  const ts = Number.isFinite(updatedAt) ? Math.max(0, Math.floor(updatedAt)) : Date.now();
   const current = loadSyncedSettings();
   const existing = current.metadataCatalogSources?.[sourceKey];
   if (existing && existing.updatedAt > ts) return;

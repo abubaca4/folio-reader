@@ -328,7 +328,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
   });
 
-  it('merges duplicate cached copies sharing one contentHash into the latest-opened row', async () => {
+  it.each(['cache', 'history'])('merges duplicate rows and handles unpin and removal from %s across copies', async (action) => {
     const contentHash = 'a'.repeat(64);
     await putBookMetadata(makeBook({
       pathHash: 'same-webdav',
@@ -363,6 +363,25 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(host.querySelector('[data-testid="book-row-same-webdav"]')).toBeNull();
     expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
     expect(host.textContent).toContain('90.1%');
+    const pin = host.querySelector<HTMLButtonElement>('[data-testid="pin-btn-same-onedrive"]')!;
+    expect(pin.getAttribute('aria-pressed')).toBe('true');
+    pin.click();
+    await vi.waitFor(() => expect(pin.getAttribute('aria-pressed')).toBe('false'));
+    expect((await getBookMetadata('same-webdav'))?.isPinned).toBe(false);
+    expect((await getBookMetadata('same-onedrive'))?.isPinned).toBe(false);
+    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-same-onedrive"]')!.click();
+    const remove = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(`[data-testid="ctx-remove-${action}"]`);
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    remove.click();
+    await vi.waitFor(async () => {
+      for (const key of ['same-onedrive', 'same-webdav']) {
+        expect(await getBookMetadata(key)).toBeUndefined();
+        expect(Boolean(await getBookState(key))).toBe(action === 'cache');
+      }
+    });
   });
 
   it('opens Library Side Drawer with Open from file/cloud, ZIP codepage, and capability badges', async () => {

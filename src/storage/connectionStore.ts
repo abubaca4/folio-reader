@@ -20,7 +20,7 @@ import {
 import { getOneDriveAuthErrorCodes, isOneDriveClientId, type OneDriveBooksRoot, type OneDriveConnectionConfig } from './onedrive/config';
 import type { OneDriveProvider } from './onedrive/OneDriveProvider';
 import { normalizeRelativePosixPath } from './providers';
-import { recordMetadataCatalogSourceFlag } from './settingsStore';
+import { loadSyncedSettings, recordMetadataCatalogSourceFlag } from './settingsStore';
 import type { MetadataCatalogSourceFlag } from '@/types/reader';
 import type {
   BookSourceProvider,
@@ -867,15 +867,15 @@ export class ConnectionStore {
     appliedSubfolder?: string;
     remoteConfig?: ReturnType<typeof parseCloudConfigJson>;
   }> {
-    const conn = this.getConnection(sourceId);
     const provider = this.getBookSourceProvider(sourceId);
-    if (!conn || !provider?.readCloudConfigFile) {
+    if (!provider?.readCloudConfigFile) {
       return { found: false };
     }
     try {
       const raw = await provider.readCloudConfigFile();
       const remoteCfg = parseCloudConfigJson(raw);
-      if (!remoteCfg) {
+      const conn = this.getConnection(sourceId);
+      if (!remoteCfg || !conn || this.getBookSourceProvider(sourceId) !== provider) {
         return { found: false };
       }
 
@@ -887,7 +887,9 @@ export class ConnectionStore {
           Boolean(remoteCfg.booksSubfolder);
         const nextSub = shouldApplySub ? remoteCfg.booksSubfolder : conn.booksSubfolder;
         const nextDisplayName = shouldApplySub ? `Dropbox (${nextSub})` : conn.displayName;
-        const nextCatalogEnabled = Boolean(remoteCfg.metadataCatalog.enabled);
+        const nextCatalogEnabled = this.resolveCatalogFlagFromRemoteConfig(
+          sourceId, nextSub, Boolean(conn.metadataCatalogEnabled), remoteCfg
+        );
         if (shouldApplySub) {
           appliedSubfolder = remoteCfg.booksSubfolder;
         }
@@ -902,7 +904,6 @@ export class ConnectionStore {
             displayName: nextDisplayName,
             metadataCatalogEnabled: nextCatalogEnabled,
           });
-          this.recordCatalogFlagFromRemoteConfig(conn.sourceId, nextCatalogEnabled, remoteCfg.updatedAt);
         }
       } else if (conn.providerType === 'webdav') {
         const shouldApplySub =
@@ -910,7 +911,9 @@ export class ConnectionStore {
           !conn.booksRootPath.trim() &&
           Boolean(remoteCfg.booksSubfolder);
         const nextRoot = shouldApplySub ? remoteCfg.booksSubfolder : conn.booksRootPath;
-        const nextCatalogEnabled = Boolean(remoteCfg.metadataCatalog.enabled);
+        const nextCatalogEnabled = this.resolveCatalogFlagFromRemoteConfig(
+          sourceId, nextRoot, Boolean(conn.metadataCatalogEnabled), remoteCfg
+        );
         if (shouldApplySub) {
           appliedSubfolder = remoteCfg.booksSubfolder;
         }
@@ -921,7 +924,6 @@ export class ConnectionStore {
             booksRootPath: nextRoot,
             metadataCatalogEnabled: nextCatalogEnabled,
           });
-          this.recordCatalogFlagFromRemoteConfig(conn.sourceId, nextCatalogEnabled, remoteCfg.updatedAt);
         }
       }
       return { found: true, appliedSubfolder, remoteConfig: remoteCfg };
@@ -931,7 +933,7 @@ export class ConnectionStore {
   }
 
   /** Stable cross-device catalog key for a connection (same identity the catalog sync paths use). */
-  private catalogSourceKeyForConnection(sourceId: string): string | null {
+  private catalogSourceKeyForConnection(sourceId: string, booksSubfolder?: string): string | null {
     const provider = this.getProviderInstance(sourceId);
     if (!provider) return null;
     try {
@@ -943,20 +945,36 @@ export class ConnectionStore {
               accountIdOrUrl: provider.getAccountLabel?.() || provider.sourceId,
               booksSubfolder: '',
             };
-      return computeCatalogSourceKey(identity);
+      return computeCatalogSourceKey({
+        ...identity,
+        booksSubfolder: booksSubfolder ?? identity.booksSubfolder,
+      });
     } catch {
       return null;
     }
   }
 
-  private recordCatalogFlagFromRemoteConfig(sourceId: string, enabled: boolean, remoteUpdatedAt: number): void {
-    const key = this.catalogSourceKeyForConnection(sourceId);
-    if (!key) return;
-    recordMetadataCatalogSourceFlag(
-      key,
-      enabled,
-      remoteUpdatedAt > 0 ? remoteUpdatedAt : (this.providerFactoryOptions?.now ?? Date.now)()
-    );
+  private resolveCatalogFlagFromRemoteConfig(
+    sourceId: string,
+    booksSubfolder: string,
+    currentEnabled: boolean,
+    remote: NonNullable<ReturnType<typeof parseCloudConfigJson>>
+  ): boolean {
+    const key = this.catalogSourceKeyForConnection(sourceId, booksSubfolder);
+    if (!key) return currentEnabled;
+
+    const existing = loadSyncedSettings().metadataCatalogSources?.[key];
+    const configKey = this.catalogSourceKeyForConnection(sourceId, remote.booksSubfolder);
+    const remoteUpdatedAt = Math.max(0, Math.floor(remote.updatedAt));
+    if (key !== configKey || (existing && existing.updatedAt >= remoteUpdatedAt)) {
+      return existing?.enabled ?? currentEnabled;
+    }
+
+    const enabled = remote.metadataCatalog.enabled;
+    if (existing || enabled !== currentEnabled) {
+      recordMetadataCatalogSourceFlag(key, enabled, remoteUpdatedAt);
+    }
+    return enabled;
   }
 
   /**

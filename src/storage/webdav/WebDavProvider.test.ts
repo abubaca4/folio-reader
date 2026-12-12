@@ -625,7 +625,6 @@ describe('WebDavProvider & WebDAV Integration', () => {
       'PROPFIND https://nas.example.com/dav/',
       'PROPFIND https://nas.example.com/dav/Library/',
       'PROPFIND https://nas.example.com/dav/',
-      'PROPFIND https://nas.example.com/dav/Library/',
       'MKCOL https://nas.example.com/dav/Library/Fiction/',
     ]);
 
@@ -639,7 +638,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
           const url = String(input);
           const method = init?.method ?? 'GET';
           if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/') {
-            return new Response('', { status: 207 });
+            return new Response(buildPropfindListingXml('/dav/', []), { status: 207 });
           }
           if (method === 'PROPFIND' && url === 'https://nas.example.com/dav/MissingBooks/') {
             return new Response('', { status: 404 });
@@ -752,6 +751,52 @@ describe('WebDavProvider & WebDAV Integration', () => {
     await expect(
       rangeProvider.downloadFileRange('Book.epub', { startByte: 99, endByte: 105 })
     ).rejects.toMatchObject({ code: 'RANGE_NOT_SATISFIABLE', status: 416 });
+  });
+
+  it('rejects a file at the configured books path without attempting MKCOL', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async (_url, init) => {
+      const children = new Headers(init?.headers).get('Depth') === '1'
+        ? [{ href: '/dav/Books', isFolder: false }] : [];
+      return new Response(buildPropfindListingXml('/dav/', children), { status: 207 });
+    });
+    const provider = new WebDavProvider({ baseUrl: 'https://nas.test/dav', booksRootPath: 'Books', fetchFn });
+    await expect(provider.testConnection()).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    expect(fetchFn.mock.calls.map(([, init]) => init?.method)).toEqual(['PROPFIND', 'PROPFIND']);
+  });
+
+  it.each([
+    '<html><body>Sign in</body></html>',
+    '<d:multistatus xmlns:d="DAV:"><d:response>',
+    buildPropfindListingXml('/dav/', [{ href: '/dav/Books/', isFolder: true }])
+      .replace(/200 OK(?=<\/d:status><\/d:propstat><\/d:response><\/d:multistatus>)/, '403 Forbidden'),
+  ])('checks the target itself when a parent listing is inconclusive', async (listing) => {
+    const fetchFn = vi.fn<typeof fetch>(async (url, init) => {
+      if (new Headers(init?.headers).get('Depth') === '1') {
+        return new Response(listing, { status: 200 });
+      }
+      const isBooks = new URL(String(url)).pathname === '/dav/Books/';
+      return new Response(buildPropfindListingXml(isBooks ? '/dav/Books/' : '/dav/', []), { status: 207 });
+    });
+    const provider = new WebDavProvider({ baseUrl: 'https://nas.test/dav', booksRootPath: 'Books', fetchFn });
+    await expect(provider.testConnection()).resolves.toBeUndefined();
+    expect(fetchFn.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, init?.method,
+      new Headers(init?.headers).get('Depth')])).toEqual([
+      ['/dav/', 'PROPFIND', '0'], ['/dav/', 'PROPFIND', '1'], ['/dav/Books/', 'PROPFIND', '0'],
+    ]);
+  });
+
+  it('reports access denied at a target the parent listing cannot verify', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async (url, init) => {
+      if (new URL(String(url)).pathname === '/dav/Books/') {
+        return new Response('Forbidden', { status: 403 });
+      }
+      return new Headers(init?.headers).get('Depth') === '1'
+        ? new Response('<html><body>Sign in</body></html>')
+        : new Response(buildPropfindListingXml('/dav/', []), { status: 207 });
+    });
+    const provider = new WebDavProvider({ baseUrl: 'https://nas.test/dav', booksRootPath: 'Books', fetchFn });
+    await expect(provider.testConnection()).rejects.toMatchObject({ code: 'MISSING_PERMISSIONS' });
+    expect(fetchFn.mock.calls.map(([, init]) => init?.method)).toEqual(['PROPFIND', 'PROPFIND', 'PROPFIND']);
   });
 
   it('supports createFolder (MKCOL), uploadFile (PUT), renameEntry (MOVE + Destination + Overwrite: F), deleteEntry, and read-only guard', async () => {

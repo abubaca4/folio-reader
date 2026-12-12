@@ -29,6 +29,7 @@ import {
   navigateTo,
   parseHashRoute,
   resolveStartupRoute,
+  setScrollRestorationForRoute,
 } from './router/hashRouter';
 import { useOverlayBackHandler } from './router/overlayHistory';
 import {
@@ -443,6 +444,7 @@ export function App({
         } catch {
           window.location.hash = targetHash;
         }
+        if (window.location.hash === targetHash) setScrollRestorationForRoute(startupRoute);
       }
     })();
 
@@ -467,16 +469,23 @@ export function App({
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const syncScrollRestoration = () => setScrollRestorationForRoute(parseHashRoute(window.location.hash));
     const onHashChange = () => {
       const nextRoute = parseHashRoute(window.location.hash);
+      setScrollRestorationForRoute(nextRoute);
       setRoute(nextRoute);
       if (nextRoute.name !== 'reader') {
         handleFullscreenChange(false);
       }
     };
+    syncScrollRestoration();
+    window.addEventListener('popstate', syncScrollRestoration);
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('popstate', syncScrollRestoration);
+      window.removeEventListener('hashchange', onHashChange);
+    };
   }, [handleFullscreenChange]);
 
   useEffect(() => {

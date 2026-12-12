@@ -70,7 +70,12 @@ export function clampToScreenSize(width: number, height: number): [number, numbe
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
   const maxWidth = screen.width > 0 ? screen.width / safeScale : width;
   const maxHeight = screen.height > 0 ? screen.height / safeScale : height;
-  return [Math.min(width, maxWidth), Math.min(height, maxHeight)];
+  // Firefox can report the old screen size for part of a fullscreen transition.
+  // Only clamp extreme dimensions from an expanded screenshot viewport.
+  return [
+    width > 2 * screen.width ? Math.min(width, maxWidth) : width,
+    height > 2 * screen.height ? Math.min(height, maxHeight) : height,
+  ];
 }
 
 export function getDocumentViewportHeight(): number {

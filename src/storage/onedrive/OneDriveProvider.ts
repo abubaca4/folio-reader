@@ -23,6 +23,7 @@ const SIMPLE_UPLOAD_LIMIT = 250 * 1024 * 1024;
 const UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024;
 const MAX_FRAGMENT_FAILURES = 3;
 const MAX_SESSION_RECREATIONS = 2;
+const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 export interface OneDriveProviderOptions {
@@ -477,15 +478,30 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
       onProgress?.(file.size, file.size);
       return;
     }
+    let created: { id: string; cleanupEtag?: string };
     try {
-      const created = await this.createEmptyBookFile(parent, file.name, signal);
-      await this.uploadInSession(itemUrl(created.id), file, onProgress, signal);
+      created = await this.createEmptyBookFile(parent, file.name, signal);
     } catch (err) {
       if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
       const existing = await this.getItem('check book upload target', itemPath(parent, file.name), ITEM_FIELDS, signal);
       if (!existing) throw err;
       if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
       await this.uploadInSession(itemUrl(existing.id), file, onProgress, signal);
+      return;
+    }
+
+    const target = itemUrl(created.id);
+    try {
+      await this.uploadInSession(target, file, onProgress, signal);
+    } catch (err) {
+      if (created.cleanupEtag) {
+        // If another client changed the file or the final fragment committed
+        // before its response failed, the original eTag no longer matches.
+        void this.graph('clean up empty upload target', target, {
+          method: 'DELETE', headers: { 'If-Match': created.cleanupEtag },
+        }, 412).then(discard, () => {});
+      }
+      throw err;
     }
   }
 
@@ -497,16 +513,25 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
    * the parent's children collection (the same call folder creation uses)
    * works. The session then replaces the empty file's content.
    */
-  private async createEmptyBookFile(parent: string, fileName: string, signal?: AbortSignal): Promise<DriveItem> {
+  private async createEmptyBookFile(
+    parent: string,
+    fileName: string,
+    signal?: AbortSignal,
+  ): Promise<{ id: string; cleanupEtag?: string }> {
     const response = await this.graph('create book file', `${parent}/children`, {
       method: 'POST', headers: JSON_HEADERS, signal,
       body: JSON.stringify({ name: fileName, file: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
     });
     const created = await response.json().catch(() => null) as DriveItem | null;
-    if (created?.id) return created;
+    if (typeof created?.id === 'string' && created.id) {
+      const confirmedPlaceholder = response.status === 201 && created.name === fileName
+        && created.file && !created.folder && !created.remoteItem && created.size === 0
+        && typeof created.eTag === 'string' && STRONG_ETAG.test(created.eTag);
+      return { id: created.id, cleanupEtag: confirmedPlaceholder ? created.eTag : undefined };
+    }
     const probed = await this.getItem('check created book file', itemPath(parent, fileName), ITEM_FIELDS, signal);
     if (!probed?.id) throw error('UNKNOWN', undefined, 'Created book file was not returned by Graph');
-    return probed;
+    return { id: probed.id };
   }
 
   private async createUploadSession(
@@ -564,19 +589,21 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
           const code = err instanceof CloudStorageError ? err.code : undefined;
           // Graph best practice: retry/resume fragments after 5xx or network
           // failures, and resync via nextExpectedRanges after a 416 (the server
-          // already holds this fragment). A 404 from the status probe means the
+          // already holds this fragment). A 404 from either request means the
           // session expired, so recreate it and restart the file.
-          const retryable = code === 'NETWORK_ERROR' || status === 416 || (status !== undefined && status >= 500);
-          if (!retryable || failures >= MAX_FRAGMENT_FAILURES) throw err;
-          failures++;
-          await abortableDelay(250 * 2 ** (failures - 1), signal);
           let nextOffset: number | null = null;
-          let sessionGone = false;
-          try {
-            nextOffset = await this.uploadSessionNextOffset(url, signal);
-          } catch (statusErr) {
-            if (signal?.aborted || isAbortError(statusErr)) throw statusErr;
-            sessionGone = statusErr instanceof CloudStorageError && statusErr.status === 404;
+          let sessionGone = status === 404;
+          if (!sessionGone) {
+            const retryable = code === 'NETWORK_ERROR' || status === 416 || (status !== undefined && status >= 500);
+            if (!retryable || failures >= MAX_FRAGMENT_FAILURES) throw err;
+            failures++;
+            await abortableDelay(250 * 2 ** (failures - 1), signal);
+            try {
+              nextOffset = await this.uploadSessionNextOffset(url, signal);
+            } catch (statusErr) {
+              if (signal?.aborted || isAbortError(statusErr)) throw statusErr;
+              sessionGone = statusErr instanceof CloudStorageError && statusErr.status === 404;
+            }
           }
           if (sessionGone) {
             if (recreations >= MAX_SESSION_RECREATIONS) throw err;

@@ -236,6 +236,7 @@ export function ReaderView({
 
   const articleFrameRef = useRef<HTMLDivElement>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const stateWriteRef = useRef<Promise<void>>();
   const toastTimerRef = useRef<number | null>(null);
   const bookRef = useRef<BookMetadata | null>(null);
   const bookmarksRef = useRef<BookmarkItem[]>([]);
@@ -252,6 +253,8 @@ export function ReaderView({
   const localUpdatedAtRef = useRef(0);
   const initialAnchorSigRef = useRef<string | null>(null);
   const handledRemoteRef = useRef<BookStateRecord | null>(null);
+  const settledChapterRef = useRef<number | null>(null);
+  const chapterFlushPendingRef = useRef(false);
 
   bookRef.current = book;
   bookmarksRef.current = bookmarks;
@@ -308,7 +311,7 @@ export function ReaderView({
     onMobileCollapsibleChange?.(isMobileCollapsible);
   }, [isMobileCollapsible, onMobileCollapsibleChange]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onDocumentScrollChange?.(isDocumentScroll);
     if (!isDocumentScroll) {
       setDocumentScrollY(0);
@@ -446,7 +449,9 @@ export function ReaderView({
     async (explicitBookmarks?: BookmarkItem[], explicitUpdatedAt?: number) => {
       const activeBook = bookRef.current;
       const loc = locationRef.current;
-      if (!activeBook || !loc || (!unsavedPosition.current && !explicitBookmarks)) return;
+      if (!activeBook || !loc || (!unsavedPosition.current && !explicitBookmarks)) {
+        return stateWriteRef.current;
+      }
       const moved = unsavedPosition.current;
       unsavedPosition.current = false;
       const bms = explicitBookmarks ?? bookmarksRef.current;
@@ -462,24 +467,32 @@ export function ReaderView({
         bookmarkTombstones: bookmarkTombstonesRef.current,
         syncBookId: activeBook.syncBookId,
       };
-      const tx = (await getFolioDB()).transaction(['states', 'books'], 'readwrite');
-      if (!await tx.objectStore('books').get(activeBook.pathHash)) return;
-      const current = await tx.objectStore('states').get(activeBook.pathHash);
-      if (current) {
-        Object.assign(nextState, mergeBookmarks(current, nextState));
-        nextState.perBookOverrides = current.perBookOverrides;
-        nextState.syncBookId ??= current.syncBookId;
-        if (!moved) {
-          nextState.percent = current.percent;
-          nextState.anchor = current.anchor;
+      const write = getFolioDB().then(async (db) => {
+        const tx = db.transaction(['states', 'books'], 'readwrite');
+        if (!await tx.objectStore('books').get(activeBook.pathHash)) return;
+        const current = await tx.objectStore('states').get(activeBook.pathHash);
+        if (current) {
+          Object.assign(nextState, mergeBookmarks(current, nextState));
+          nextState.perBookOverrides = current.perBookOverrides;
+          nextState.syncBookId ??= current.syncBookId;
+          if (!moved) {
+            nextState.percent = current.percent;
+            nextState.anchor = current.anchor;
+          }
         }
+        await tx.objectStore('states').put(nextState);
+        await tx.done;
+        await getCloudSyncEngine()?.markBookStateDirty(activeBook.pathHash);
+        await upsertLocalProgressIndexForBook(activeBook, nextState, { skipMetaWrite: true }).catch(
+          () => {}
+        );
+      });
+      stateWriteRef.current = write;
+      try {
+        await write;
+      } finally {
+        if (stateWriteRef.current === write) stateWriteRef.current = undefined;
       }
-      await tx.objectStore('states').put(nextState);
-      await tx.done;
-      await getCloudSyncEngine()?.markBookStateDirty(activeBook.pathHash);
-      await upsertLocalProgressIndexForBook(activeBook, nextState, { skipMetaWrite: true }).catch(
-        () => {}
-      );
     },
     []
   );
@@ -501,6 +514,8 @@ export function ReaderView({
     setNavHistory([]);
     locationRef.current = null;
     setLocation(null);
+    settledChapterRef.current = null;
+    chapterFlushPendingRef.current = false;
 
     void (async () => {
       try {
@@ -591,6 +606,11 @@ export function ReaderView({
 
     return () => {
       active = false;
+      settledChapterRef.current = null;
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
       void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirty());
     };
   }, [pathHash, persistBookStateNow]);
@@ -629,7 +649,7 @@ export function ReaderView({
     };
   }, [book, chapterIndex, settings.readingMode]);
 
-  // Ensure visibilitychange/pagehide/unmount persist the current position
+  // Ensure visibilitychange/pagehide persist the current position
   // and THEN flush it: the engine's own hidden-flush listener is registered
   // earlier and would otherwise race ahead of this persist, leaving the
   // freshest position queued until the next periodic tick.
@@ -647,26 +667,11 @@ export function ReaderView({
     return () => {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', persistThenFlush);
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-      }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
-      persistThenFlush();
     };
   }, [persistBookStateNow]);
-
-  // Chapter boundary crossed: once the settled position is persisted, push
-  // it promptly (throttled in the engine) instead of waiting for the
-  // periodic tick — other devices then see the new percent right away.
-  const prevChapterSyncRef = useRef<{ pathHash: string | undefined; chapterIndex: number } | null>(null);
-  useEffect(() => {
-    const prev = prevChapterSyncRef.current;
-    prevChapterSyncRef.current = { pathHash, chapterIndex };
-    if (!prev || prev.pathHash !== pathHash || prev.chapterIndex === chapterIndex) return;
-    void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirtyThrottled(30_000));
-  }, [chapterIndex, pathHash, persistBookStateNow]);
 
   const handleLocationChange = useCallback(
     (loc: ReaderLocationUpdate) => {
@@ -677,12 +682,17 @@ export function ReaderView({
       }
 
       const nextSig = getAnchorSignature(loc.anchor);
+      const previousChapter = settledChapterRef.current;
+      if (nextSig) settledChapterRef.current = loc.chapterIndex;
       if (initialAnchorSigRef.current === null && nextSig) {
         initialAnchorSigRef.current = nextSig;
       } else if (nextSig && nextSig !== initialAnchorSigRef.current) {
         unsavedPosition.current = true;
         initialAnchorSigRef.current = nextSig;
         localUpdatedAtRef.current = Math.max(Date.now(), localUpdatedAtRef.current + 1);
+        if (previousChapter !== null && previousChapter !== loc.chapterIndex) {
+          chapterFlushPendingRef.current = true;
+        }
       }
 
       if (saveTimerRef.current !== null) {
@@ -690,7 +700,21 @@ export function ReaderView({
       }
       saveTimerRef.current = window.setTimeout(() => {
         saveTimerRef.current = null;
-        void persistBookStateNow();
+        // Only a rendered location can schedule a chapter flush. The debounce
+        // gives the destination time to settle before its anchor is queued.
+        const flushChapter = chapterFlushPendingRef.current ? locationRef.current?.anchor?.chapterIndex : undefined;
+        const write = persistBookStateNow();
+        if (flushChapter === undefined) {
+          void write;
+          return;
+        }
+        chapterFlushPendingRef.current = false;
+        const activePath = bookRef.current?.pathHash;
+        void write.then(() => {
+          if (flushChapter === settledChapterRef.current && activePath === bookRef.current?.pathHash) {
+            return getCloudSyncEngine()?.flushIfDirtyThrottled(30_000);
+          }
+        });
       }, 450);
     },
     [settings.readingMode, persistBookStateNow]
@@ -736,6 +760,7 @@ export function ReaderView({
       localUpdatedAtRef.current = remote.updatedAt;
       initialAnchorSigRef.current = getAnchorSignature(remote.anchor);
       unsavedPosition.current = false;
+      chapterFlushPendingRef.current = false;
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       setLastSyncAt(Date.now());
       if (previous && samePosition(previous, remote)) return;

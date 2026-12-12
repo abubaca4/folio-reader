@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Column paginated mode is the shipped `master` again (rolled back from the flow rewrite on user request; the flow work through `0.44.14` lives on `feature/flow-paginated`, the older offset attempt on `experiment/paginated-offset-fullscreen`, both preserved locally and on origin). Current fix (`0.43.5`): fullscreen-exit text disappearance — stage measurement now uses the >2×-screen clamp threshold (lagging `screen` reports during Firefox fullscreen transitions no longer truncate page height) and re-measures on window/visualViewport resize and 350ms after `fullscreenchange` settles.
+- **Active Task**: Completed master reader verification and review of all 31 commits from the 0.42.0 baseline through 4a422a8. Keep column pagination. Preserve the independent experiments on `feature/flow-paginated` and `experiment/paginated-offset-fullscreen`.
 
 ## Active Work Plan (File-Level)
+
+- [x] Fix reader navigation on master and audit the changes since 0.42.0.
+  - [x] `src/router/`, `src/components/reader/*ScrollView.tsx`, `ReaderView.tsx` and tests — scope history restoration and remove prolonged scroll polling.
+  - [x] `PaginatedView.tsx`, `src/reader/`, `src/styles/app.css` and tests — preserve text across fullscreen, line and chapter turns using columns.
+  - [x] Review post-0.42.0 changes, address confirmed regressions, update guides and both package files.
+  - [x] Typecheck, watchdog tests, production build and Firefox/Edge regression checks.
 
 - [x] Shortened `AGENTS.md` and added documentation placement rules. Moved contracts to `docs/books.md`, `docs/reader.md` and `docs/cloud-sync.md`. Updated `README.md` and `docs/ROADMAP.md`. Documentation only.
 
@@ -251,6 +257,9 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Last Verified State
 
+- **0.43.14, master**. Reviewed the 31 commits in `655d472..4a422a8`. Restored full-height column pages from the leading character, fixed footnote transitions, EPUB fragments, standalone images and trailing empty pages. Resolve the visible line geometrically when the drawer intercepts a caret probe. Scoped history restoration to reader entries. Both scroll modes now respond to layout and input events without prolonged position polling. Chapter sync waits for the destination state. Fixed grouped Recent actions, catalog flag merges, WebDAV collection checks and OneDrive session expiry and conditional placeholder cleanup.
+- Typecheck, 344 watchdog tests in 29 files and production build passed. Startup JS 252.47 kB raw and 71.20 kB gzip. Firefox and Edge checks included 1280 x 800 and 390 x 844, English and Russian UI across the two browsers, repeated fullscreen, all four page animations, line and chapter turns, both scroll modes, TOC, bookmarks, search, footnotes, Settings Back, synthetic EPUB and the last page of the 8+ MB FB2. The production shell and cached book reloaded offline under `/reader/` in both browsers.
+
 - Agent guide under 32,768 bytes including local workflow instructions. All 70 relative links checked across the guide, README, roadmap and three engineering guides. Typecheck, 312 tests and production build passed.
 
 - **Sync triggers: upload flush, persist-then-flush, timer postponement (`0.43.13`, baseline `4cc28e3`)**: audit after a report where an uploaded book's recalculated percent stayed invisible to a second device until the first PC re-entered the reader and synced. Uploads already marked the book dirty but nothing flushed it (now `flushIfDirty()` after uploads that refreshed history/cache in `CloudBrowserView`); ReaderView `hidden` persisted without flushing and raced the engine's earlier hidden-flush (now persist→flush on hidden/pagehide/unmount); chapter changes now flush throttled at 30s (`flushIfDirtyThrottled`) instead of waiting for the tick; `visible` triggers a throttled `syncIfStale(20s)` pull. The fixed 60s `setInterval` became a self-rescheduling timeout chain reset after every completed sync cycle, so manual/forced syncs postpone the next periodic run by a full interval. `npm run typecheck`, `npm test` (312/312, incl. timer-postponement and throttled-flush regression tests), `npm run build` (250.96 kB / 70.70 kB gzip) passed. Real two-device retest pending.
@@ -324,5 +333,5 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Known Issues & Exact Next Step
 
-- **Known limitations**: Three Zed buffers showed stale TypeScript diagnostics despite the passing on-disk checks; reload from disk before saving. Versioned WebDAV requires strong ETags exposed to the browser. Physical low-end device benchmarks remain outstanding.
-- **Exact Next Step**: Deploy `0.41.0` to the registered GitHub Pages SPA URL. Reconnect, verify the sync probe provisions the app folder and repeat app-folder sync across devices. If it still fails, capture the `[OneDrive]` diagnostic. Test file management after explicit `Files.ReadWrite` consent. OneDrive does not guarantee atomic history writes. Google Drive remains pending.
+- **Known limitations**: Real provider accounts and physical low-end devices were not tested. Settings writes have no atomic version check. OneDrive cannot guarantee atomic history replacement. WebDAV versioned history needs a strong ETag exposed to the browser. Very large individual chapters still require full chapter layout.
+- **Exact Next Step**: On an authorized test deployment, verify sync handoff on two devices, including an upload, a chapter change and switching the catalog flag. Repeat the reader checks on low-end Android hardware. Google Drive remains pending.

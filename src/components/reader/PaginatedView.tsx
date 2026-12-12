@@ -7,6 +7,7 @@ import {
   measureAnchorRect,
   resolveAnchorInContainer,
 } from '@/reader/anchor';
+import { adjacentColumnAnchor, columnAnchorRect, columnTopAnchor, startColumnsAt } from '@/reader/columnLayout';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
 import { clampToScreenSize } from '@/reader/scrollChrome';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
@@ -24,7 +25,7 @@ const COLUMN_GAP = 32;
 
 export interface PaginatedTarget {
   kind: 'start' | 'end' | 'fraction' | 'anchor' | 'fragment';
-    anchorId?: string;
+  anchorId?: string;
   chapterIndex: number;
   fraction?: number;
   anchor?: ReadingAnchor;
@@ -35,6 +36,11 @@ export function measureReaderTarget(container: HTMLElement, target: PaginatedTar
   if (target.kind === 'anchor' && target.anchor) {
     return measureAnchorRect(resolveAnchorInContainer(container, target.anchor));
   }
+  // For a section spanning columns, use its first box instead of the union.
+  return fragmentElement(container, target)?.getClientRects()[0] ?? null;
+}
+
+function fragmentElement(container: HTMLElement, target: PaginatedTarget) {
   if (target.kind !== 'fragment' || !target.anchorId) return null;
   let id = target.anchorId;
   try {
@@ -42,9 +48,17 @@ export function measureReaderTarget(container: HTMLElement, target: PaginatedTar
   } catch {
     // Some books use a literal percent sign in their IDs.
   }
-  const element = container.querySelector(`#${CSS.escape(id)}`);
-  // For a section spanning columns, use its first box rather than the union of all boxes.
-  return element?.getClientRects()[0] ?? null;
+  return container.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+}
+
+function fragmentLocation(element: HTMLElement) {
+  const blockEl = element.closest<HTMLElement>('[data-block]') ?? element.querySelector<HTMLElement>('[data-block]');
+  if (!blockEl) return null;
+  if (!blockEl.contains(element) || blockEl === element) return { blockEl, charOffset: 0 };
+  const prefix = document.createRange();
+  prefix.selectNodeContents(blockEl);
+  prefix.setEndBefore(element);
+  return { blockEl, charOffset: prefix.toString().length };
 }
 
 export interface PaginatedViewProps {
@@ -101,14 +115,12 @@ export function PaginatedView({
   const viewportRef = useRef<HTMLDivElement>(null);
   const columnsRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLSpanElement>(null);
 
   const [layout, setLayout] = useState({ pageWidth: 640, pageHeight: 520, measured: false });
   const [pageIndex, setPageIndex] = useState(0);
-  // Whole-line vertical offset within the current column page (line
-  // stepping): position is (pageIndex, lineOffsetPx), so fullscreen and
-  // resize transitions can preserve the absolute first line exactly.
-  const [lineOffsetPx, setLineOffsetPxState] = useState(0);
+  const [origin, setOrigin] = useState<{ page: number; progress: number; anchor: ReadingAnchor } | null>(null);
+  const restorePrefix = useRef<(() => void) | null>(null);
+  const [geometryRevision, setGeometryRevision] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [animateSlide, setAnimateSlide] = useState(false);
   const [fadeKey, setFadeKey] = useState(0);
@@ -116,20 +128,11 @@ export function PaginatedView({
   const [previewFootnotes, setPreviewFootnotes] = useState<PreviewFootnoteItem[]>([]);
 
   const pageIndexRef = useRef(0);
-  const lineOffsetRef = useRef(0);
   const lastAnchorRef = useRef<ReadingAnchor | null>(null);
   const lineHeightRef = useRef(Math.max(1, fontSize * 1.55));
   const layoutRef = useRef(layout);
-  const chapterIndexRef = useRef(chapter.chapterIndex);
-  const captureAnchorRef = useRef<(() => ReadingAnchor) | null>(null);
-  const layoutSnapshotRef = useRef<{
-    anchor: ReadingAnchor | null;
-    chapterIndex: number;
-  } | null>(null);
-  const layoutSettleTimerRef = useRef<number | null>(null);
   const totalPagesRef = useRef(1);
   const appliedRevisionRef = useRef(-1);
-  const pendingAnchorRef = useRef<PaginatedTarget | null>(null);
   const lastWheelTurnAtRef = useRef(0);
   const latchedPreviewKeyRef = useRef('');
   const touchStateRef = useRef<{
@@ -153,13 +156,6 @@ export function PaginatedView({
   pageIndexRef.current = pageIndex;
   totalPagesRef.current = totalPages;
   layoutRef.current = layout;
-  chapterIndexRef.current = chapter.chapterIndex;
-
-  const setLineOffset = useCallback((px: number) => {
-    const clamped = Math.max(0, px);
-    lineOffsetRef.current = clamped;
-    setLineOffsetPxState(clamped);
-  }, []);
 
   const measureLineHeightPx = useCallback((): number | null => {
     const prose = proseRef.current;
@@ -169,22 +165,11 @@ export function PaginatedView({
   }, []);
 
   const computePageCount = useCallback((): number => {
-    const cols = columnsRef.current;
-    const sentinel = sentinelRef.current;
-    if (!cols) return 1;
-    const stride = Math.max(1, layout.pageWidth + COLUMN_GAP);
-    let fromSentinel = 1;
-    if (sentinel) {
-      const colsRect = cols.getBoundingClientRect();
-      const sentRect = sentinel.getBoundingClientRect();
-      const relX = sentRect.left - colsRect.left;
-      if (Number.isFinite(relX) && relX >= 0) {
-        fromSentinel = Math.max(1, Math.floor(relX / stride) + 1);
-      }
-    }
-    const scrollW = Number.isFinite(cols.scrollWidth) ? cols.scrollWidth : 0;
-    const fromScroll = Math.max(1, Math.round((scrollW + COLUMN_GAP - 4) / stride));
-    return Math.max(fromSentinel, fromScroll);
+    // The prose box spans its column fragments. An inline end marker can
+    // create an empty final column when the last line exactly fills a page.
+    const width = proseRef.current?.getBoundingClientRect().width ?? 0;
+    const stride = layout.pageWidth + COLUMN_GAP;
+    return Math.max(1, Math.round((width + COLUMN_GAP) / stride));
   }, [layout.pageWidth]);
 
   // Resolves an anchor target to (pageIndex, within-page line offset) in
@@ -193,76 +178,68 @@ export function PaginatedView({
   // (relative to the columns box), so this is the sync mechanism used for
   // mode switches and fullscreen/resize preservation.
   const resolveAnchorPosition = useCallback(
-    (target: PaginatedTarget): { page: number; offsetPx: number } | null => {
+    (target: PaginatedTarget) => {
       const prose = proseRef.current;
       const cols = columnsRef.current;
       if (!prose || !cols) return null;
-      const rect = measureReaderTarget(prose, target);
+      const resolved = target.anchor ? resolveAnchorInContainer(prose, target.anchor) : null;
+      const fragment = fragmentElement(prose, target);
+      const rect = resolved ? columnAnchorRect(resolved) : fragment?.getClientRects()[0];
       if (!rect) return null;
       const colsRect = cols.getBoundingClientRect();
-      // Read layout from the ref, not state closure: settle-timer
-      // callbacks captured at an earlier render would otherwise resolve
-      // against the pre-measure default page size (640) and land a page
-      // early on reopen.
       const curLayout = layoutRef.current;
       const stride = curLayout.pageWidth + COLUMN_GAP;
       const page = Math.max(0, Math.floor((rect.left - colsRect.left + 2) / stride));
       const offsetPx = Math.max(0, Math.min(Math.max(0, curLayout.pageHeight - 1), rect.top - colsRect.top));
-      return { page, offsetPx };
+      return { page, offsetPx, location: fragment ? fragmentLocation(fragment) : resolved };
     },
     []
   );
 
-  const delayedMeasureRef = useRef<number | null>(null);
-  const measureStageRef = useRef<() => void>(() => {});
-
-  const cancelLayoutSnapshot = useCallback(() => {
-    layoutSnapshotRef.current = null;
-    if (layoutSettleTimerRef.current !== null) {
-      window.clearTimeout(layoutSettleTimerRef.current);
-      layoutSettleTimerRef.current = null;
-    }
-    if (delayedMeasureRef.current !== null) {
-      window.clearTimeout(delayedMeasureRef.current);
-      delayedMeasureRef.current = null;
-    }
+  const resetOrigin = useCallback(() => {
+    restorePrefix.current?.();
+    restorePrefix.current = null;
+    setOrigin(null);
   }, []);
 
-  // (Forced column breaks before the anchor block were tried here:
-  // Firefox rejects `break-before: column` outright, so the behavior
-  // would differ per engine — canonical landing is used unconditionally.)
+  useLayoutEffect(() => () => {
+    restorePrefix.current?.();
+    restorePrefix.current = null;
+  }, [chapter]);
 
-  // Applies the pre-transition anchor snapshot once the stage size has
-  // settled: land at the START of the canonical page containing the
-  // anchor line in the new layout (browser column breaks from the
-  // chapter start at the new page height), so the page is full and the
-  // anchor line sits in its upper part. (Forced breaks before the anchor
-  // block were tried to also keep the anchor at the top: Firefox
-  // rejects `break-before: column`, so columns cannot re-form from the
-  // anchor there — canonical landing is used unconditionally.)
-  // A pending initial-navigation anchor outranks the snapshot: the
-  // snapshot's emit-based anchor may describe the wrong (pre-resolve)
-  // page landed with the default layout.
-  const applyLayoutSnapshot = useCallback(() => {
-    const snap = layoutSnapshotRef.current;
-    layoutSnapshotRef.current = null;
-    if (!snap || snap.chapterIndex !== chapter.chapterIndex) return;
-    const anchor = pendingAnchorRef.current?.anchor ?? snap.anchor ?? lastAnchorRef.current;
-    if (!anchor) return;
-    const resolved = resolveAnchorPosition({
-      kind: 'anchor',
-      anchor,
-      chapterIndex: chapter.chapterIndex,
-      revision: appliedRevisionRef.current,
-    });
-    if (resolved) {
-      const count = computePageCount();
-      setTotalPages(count);
-      totalPagesRef.current = count;
-      setPageIndex(Math.min(Math.max(0, count - 1), resolved.page));
-      setLineOffset(0);
+  // Rebuild columns from the exact leading character. The hidden prefix remains
+  // searchable and is restored before resolving a new chapter-relative target.
+  const position = useCallback((target: PaginatedTarget) => {
+    resetOrigin();
+    setAnimateSlide(false);
+    const prose = proseRef.current;
+    let count = computePageCount();
+    let page = 0;
+    if (target.kind === 'end') page = count - 1;
+    else if (target.kind === 'fraction') {
+      page = Math.round(Math.max(0, Math.min(1, target.fraction ?? 0)) * (count - 1));
+    } else if (target.kind === 'anchor' || target.kind === 'fragment') {
+      const resolved = resolveAnchorPosition(target);
+      page = Math.min(count - 1, resolved?.page ?? 0);
+      if (prose && resolved?.location &&
+          (resolved.offsetPx > lineHeightRef.current / 2 || (target.anchor?.charOffset ?? 0) > 0)) {
+        const { blockEl, charOffset } = resolved.location;
+        if (blockEl && (charOffset > 0 || blockEl !== prose.querySelector('[data-block]'))) {
+          const anchor = buildAnchorFromBlock(chapter, blockEl, charOffset, target.anchor?.globalPercent ?? 0);
+          restorePrefix.current = startColumnsAt(prose, blockEl, charOffset);
+          const progress = page + (resolved.offsetPx > lineHeightRef.current / 2
+            ? resolved.offsetPx / layoutRef.current.pageHeight : 0);
+          setOrigin({ page, progress, anchor });
+          page = 0;
+          count = computePageCount();
+        }
+      }
     }
-  }, [chapter.chapterIndex, computePageCount, resolveAnchorPosition, setLineOffset]);
+    setPageIndex(page);
+    pageIndexRef.current = page;
+    setTotalPages(count);
+    totalPagesRef.current = count;
+  }, [chapter, computePageCount, resetOrigin, resolveAnchorPosition]);
 
   const measureStage = useCallback(() => {
     const stage = stageRef.current;
@@ -280,59 +257,13 @@ export function PaginatedView({
     const [rawW, rawH] = clampToScreenSize(fallbackW, fallbackH);
     const nextW = Math.max(240, Math.floor(rawW - padX));
     const nextH = Math.max(180, Math.floor(rawH - padY));
-    const prev = layoutRef.current;
-    const nextLineHeight = measureLineHeightPx() ?? lineHeightRef.current;
-    const dimsChanged = prev.measured && (nextW !== prev.pageWidth || nextH !== prev.pageHeight);
-    const lineHeightChanged = nextLineHeight !== lineHeightRef.current;
-    if (dimsChanged || lineHeightChanged) {
-      // Capture the pre-transition anchor once (settled emit anchor
-      // preferred: a fresh capture here runs after the resize layout
-      // committed, where the viewport top has already moved), then
-      // re-resolve it a single time after the size settles.
-      if (!layoutSnapshotRef.current) {
-        layoutSnapshotRef.current = {
-          anchor: lastAnchorRef.current ?? captureAnchorRef.current?.() ?? null,
-          chapterIndex: chapterIndexRef.current,
-        };
-      }
-      if (layoutSettleTimerRef.current !== null) {
-        window.clearTimeout(layoutSettleTimerRef.current);
-      }
-      layoutSettleTimerRef.current = window.setTimeout(() => {
-        layoutSettleTimerRef.current = null;
-        applyLayoutSnapshot();
-      }, 180);
-      // Intermediate sizes during transitions (window resize, chrome
-      // show/hide) can be measured before the stage settles; one delayed
-      // re-measure converges to the final size instead of sticking at
-      // the intermediate column height (half-empty pages).
-      if (delayedMeasureRef.current !== null) {
-        window.clearTimeout(delayedMeasureRef.current);
-      }
-      delayedMeasureRef.current = window.setTimeout(() => {
-        delayedMeasureRef.current = null;
-        measureStageRef.current();
-      }, 350);
-    } else if (layoutSnapshotRef.current) {
-      // Snapshot already pending: restart its settle timer with the
-      // CURRENT applyLayoutSnapshot closure (layout may have been
-      // re-measured since the timer was set).
-      if (layoutSettleTimerRef.current !== null) {
-        window.clearTimeout(layoutSettleTimerRef.current);
-      }
-      layoutSettleTimerRef.current = window.setTimeout(() => {
-        layoutSettleTimerRef.current = null;
-        applyLayoutSnapshot();
-      }, 180);
-    }
-    lineHeightRef.current = nextLineHeight;
+    lineHeightRef.current = measureLineHeightPx() ?? lineHeightRef.current;
     setLayout((prevLayout) =>
       prevLayout.measured && prevLayout.pageWidth === nextW && prevLayout.pageHeight === nextH
         ? prevLayout
         : { pageWidth: nextW, pageHeight: nextH, measured: true }
     );
-  }, [applyLayoutSnapshot, measureLineHeightPx]);
-  measureStageRef.current = measureStage;
+  }, [measureLineHeightPx]);
 
   useLayoutEffect(() => {
     measureStage();
@@ -376,79 +307,39 @@ export function PaginatedView({
     };
   }, [measureStage, layoutSignature]);
 
-  useEffect(() => {
-    return () => cancelLayoutSnapshot();
-  }, [cancelLayoutSnapshot]);
-
-  // Measure pages & apply target position when chapter, layout, font size, or navigation target changes.
   useLayoutEffect(() => {
-    const count = computePageCount();
-    setTotalPages(count);
-    totalPagesRef.current = count;
-
-    if (!layout.measured) {
-      return;
-    }
-
-    let nextPage = Math.min(pageIndexRef.current, count - 1);
-    let nextOffset = Math.min(lineOffsetRef.current, Math.max(0, layout.pageHeight - 1));
-    if (
-      initialTarget.chapterIndex === chapter.chapterIndex &&
-      appliedRevisionRef.current !== initialTarget.revision
-    ) {
+    if (!layout.measured || initialTarget.chapterIndex !== chapter.chapterIndex) return;
+    const fresh = appliedRevisionRef.current !== initialTarget.revision;
+    if (fresh) {
       appliedRevisionRef.current = initialTarget.revision;
-      setAnimateSlide(false);
-      if (initialTarget.kind === 'end') {
-        pendingAnchorRef.current = null;
-        nextPage = Math.max(0, count - 1);
-        nextOffset = 0;
-      } else if (initialTarget.kind === 'fraction') {
-        pendingAnchorRef.current = null;
-        const frac = Math.max(0, Math.min(1, initialTarget.fraction ?? 0));
-        nextPage = count <= 1 ? 0 : Math.min(count - 1, Math.round(frac * (count - 1)));
-        nextOffset = 0;
-      } else if (initialTarget.kind === 'anchor' || initialTarget.kind === 'fragment') {
-        pendingAnchorRef.current = initialTarget;
-        const resolved = resolveAnchorPosition(initialTarget);
-        nextPage = resolved !== null ? Math.min(count - 1, resolved.page) : 0;
-        nextOffset = resolved !== null ? resolved.offsetPx : 0;
-      } else {
-        pendingAnchorRef.current = null;
-        nextPage = 0;
-        nextOffset = 0;
-      }
-    } else if (
-      pendingAnchorRef.current &&
-      pendingAnchorRef.current.revision === initialTarget.revision &&
-      initialTarget.chapterIndex === chapter.chapterIndex
-    ) {
-      // Re-resolve anchor if stage height/width settled (e.g., ResizeObserver or footnote preview bar)
-      // before any manual page turn occurred.
-      const resolved = resolveAnchorPosition(pendingAnchorRef.current);
-      if (resolved !== null) {
-        nextPage = Math.min(count - 1, resolved.page);
-        nextOffset = resolved.offsetPx;
-      }
+      lastAnchorRef.current = null;
     }
+    const anchor = lastAnchorRef.current;
+    position(anchor && anchor.chapterIndex === chapter.chapterIndex
+      ? { ...initialTarget, kind: 'anchor', anchor }
+      : initialTarget);
+  }, [chapter, layout, layoutSignature, fontSize, initialTarget.revision, position, geometryRevision]);
 
-    setPageIndex(nextPage);
-    pageIndexRef.current = nextPage;
-    setLineOffset(nextOffset);
-  }, [chapter, layout.measured, layout.pageWidth, layout.pageHeight, fontSize, layoutSignature, initialTarget, computePageCount, resolveAnchorPosition, setLineOffset]);
-
-  // Hydrate inline images and re-measure totalPages once images finish loading.
+  // Coalesce late image/font measurements without polling or moving the page
+  // after ordinary turns. Keep the same prose DOM for the lifetime of a chapter.
   useEffect(() => {
     const prose = proseRef.current;
     if (!prose) return;
-    return hydrateChapterImages(prose, book.pathHash, () => {
-      const count = computePageCount();
-      setTotalPages(count);
-      totalPagesRef.current = count;
-      if (pageIndexRef.current >= count) {
-        setPageIndex(Math.max(0, count - 1));
-      }
-    });
-  }, [book.pathHash, chapter, computePageCount]);
+    let frame = 0;
+    const invalidate = () => {
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        setGeometryRevision(v => v + 1);
+      });
+    };
+    document.fonts?.addEventListener?.('loadingdone', invalidate);
+    const dispose = hydrateChapterImages(prose, book.pathHash, invalidate);
+    return () => {
+      dispose();
+      document.fonts?.removeEventListener?.('loadingdone', invalidate);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [book.pathHash, chapter]);
 
   // Detect footnotes visible on the current page for the bottom preview bar (Paginated Mode ONLY).
   useEffect(() => {
@@ -459,7 +350,11 @@ export function PaginatedView({
       return;
     }
 
-    const previewKey = `${chapter.chapterIndex}:${pageIndex}:${layout.pageWidth}:${layout.pageHeight}:${fontSize}`;
+    // Removing the preview changes the page height. Wait for the destination
+    // anchor first so resizing cannot take us back to the page we just left.
+    if (animateSlide && cols.getAnimations?.().some(a => a.playState === 'running')) return;
+
+    const previewKey = `${chapter.chapterIndex}:${origin?.anchor.blockIndex}:${origin?.anchor.charOffset}:${pageIndex}:${layout.pageWidth}:${layout.pageHeight}:${fontSize}`;
     const stride = layout.pageWidth + COLUMN_GAP;
     const colsRect = cols.getBoundingClientRect();
     const links = prose.querySelectorAll<HTMLAnchorElement>('a[data-footnote]');
@@ -469,6 +364,7 @@ export function PaginatedView({
     links.forEach((link) => {
       const rects = link.getClientRects();
       const firstRect = rects[0] ?? link.getBoundingClientRect();
+      if (!rects.length && link.closest("[hidden]")) return;
       if (!firstRect || (firstRect.width === 0 && firstRect.height === 0)) return;
       const colIdx = Math.floor((firstRect.left - colsRect.left + 2) / stride);
       if (colIdx === pageIndex) {
@@ -520,7 +416,13 @@ export function PaginatedView({
     return () => {
       active = false;
     };
-  }, [book.pathHash, chapter, pageIndex, layout.pageWidth, layout.pageHeight, fontSize]);
+  }, [book.pathHash, chapter, pageIndex, layout.pageWidth, layout.pageHeight, fontSize, origin, geometryRevision, animateSlide]);
+
+  const chapterFraction = useCallback((idx: number, count: number) => {
+    const prefix = origin?.progress ?? 0;
+    if (count + prefix <= 1) return 0;
+    return (idx + prefix) / (count + prefix - 1);
+  }, [origin]);
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor => {
     const prose = proseRef.current;
@@ -528,8 +430,9 @@ export function PaginatedView({
     const cols = columnsRef.current;
     const count = Math.max(1, totalPagesRef.current);
     const idx = Math.min(pageIndexRef.current, count - 1);
-    const fraction = count <= 1 ? 0 : idx / (count - 1);
+    const fraction = chapterFraction(idx, count);
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
+    if (origin && idx === 0) return { ...origin.anchor, globalPercent };
 
     if (prose && viewport) {
       let prevTransition: string | null = null;
@@ -539,12 +442,8 @@ export function PaginatedView({
         void cols.offsetHeight;
       }
       try {
-        return capturePaginatedAnchor(
-          prose,
-          viewport.getBoundingClientRect(),
-          chapter,
-          globalPercent
-        );
+        const rect = viewport.getBoundingClientRect();
+        return columnTopAnchor(prose, rect, capturePaginatedAnchor(prose, rect, chapter, globalPercent));
       } finally {
         if (cols && prevTransition !== null) {
           cols.style.transition = prevTransition;
@@ -554,10 +453,9 @@ export function PaginatedView({
 
     const dummy = document.createElement('div');
     return buildAnchorFromBlock(chapter, dummy, 0, globalPercent);
-  }, [chapter, metrics]);
+  }, [chapter, metrics, chapterFraction, origin]);
 
   useLayoutEffect(() => {
-    captureAnchorRef.current = captureCurrentAnchor;
     if (!anchorCaptureRef) return;
     anchorCaptureRef.current = captureCurrentAnchor;
     return () => {
@@ -578,9 +476,7 @@ export function PaginatedView({
     }
     const count = Math.max(1, totalPagesRef.current);
     const idx = Math.min(pageIndexRef.current, count - 1);
-    const pageH = Math.max(1, layoutRef.current.pageHeight || 520);
-    const fraction =
-      count <= 1 ? 0 : Math.min(1, (idx + Math.min(1, lineOffsetRef.current / pageH)) / (count - 1));
+    const fraction = chapterFraction(idx, count);
     const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, fraction);
     const anchor = captureCurrentAnchor();
     lastAnchorRef.current = anchor;
@@ -590,25 +486,37 @@ export function PaginatedView({
       chapterTitle: chapter.title,
       chapterFraction: fraction,
       globalPercent,
-      pageInChapter: idx + 1,
-      totalPagesInChapter: count,
+      pageInChapter: (origin?.page ?? 0) + idx + 1,
+      totalPagesInChapter: (origin?.page ?? 0) + count,
       anchor,
     });
-  }, [captureCurrentAnchor, chapter, metrics, onLocationChange]);
+  }, [captureCurrentAnchor, chapter, metrics, onLocationChange, origin, chapterFraction]);
 
-  // Emit location update & capture ReadingAnchor on settled page change.
-  // lineOffsetPx included: line steps must refresh the cached anchor,
-  // otherwise a later resize/fullscreen snapshot resolves from the
-  // stale page-top anchor and loses the within-page line position.
-  useEffect(() => {
-    if (!layout.measured) return;
+  useLayoutEffect(() => {
+    if (!layout.measured || pageIndex !== pageIndexRef.current || totalPages !== totalPagesRef.current ||
+        !!origin !== !!restorePrefix.current) return;
     emitCurrentLocation();
-  }, [layout.measured, pageIndex, lineOffsetPx, totalPages, emitCurrentLocation]);
+  }, [layout, pageIndex, origin, totalPages, emitCurrentLocation]);
+
+  const moveLines = useCallback((steps: number, previousPage = false) => {
+    const prose = proseRef.current;
+    const cols = columnsRef.current;
+    if (!prose || !cols) return;
+    const current = captureCurrentAnchor();
+    if (steps < 0) resetOrigin();
+    const next = adjacentColumnAnchor(prose, cols, current, layoutRef.current.pageWidth + COLUMN_GAP, steps, previousPage);
+    if (next) {
+      position({ ...initialTarget, kind: 'anchor', anchor: next });
+    } else if (steps < 0 && (pageIndexRef.current > 0 || origin)) {
+      position({ ...initialTarget, kind: 'start' });
+    } else {
+      const index = chapter.chapterIndex + Math.sign(steps);
+      if (index >= 0 && index < book.chapterCount) onRequestChapter(index, steps < 0);
+    }
+  }, [book.chapterCount, captureCurrentAnchor, chapter.chapterIndex, initialTarget, onRequestChapter, origin, position, resetOrigin]);
 
   const turnPage = useCallback(
     (direction: 'prev' | 'next') => {
-      pendingAnchorRef.current = null;
-      cancelLayoutSnapshot();
       if (direction === 'next') {
         if (pageIndexRef.current < totalPagesRef.current - 1) {
           setAnimateSlide(animation === 'slide');
@@ -617,7 +525,6 @@ export function PaginatedView({
             setCoverTurn((prev) => ({ dir: 'next', seq: (prev?.seq ?? 0) + 1 }));
           }
           setPageIndex((p) => Math.min(totalPagesRef.current - 1, p + 1));
-          setLineOffset(0);
         } else if (chapter.chapterIndex < book.chapterCount - 1) {
           onRequestChapter(chapter.chapterIndex + 1, false);
         }
@@ -629,58 +536,17 @@ export function PaginatedView({
             setCoverTurn((prev) => ({ dir: 'prev', seq: (prev?.seq ?? 0) + 1 }));
           }
           setPageIndex((p) => Math.max(0, p - 1));
-          setLineOffset(0);
+        } else if (origin) {
+          moveLines(-1, true);
         } else if (chapter.chapterIndex > 0) {
           onRequestChapter(chapter.chapterIndex - 1, true);
         }
       }
     },
-    [animation, book.chapterCount, cancelLayoutSnapshot, chapter.chapterIndex, onRequestChapter, setLineOffset]
+    [animation, book.chapterCount, chapter.chapterIndex, onRequestChapter, origin, moveLines]
   );
 
-  // One-line stepping within/across pages: the offset carries across page
-  // boundaries (next line after the page bottom is the next page's first
-  // line), and chapter boundaries cross at the ends.
-  const stepLine = useCallback(
-    (deltaLines: number) => {
-      pendingAnchorRef.current = null;
-      cancelLayoutSnapshot();
-      setAnimateSlide(false);
-      const pageH = Math.max(1, layoutRef.current.pageHeight || 520);
-      const lh = measureLineHeightPx() ?? lineHeightRef.current;
-      lineHeightRef.current = lh;
-      let page = pageIndexRef.current;
-      let off = lineOffsetRef.current + deltaLines * lh;
-      while (off >= pageH) {
-        if (page < totalPagesRef.current - 1) {
-          page += 1;
-          off -= pageH;
-        } else if (chapter.chapterIndex < book.chapterCount - 1) {
-          onRequestChapter(chapter.chapterIndex + 1, false);
-          return;
-        } else {
-          off = pageH - lh;
-          break;
-        }
-      }
-      while (off < 0) {
-        if (page > 0) {
-          page -= 1;
-          off += pageH;
-        } else if (chapter.chapterIndex > 0) {
-          onRequestChapter(chapter.chapterIndex - 1, true);
-          return;
-        } else {
-          off = 0;
-          break;
-        }
-      }
-      setPageIndex(page);
-      pageIndexRef.current = page;
-      setLineOffset(off);
-    },
-    [book.chapterCount, cancelLayoutSnapshot, chapter.chapterIndex, measureLineHeightPx, onRequestChapter, setLineOffset]
-  );
+  const stepLine = moveLines;
 
   // Handle imperative page turn requests (keyboard shortcuts / toolbar / tap zones).
   const handledTurnSeqRef = useRef(turnRequest?.seq ?? 0);
@@ -880,7 +746,11 @@ export function PaginatedView({
   };
 
   const stride = layout.pageWidth + COLUMN_GAP;
-  const fadeClass = animation === 'fade' && fadeKey > 0 ? 'paginated-fade-enter' : '';
+  useLayoutEffect(() => {
+    if (fadeKey && animation === 'fade') {
+      viewportRef.current?.animate?.([{ opacity: 0.28 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' });
+    }
+  }, [fadeKey, animation]);
 
   return (
     <div class="paginated-shell" data-testid="paginated-reader">
@@ -896,9 +766,8 @@ export function PaginatedView({
         onTouchCancel={longPress.handleTouchEnd}
       >
         <div
-          key={fadeClass ? fadeKey : 'static'}
           ref={viewportRef}
-          class={`paginated-viewport ${fadeClass}`}
+          class="paginated-viewport"
           data-testid="paginated-viewport"
           style={{
             width: `${layout.pageWidth}px`,
@@ -914,6 +783,7 @@ export function PaginatedView({
             onTransitionEnd={(e) => {
               if (e.target === e.currentTarget && e.propertyName === 'transform') {
                 emitCurrentLocation();
+                setAnimateSlide(false);
               }
             }}
             style={{
@@ -921,7 +791,7 @@ export function PaginatedView({
               height: `${layout.pageHeight}px`,
               columnWidth: `${layout.pageWidth}px`,
               columnGap: `${COLUMN_GAP}px`,
-              transform: `translate3d(-${pageIndex * stride}px, ${-lineOffsetPx}px, 0)`,
+              transform: `translate3d(-${pageIndex * stride}px, 0px, 0)`,
             }}
           >
             <div
@@ -932,9 +802,6 @@ export function PaginatedView({
                 __html: chapter.html || `<p data-block="0">${t('reader.emptyChapter')}</p>`,
               }}
             />
-            <span ref={sentinelRef} class="paginated-end-sentinel" aria-hidden="true">
-              &#8203;
-            </span>
           </div>
 
           {animation === 'cover' && coverTurn && (

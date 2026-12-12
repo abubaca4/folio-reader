@@ -224,6 +224,29 @@ export function capturePaginatedAnchor(
   };
 }
 
+// A drawer or another overlay intercepts caret hit testing. Resolve the first
+// visible line from text geometry instead of estimating a fraction of a word.
+function firstVisibleTextOffset(block: HTMLElement, top: number): number {
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const range = block.ownerDocument.createRange();
+  let base = 0;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    let lo = 0;
+    let hi = node.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      range.setStart(node, mid);
+      range.setEnd(node, mid + 1);
+      if (range.getBoundingClientRect().bottom <= top + 4) lo = mid + 1;
+      else hi = mid;
+    }
+    while (lo < node.length && /\s/.test(node.data[lo]!)) lo++;
+    if (lo < node.length) return base + lo;
+    base += node.length;
+  }
+  return 0;
+}
+
 export function captureVerticalAnchor(
   container: HTMLElement,
   topBoundaryY: number,
@@ -233,22 +256,28 @@ export function captureVerticalAnchor(
   const doc = container.ownerDocument;
   const containerRect = container.getBoundingClientRect();
   const probeXs = [
+    // Paginated reflow starts at this exact offset. Prefer the line edge
+    // so switching from a scroll view cannot cut off its first word.
+    containerRect.left + 0.5,
     containerRect.left + Math.min(48, Math.max(12, containerRect.width * 0.2)),
     containerRect.left + Math.min(112, Math.max(24, containerRect.width * 0.4)),
   ];
   for (const dy of [8, 18, 30, 44]) {
     for (const probeX of probeXs) {
       const caret = caretOffsetFromPoint(doc, probeX, topBoundaryY + dy);
-      if (caret && container.contains(caret.node)) {
-        const parentEl =
-          caret.node.nodeType === Node.ELEMENT_NODE
-            ? (caret.node as Element)
-            : caret.node.parentElement;
-        const blockEl = parentEl?.closest('[data-block]');
+      if (caret?.node.nodeType === Node.TEXT_NODE && container.contains(caret.node)) {
+        const blockEl = caret.node.parentElement?.closest('[data-block]');
         if (blockEl && container.contains(blockEl)) {
           const rect = blockEl.getBoundingClientRect();
           if (rect.bottom > topBoundaryY + 2 || (rect.width === 0 && rect.height === 0)) {
-            const offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
+            let offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
+            if (probeX !== probeXs[0]) {
+              // An inset probe can land inside a word. Bound the rewind for
+              // unspaced scripts and very large text nodes.
+              const text = blockEl.textContent ?? '';
+              const word = text.slice(Math.max(0, offset - 48), offset).match(/(?:^|\s)(\S+)$/)?.[1];
+              if (word && word.length < 48) offset -= word.length;
+            }
             return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
           }
         }
@@ -261,13 +290,8 @@ export function captureVerticalAnchor(
     const rect = block.getBoundingClientRect();
     if (rect.height === 0 && block.tagName !== 'HR') continue;
     if (rect.bottom > topBoundaryY + 4) {
-      const text = block.textContent ?? '';
-      let approxOffset = 0;
-      if (rect.top < topBoundaryY && rect.height > 8 && text.length > 0) {
-        const clippedFrac = Math.max(0, Math.min(1, (topBoundaryY - rect.top) / rect.height));
-        approxOffset = Math.floor(clippedFrac * text.length);
-      }
-      return buildAnchorFromBlock(chapter, block, approxOffset, globalPercent);
+      const offset = rect.top < topBoundaryY ? firstVisibleTextOffset(block, topBoundaryY) : 0;
+      return buildAnchorFromBlock(chapter, block, offset, globalPercent);
     }
   }
 

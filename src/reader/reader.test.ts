@@ -32,6 +32,7 @@ import {
   putBookState,
   putChaptersBatch,
   putCustomAsset,
+  putFootnotesBatch,
   resetFolioDBForTests,
   resetSettingsMemoryFallbackForTests,
   saveReaderSettings,
@@ -352,12 +353,7 @@ describe('reader metrics, anchoring, search & settings', () => {
         const tx = m ? Number.parseInt(m[1]!, 10) : 0;
         return new DOMRect(tx, 0, 1564, 400);
       }
-      if (el.classList.contains('paginated-end-sentinel')) {
-        const cols = el.closest('[data-testid="paginated-columns"]') as HTMLElement | null;
-        const m = cols?.style.transform.match(/translate3d\((-?\d+)px/);
-        const tx = m ? Number.parseInt(m[1]!, 10) : 0;
-        return new DOMRect(tx + 1064, 300, 1, 1);
-      }
+      if (el.classList.contains('paginated-prose')) return new DOMRect(0, 0, 1564, 400);
       const blockIdxAttr = el.getAttribute('data-block');
       if (blockIdxAttr !== null) {
         const idx = Number.parseInt(blockIdxAttr, 10);
@@ -542,8 +538,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       if (testId === 'paginated-columns') {
         return new DOMRect(0, 0, 2344, 600);
       }
-      if (this.classList.contains('paginated-end-sentinel')) {
-        return new DOMRect(1584, 300, 1, 1);
+      if (this.classList.contains('paginated-prose')) {
+        return new DOMRect(0, 0, 2344, 600);
       }
       return new DOMRect(0, 0, 760, 600);
     };
@@ -845,6 +841,10 @@ describe('reader metrics, anchoring, search & settings', () => {
         host
       );
 
+      // Escape must work in the first frame, before passive effects run.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      onClose.mockClear();
       const body = host.querySelector('[data-testid="footnote-modal-body"]') as HTMLElement;
       Object.defineProperty(body, 'clientHeight', { value: 200, configurable: true });
       Object.defineProperty(body, 'scrollHeight', { value: 600, configurable: true });
@@ -2184,6 +2184,53 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
+  it('counts only prose columns and keeps the preview until a slide has landed', async () => {
+    const book = makeMeta({ pathHash: 'slide-note', chapterCount: 1, chapterWeights: [120] });
+    const chapter: ChapterRecord = {
+      pathHash: book.pathHash, chapterIndex: 0, chapterId: 'ch-0', title: 'Notes',
+      html: '<p data-block="0">Text <a data-footnote="n">1</a></p><p data-block="1">Last line</p>',
+      charCount: 120, cumulativeCharOffset: 0, blockCount: 2,
+    };
+    await putFootnotesBatch([{ pathHash: book.pathHash, noteId: 'n', title: '1', html: '<p>Note</p>' }]);
+    const host = document.body.appendChild(document.createElement('div'));
+    const location = vi.fn();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('paginated-prose')) return new DOMRect(0, 0, 1032, 400);
+      if (this.classList.contains('paginated-end-sentinel')) return new DOMRect(1064, 0, 1, 1);
+      return new DOMRect(0, 0, 500, 400);
+    });
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+      return [this.getBoundingClientRect()] as unknown as DOMRectList;
+    });
+    const props = {
+      book, chapter, metrics: buildChapterMetrics(book), fontSize: 18, animation: 'slide' as const,
+      initialTarget: { kind: 'start' as const, chapterIndex: 0, revision: 1 },
+      enableTapZones: false, enableSwipe: false, enablePinchZoom: false,
+      onRequestChapter: vi.fn(), onLocationChange: location, onOpenFootnote: vi.fn(),
+      onTapZone: vi.fn(), onFontSizeChange: vi.fn(),
+    };
+    try {
+      render(h(PaginatedView, { ...props, turnRequest: null }), host);
+      const preview = () => host.querySelector('.paginated-footnote-preview');
+      await vi.waitFor(() => expect(preview()?.textContent).toContain('Note'));
+      expect(location).toHaveBeenLastCalledWith(expect.objectContaining({ totalPagesInChapter: 2 }));
+      const columns = host.querySelector<HTMLElement>('.paginated-columns')!;
+      const animations = vi.fn().mockReturnValue([{ playState: 'running' }]);
+      columns.getAnimations = animations;
+      render(h(PaginatedView, { ...props, turnRequest: { direction: 'next', seq: 1 } }), host);
+      await vi.waitFor(() => expect(columns.style.transform).toContain('-532px'));
+      expect(preview()).not.toBeNull();
+      animations.mockReturnValue([]);
+      columns.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'transform' }));
+      await vi.waitFor(() => expect(preview()).toBeNull());
+      expect(location).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 2, chapterFraction: 1 }));
+    } finally {
+      render(null, host);
+      host.remove();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('supports AlReader-style Page Flip (Cover) animation on Paginated turns', async () => {
     const meta = makeMeta({ pathHash: 'cover-anim-book', chapterCount: 1, chapterWeights: [1024] });
     const chapter: ChapterRecord = {
@@ -2206,8 +2253,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       if (el.getAttribute?.('data-testid') === 'paginated-columns') {
         return new DOMRect(0, 0, 1564, 400);
       }
-      if (el.classList?.contains('paginated-end-sentinel')) {
-        return new DOMRect(1064, 300, 1, 1);
+      if (el.classList?.contains('paginated-prose')) {
+        return new DOMRect(0, 0, 1564, 400);
       }
       return new DOMRect(0, 0, 460, 40);
     };

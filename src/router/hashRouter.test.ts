@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatHashRoute, parseHashRoute, resolveStartupRoute } from './hashRouter';
+import {
+  formatHashRoute,
+  navigateTo,
+  parseHashRoute,
+  resolveStartupRoute,
+  setScrollRestorationForRoute,
+} from './hashRouter';
 import {
   getActiveOverlayCountForTests,
   pushOverlayHistoryEntry,
@@ -22,6 +28,37 @@ describe('hashRouter', () => {
     expect(formatHashRoute({ name: 'settings' })).toBe('#/settings');
     expect(formatHashRoute({ name: 'reader' })).toBe('#/reader');
     expect(formatHashRoute({ name: 'reader', pathHash: 'deadbeef' })).toBe('#/reader/deadbeef');
+  });
+
+  it('assigns manual restoration to reader entries and preserves native restoration on other routes', () => {
+    const original = Object.getOwnPropertyDescriptor(window.history, 'scrollRestoration');
+    let restoration: ScrollRestoration = 'auto';
+    const entries: [string, ScrollRestoration][] = [];
+    Object.defineProperty(window.history, 'scrollRestoration', {
+      configurable: true,
+      get: () => restoration,
+      set: (mode: ScrollRestoration) => {
+        restoration = mode;
+        entries.push([window.location.hash, mode]);
+      },
+    });
+    try {
+      window.history.replaceState({}, '', '#/settings');
+      navigateTo({ name: 'reader', pathHash: 'test-book' });
+      expect(entries).toEqual([['#/reader/test-book', 'manual']]);
+      navigateTo({ name: 'settings' });
+      expect(entries.at(-1)).toEqual(['#/settings', 'auto']);
+
+      for (const hash of ['#/library', '#/cloud/test?path=books']) {
+        restoration = 'manual';
+        window.history.replaceState({}, '', hash);
+        setScrollRestorationForRoute(parseHashRoute(hash));
+        expect(entries.at(-1)).toEqual([hash, 'auto']);
+      }
+    } finally {
+      if (original) Object.defineProperty(window.history, 'scrollRestoration', original);
+      else Reflect.deleteProperty(window.history, 'scrollRestoration');
+    }
   });
 
   it('resolves startup route to last opened book when hash is empty, else honors explicit route or library fallback', async () => {
@@ -126,10 +163,34 @@ describe('overlayHistory back-stack', () => {
       const id = pushOverlayHistoryEntry(() => {});
       window.history.pushState({}, '', '#/library');
       removeOverlayHistoryEntry(id);
-      await new Promise((r) => setTimeout(r, 10));
+      await Promise.resolve();
       expect(backSpy).not.toHaveBeenCalled();
     } finally {
       backSpy.mockRestore();
+    }
+  });
+
+  it('sets the restoration mode before and after pushing a reader overlay entry', () => {
+    const original = Object.getOwnPropertyDescriptor(window.history, 'scrollRestoration');
+    Object.defineProperty(window.history, 'scrollRestoration', {
+      value: 'auto',
+      configurable: true,
+      writable: true,
+    });
+    const pushState = window.history.pushState.bind(window.history);
+    const pushSpy = vi.spyOn(window.history, 'pushState').mockImplementation((...args) => {
+      expect(window.history.scrollRestoration).toBe('manual');
+      pushState(...args);
+      window.history.scrollRestoration = 'auto';
+    });
+    try {
+      pushOverlayHistoryEntry(() => {});
+      expect(pushSpy).toHaveBeenCalledOnce();
+      expect(window.history.scrollRestoration).toBe('manual');
+    } finally {
+      pushSpy.mockRestore();
+      if (original) Object.defineProperty(window.history, 'scrollRestoration', original);
+      else Reflect.deleteProperty(window.history, 'scrollRestoration');
     }
   });
 });

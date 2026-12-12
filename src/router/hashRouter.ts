@@ -71,10 +71,19 @@ export function formatHashRoute(route: AppRoute): string {
   }
 }
 
+// The browser stores this mode on each session history entry. Reader entries
+// restore a text anchor, while the library and settings keep native Back scroll.
+export function setScrollRestorationForRoute(route: AppRoute): void {
+  if (typeof window === 'undefined' || !('scrollRestoration' in window.history)) return;
+  const mode = route.name === 'reader' ? 'manual' : 'auto';
+  if (window.history.scrollRestoration !== mode) window.history.scrollRestoration = mode;
+}
+
 export function navigateTo(route: AppRoute): void {
   const target = formatHashRoute(route);
   if (typeof window !== 'undefined' && window.location.hash !== target) {
     window.location.hash = target;
+    if (window.location.hash === target) setScrollRestorationForRoute(route);
   }
 }
 

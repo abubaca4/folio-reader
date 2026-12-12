@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import type { FootnoteRecord } from '@/types/book';
 
@@ -12,7 +12,7 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [scrollStats, setScrollStats] = useState({ page: 1, totalPages: 1, percent: 100 });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     bodyRef.current?.focus({ preventScroll: true });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {

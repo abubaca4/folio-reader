@@ -12,11 +12,27 @@ typography changes and mode switches.
   fullscreen settles. Allow for lagging Firefox screen measurements. Clamp
   extreme full-page screenshot dimensions only beyond twice the screen size.
   Preserve slide, fade, cover and instant turns, plus line stepping.
+  Capture the first visible character before reflow. The [column layout
+  helpers](../src/reader/columnLayout.ts) temporarily hide the preceding
+  content without changing chapter-relative text offsets. Reflow the rest
+  from that character and translate horizontally for ordinary page turns.
+  Count the prose fragments without a trailing marker. Restore normal layout
+  at chapter start and on chapter changes. Leave unused space after the last
+  line of the chapter. A footnote preview may resize the page after a slide
+  reaches its destination.
 - [Chapter scroll](../src/components/reader/ChapterScrollView.tsx) shows one
   chapter with previous and next chapter navigation.
 - [Continuous scroll](../src/components/reader/ContinuousScrollView.tsx) mounts
   the active chapter and its immediate neighbors. Estimate spacer heights for
   the rest and preserve the visible position as measured heights change.
+
+Use manual history scroll restoration only for reader entries, including
+overlays. Other routes use native restoration. Both scroll modes align on
+navigation and refine the position when the target loads or layout changes.
+Cancel the target on [user scrolling](../src/components/reader/useScrollIntent.ts).
+If a drawer covers the text during a mode switch, locate the first visible
+line with a text range before unmounting the scroll view. Avoid polling
+scroll position after a jump.
 
 ## Input, notes and navigation
 
@@ -65,6 +81,8 @@ typography changes and mode switches.
   waiting for quota scans. Keep the source strip, device picker and desktop
   drop support. Clear unpinned payloads only after confirmation. Show cover
   or format, progress, last read, cache or provider status and pin action.
+  Group copies by content hash. Pin one cached copy for offline access.
+  Unpin, cache removal and history removal apply to the whole displayed group.
 - A row opens the book. If an uncached book lacks a source binding, offer
   device or cloud lookup with a target hint, or go straight to the file picker
   when no source is connected. Long-press, right-click and the menu expose

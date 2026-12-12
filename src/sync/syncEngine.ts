@@ -41,6 +41,7 @@ import {
   applyRemoteSyncedSettings,
   getSyncedSettingsUpdatedAt,
   loadSyncedSettings,
+  mergeMetadataCatalogSourceFlags,
   setSyncedSettingsUpdatedAt,
   subscribeSyncedSettingsDirty,
 } from '@/storage/settingsStore';
@@ -928,19 +929,17 @@ export class CloudSyncEngine {
       (localSettingsDirty && localUpdatedAt >= remoteFile.updatedAt) ||
       localUpdatedAt > remoteFile.updatedAt;
 
-    if (shouldPush) {
-      const effectiveUpdatedAt = localUpdatedAt > 0 ? localUpdatedAt : this.now();
-      const payload: RemoteSettingsFile = {
-        updatedAt: effectiveUpdatedAt,
-        settings: loadSyncedSettings(),
-        language: getLanguagePreference(),
-      };
-      await provider.writeSyncFile(SYNC_SETTINGS_PATH, encodeJsonUtf8(payload), 'application/json');
-      setSyncedSettingsUpdatedAt(effectiveUpdatedAt);
-      return effectiveUpdatedAt;
-    }
+    const localFlags = loadSyncedSettings().metadataCatalogSources;
+    const remoteFlags = remoteFile?.settings?.metadataCatalogSources;
+    const flags = mergeMetadataCatalogSourceFlags(localFlags, remoteFlags);
+    const flagsDiffer = (current: typeof localFlags) =>
+      Object.entries(flags).some(([key, flag]) => {
+        const existing = current?.[key];
+        return existing?.updatedAt !== flag.updatedAt || existing?.enabled !== flag.enabled;
+      });
 
-    if (remoteFile && remoteFile.updatedAt > localUpdatedAt) {
+    const shouldPull = remoteFile && remoteFile.updatedAt > localUpdatedAt;
+    if (shouldPull) {
       applyRemoteSyncedSettings(remoteFile.settings, remoteFile.updatedAt);
       this.onSyncedSettingsApplied?.(loadSyncedSettings());
       if (
@@ -950,9 +949,33 @@ export class CloudSyncEngine {
       ) {
         setLanguagePreference(remoteFile.language);
       }
-      return remoteFile.updatedAt;
+    } else if (flagsDiffer(localFlags)) {
+      applyRemoteSyncedSettings({ metadataCatalogSources: flags });
+      this.onSyncedSettingsApplied?.(loadSyncedSettings());
     }
-    return localUpdatedAt;
+
+    const settingsUpdatedAt = shouldPull ? remoteFile.updatedAt : localUpdatedAt;
+    if (shouldPush) {
+      const effectiveUpdatedAt = settingsUpdatedAt > 0 ? settingsUpdatedAt : this.now();
+      const payload: RemoteSettingsFile = {
+        updatedAt: effectiveUpdatedAt,
+        settings: loadSyncedSettings(),
+        language: getLanguagePreference(),
+      };
+      await provider.writeSyncFile(SYNC_SETTINGS_PATH, encodeJsonUtf8(payload), 'application/json');
+      if (getSyncedSettingsUpdatedAt() === settingsUpdatedAt) {
+        setSyncedSettingsUpdatedAt(effectiveUpdatedAt);
+      }
+      return effectiveUpdatedAt;
+    }
+    if (remoteFile && flagsDiffer(remoteFlags)) {
+      const payload: RemoteSettingsFile = {
+        ...remoteFile,
+        settings: { ...remoteFile.settings, metadataCatalogSources: flags },
+      };
+      await provider.writeSyncFile(SYNC_SETTINGS_PATH, encodeJsonUtf8(payload), 'application/json');
+    }
+    return settingsUpdatedAt;
   }
 
   /**

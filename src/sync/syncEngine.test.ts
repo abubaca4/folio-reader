@@ -43,8 +43,9 @@ import {
   resetSettingsMemoryFallbackForTests,
   saveDeviceSettings,
   saveSyncedSettings,
+  setSyncedSettingsUpdatedAt,
 } from '@/storage';
-import { computeCatalogSourceKey } from '@/storage/cloudConfig';
+import { computeCatalogSourceKey, serializeCloudConfigJson } from '@/storage/cloudConfig';
 import type { CloudFileEntry, DropboxKeyValueStorage } from '@/storage';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
@@ -469,6 +470,45 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
       enabled: true,
     });
     expect(reloaded.getActiveSyncSourceId()).toBe('webdav:nas');
+  });
+
+  it('keeps the synced catalog flag when a read-only source opens with an older cloud config', async () => {
+    resetAllSettingsToDefaults();
+    try {
+      const config = (updatedAt: number) => new TextDecoder().decode(serializeCloudConfigJson({
+        schemaVersion: 1, booksSubfolder: 'Books', metadataCatalog: { enabled: false }, updatedAt,
+      }));
+      const fetchFn = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(config(1_000)))
+        .mockResolvedValueOnce(new Response(config(6_000)));
+      const store = new ConnectionStore({
+        storage: createMemoryKV(),
+        providerFactoryOptions: { fetchFn },
+      });
+      const source = store.upsertWebDavConnection({
+        sourceId: 'webdav:read-only',
+        baseUrl: 'https://nas.example.com/webdav',
+        booksRootPath: 'Books',
+        readOnly: true,
+      });
+      const sourceKey = computeCatalogSourceKey({
+        providerType: 'webdav',
+        accountIdOrUrl: source.baseUrl,
+        booksSubfolder: source.booksRootPath,
+      });
+      const flags = { [sourceKey]: { enabled: true, updatedAt: 5_000 } };
+      applyRemoteSyncedSettings({ metadataCatalogSources: flags }, 5_000);
+      store.applyMetadataCatalogFlags(flags);
+      expect((await store.applyRemoteCloudConfig(source.sourceId)).found).toBe(true);
+      expect(store.getConnection(source.sourceId)?.metadataCatalogEnabled).toBe(true);
+      expect(loadSyncedSettings().metadataCatalogSources).toEqual(flags);
+      expect((await store.applyRemoteCloudConfig(source.sourceId)).found).toBe(true);
+      expect(store.getConnection(source.sourceId)?.metadataCatalogEnabled).toBe(false);
+      expect(loadSyncedSettings().metadataCatalogSources?.[sourceKey]).toEqual({ enabled: false, updatedAt: 6_000 });
+      expect(fetchFn.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET']);
+    } finally {
+      resetAllSettingsToDefaults();
+    }
   });
 });
 
@@ -1051,6 +1091,56 @@ describe('CloudSyncEngine', () => {
     });
     expectNoDeviceSettings(pulled);
     expect(loadDeviceSettings()).toEqual(deviceBeforeSync);
+  });
+
+  it.each([
+    { localTs: 20_000, remoteTs: 10_000, winner: 'dark' },
+    { localTs: 10_000, remoteTs: 20_000, winner: 'light' },
+    { localTs: 10_000, remoteTs: 10_000, winner: 'dark' },
+  ] as const)('publishes the union of catalog flags with local settings at $localTs and remote at $remoteTs', async ({
+    localTs, remoteTs, winner,
+  }) => {
+    const provider = createMemorySyncProvider();
+    const onSyncedSettingsApplied = vi.fn();
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => provider,
+      compute: nodeCompute,
+      isOnline: () => true,
+      onSyncedSettingsApplied,
+    });
+    const base = loadSyncedSettings();
+    const flag = (enabled: boolean, updatedAt: number) => ({ enabled, updatedAt });
+    saveSyncedSettings({
+      ...base, themeMode: 'dark',
+      metadataCatalogSources: {
+        local: flag(true, 4_000), localNewer: flag(true, 7_000), tie: flag(true, 6_000),
+      },
+    });
+    setSyncedSettingsUpdatedAt(localTs);
+    const remote: RemoteSettingsFile = {
+      updatedAt: remoteTs,
+      settings: {
+        ...base, themeMode: 'light',
+        metadataCatalogSources: {
+          remote: flag(true, 5_000), localNewer: flag(false, 6_000), tie: flag(false, 6_000),
+        },
+      },
+    };
+    await provider.writeSyncFile(SYNC_SETTINGS_PATH, new TextEncoder().encode(JSON.stringify(remote)));
+    const write = vi.spyOn(provider, 'writeSyncFile');
+    const expectedFlags = {
+      local: flag(true, 4_000), localNewer: flag(true, 7_000), remote: flag(true, 5_000), tie: flag(false, 6_000),
+    };
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+    expect(loadSyncedSettings()).toMatchObject({ themeMode: winner, metadataCatalogSources: expectedFlags });
+    expect(onSyncedSettingsApplied).toHaveBeenCalledWith(expect.objectContaining({ metadataCatalogSources: expectedFlags }));
+    const payload = JSON.parse(new TextDecoder().decode(provider.files.get(SYNC_SETTINGS_PATH)!)) as RemoteSettingsFile;
+    expect(payload.updatedAt).toBe(Math.max(localTs, remoteTs));
+    expect(payload.settings).toMatchObject({ themeMode: winner, metadataCatalogSources: expectedFlags });
+
+    write.mockClear();
+    await engine.syncNow({ forcePull: true });
+    expect(write.mock.calls.some(([path]) => path === SYNC_SETTINGS_PATH)).toBe(false);
   });
 
   it('detects remote book updates via getFileMeta, streams new file, re-parses, and re-resolves ReadingAnchor', async () => {

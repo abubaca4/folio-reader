@@ -380,6 +380,27 @@ describe('OneDriveProvider book writes', () => {
     expect(new Headers(init(3)?.headers).has('Authorization')).toBe(false);
   });
 
+  it('conditionally cleans up only the confirmed placeholder after a cancelled upload', async () => {
+    const eTag = '"{new-placeholder},1"';
+    const file = new File([new Uint8Array(CHUNK_SIZE + 1)], book.name);
+    const controller = new AbortController();
+    const { provider, urls, init } = setup([
+      Response.json({ ...book, size: 0, eTag }, { status: 201 }),
+      Response.json({ uploadUrl: UPLOAD_URL }),
+      new Response(null, { status: 202 }),
+      noContent(),
+      new Response(null, { status: 412 }),
+    ], '', true, undefined, CHUNK_SIZE);
+    await expect(provider.uploadFile('', file, () => controller.abort(), controller.signal))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(urlPaths(urls())).toEqual([
+      '/root/children', '/items/book-id/createUploadSession', '/upload', '/upload', '/items/book-id',
+    ]));
+    expect(init(4)).toMatchObject({ method: 'DELETE' });
+    expect(init(4)?.signal).toBeUndefined();
+    expect(new Headers(init(4)?.headers).get('If-Match')).toBe(eTag);
+  });
+
   it('resyncs through nextExpectedRanges and retries a fragment after a 500', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const file = new File([new Uint8Array(CHUNK_SIZE + 3)], book.name, { type: 'application/epub+zip' });
@@ -421,6 +442,37 @@ describe('OneDriveProvider book writes', () => {
     expect(init(1)?.method).toBe('POST');
     expect(init(4)?.method).toBe('POST');
     expect(new Headers(init(5)?.headers).get('Content-Range')).toBe(`bytes 0-${CHUNK_SIZE - 1}/${file.size}`);
+  });
+
+  it('recreates a session when a fragment PUT returns 404 after an accepted fragment', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const file = new File([new Uint8Array(CHUNK_SIZE + 3)], book.name);
+    const { provider, urls, init } = setup([
+      Response.json(book, { status: 201 }), Response.json({ uploadUrl: UPLOAD_URL }),
+      new Response(null, { status: 202 }), notFound(),
+      Response.json({ uploadUrl: UPLOAD_URL }), new Response(null, { status: 202 }), Response.json(book, { status: 201 }),
+    ], '', true, undefined, CHUNK_SIZE);
+    await provider.uploadFile('', file);
+    expect(urlPaths(urls())).toEqual([
+      '/root/children', '/items/book-id/createUploadSession',
+      '/upload', '/upload', '/items/book-id/createUploadSession', '/upload', '/upload',
+    ]);
+    expect(init(3)?.method).toBe('PUT');
+    expect(new Headers(init(3)?.headers).get('Content-Range')).toBe(`bytes ${CHUNK_SIZE}-${file.size - 1}/${file.size}`);
+    expect(new Headers(init(5)?.headers).get('Content-Range')).toBe(`bytes 0-${CHUNK_SIZE - 1}/${file.size}`);
+  });
+
+  it('bounds session recreations if every fragment PUT reports expiry', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const file = new File([new Uint8Array(CHUNK_SIZE + 1)], book.name);
+    const session = () => Response.json({ uploadUrl: UPLOAD_URL });
+    const { provider, urls, init } = setup([
+      Response.json(book, { status: 201 }), session(), notFound(), session(), notFound(),
+      session(), notFound(), new Response(null, { status: 204 }),
+    ], '', true, undefined, CHUNK_SIZE);
+    await expect(provider.uploadFile('', file)).rejects.toMatchObject({ status: 404 });
+    expect(urlPaths(urls()).filter((path) => path.endsWith('/createUploadSession'))).toHaveLength(3);
+    expect(init(7)?.method).toBe('DELETE');
   });
 
   it('falls back to a replace session when create-first conflicts with an existing file', async () => {
