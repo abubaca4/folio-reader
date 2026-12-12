@@ -111,6 +111,16 @@ export default defineConfig(({ mode }) => {
   const devTestBooksEnabled = mode !== 'production';
   const plugins: PluginOption[] = [
     preact(),
+    {
+      name: 'djvu-notices',
+      apply: 'build',
+      generateBundle() {
+        const source = ['LICENSE', 'THIRD_PARTY_NOTICES'].map(name =>
+          readFileSync(path.resolve(__dirname, 'node_modules/djvu-rs', name), 'utf8')
+        ).join('\n');
+        this.emitFile({ type: 'asset', fileName: 'licenses/djvu-rs.txt', source });
+      },
+    },
     ...(devTestBooksEnabled ? [devTestBooksPlugin()] : []),
     VitePWA({
       registerType: 'autoUpdate',
@@ -170,8 +180,10 @@ export default defineConfig(({ mode }) => {
       __APP_VERSION__: JSON.stringify(appVersion),
       __DEV_TEST_BOOKS__: JSON.stringify(devTestBooksEnabled),
     },
+    optimizeDeps: { exclude: ['djvu-rs'] },
     resolve: {
       alias: {
+        'djvu-rs': path.resolve(__dirname, 'node_modules/djvu-rs/scalar/djvu_rs.js'),
         '@': fileURLToPath(new URL('./src', import.meta.url)),
       },
     },

@@ -28,6 +28,8 @@ export const SUPPORTED_CLOUD_BOOK_EXTENSIONS = [
   '.doc',
   '.rtf',
   '.pdf',
+  '.djvu',
+  '.djv',
   '.zip',
   '.7z',
   '.rar',

@@ -11,7 +11,7 @@ import { pdfOutline } from './pdfParser';
 
 describe('document import and PDF navigation', () => {
   it('recognizes standalone documents case-insensitively', () => {
-    for (const format of ['docx', 'doc', 'rtf', 'pdf']) {
+    for (const format of ['docx', 'doc', 'rtf', 'pdf', 'djvu']) {
       expect(inferBookFormatFromFileName('draft.' + format.toUpperCase())).toBe(format);
     }
   });
@@ -31,6 +31,13 @@ describe('document import and PDF navigation', () => {
       { title: 'Part', chapterIndex: 33, children: [{ title: 'Section', chapterIndex: 34 }] },
       { title: 'Group', chapterIndex: 114, children: [{ title: 'End', chapterIndex: 114 }] },
     ]);
+  });
+
+  it('recognizes short DjVu file names and indexes physical pages without chapters', () => {
+    expect(inferBookFormatFromFileName('book.DJV')).toBe('djvu');
+    const metrics = buildChapterMetrics({ format: 'djvu', chapterCount: 226 } as BookMetadata);
+    expect(metrics.fixedPages).toBe(true);
+    expect(virtualPageToLocation(metrics, 11).chapterIndex).toBe(10);
   });
 
   it('maps a saved page beyond the end of a shorter replacement to its last page', () => {

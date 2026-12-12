@@ -1,18 +1,21 @@
 # Folio Reader
 
-Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2**, **EPUB**, **TXT**, **DOCX**, **DOC**, **RTF** and **PDF**, built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
+Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2**, **EPUB**, **TXT**, **DOCX**, **DOC**, **RTF**, **PDF** and **DjVu**, built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
 
-Open Word, RTF and PDF documents directly. ZIP and FB2.ZIP archives support
+Open Word, RTF, PDF and DjVu documents directly. ZIP and FB2.ZIP archives support
 FB2, EPUB and TXT members. Word and RTF text adapts to the reader's font and
 screen size. Use the contents menu to jump to headings or follow links in a
 Word-generated DOCX table of contents. Complex print layouts can differ from Word.
 
-PDFs open one full page at a time. Point at a detail and use Ctrl + mouse
-wheel to zoom around it. Scroll to pan and press the percentage button to
-fit the page again. Touchscreens support browser pinch zoom. Use the contents
-menu for embedded PDF outlines. Drag across text on the current page and
-copy it with Ctrl+C or the browser menu. Image-only scans need an existing
-OCR text layer. PDF search and passwords are currently unsupported.
+PDF and DjVu display one page at a time. Tall diagrams open at full width.
+Use the horizontal arrows to fit the width or press the percentage button
+to see the whole page. Point at a detail and use Ctrl + mouse wheel to zoom.
+Scroll or drag a blank area to pan. Touchscreens support browser pinch zoom.
+Use the contents menu for embedded PDF outlines. Drag across text on the
+current page and copy with Ctrl+C or the browser menu. Scans need an existing
+OCR text layer. The reader opens standalone and bundled DjVu files (.djvu
+or .djv). DjVu outlines, multi-file editions, fixed-page search and password
+prompts are currently unsupported.
 
 When opening a TXT file, check the text preview. Accept the detected encoding or
 search the list (for example, `cp1251` or `KOI8-R`) and select another one.

@@ -1,4 +1,8 @@
-export type BookFormat = 'fb2' | 'epub' | 'txt' | 'docx' | 'doc' | 'rtf' | 'pdf';
+export type BookFormat = 'fb2' | 'epub' | 'txt' | 'docx' | 'doc' | 'rtf' | 'pdf' | 'djvu';
+
+export function isFixedPageFormat(format?: BookFormat): boolean {
+  return format === 'pdf' || format === 'djvu';
+}
 
 export type ZipCodepage = 'auto' | 'utf-8' | 'cp866' | 'windows-1251';
 

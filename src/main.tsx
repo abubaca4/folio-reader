@@ -9,16 +9,12 @@ import './styles/app.css';
 syncDocumentLanguage();
 
 function Root() {
-  const [offlineReady, setOfflineReady] = useState(false);
   const [needRefresh, setNeedRefresh] = useState(false);
   const [updateSW, setUpdateSW] = useState<((reloadPage?: boolean) => Promise<void>) | null>(null);
 
   useEffect(() => {
     const update = registerSW({
       immediate: true,
-      onOfflineReady() {
-        setOfflineReady(true);
-      },
       onNeedRefresh() {
         setNeedRefresh(true);
       },
@@ -28,7 +24,6 @@ function Root() {
 
   return (
     <App
-      offlineReady={offlineReady}
       needRefresh={needRefresh}
       onReloadPwa={() => {
         void updateSW?.(true);

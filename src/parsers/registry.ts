@@ -58,6 +58,7 @@ export function inferBookFormatFromFileName(fileName: string): BookFormat | unde
   if (lower.endsWith('.docx')) return 'docx';
   if (lower.endsWith('.doc')) return 'doc';
   if (lower.endsWith('.rtf')) return 'rtf';
+  if (/\.djvu?$/.test(lower)) return 'djvu';
   if (lower.endsWith('.pdf')) return 'pdf';
   return undefined;
 }
@@ -77,6 +78,12 @@ class ParserRegistry {
     const existing = this.parsers.get(format);
     if (existing) return existing;
 
+    if (format === 'djvu') {
+      const { DjvuParser } = await import('./djvuParser');
+      const parser = new DjvuParser();
+      this.register(parser);
+      return parser;
+    }
     if (format === 'docx' || format === 'doc' || format === 'rtf' || format === 'pdf') {
       const Parser = format === 'docx' ? (await import('./docxParser')).DocxParser
         : format === 'doc' ? (await import('./docParser')).DocParser

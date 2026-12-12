@@ -6,15 +6,20 @@
   when multiple headings share one chapter. Intercept DOCX bookmark links
   before the browser can replace the hash route. Allow long table cells to
   break across page columns.
-- [PDF view](../src/components/reader/PdfView.tsx) fits one physical page to
-  the available area. Navigation, outline, saved position and bookmarks use
+- [PDF and DjVu view](../src/components/reader/PdfView.tsx) fits a page to
+  the available area. Pages at least 2.5 times as tall as wide start at
+  viewport width. Offer both fit buttons. For large PDFs, keep a bounded
+  preview and [render the visible region](../src/components/reader/pdfDetail.ts)
+  with a small margin at higher resolution. Navigation, saved position and bookmarks use
   the page index independently of text settings. A plain click on the page
   leaves fullscreen unchanged. The wheel turns pages at fit size. When zoomed,
   scroll within the page first and start a fresh gesture at the edge to turn.
   Ctrl + wheel anchors the page point under the pointer, including when the
   page has side margins. Buttons zoom from the center. Touch allows native
   pinch zoom. Render a selectable [PDF.js text layer](../src/components/reader/pdfTextLayer.ts)
-  at CSS scale on the current page only. Keep the canvas usable if text is
+  at CSS scale on the current page only. Copy selected PDF text runs with
+  explicit line breaks. For DjVu, project OCR zones over the scan and copy
+  the corresponding substring of the original OCR. Keep the canvas usable if text is
   missing. Cancel superseded renders and bound canvas allocation. Hide reflow controls
   and text search. Keep bookmarks available without an outline.
 

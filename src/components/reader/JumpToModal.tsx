@@ -114,7 +114,7 @@ export function JumpToModal({
                 type="number"
                 min={0}
                 max={100}
-                step={0.1}
+                step="any"
                 class="text-input"
                 data-testid="jump-percent-input"
                 value={percentVal}

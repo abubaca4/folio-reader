@@ -1,0 +1,31 @@
+.djvu-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  container-type: size;
+  user-select: none;
+  -webkit-user-select: none;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+}
+
+.djvu-text-layer span {
+  color: transparent;
+  position: absolute;
+  font-family: serif;
+  font-weight: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  white-space: pre;
+  cursor: text;
+  transform-origin: top left;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.djvu-text-layer span::selection {
+  background: rgb(0 0 255 / 25%);
+  background: color-mix(in srgb, AccentColor, transparent 50%);
+  color: transparent;
+}

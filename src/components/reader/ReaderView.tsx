@@ -1,3 +1,4 @@
+import { isFixedPageFormat } from '@/types/book';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   AnimationIcon,
@@ -208,10 +209,10 @@ export function ReaderView({
   const [showDrawer, setShowDrawer] = useState(false);
   const [showNavigation, setShowNavigation] = useState(false);
   const isPlainText = book?.format === 'txt';
-  const isPdf = book?.format === 'pdf';
+  const fixedPages = !!book && isFixedPageFormat(book.format);
   const noSections = isPlainText || (!!book && !book.toc.length && ['doc', 'docx', 'rtf'].includes(book.format));
   const firstTocItem = book?.toc[0];
-  const hasToc = !!book && (isPdf ? book.toc.length > 0 : !noSections && (
+  const hasToc = !!book && (fixedPages ? book.toc.length > 0 : !noSections && (
     book.chapterCount > 1 || book.toc.length > 1 || !!firstTocItem?.children.length ||
     (book.format !== 'fb2' && !!firstTocItem?.anchorId)
   ));
@@ -276,7 +277,7 @@ export function ReaderView({
   bookmarksRef.current = bookmarks;
   chapterIndexRef.current = chapterIndex;
 
-  const isDocumentScroll = Boolean(book && !isPdf && settings.readingMode !== 'paginated');
+  const isDocumentScroll = Boolean(book && !fixedPages && settings.readingMode !== 'paginated');
   const isMobileCollapsible = Boolean(isDocumentScroll && isMobileViewport && !isFullscreen);
 
   useLayoutEffect(() => {
@@ -640,7 +641,7 @@ export function ReaderView({
     // Switching views can reuse the same chapter. Inserting a loading row
     // above it during alignment moves the target by the height of that row.
     // A replaced edition gets a new book object even at the same path.
-    if (book.format === 'pdf' || settings.readingMode === 'continuous-scroll' ||
+    if (isFixedPageFormat(book.format) || settings.readingMode === 'continuous-scroll' ||
         (loadedChapterBookRef.current === book && chapter?.chapterIndex === chapterIndex)) {
       setLoading(false);
       return;
@@ -903,7 +904,7 @@ export function ReaderView({
         if (anchor) {
           navigateToTarget(resolveChapterIndexForAnchor(updatedMeta, anchor),
             { kind: 'anchor', anchor }, false, updatedMeta);
-        } else if (updatedMeta.format === 'pdf') {
+        } else if (isFixedPageFormat(updatedMeta.format)) {
           navigateToTarget(chapterIndexRef.current, { kind: 'start' }, false, updatedMeta);
         }
       },
@@ -1049,13 +1050,13 @@ export function ReaderView({
   );
 
   const requestPageTurn = useCallback((direction: 'prev' | 'next', lines?: number) => {
-    if (isPdf) {
+    if (fixedPages) {
       navigateToTarget(chapterIndex + (direction === 'next' ? 1 : -1), { kind: 'start' }, false);
       return;
     }
     turnSeqRef.current += 1;
     setTurnRequest({ direction, seq: turnSeqRef.current, lines });
-  }, [isPdf, chapterIndex, navigateToTarget]);
+  }, [fixedPages, chapterIndex, navigateToTarget]);
 
   const handleTapZone = useCallback(
     (zone: TapZoneKey) => {
@@ -1080,7 +1081,7 @@ export function ReaderView({
           if (hasToc) setShowNavigation(true);
           break;
         case 'search':
-          if (!isPdf) setShowSearch(true);
+          if (!fixedPages) setShowSearch(true);
           break;
         case 'bookmark':
           handleToggleBookmark();
@@ -1099,7 +1100,7 @@ export function ReaderView({
       handleNavBack,
       handleToggleBookmark,
       hasToc,
-      isPdf,
+      fixedPages,
     ]
   );
 
@@ -1126,7 +1127,7 @@ export function ReaderView({
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (book.format !== 'pdf' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      if (!isFixedPageFormat(book.format) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setShowSearch(true);
         return;
@@ -1144,7 +1145,7 @@ export function ReaderView({
       }
 
       if (anyModalOpen || inTextInput) return;
-      if (book.format === 'pdf' && (e.ctrlKey || e.metaKey || (e.key === ' ' && target?.tagName === 'BUTTON'))) return;
+      if (isFixedPageFormat(book.format) && (e.ctrlKey || e.metaKey || (e.key === ' ' && target?.tagName === 'BUTTON'))) return;
 
       if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
@@ -1152,7 +1153,7 @@ export function ReaderView({
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         requestPageTurn('prev');
-      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && book.format !== 'pdf' && settings.readingMode === 'paginated') {
+      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !isFixedPageFormat(book.format) && settings.readingMode === 'paginated') {
         // One-line step in paginated mode; native scrolling in scroll modes.
         e.preventDefault();
         requestPageTurn(e.key === 'ArrowDown' ? 'next' : 'prev', 1);
@@ -1210,7 +1211,7 @@ export function ReaderView({
     (book ? findTocTitle(book.toc, chapterIndex) : undefined) ||
     t('reader.chapterOf', { current: chapterIndex + 1, total: Math.max(1, book?.chapterCount ?? 1) });
 
-  const headerIndicator = noSections || isPdf
+  const headerIndicator = noSections || fixedPages
     ? `[${getVirtualPageNumber(metrics, currentPercent)}/${metrics.totalVirtualPages}] ${book.title}`
     : settings.readingMode === 'paginated' && location
       ? `[${location.pageInChapter}/${location.totalPagesInChapter}] ${currentChapterTitle}`
@@ -1272,13 +1273,13 @@ export function ReaderView({
   const hasFullscreenTapZone =
     settings.enableTapZones &&
     Object.values(settings.tapZones).includes('toggleChrome');
-  const showFullscreenButton = isPdf || !(isMobileViewport && hasFullscreenTapZone);
+  const showFullscreenButton = fixedPages || !(isMobileViewport && hasFullscreenTapZone);
   const showExitFullscreenButton = isFullscreen && showFullscreenButton;
 
   return (
     <div
       ref={readerShellRef}
-      class={`reader-shell ${isPdf ? 'reader-pdf' : ''} ${isFullscreen ? 'reader-shell-fullscreen' : ''} ${isFullscreen && settings.extendedReadingArea ? 'reader-shell-extended' : ''} ${isDocumentScroll ? 'reader-shell-document-scroll' : ''} ${isMobileCollapsible ? 'reader-shell-collapsible' : ''}`}
+      class={`reader-shell ${fixedPages ? 'reader-pdf' : ''} ${isFullscreen ? 'reader-shell-fullscreen' : ''} ${isFullscreen && settings.extendedReadingArea ? 'reader-shell-extended' : ''} ${isDocumentScroll ? 'reader-shell-document-scroll' : ''} ${isMobileCollapsible ? 'reader-shell-collapsible' : ''}`}
       data-testid="reader-view"
       lang={normalizeBookLanguage(book?.language)}
     >
@@ -1337,14 +1338,14 @@ export function ReaderView({
         {loading && <p class="reader-loading-state">{t(isPlainText ? 'reader.loadingText' : 'reader.loadingChapter')}</p>}
         {errorMsg && <div class="error-banner">{errorMsg}</div>}
 
-        {book && !errorMsg && isPdf && (
+        {book && !errorMsg && fixedPages && (
           <PdfView key={[book.pathHash, book.opfsKey, book.contentHash, book.providerHash, book.addedAt].join(':')}
             book={book} index={chapterIndex}
             onPage={index => navigateToTarget(index, { kind: 'start' }, false)}
             onLocationChange={handleLocationChange} />
         )}
 
-        {book && !isPdf && !errorMsg && settings.readingMode === 'paginated' && chapter && chapter.chapterIndex === chapterIndex && (
+        {book && !fixedPages && !errorMsg && settings.readingMode === 'paginated' && chapter && chapter.chapterIndex === chapterIndex && (
           <PaginatedView
             book={book}
             chapter={chapter}
@@ -1366,7 +1367,7 @@ export function ReaderView({
           />
         )}
 
-        {book && !isPdf && !errorMsg && settings.readingMode === 'chapter-scroll' && chapter && chapter.chapterIndex === chapterIndex && (
+        {book && !fixedPages && !errorMsg && settings.readingMode === 'chapter-scroll' && chapter && chapter.chapterIndex === chapterIndex && (
           <ChapterScrollView
             book={book}
             chapter={chapter}
@@ -1387,7 +1388,7 @@ export function ReaderView({
           />
         )}
 
-        {book && !isPdf && !errorMsg && settings.readingMode === 'continuous-scroll' && (
+        {book && !fixedPages && !errorMsg && settings.readingMode === 'continuous-scroll' && (
           <ContinuousScrollView
             book={book}
             initialChapterIndex={continuousBaseChapter}
@@ -1414,7 +1415,7 @@ export function ReaderView({
             <ChapterTickProgressBar
               metrics={metrics}
               globalPercent={currentPercent}
-              showTicks={!noSections && !isPdf}
+              showTicks={!noSections && !fixedPages}
               onClick={() => setShowJump(true)}
             />
           )}
@@ -1542,7 +1543,7 @@ export function ReaderView({
                     <span class="bottom-bar-label">{t('reader.tocShort')}</span>
                   </button>
                 )}
-                {!isPdf && <button
+                {!fixedPages && <button
                   type="button"
                   class="nav-btn bar-icon-btn"
                   data-testid="reader-search-btn"
@@ -1634,7 +1635,7 @@ export function ReaderView({
 
               <hr class="drawer-divider" />
 
-              {!isPdf && <label class="drawer-control-row">
+              {!fixedPages && <label class="drawer-control-row">
                 <span class="drawer-control-label">
                   <ReadingModeIcon className="bar-icon" />
                   <span>{t('reader.modeLabel')}</span>
@@ -1656,7 +1657,7 @@ export function ReaderView({
                 </select>
               </label>}
 
-              {!isPdf && settings.readingMode === 'paginated' && (
+              {!fixedPages && settings.readingMode === 'paginated' && (
                 <label class="drawer-control-row">
                   <span class="drawer-control-label">
                     <AnimationIcon className="bar-icon" />
@@ -1707,7 +1708,7 @@ export function ReaderView({
                 </select>
               </label>
 
-              {!noSections && !isPdf && book.chapterCount > 1 && (
+              {!noSections && !fixedPages && book.chapterCount > 1 && (
                 <div class="drawer-inline-row">
                   <button
                     type="button"
@@ -1738,7 +1739,7 @@ export function ReaderView({
                 </div>
               )}
 
-              {!isPdf && <div class="drawer-inline-row">
+              {!fixedPages && <div class="drawer-inline-row">
                 <span class="drawer-control-label">
                   <FontSizeIcon className="bar-icon" />
                   <span>{t('reader.fontSizeLabel')}: {fontSizes.body.size}px</span>

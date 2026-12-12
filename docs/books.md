@@ -1,6 +1,6 @@
 # Book ingestion, cache and reading position
 
-## Word, RTF and PDF
+## Word, RTF, PDF and DjVu
 
 - [DOCX](../src/parsers/docxParser.ts) reads the OOXML package directly. Resolve
   TOC hyperlinks to Word bookmarks and use heading styles and outline levels
@@ -18,6 +18,12 @@
   pages. Skip broken links without discarding valid children. The original
   file must remain available. Documents relying on external CMaps or special
   image decoders can render incompletely.
+- [DjVu](../src/parsers/djvuParser.ts) uses a dedicated worker and the scalar
+  djvu-rs WebAssembly build. Keep the Vite alias and precache the local WASM.
+  The decoder reads ranges of the OPFS blob. The [text source](../src/workers/djvuTextSource.ts)
+  reads INFO and TXT chunks separately for OCR, skipping shared dictionaries,
+  thumbnails and scan payloads. Preserve physical page order and the bitmap
+  if optional text decoding fails. Multi-file editions are outside this path.
 
 Follow a book from [the parser client](../src/parsers/parserClient.ts) through
 [the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/ingestService.ts).

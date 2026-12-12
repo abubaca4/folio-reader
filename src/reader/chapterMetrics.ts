@@ -1,3 +1,4 @@
+import { isFixedPageFormat } from '@/types/book';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 
 export const VIRTUAL_CHARS_PER_PAGE = 1024;
@@ -19,7 +20,7 @@ export function buildChapterMetrics(
 ): BookChapterMetrics {
   const pageChars = Math.max(256, Math.round(Number.isFinite(charsPerPage) ? charsPerPage : VIRTUAL_CHARS_PER_PAGE));
   const count = Math.max(1, book.chapterCount);
-  if (book.format === 'pdf') {
+  if (isFixedPageFormat(book.format)) {
     return {
       fixedPages: true, chapterCount: count, weights: Array(count).fill(1),
       cumulativeStarts: Array.from({ length: count }, (_, i) => i),

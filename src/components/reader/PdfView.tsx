@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
+import type { PDFDocumentProxy, PDFDocumentLoadingTask, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+import type { DjvuDocument, DjvuPage } from '@/parsers/djvuParser';
+import { pageZoomLimits, sharpenPdf } from './pdfDetail';
 import { useI18n } from '@/i18n';
 import { getPlatform } from '@/platform';
 import { openPdf } from '@/parsers/pdfParser';
@@ -7,6 +9,7 @@ import type { BookMetadata } from '@/types/book';
 import type { ReaderLocationUpdate } from '@/types/reader';
 import { renderPdfTextLayer } from './pdfTextLayer';
 import './PdfView.css';
+import './djvuTextLayer.css';
 
 interface Props {
   book: BookMetadata;
@@ -36,22 +39,34 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const zoomPoint = useRef<{ x: number; y: number; u: number; v: number } | null>(null);
   const wheelGesture = useRef({ lastAt: -Infinity, lastTurnAt: -Infinity, panned: false });
-  const [doc, setDoc] = useState<PDFDocumentProxy>();
+  const [doc, setDoc] = useState<PDFDocumentProxy | DjvuDocument>();
   const [failed, setFailed] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [mode, setMode] = useState<'auto' | 'width' | number>('auto');
+  const [limits, setLimits] = useState({ defaultZoom: 1, widthZoom: 1, maxZoom: 5 });
+  const zoom = mode === 'auto' ? limits.defaultZoom : mode === 'width' ? limits.widthZoom : Math.min(mode, limits.maxZoom);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const changeZoom = (factor: number, atPointer = false) => {
     if (!atPointer) zoomPoint.current = null;
-    setZoom(z => Math.max(1, Math.min(5, z * factor)));
+    setMode(previous => Math.max(1, Math.min(limits.maxZoom,
+      (typeof previous === 'number' ? previous : zoom) * factor)));
   };
 
   useEffect(() => {
     let active = true;
     let task: PDFDocumentLoadingTask | undefined;
+    let djvu: DjvuDocument | undefined;
     void (async () => {
       const blob = book.opfsKey && await getPlatform().fileStore.getFile(book.opfsKey);
-      if (!blob) throw new Error('Missing PDF');
+      if (!blob) throw new Error('Missing document');
       if (!active) return;
+      if (book.format === 'djvu') {
+        const { openDjvu } = await import('@/parsers/djvuParser');
+        if (!active) return;
+        djvu = await openDjvu(blob);
+        if (!active) return djvu.destroy();
+        setDoc(djvu);
+        return;
+      }
       task = await openPdf(blob);
       if (!active) return task.destroy();
       const pdf = await task.promise;
@@ -59,6 +74,7 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
     })().catch(() => { if (active) setFailed(true); });
     return () => {
       active = false;
+      djvu?.destroy();
       void task?.destroy().catch(() => {});
     };
   }, [book.opfsKey, book.contentHash]);
@@ -67,9 +83,11 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
     const el = viewport.current!;
     // Measure the space available at fit size. Scrollbars appearing during
     // zoom must not start a second render that recenters the page.
-    const observer = new ResizeObserver(() => {
-      const width = el.offsetWidth;
-      const height = el.offsetHeight;
+    const observer = new ResizeObserver(([entry]) => {
+      // clientWidth can round up and introduce a horizontal scrollbar at
+      // fractional OS scaling. The stable gutter is already excluded here.
+      const width = Math.floor(entry?.contentRect.width ?? el.clientWidth);
+      const height = Math.floor(el.getBoundingClientRect().height);
       setSize(old => old.width === width && old.height === height ? old : { width, height });
     });
     observer.observe(el, { box: 'border-box' });
@@ -122,7 +140,7 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
-  }, [index, book.chapterCount, onPage]);
+  }, [index, book.chapterCount, onPage, zoom, limits]);
 
   useLayoutEffect(() => {
     zoomPoint.current = null;
@@ -135,28 +153,36 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
     let active = true;
     let render: RenderTask | undefined;
     let disposeText: (() => void) | undefined;
-    let page: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | undefined;
+    let disposeDetail: (() => void) | undefined;
+    let page: PDFPageProxy | DjvuPage | undefined;
     setFailed(false);
     void (async () => {
       page = await doc.getPage(index + 1);
       if (!active) return;
-      const base = page.getViewport({ scale: 1 });
-      const fit = Math.min(size.width / base.width, size.height / base.height);
-      const scale = fit * zoom;
+      const base = 'getViewport' in page ? page.getViewport({ scale: 1 }) : page;
+      const nextLimits = pageZoomLimits(base.width, base.height, size.width, size.height);
+      setLimits(nextLimits);
+      const level = mode === 'auto' ? nextLimits.defaultZoom : mode === 'width' ? nextLimits.widthZoom : Math.min(mode, nextLimits.maxZoom);
+      const scale = nextLimits.fit * level;
       const width = Math.max(1, Math.floor(base.width * scale));
       const height = Math.max(1, Math.floor(base.height * scale));
       // Bound the bitmap on high-DPI phones and when zoomed in. CSS can
       // magnify beyond that resolution without an unbounded canvas allocation.
-      const density = Math.min(window.devicePixelRatio || 1, Math.sqrt(6_000_000 / (width * height)),
+      const dpr = window.devicePixelRatio || 1;
+      const detailed = 'getViewport' in page && (width * height * dpr * dpr > 6_000_000 || Math.max(width, height) * dpr > 8192);
+      const density = Math.min(dpr, Math.sqrt((detailed ? 2_000_000 : 6_000_000) / (width * height)),
         8192 / Math.max(width, height));
-      const view = page.getViewport({ scale: scale * density });
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.floor(view.width));
-      canvas.height = Math.max(1, Math.floor(view.height));
+      canvas.width = Math.max(1, Math.floor(width * density));
+      canvas.height = Math.max(1, Math.floor(height * density));
       canvas.style.width = width + 'px';
       canvas.style.height = height + 'px';
-      render = page.render({ canvas, viewport: view });
-      await render.promise;
+      if ('getViewport' in page) {
+        render = page.render({ canvas, viewport: page.getViewport({ scale: scale * density }) });
+        await render.promise;
+      } else {
+        await page.render(canvas);
+      }
       if (!active) return;
       const el = viewport.current!;
       const old = surface.current!.firstElementChild?.getBoundingClientRect();
@@ -166,24 +192,31 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
       wrapper.className = 'pdf-page';
       wrapper.append(canvas);
       surface.current!.replaceChildren(wrapper);
-      if (old && zoom > 1 && point) {
+      if (old && level > 1 && point) {
         const x = pdfZoomAxis(point.x, point.u, width, el.clientWidth);
         const y = pdfZoomAxis(point.y, point.v, height, el.clientHeight);
         wrapper.style.margin = `${y.before}px ${x.after}px ${y.after}px ${x.before}px`;
         el.scrollTo(x.scroll, y.scroll);
+      } else if (old && mode === 'width' && old.height <= el.clientHeight + 1) {
+        el.scrollTo(0, 0);
       } else if (old) {
         const rect = el.getBoundingClientRect();
         const x = (rect.left + el.clientWidth / 2 - old.left) / old.width;
         const y = (rect.top + el.clientHeight / 2 - old.top) / old.height;
         el.scrollTo(x * width - el.clientWidth / 2, y * height - el.clientHeight / 2);
       }
-      disposeText = renderPdfTextLayer(wrapper, page, scale);
+      if ('getViewport' in page) {
+        if (detailed) disposeDetail = sharpenPdf(el, wrapper, page, scale, width, height, density);
+        disposeText = renderPdfTextLayer(wrapper, page, scale);
+      } else {
+        disposeText = page.renderText(wrapper);
+      }
       const globalPercent = 100 * index / Math.max(1, doc.numPages - 1);
       onLocationChange({
         chapterIndex: index, chapterTitle: `[${index + 1}/${doc.numPages}] ${book.title}`, chapterFraction: 0, globalPercent,
         pageInChapter: index + 1, totalPagesInChapter: doc.numPages,
         anchor: {
-          chapterId: 'pdf-' + index, chapterIndex: index, blockIndex: 0, charOffset: 0,
+          chapterId: book.format + '-' + index, chapterIndex: index, blockIndex: 0, charOffset: 0,
           contextBefore: '', contextAfter: '', globalPercent, updatedAt: Date.now(),
         },
       });
@@ -191,14 +224,33 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
     return () => {
       active = false;
       disposeText?.();
+      disposeDetail?.();
       render?.cancel();
       page?.cleanup();
     };
-  }, [doc, index, size, zoom, onLocationChange, book.title]);
+  }, [doc, index, size, mode, onLocationChange, book.title, book.format]);
 
   return (
     <div class="pdf-reader" data-testid="pdf-reader">
-      <div class="pdf-viewport" ref={viewport}>
+      <div class="pdf-viewport" ref={viewport}
+        onPointerDown={event => {
+          const el = event.currentTarget;
+          if (event.pointerType !== 'mouse' || event.button !== 0 ||
+              (event.target as Element).closest('span, br') ||
+              (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)) return;
+          if (event.clientX >= el.getBoundingClientRect().left + el.clientWidth ||
+              event.clientY >= el.getBoundingClientRect().top + el.clientHeight) return;
+          event.preventDefault();
+          el.setPointerCapture(event.pointerId);
+          el.classList.add('pdf-dragging');
+        }}
+        onPointerMove={event => {
+          const el = event.currentTarget;
+          if (event.pointerType === 'mouse' && el.hasPointerCapture(event.pointerId)) {
+            el.scrollBy(-event.movementX, -event.movementY);
+          }
+        }}
+        onLostPointerCapture={event => event.currentTarget.classList.remove('pdf-dragging')}>
         <div class="pdf-surface" ref={surface} data-loading={failed ? '' : t('common.loading')} />
       </div>
       {failed && <div class="error-banner" role="alert">{t('library.unreadableBook', { name: book.fileName })}</div>}
@@ -212,7 +264,13 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
         <button class="nav-btn" title={t('pdf.fit')} data-testid="pdf-fit" onClick={() => changeZoom(0)}>
           {zoom === 1 ? t('pdf.fit') : Math.round(zoom * 100) + '%'}
         </button>
-        <button class="nav-btn" aria-label={t('pdf.in')} disabled={zoom >= 5} onClick={() => changeZoom(1.25)}>+</button>
+        <button class="nav-btn" aria-label={t('pdf.in')} disabled={zoom >= limits.maxZoom} onClick={() => changeZoom(1.25)}>+</button>
+        <button class="nav-btn" data-testid="pdf-width" aria-label={t('pdf.width')} title={t('pdf.width')}
+          onClick={() => { zoomPoint.current = null; setMode('width'); }}>
+          <svg width="20" height="18" viewBox="0 0 20 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M1 2v14M19 2v14M4 9h12M8 5l-4 4 4 4m4-8 4 4-4 4" />
+          </svg>
+        </button>
       </div>
     </div>
   );

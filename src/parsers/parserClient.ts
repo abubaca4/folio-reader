@@ -90,9 +90,8 @@ async function runWorkerIngest(
   payload: ParserJobs['ingest']['payload'], onProgress?: (progress: ParseProgress) => void,
   interactive = false, signal?: AbortSignal
 ) {
-  // The PDF.js display API needs the browser document and delegates parsing
-  // to its own worker. Other formats use the shared parser worker.
-  const worker = /\.pdf$/i.test(payload.fileName) ? null : getParserWorker();
+  // PDF and DjVu have dedicated workers.
+  const worker = /\.(pdf|djvu?)$/i.test(payload.fileName) ? null : getParserWorker();
   const channel = interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
   let promptError: unknown;
   if (channel) {

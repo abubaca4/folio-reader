@@ -103,14 +103,12 @@ function nextThemeMode(current: ThemeMode): ThemeMode {
 }
 
 export interface AppProps {
-  offlineReady?: boolean;
   needRefresh?: boolean;
   onReloadPwa?: () => void;
   availableLocales?: readonly LocaleMeta[];
 }
 
 export function App({
-  offlineReady = false,
   needRefresh = false,
   onReloadPwa,
   availableLocales,
@@ -120,7 +118,6 @@ export function App({
   const [route, setRoute] = useState<AppRoute>(() =>
     typeof window !== 'undefined' ? parseHashRoute(window.location.hash) : { name: 'library' }
   );
-  const [dismissOfflineBanner, setDismissOfflineBanner] = useState(false);
   const [isReaderFullscreen, setIsReaderFullscreen] = useState(false);
   const [isMobileCollapsible, setIsMobileCollapsible] = useState(false);
   const [isDocumentScroll, setIsDocumentScroll] = useState(false);
@@ -628,15 +625,6 @@ export function App({
           <span>{t('pwa.updateAvailable')}</span>
           <button type="button" class="nav-btn" onClick={onReloadPwa}>
             {t('pwa.reload')}
-          </button>
-        </div>
-      )}
-
-      {!hideAppChrome && !needRefresh && offlineReady && !dismissOfflineBanner && (
-        <div class="pwa-banner" role="status">
-          <span>{t('pwa.offlineReady')}</span>
-          <button type="button" class="nav-btn" onClick={() => setDismissOfflineBanner(true)}>
-            {t('common.close')}
           </button>
         </div>
       )}

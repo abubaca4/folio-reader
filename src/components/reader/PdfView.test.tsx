@@ -3,6 +3,7 @@ import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BookMetadata } from '@/types/book';
 import { PdfView, pdfZoomAxis } from './PdfView';
+import { pageZoomLimits } from './pdfDetail';
 
 const book: BookMetadata = {
   pathHash: 'pdf-test',
@@ -54,6 +55,16 @@ function wheel(viewport: HTMLElement, deltaY: number, options: WheelEventInit = 
   act(() => { viewport.dispatchEvent(event); });
   return event;
 }
+
+it('opens a tall flowchart at full width and allows further zoom beyond the old limit', () => {
+  const chart = pageZoomLimits(744, 7272, 1260, 630);
+  expect(chart.defaultZoom).toBeGreaterThan(5);
+  expect(chart.defaultZoom * chart.fit * 744).toBeCloseTo(1260);
+  expect(chart.maxZoom).toBeGreaterThanOrEqual(chart.defaultZoom * 3);
+  const ordinary = pageZoomLimits(595, 842, 1260, 630);
+  expect(ordinary.defaultZoom).toBe(1);
+  expect(ordinary.fit * 842).toBeCloseTo(630);
+});
 
 it.each([
   [460, 0.25, 600, 1200],

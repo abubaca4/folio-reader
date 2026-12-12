@@ -11,6 +11,7 @@
   background: var(--color-surface-elevated);
 }
 .pdf-viewport {
+  scrollbar-gutter: stable;
   overflow-anchor: none;
   flex: 1;
   min-height: 0;
@@ -28,6 +29,9 @@
 .pdf-surface:empty::before { content: attr(data-loading); }
 .pdf-page { position: relative; overflow: clip; }
 .pdf-surface canvas { display: block; max-width: none; }
+.pdf-detail { position: absolute; pointer-events: none; }
+.pdf-page .pdf-text-layer { z-index: 1; }
+.pdf-viewport.pdf-dragging { cursor: grabbing; }
 .pdf-controls {
   display: flex;
   justify-content: center;
@@ -40,3 +44,8 @@
 }
 .pdf-controls .nav-btn { min-width: 2rem; padding: .35rem .55rem; }
 .pdf-controls .nav-btn:nth-of-type(3) { margin-left: min(3vw, 1.5rem); }
+@media (max-width: 430px) {
+  .pdf-controls { gap: .18rem; font-size: .78rem; }
+  .pdf-controls .nav-btn { padding-inline: .25rem; }
+  .pdf-controls .nav-btn:nth-of-type(3) { margin-left: 0; }
+}

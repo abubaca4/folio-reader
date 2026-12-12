@@ -3,9 +3,16 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: PDF cursor zoom and native text selection verified locally.
+- **Active Task**: Large PDF pages, copied text, DjVu support and offline notice cleanup verified locally.
 
 ## Active Work Plan (File-Level)
+
+- [x] Fixed layout documents
+  - [x] Diagnose PDF spacing and update text copying and tests.
+  - [x] Add DjVu decoder, document integration and text layer.
+  - [x] Add width fit and bounded high-resolution rendering to PdfView.
+  - [x] Remove offline-ready notification from App and main.
+  - [x] Verify samples and offline build, update guides and version.
 
 - [x] PDF interaction
   - [x] PdfView cursor anchoring, text layer and tests.
@@ -293,6 +300,18 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.49.0, master**. Typecheck, 441 tests in 39 files, production build and
+  bundle analysis passed. Startup JS 262.21 kB raw and 74.20 kB gzip.
+  Precache 3,713.43 KiB including the 573,538-byte DjVu decoder.
+  Firefox and Edge verified the /reader/ build at 1280 × 800 and 390 × 844
+  across English and Russian. Tested PDF width and page fit, panning,
+  zoomed detail down to the bottom of a 744 × 7272 diagram, and identical
+  plain-text copy payloads for page 7 of the ordinary PDF. Checked both
+  DjVu samples, jumps to pages 11 and 226, and offline reload with OCR
+  selection on page 11. No console errors or failed assets in final checks.
+  No live cloud account or physical touchscreen checks. See docs/books.md
+  for supported DjVu inputs.
 
 - **0.48.0, master**. Typecheck, 434 tests in 37 files, production build and
   bundle analysis passed. Startup JS 262.24 kB raw and 74.19 kB gzip.
