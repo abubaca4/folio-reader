@@ -1049,6 +1049,10 @@
 
 .chapter-scroll-inner {
   max-width: 100%;
+  /* Match the integer CSS pixel width used by the paginated viewport.
+     Subpixel differences can change every wrap in a long paragraph. */
+  width: round(down, 100%, 1px);
+  margin-inline: auto;
 }
 
 .chapter-nav-strip {
@@ -1683,6 +1687,10 @@
 .toc-controls-row {
   display: flex;
   gap: 8px;
+}
+
+.toc-search-input::-webkit-search-cancel-button {
+  display: none;
 }
 
 .toc-root > .toc-list {

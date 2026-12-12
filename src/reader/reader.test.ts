@@ -10,6 +10,7 @@ import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
 import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
 import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
 import { PaginatedView } from '@/components/reader/PaginatedView';
+import * as chapterLoader from './chapterLoader';
 import { ReaderView, resolveDesktopExitFullscreenCompact } from '@/components/reader/ReaderView';
 import { TocModal } from '@/components/reader/TocModal';
 import { SettingsView } from '@/components/SettingsView';
@@ -449,8 +450,11 @@ describe('reader metrics, anchoring, search & settings', () => {
       };
 
       // 1) Switch Paginated -> Chapter Scroll: should scroll window immediately to block 2 (y = 2*300 + 20 = 620).
+      const reload = vi.spyOn(chapterLoader, 'loadBookChapter');
       await switchMode('chapter-scroll');
-      await flush(40);
+      await vi.waitFor(() => expect(getDocumentScrollY()).toBe(620));
+      expect(reload).not.toHaveBeenCalled();
+      reload.mockRestore();
 
       const chScroll = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       expect(chScroll).not.toBeNull();
@@ -2230,6 +2234,54 @@ describe('reader metrics, anchoring, search & settings', () => {
       vi.restoreAllMocks();
     }
   });
+
+  it.each(['slide', 'cover', 'fade', 'none'] as const)(
+    'uses the selected %s animation when a backward turn restores the hidden chapter prefix',
+    async (animation) => {
+      const book = makeMeta({ pathHash: 'reflow-turn', chapterCount: 1, chapterWeights: [10] });
+      const chapter: ChapterRecord = {
+        pathHash: book.pathHash, chapterIndex: 0, chapterId: 'ch-0', title: 'Turn',
+        html: '<p data-block="0">Alpha beta</p>', charCount: 10, cumulativeCharOffset: 0, blockCount: 1,
+      };
+      const host = document.body.appendChild(document.createElement('div'));
+      const fixture = document.createElement('div');
+      fixture.innerHTML = chapter.html;
+      const anchor = buildAnchorFromBlock(chapter, fixture.firstElementChild!, 6, 50);
+      const props = {
+        book, chapter, metrics: buildChapterMetrics(book), fontSize: 18, animation,
+        initialTarget: { kind: 'anchor' as const, chapterIndex: 0, revision: 2, anchor },
+        enableTapZones: false, enableSwipe: false, enablePinchZoom: false,
+        onRequestChapter: vi.fn(), onLocationChange: vi.fn(), onOpenFootnote: vi.fn(),
+        onTapZone: vi.fn(), onFontSizeChange: vi.fn(),
+      };
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return new DOMRect(0, 0, this.classList.contains('paginated-prose') ? 1032 : 500, 400);
+      });
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 220, 10, 20));
+      vi.spyOn(Range.prototype, 'getClientRects').mockReturnValue([new DOMRect(0, 220, 10, 20)] as unknown as DOMRectList);
+      try {
+        render(h(PaginatedView, { ...props, turnRequest: null }), host);
+        await vi.waitFor(() => expect(host.querySelector('[hidden]')?.textContent).toBe('Alpha '));
+        const columns = host.querySelector<HTMLElement>('.paginated-columns')!;
+        const viewport = host.querySelector<HTMLElement>('.paginated-viewport')!;
+        const starts: string[] = [];
+        Object.defineProperty(columns, 'offsetWidth', { get() { starts.push(columns.style.transform); return 500; } });
+        viewport.animate = vi.fn();
+        render(h(PaginatedView, { ...props, turnRequest: { direction: 'prev', seq: 1 } }), host);
+        await vi.waitFor(() => expect(host.querySelector('[hidden]')).toBeNull());
+        expect(props.onRequestChapter).not.toHaveBeenCalled();
+        expect(columns.style.transform).toContain('translate3d(-0px');
+        expect(starts.some(value => value.includes('-532px'))).toBe(animation === 'slide');
+        expect(columns.classList.contains('paginated-slide-transition')).toBe(animation === 'slide');
+        expect(!!host.querySelector('.paginated-cover-flap-prev')).toBe(animation === 'cover');
+        expect(viewport.animate).toHaveBeenCalledTimes(animation === 'fade' ? 1 : 0);
+      } finally {
+        render(null, host);
+        host.remove();
+        vi.restoreAllMocks();
+      }
+    }
+  );
 
   it('supports AlReader-style Page Flip (Cover) animation on Paginated turns', async () => {
     const meta = makeMeta({ pathHash: 'cover-anim-book', chapterCount: 1, chapterWeights: [1024] });

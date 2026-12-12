@@ -45,11 +45,24 @@ function hasChapterInSubtree(items: TocItem[], targetIdx: number): boolean {
   return false;
 }
 
+function collectMatchingTocIds(items: TocItem[], query: string, ids: Set<string>): boolean {
+  let hasMatch = false;
+  for (const item of items) {
+    const hasMatchingChild = collectMatchingTocIds(item.children, query, ids);
+    if (hasMatchingChild || item.title.toLowerCase().includes(query)) {
+      ids.add(item.id);
+      hasMatch = true;
+    }
+  }
+  return hasMatch;
+}
+
 function TocBranch({
   items,
   metrics,
   currentChapterIndex,
   expandedIds,
+  matchingIds,
   depth = 0,
   onToggleExpand,
   onSelect,
@@ -58,18 +71,20 @@ function TocBranch({
   metrics: BookChapterMetrics;
   currentChapterIndex: number;
   expandedIds: Set<string>;
+  matchingIds: Set<string> | null;
   depth?: number;
   onToggleExpand: (id: string) => void;
   onSelect: TocModalProps['onSelectChapter'];
 }) {
   const { t } = useI18n();
-  if (items.length === 0) return null;
+  const visibleItems = matchingIds ? items.filter((item) => matchingIds.has(item.id)) : items;
+  if (visibleItems.length === 0) return null;
 
-  const hasLevelParents = items.some((it) => it.children.length > 0);
+  const hasLevelParents = !matchingIds && visibleItems.some((item) => item.children.length > 0);
 
   return (
     <ul class={`toc-list ${depth > 0 ? 'toc-list-nested' : ''}`}>
-      {items.map((item) => {
+      {visibleItems.map((item) => {
         const hasChildren = item.children.length > 0;
         const isExpanded = expandedIds.has(item.id);
         const isActive =
@@ -80,7 +95,7 @@ function TocBranch({
         return (
           <li key={item.id} class="toc-node">
             <div class="toc-row">
-              {hasChildren ? (
+              {hasChildren && !matchingIds ? (
                 <button
                   type="button"
                   class="toc-toggle-btn"
@@ -116,12 +131,13 @@ function TocBranch({
               </button>
             </div>
 
-            {hasChildren && isExpanded && (
+            {hasChildren && (matchingIds || isExpanded) && (
               <TocBranch
                 items={item.children}
                 metrics={metrics}
                 currentChapterIndex={currentChapterIndex}
                 expandedIds={expandedIds}
+                matchingIds={matchingIds}
                 depth={depth + 1}
                 onToggleExpand={onToggleExpand}
                 onSelect={onSelect}
@@ -146,18 +162,30 @@ export function TocModal({
 }: TocModalProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<'toc' | 'bookmarks'>('toc');
+  const [query, setQuery] = useState('');
+  const normalizedQuery = query.trim().toLowerCase();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const tocScrollRef = useRef<HTMLDivElement>(null);
 
-  // On open (and when returning to the TOC tab), scroll the list so the
-  // current chapter is visible instead of always starting at the top.
+  const matchingIds = useMemo(() => {
+    if (!normalizedQuery) return null;
+    const ids = new Set<string>();
+    collectMatchingTocIds(book.toc, normalizedQuery, ids);
+    return ids;
+  }, [book.toc, normalizedQuery]);
+
   useEffect(() => {
     if (tab !== 'toc') return;
     const raf = requestAnimationFrame(() => {
-      const active = tocScrollRef.current?.querySelector<HTMLElement>('.toc-item-active');
-      active?.scrollIntoView({ block: 'center' });
+      const list = tocScrollRef.current;
+      if (!list) return;
+      list.scrollTop = 0;
+      if (!normalizedQuery) {
+        list.querySelector('.toc-item-active')?.scrollIntoView({ block: 'center' });
+      }
     });
     return () => cancelAnimationFrame(raf);
-  }, [tab]);
+  }, [tab, normalizedQuery]);
 
   const allExpandableIds = useMemo(() => {
     const s = new Set<string>();
@@ -239,7 +267,34 @@ export function TocModal({
 
         {tab === 'toc' ? (
           <>
-            {allExpandableIds.size > 0 && (
+            {book.toc.length > 0 && (
+              <div class="search-input-row">
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  class="text-input toc-search-input"
+                  aria-label={t('reader.tocSearchLabel')}
+                  placeholder={t('reader.tocSearchPlaceholder')}
+                  value={query}
+                  onInput={(e) => setQuery(e.currentTarget.value)}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    class="nav-btn"
+                    aria-label={t('reader.tocSearchClear')}
+                    title={t('reader.tocSearchClear')}
+                    onClick={() => {
+                      setQuery('');
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
+            {allExpandableIds.size > 0 && !matchingIds && (
               <div class="toc-controls-row">
                 <button
                   type="button"
@@ -263,6 +318,8 @@ export function TocModal({
             <div class="modal-scroll-body" ref={tocScrollRef}>
               {book.toc.length === 0 ? (
                 <p class="muted">{t('reader.tocEmpty')}</p>
+              ) : matchingIds?.size === 0 ? (
+                <p class="muted" role="status">{t('reader.tocSearchEmpty')}</p>
               ) : (
                 <div class="toc-root">
                   <TocBranch
@@ -270,6 +327,7 @@ export function TocModal({
                     metrics={metrics}
                     currentChapterIndex={currentChapterIndex}
                     expandedIds={expandedIds}
+                    matchingIds={matchingIds}
                     onToggleExpand={toggleExpand}
                     onSelect={(idx, anchorId) => {
                       onSelectChapter(idx, anchorId);

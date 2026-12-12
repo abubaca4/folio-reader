@@ -8,35 +8,39 @@ export interface AnchorResolutionResult {
   matchQuality: 'exact' | 'fuzzy' | 'block-fallback' | 'chapter-start';
 }
 
-export function measureAnchorRect(res: AnchorResolutionResult): DOMRect | null {
-  if (res.range) {
-    const r = res.range.getBoundingClientRect();
-    if (r.width > 0 || r.height > 0) {
-      return r;
+function measureCharacterRect(node: Text, offset: number): DOMRect | null {
+  const probe = node.ownerDocument.createRange();
+  probe.setStart(node, offset);
+  probe.setEnd(node, offset + 1);
+  const rect = probe.getBoundingClientRect();
+  return rect.width > 0 || rect.height > 0 ? rect : null;
+}
+
+export function measureAnchorRect({ range, blockEl }: AnchorResolutionResult): DOMRect | null {
+  const start = range?.startContainer;
+  if (range && start instanceof Text) {
+    // A collapsed caret at a wrap or inline boundary can be on the preceding line.
+    let node: Text | null = start;
+    let offset = range.startOffset;
+    if (offset === start.length && blockEl) {
+      const walker = blockEl.ownerDocument.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
+      walker.currentNode = start;
+      do { node = walker.nextNode() as Text | null; } while (node && !node.length);
+      offset = 0;
     }
-    // Collapsed ranges at offset 0 of text nodes can report 0x0; measure 1 character cleanly.
-    const node = res.range.startContainer;
-    if (node.nodeType === Node.TEXT_NODE) {
-      const len = node.nodeValue?.length ?? 0;
-      if (len > 0) {
-        const probe = res.range.cloneRange();
-        const start = Math.min(res.range.startOffset, len - 1);
-        probe.setStart(node, start);
-        probe.setEnd(node, Math.min(len, start + 1));
-        const pr = probe.getBoundingClientRect();
-        if (pr.width > 0 || pr.height > 0) {
-          return pr;
-        }
-      }
-    }
-  }
-  if (res.blockEl) {
-    const br = res.blockEl.getBoundingClientRect();
-    if (br.width > 0 || br.height > 0) {
-      return br;
+    if (node && offset < node.length) {
+      const rect = measureCharacterRect(node, offset);
+      if (rect) return rect;
     }
   }
-  return null;
+  const caret = range?.getBoundingClientRect();
+  if (caret && (caret.width > 0 || caret.height > 0)) return caret;
+  if (start instanceof Text && start.length && range?.startOffset === start.length) {
+    const rect = measureCharacterRect(start, start.length - 1);
+    if (rect) return rect;
+  }
+  const block = blockEl?.getBoundingClientRect();
+  return block && (block.width > 0 || block.height > 0) ? block : null;
 }
 
 export function resolveChapterIndexForAnchor(

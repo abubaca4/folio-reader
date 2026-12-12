@@ -25,7 +25,7 @@ import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection'
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
-import { useScrollIntent } from './useScrollIntent';
+import { modeSwitchAnchor, useScrollIntent } from './useScrollIntent';
 
 export interface ContinuousScrollViewProps {
   book: BookMetadata;
@@ -366,16 +366,17 @@ export function ContinuousScrollView({
       }
 
       const globalPercent = computeGlobalPercent(metrics, targetIdx, fraction);
-      const anchor: ReadingAnchor = sectionEl
+      const retained = modeSwitchAnchor(scrollTargetRef.current, lastScrollTopRef.current);
+      const anchor: ReadingAnchor = retained ?? (sectionEl
         ? captureVerticalAnchor(sectionEl, visibleTop, chapter, globalPercent)
-        : buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent);
+        : buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent));
       const virtualPage = getChapterVirtualPage(metrics, targetIdx, fraction);
 
       onLocationChange({
         chapterIndex: targetIdx,
         chapterTitle: chapter.title,
         chapterFraction: fraction,
-        globalPercent,
+        globalPercent: anchor.globalPercent,
         pageInChapter: virtualPage.page,
         totalPagesInChapter: virtualPage.total,
         anchor,
@@ -387,6 +388,8 @@ export function ContinuousScrollView({
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const pending = pendingScrollTargetRef.current;
     if (pending?.anchor) return pending.anchor;
+    const retained = modeSwitchAnchor(scrollTargetRef.current, lastScrollTopRef.current);
+    if (retained) return retained;
     const scroller = scrollerRef.current;
     if (!scroller) return null;
 

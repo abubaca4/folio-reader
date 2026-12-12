@@ -46,6 +46,8 @@ the book percentage and a timestamp. A visual page number changes with layout.
    the saved chapter index clamped to the current book.
 2. Check the block and character offset against the saved text. If text moved,
    search that chapter for both snippets together, then for a partial match.
+   For both scroll and page layout, measure the character at the resolved
+   offset. A collapsed caret at a line wrap can belong to the preceding line.
 3. Fall back to the clamped offset in the saved block or the chapter start.
    For a replacement upload with a missing chapter, preserve the original
    anchor so a later edition can recover it.

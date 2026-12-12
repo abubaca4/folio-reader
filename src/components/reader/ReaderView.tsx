@@ -176,6 +176,7 @@ export function ReaderView({
   const [metricsChapters, setMetricsChapters] = useState<ChapterRecord[] | undefined>(undefined);
   const [chapterIndex, setChapterIndex] = useState(0);
   const [chapter, setChapter] = useState<ChapterRecord | null>(null);
+  const loadedChapterBookRef = useRef<BookMetadata | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -618,7 +619,11 @@ export function ReaderView({
   // Load current chapter for Paginated and Chapter Scroll modes.
   useEffect(() => {
     if (!book) return;
-    if (settings.readingMode === 'continuous-scroll') {
+    // Switching views can reuse the same chapter. Inserting a loading row
+    // above it during alignment moves the target by the height of that row.
+    // A replaced edition gets a new book object even at the same path.
+    if (settings.readingMode === 'continuous-scroll' ||
+        (loadedChapterBookRef.current === book && chapter?.chapterIndex === chapterIndex)) {
       setLoading(false);
       return;
     }
@@ -631,6 +636,7 @@ export function ReaderView({
       try {
         const ch = await loadBookChapter(book, chapterIndex);
         if (!active) return;
+        loadedChapterBookRef.current = book;
         setChapter(ch ?? null);
         prefetchAdjacentChapters(book, chapterIndex);
       } catch (err) {
@@ -986,6 +992,7 @@ export function ReaderView({
           kind: 'anchor',
           chapterIndex: idx,
           anchor: currentAnchor,
+          fromModeSwitch: true,
           revision: ++targetRevisionRef.current,
         });
       }

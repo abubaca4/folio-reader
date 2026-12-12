@@ -22,7 +22,7 @@ import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection'
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
-import { useScrollIntent } from './useScrollIntent';
+import { modeSwitchAnchor, useScrollIntent } from './useScrollIntent';
 
 export interface ChapterScrollViewProps {
   book: BookMetadata;
@@ -74,6 +74,8 @@ export function ChapterScrollView({
   const longPress = useTouchLongPressSelection(proseRef);
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
+    const retained = modeSwitchAnchor(scrollTargetRef.current, lastScrollTopRef.current);
+    if (retained) return retained;
     const prose = proseRef.current;
     const scroller = scrollerRef.current;
     if (!scroller) return null;
@@ -123,7 +125,7 @@ export function ChapterScrollView({
       chapterIndex: chapter.chapterIndex,
       chapterTitle: chapter.title,
       chapterFraction: fraction,
-      globalPercent,
+      globalPercent: anchor.globalPercent,
       pageInChapter: virtualPage.page,
       totalPagesInChapter: virtualPage.total,
       anchor,

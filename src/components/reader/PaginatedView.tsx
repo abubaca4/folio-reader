@@ -7,7 +7,7 @@ import {
   measureAnchorRect,
   resolveAnchorInContainer,
 } from '@/reader/anchor';
-import { adjacentColumnAnchor, columnAnchorRect, columnTopAnchor, startColumnsAt } from '@/reader/columnLayout';
+import { adjacentColumnAnchor, columnTopAnchor, startColumnsAt } from '@/reader/columnLayout';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
 import { clampToScreenSize } from '@/reader/scrollChrome';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
@@ -29,6 +29,7 @@ export interface PaginatedTarget {
   chapterIndex: number;
   fraction?: number;
   anchor?: ReadingAnchor;
+  fromModeSwitch?: boolean;
   revision: number;
 }
 
@@ -123,6 +124,7 @@ export function PaginatedView({
   const [geometryRevision, setGeometryRevision] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [animateSlide, setAnimateSlide] = useState(false);
+  const slideFromNextColumn = useRef(false);
   const [fadeKey, setFadeKey] = useState(0);
   const [coverTurn, setCoverTurn] = useState<{ dir: 'prev' | 'next'; seq: number } | null>(null);
   const [previewFootnotes, setPreviewFootnotes] = useState<PreviewFootnoteItem[]>([]);
@@ -184,7 +186,7 @@ export function PaginatedView({
       if (!prose || !cols) return null;
       const resolved = target.anchor ? resolveAnchorInContainer(prose, target.anchor) : null;
       const fragment = fragmentElement(prose, target);
-      const rect = resolved ? columnAnchorRect(resolved) : fragment?.getClientRects()[0];
+      const rect = resolved ? measureAnchorRect(resolved) : fragment?.getClientRects()[0];
       if (!rect) return null;
       const colsRect = cols.getBoundingClientRect();
       const curLayout = layoutRef.current;
@@ -495,8 +497,22 @@ export function PaginatedView({
   useLayoutEffect(() => {
     if (!layout.measured || pageIndex !== pageIndexRef.current || totalPages !== totalPagesRef.current ||
         !!origin !== !!restorePrefix.current) return;
+    if (slideFromNextColumn.current) {
+      slideFromNextColumn.current = false;
+      const cols = columnsRef.current;
+      if (cols && animateSlide) {
+        // Reflow can leave both pages at index zero. Place the outgoing
+        // column on screen before starting the usual backward transition.
+        const destination = cols.style.transform;
+        cols.style.transition = 'none';
+        cols.style.transform = `translate3d(-${(pageIndex + 1) * (layout.pageWidth + COLUMN_GAP)}px, 0px, 0)`;
+        void cols.offsetWidth;
+        cols.style.transition = '';
+        cols.style.transform = destination;
+      }
+    }
     emitCurrentLocation();
-  }, [layout, pageIndex, origin, totalPages, emitCurrentLocation]);
+  }, [layout, pageIndex, origin, totalPages, emitCurrentLocation, animateSlide]);
 
   const moveLines = useCallback((steps: number, previousPage = false) => {
     const prose = proseRef.current;
@@ -517,30 +533,22 @@ export function PaginatedView({
 
   const turnPage = useCallback(
     (direction: 'prev' | 'next') => {
-      if (direction === 'next') {
-        if (pageIndexRef.current < totalPagesRef.current - 1) {
-          setAnimateSlide(animation === 'slide');
-          if (animation === 'fade') setFadeKey((k) => k + 1);
-          if (animation === 'cover') {
-            setCoverTurn((prev) => ({ dir: 'next', seq: (prev?.seq ?? 0) + 1 }));
-          }
-          setPageIndex((p) => Math.min(totalPagesRef.current - 1, p + 1));
-        } else if (chapter.chapterIndex < book.chapterCount - 1) {
-          onRequestChapter(chapter.chapterIndex + 1, false);
-        }
+      const backwards = direction === 'prev';
+      const destination = pageIndexRef.current + (backwards ? -1 : 1);
+      if (destination < 0 && origin) {
+        moveLines(-1, true);
+        slideFromNextColumn.current = animation === 'slide';
+      } else if (destination < 0 || destination >= totalPagesRef.current) {
+        const index = chapter.chapterIndex + (backwards ? -1 : 1);
+        if (index >= 0 && index < book.chapterCount) onRequestChapter(index, backwards);
+        return;
       } else {
-        if (pageIndexRef.current > 0) {
-          setAnimateSlide(animation === 'slide');
-          if (animation === 'fade') setFadeKey((k) => k + 1);
-          if (animation === 'cover') {
-            setCoverTurn((prev) => ({ dir: 'prev', seq: (prev?.seq ?? 0) + 1 }));
-          }
-          setPageIndex((p) => Math.max(0, p - 1));
-        } else if (origin) {
-          moveLines(-1, true);
-        } else if (chapter.chapterIndex > 0) {
-          onRequestChapter(chapter.chapterIndex - 1, true);
-        }
+        setPageIndex(destination);
+      }
+      setAnimateSlide(animation === 'slide');
+      if (animation === 'fade') setFadeKey((k) => k + 1);
+      if (animation === 'cover') {
+        setCoverTurn((prev) => ({ dir: direction, seq: (prev?.seq ?? 0) + 1 }));
       }
     },
     [animation, book.chapterCount, chapter.chapterIndex, onRequestChapter, origin, moveLines]
@@ -782,7 +790,6 @@ export function PaginatedView({
             data-testid="paginated-columns"
             onTransitionEnd={(e) => {
               if (e.target === e.currentTarget && e.propertyName === 'transform') {
-                emitCurrentLocation();
                 setAnimateSlide(false);
               }
             }}

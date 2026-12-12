@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Completed master reader verification and review of all 31 commits from the 0.42.0 baseline through 4a422a8. Keep column pagination. Preserve the independent experiments on `feature/flow-paginated` and `experiment/paginated-offset-fullscreen`.
+- **Active Task**: Completed animated backward turns after fullscreen, reading position retention across mode switches and chapter-title search in the TOC.
 
 ## Active Work Plan (File-Level)
+
+- [x] Reader navigation and chapter search
+  - [x] `PaginatedView.tsx`, column layout and tests — animate a backward turn across a reflow boundary.
+  - [x] Reader views, anchor helpers and tests — prevent drift through repeated reading-mode changes.
+  - [x] `TocModal.tsx`, styles, translations and tests — search the chapter tree.
+  - [x] Reader guide, package versions, typecheck, watchdog, build and browser checks.
 
 - [x] Fix reader navigation on master and audit the changes since 0.42.0.
   - [x] `src/router/`, `src/components/reader/*ScrollView.tsx`, `ReaderView.tsx` and tests — scope history restoration and remove prolonged scroll polling.
@@ -257,6 +263,9 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Last Verified State
 
+- **0.44.0, master**. Reused the TOC search idea from `2b7ab9e` with ancestor paths and preserved expansion. Restored slide, fade and cover turns after reflow. Both scroll views use glyph rectangles, matching text widths and the incoming position until scrolling. Reuse an open chapter when switching layouts.
+- Typecheck, 355 watchdog tests in 30 files and production build passed. Startup JS 253.14 kB raw and 71.44 kB gzip. Firefox at 1280 x 800 and 390 x 844 preserved the top word across fullscreen and seven consecutive mode switches. Verified backward turns in all animation settings, scroll gestures, English and Russian title search, clearing, no matches, chapter selection and offline reload under `/reader/`. No console errors or failed assets. Firefox logged a warning about pending permissions during fullscreen.
+
 - **0.43.14, master**. Reviewed the 31 commits in `655d472..4a422a8`. Restored full-height column pages from the leading character, fixed footnote transitions, EPUB fragments, standalone images and trailing empty pages. Resolve the visible line geometrically when the drawer intercepts a caret probe. Scoped history restoration to reader entries. Both scroll modes now respond to layout and input events without prolonged position polling. Chapter sync waits for the destination state. Fixed grouped Recent actions, catalog flag merges, WebDAV collection checks and OneDrive session expiry and conditional placeholder cleanup.
 - Typecheck, 344 watchdog tests in 29 files and production build passed. Startup JS 252.47 kB raw and 71.20 kB gzip. Firefox and Edge checks included 1280 x 800 and 390 x 844, English and Russian UI across the two browsers, repeated fullscreen, all four page animations, line and chapter turns, both scroll modes, TOC, bookmarks, search, footnotes, Settings Back, synthetic EPUB and the last page of the 8+ MB FB2. The production shell and cached book reloaded offline under `/reader/` in both browsers.
 
@@ -333,5 +342,5 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 
 ## Known Issues & Exact Next Step
 
-- **Known limitations**: Real provider accounts and physical low-end devices were not tested. Settings writes have no atomic version check. OneDrive cannot guarantee atomic history replacement. WebDAV versioned history needs a strong ETag exposed to the browser. Very large individual chapters still require full chapter layout.
+- **Known limitations**: Changing from desktop to narrow mobile width can put the preserved word inside a newly wrapped line. A subsequent previous/next pair can return to the beginning of that line. Real provider accounts and physical low-end devices were not tested. Settings writes have no atomic version check. OneDrive cannot guarantee atomic history replacement. WebDAV versioned history needs a strong ETag exposed to the browser. Very large individual chapters still require full chapter layout.
 - **Exact Next Step**: On an authorized test deployment, verify sync handoff on two devices, including an upload, a chapter change and switching the catalog flag. Repeat the reader checks on low-end Android hardware. Google Drive remains pending.

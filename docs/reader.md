@@ -16,6 +16,8 @@ typography changes and mode switches.
   helpers](../src/reader/columnLayout.ts) temporarily hide the preceding
   content without changing chapter-relative text offsets. Reflow the rest
   from that character and translate horizontally for ordinary page turns.
+  When turning back past the new first column, restore the preceding text
+  and apply the selected page animation even if the column index stays zero.
   Count the prose fragments without a trailing marker. Restore normal layout
   at chapter start and on chapter changes. Leave unused space after the last
   line of the chapter. A footnote preview may resize the page after a slide
@@ -30,9 +32,12 @@ Use manual history scroll restoration only for reader entries, including
 overlays. Other routes use native restoration. Both scroll modes align on
 navigation and refine the position when the target loads or layout changes.
 Cancel the target on [user scrolling](../src/components/reader/useScrollIntent.ts).
-If a drawer covers the text during a mode switch, locate the first visible
-line with a text range before unmounting the scroll view. Avoid polling
-scroll position after a jump.
+Use the same whole-pixel text width as the columns. Reuse an already loaded
+chapter of the same edition when switching between page and chapter views.
+Keep the incoming character offset until the user scrolls, even if the end
+of the document limits alignment. If a drawer covers the text after scrolling,
+locate the first visible line with a text range before unmounting the view.
+Avoid polling scroll position after a jump.
 
 ## Input, notes and navigation
 
@@ -48,7 +53,10 @@ scroll position after a jump.
   centered on desktop, with progress and a close control. Test Escape and
   backdrop dismissal on desktop.
 - Preserve hierarchy, current chapter, expansion controls and progress in the
-  TOC. Keep EPUB fragment IDs during sanitization. Resolve the decoded fragment
+  TOC. Filter chapter titles without regard to case, including collapsed
+  branches. Show the ancestors of matching chapters. Clearing the search
+  restores the previous expansion state and brings the current chapter into view.
+  Keep EPUB fragment IDs during sanitization. Resolve the decoded fragment
   after the destination renders in all modes. Fall back to the chapter start.
 - Search from the current position or book start. Keep snippets and previous
   and next matches. Support jumping by percentage, virtual page or slider.

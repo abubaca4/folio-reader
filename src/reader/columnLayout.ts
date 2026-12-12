@@ -1,4 +1,4 @@
-import { buildAnchorFromBlock, measureAnchorRect, resolveAnchorInContainer, type AnchorResolutionResult } from './anchor';
+import { buildAnchorFromBlock, measureAnchorRect, resolveAnchorInContainer } from './anchor';
 import type { ReadingAnchor } from '@/types/book';
 
 // Keep the original text nodes in document order. Hidden text still contributes to
@@ -119,30 +119,6 @@ export function columnTopAnchor(prose: HTMLElement, viewport: DOMRect, hit: Read
   return block.dataset.block === String(hit.blockIndex) ? hit : buildAnchorFromBlock(hit, block, 0, hit.globalPercent);
 }
 
-// A collapsed caret at a column or inline boundary may belong to the previous
-// line (or a hidden prefix). Measure the following glyph in its own text node.
-export function columnAnchorRect(resolved: AnchorResolutionResult): DOMRect | null {
-  const { range, blockEl } = resolved;
-  if (range && blockEl && range.startContainer instanceof Text) {
-    let node: Text | null = range.startContainer;
-    let offset = range.startOffset;
-    if (offset === node.length) {
-      const text = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
-      text.currentNode = node;
-      do { node = text.nextNode() as Text | null; } while (node && !node.length);
-      offset = 0;
-    }
-    if (node) {
-      const probe = document.createRange();
-      probe.setStart(node, offset);
-      probe.setEnd(node, offset + 1);
-      const rect = probe.getBoundingClientRect();
-      if (rect.height) return rect;
-    }
-  }
-  return measureAnchorRect(resolved);
-}
-
 interface Line {
   column: number;
   y: number;
@@ -160,7 +136,7 @@ export function adjacentColumnAnchor(
   if (!block) return null;
   const origin = columns.getBoundingClientRect();
   const range = document.createRange();
-  const target = columnAnchorRect(resolved) ?? block.getClientRects()[0];
+  const target = measureAnchorRect(resolved) ?? block.getClientRects()[0];
   if (!target) return null;
   const columnOf = (rect: DOMRect) => Math.floor((rect.left - origin.left + 1) / stride);
   const column = columnOf(target);

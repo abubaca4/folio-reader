@@ -5,7 +5,8 @@ import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
 import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
 import { PARSER_VERSION } from '@/parsers/registry';
 import { putBookMetadata, putChaptersBatch } from '@/storage';
-import type { BookMetadata, ChapterRecord } from '@/types/book';
+import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
+import { buildAnchorFromBlock } from './anchor';
 import * as chapterLoader from './chapterLoader';
 import { buildChapterMetrics } from './chapterMetrics';
 import { getDocumentScrollY } from './scrollChrome';
@@ -72,6 +73,61 @@ it.each(['chapter', 'continuous'] as const)(
     }
   }
 );
+
+it.each([
+  ['chapter', 'wrapped text'],
+  ['chapter', 'adjacent inline text'],
+  ['continuous', 'wrapped text'],
+  ['continuous', 'adjacent inline text'],
+] as const)('aligns a saved anchor to its character in %s mode (%s)', async (mode, layout) => {
+  const book: BookMetadata = {
+    pathHash: `position-anchor-${mode}-${layout}`, relativePath: 'book.epub', fileName: 'book.epub', format: 'epub',
+    parserVersion: PARSER_VERSION, title: 'Book', authors: [], genres: [], isPinned: false,
+    lastOpenedAt: 1, addedAt: 1, chapterCount: 1, totalChars: 10, fileSize: 1024, toc: [],
+  };
+  const inline = layout === 'adjacent inline text';
+  const chapter: ChapterRecord = {
+    pathHash: book.pathHash, chapterIndex: 0, chapterId: 'chapter', title: 'Chapter',
+    html: `<p data-block="0">${inline ? '<em>Alpha </em><strong>beta</strong>' : 'Alpha beta'}</p>`,
+    charCount: 10, cumulativeCharOffset: 0, blockCount: 1,
+  };
+  await putBookMetadata(book);
+  await putChaptersBatch([chapter]);
+  const fixture = document.createElement('div');
+  fixture.innerHTML = chapter.html;
+  const anchor = buildAnchorFromBlock(chapter, fixture.firstElementChild!, 6, 60);
+  const host = document.body.appendChild(document.createElement('div'));
+  vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+    const offset = inline ? 0 : 6;
+    const glyph = this.startContainer.nodeValue === (inline ? 'beta' : 'Alpha beta') &&
+      this.startOffset === offset && this.endOffset === offset + 1;
+    return new DOMRect(0, (glyph ? 520 : 500) - getDocumentScrollY(), glyph ? 9 : 0, 20);
+  });
+  const anchorCaptureRef: { current: (() => ReadingAnchor | null) | null } = { current: null };
+  const common = {
+    book, metrics: buildChapterMetrics(book, [chapter]), fontSize: 18,
+    initialTarget: { kind: 'anchor' as const, chapterIndex: 0, revision: 1, anchor, fromModeSwitch: true },
+    anchorCaptureRef,
+    turnRequest: null, onLocationChange: vi.fn(), onOpenFootnote: vi.fn(),
+  };
+  try {
+    render(mode === 'chapter'
+      ? h(ChapterScrollView, { ...common, chapter, onRequestChapter: vi.fn() })
+      : h(ContinuousScrollView, { ...common, initialChapterIndex: 0 }), host);
+    await vi.waitFor(() => expect(getDocumentScrollY()).toBe(520));
+    // The new layout can wrap differently. Keep the original character on
+    // the return trip, then resume live capture as soon as the reader moves.
+    expect(anchorCaptureRef.current?.()).toEqual(anchor);
+    expect(common.onLocationChange).toHaveBeenLastCalledWith(expect.objectContaining({ anchor }));
+    host.querySelector('.chapter-scroll-viewport')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 30 }));
+    expect(anchorCaptureRef.current?.()).not.toEqual(anchor);
+  } finally {
+    render(null, host);
+    host.remove();
+    document.documentElement.scrollTop = 0;
+    vi.restoreAllMocks();
+  }
+});
 
 it('realigns the continuous target when a preceding chapter finishes loading', async () => {
   const book: BookMetadata = {
