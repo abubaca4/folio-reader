@@ -2203,7 +2203,7 @@ describe('reader metrics, anchoring, search & settings', () => {
     try {
       await putBookMetadata(makeMeta({ pathHash: 'oauth-startup-book', lastOpenedAt: Date.now() }));
       window.history.replaceState(null, '', '/folio/#/settings');
-      await store.createPendingDropboxAuth();
+      await store.createPendingDropboxAuth({ appKey: 'test-oauth-return' });
       window.history.replaceState(null, '', '/folio/?error=access_denied');
 
       render(h(App, { offlineReady: false, needRefresh: false }), host);
