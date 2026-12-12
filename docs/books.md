@@ -1,0 +1,78 @@
+# Book ingestion, cache and reading position
+
+Follow a book from [the parser client](../src/parsers/parserClient.ts) through
+[the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/ingestService.ts).
+Keep the worker dispatcher small. Load format handlers through the
+[registry](../src/parsers/registry.ts) and archive code on demand. Keep those
+chunks available offline. [Book types](../src/types/book.ts) and the
+[IndexedDB schema](../src/storage/db.ts) define the stored records.
+
+## Opening a book
+
+- Stream the source to OPFS through `LocalFileStore`. Keep large files as
+  random-access blobs. See [cloud sync](cloud-sync.md) for resumable transfers,
+  identity matching and replacement.
+- Inspect ZIP and FB2.ZIP with [zip.js](../src/parsers/zipArchive.ts). Preserve
+  automatic filename decoding and the UTF-8, CP866 and Windows-1251 overrides.
+  Report an empty or unsupported archive. Open a single supported book directly
+  and report the outer file size in metadata and history. For multiple books,
+  return a virtual directory, use the selected member's size and keep each
+  `archive.zip::member` path distinct. Members share the raw archive.
+- [FB2](../src/parsers/fb2Parser.ts) uses a tolerant SAX stream. Never build a
+  whole-book DOM. Preserve title information, section hierarchy, notes and cover
+  references. Batch sanitized chapters, footnotes and assets into IndexedDB.
+  Decode base64 in chunks and release each image's buffers after forming its
+  blob. Track chapter lengths for progress and TOC estimates.
+- [EPUB](../src/parsers/epubParser.ts) reads the container, OPF, spine,
+  NAV/NCX and cover at open. Defer body XHTML and images. On a chapter cache
+  miss, extract and sanitize that chapter and its referenced images in the
+  worker. [The chapter loader](../src/reader/chapterLoader.ts) shares in-flight
+  work per edition and chapter. Prefetch one neighbor at a time and replace the
+  queued target on rapid navigation.
+- Increment `PARSER_VERSION` when changing cached output, including generated
+  HTML or TOC structure. On version mismatch, reparse from the raw file when
+  available and restore the saved position. Remove obsolete chapter records.
+  On parse failure, report the error and discard invalid content. Protect other
+  archive members and preserve prior reading state for a corrected file.
+
+## Restoring a position
+
+Use [the anchor helpers](../src/reader/anchor.ts) across modes and layout
+changes. Keep stable chapter identifiers and `data-block` markers. A saved
+`ReadingAnchor` includes up to 20 characters on either side of the offset,
+the book percentage and a timestamp. A visual page number changes with layout.
+
+1. Resolve the chapter ID, trying a case-insensitive match next. Fall back to
+   the saved chapter index clamped to the current book.
+2. Check the block and character offset against the saved text. If text moved,
+   search that chapter for both snippets together, then for a partial match.
+3. Fall back to the clamped offset in the saved block or the chapter start.
+   For a replacement upload with a missing chapter, preserve the original
+   anchor so a later edition can recover it.
+
+## Cache ownership and eviction
+
+- Use [the platform storage API](../src/platform/types.ts) for quota estimates
+  and persistence requests. Distinguish browser storage usage from the library's
+  book payload total. Update access time and pin status atomically on existing
+  records so late writes cannot resurrect an evicted book.
+- [The cache manager](../src/storage/cacheManager.ts) enforces the soft limit
+  by evicting least recently opened unpinned books first. Protect the active
+  operation's book. On quota errors, retry after freeing space. Pinned eviction
+  requires an explicit last-resort fallback and a warning.
+- Eviction clears derived chapters, notes and assets. Release the raw OPFS file
+  only when the last owner is gone, including after a synced history deletion.
+  Keep history and [cover thumbnails](../src/storage/coverThumbnails.ts) across
+  cache removal. Remove thumbnails on history deletion or app reset.
+- Store covers locally by book ID with a source path lookup. Generate lossy
+  thumbnails up to 160 × 240 pixels, WebP with JPEG fallback. Never put them
+  in sync history or download a cloud book solely for its cover.
+
+## Regression checks
+
+Use `npm run gen:test-books` for synthetic fixtures. For mobile memory checks,
+also use a real image-heavy EPUB of at least 275 MB. Verify the last chapter
+of an 8+ MB text FB2, uncached EPUB navigation, offline reopen, and restoration
+after inserting a chapter. Exercise eviction of one of two archive members and
+reopening a corrected file after a failed replacement. Keep local fixtures
+under ignored `test-books/`.

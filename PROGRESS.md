@@ -7,6 +7,8 @@
 
 ## Active Work Plan (File-Level)
 
+- [x] Shortened `AGENTS.md` and added documentation placement rules. Moved contracts to `docs/books.md`, `docs/reader.md` and `docs/cloud-sync.md`. Updated `README.md` and `docs/ROADMAP.md`. Documentation only.
+
 - [x] Flaky scroll-chrome offset test (test-only): user full-suite run failed `clamps mobile scroll-linked header offset...` with `--mobile-bottom-offset` staying `0px` (expected `40px`) while the same suite passed locally. Root cause is a race in the test precondition: its `vi.waitFor` only requires shell classes + `--mobile-bottom-h`, which can be true before the chapter loads and `ChapterScrollView` mounts its window-scroll listener, so the dispatched scroll event is missed. Fix the precondition to also require `[data-testid="chapter-scroll-reader"]` (same pattern as the tap-grid test below it), and harden the sibling App-level scroll test the same way. No shipped-code change, no version bump.
   - [x] `src/reader/reader.test.ts` — extend both scroll tests' `waitFor` preconditions with the chapter-scroll mount check.
   - [x] Re-run targeted test repeatedly + full suite; commit as `test:`.
@@ -248,6 +250,8 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- Agent guide under 32,768 bytes including local workflow instructions. All 70 relative links checked across the guide, README, roadmap and three engineering guides. Typecheck, 312 tests and production build passed.
 
 - **Sync triggers: upload flush, persist-then-flush, timer postponement (`0.43.13`, baseline `4cc28e3`)**: audit after a report where an uploaded book's recalculated percent stayed invisible to a second device until the first PC re-entered the reader and synced. Uploads already marked the book dirty but nothing flushed it (now `flushIfDirty()` after uploads that refreshed history/cache in `CloudBrowserView`); ReaderView `hidden` persisted without flushing and raced the engine's earlier hidden-flush (now persist→flush on hidden/pagehide/unmount); chapter changes now flush throttled at 30s (`flushIfDirtyThrottled`) instead of waiting for the tick; `visible` triggers a throttled `syncIfStale(20s)` pull. The fixed 60s `setInterval` became a self-rescheduling timeout chain reset after every completed sync cycle, so manual/forced syncs postpone the next periodic run by a full interval. `npm run typecheck`, `npm test` (312/312, incl. timer-postponement and throttled-flush regression tests), `npm run build` (250.96 kB / 70.70 kB gzip) passed. Real two-device retest pending.
 

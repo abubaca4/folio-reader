@@ -1,0 +1,140 @@
+# Cloud sources and sync
+
+Use [the provider interfaces](../src/storage/providers.ts) for capabilities
+and the [setup guide](../README.md) for registration and server configuration.
+Each book source has its own ID and tree. The user can select a single sync
+backend independently or stay local. Keep directory listings in IndexedDB
+`dirCache` by account and normalized path. Show cached listings while refreshing,
+evict missing subtrees on `NOT_FOUND` and purge that account on disconnect.
+An authentication failure must leave the connection intact.
+
+## What travels between devices
+
+| Data | Ownership and compatibility |
+| --- | --- |
+| `progress-index.json.gz` | The active backend stores all history, newest first by `t`. Preserve legacy entry arrays and the envelope with `entries` and deletion `tombstones`. Keep identity, source, metadata, position, bookmarks and per-book overrides together, including imported stubs. |
+| `settings.json` | Sync [reader preferences](../src/storage/settingsStore.ts) only. Keep device settings, credentials, app keys, client IDs and binary assets out. The visibility preference `showCloudAppKeys` can sync. |
+| `assets-manifest.json` and `assets/<id>` | [Asset sync](../src/sync/assetSync.ts) merges by latest update including deletion markers. Skip unchanged SHA-256 payloads. Apply downloads live and support backend migration. Above 10 MiB per asset, keep it local and notify the user. Isolate failures from history and settings sync. |
+| `cloud-config.json` | Each supporting source owns its books subfolder and catalog status. Preserve [legacy paths](../src/storage/cloudConfig.ts) on read. Apply configuration for an empty subfolder on connection and at most once per account open or switch. Avoid redundant updates. Changing the pointer never moves remote books. |
+
+### Optional metadata catalog
+
+The [catalog](../src/sync/metadataCatalog.ts) is off by default. Keep its data
+in `catalogs/metadata-<sourceKey>.json.gz` in the source's sync directory.
+Derive the key from provider, account or URL, and normalized books subfolder.
+Retain migration from `metadata-catalog.json.gz`. Mirror locally per source in
+IndexedDB. For read-only sources or HTTP 403/405, use the active sync backend.
+If none exists, save locally and show a localized notice.
+
+Sync the enable flag through `settings.json` even when the catalog lives
+elsewhere. Merge the latest flag per source key. Apply on startup and after
+settings pulls. Check timestamps or ETags once per account open to refresh an
+existing catalog. Start scans only on user request. Compare file versions,
+show estimated traffic and skipped counts before scanning, then fetch headers
+by range. Keep partial results on cancellation.
+
+## Identifying a book
+
+[Book identity](../src/sync/bookIdentity.ts) is independent of a local cache key.
+For an opened file, prefer its content fingerprint. Hash the full file through
+256 KiB. Above that, hash the size plus 64 KiB samples from the start, middle
+and end. This sampled fingerprint cannot prove byte equality. Resolve identity
+again after hashing, even if an earlier path match assigned a sync ID. Prefer
+the latest same-hash entry and deduplicate Recent across sources.
+
+For a directory preview use a provider hash when available, without downloading
+the book. Strip the account and provider prefix from the source URI, normalize
+case and separators and preserve archive member paths. Prefer the longest
+matching suffix of at least two segments including the filename. Fall back to
+filename alone. Use available title and author to disambiguate matches.
+Keep the book ID across a matched edition change and resolve the
+[saved anchor](books.md) against the new text.
+
+## Handoff and deletion
+
+The [sync engine](../src/sync/syncEngine.ts) keeps a baseline per backend in
+IndexedDB `syncCache`. With no baseline, merge both histories by union.
+Missing entries alone never imply deletion.
+
+1. [Compare positions](../src/sync/conflictResolution.ts) by percentage and
+   structural anchor against the baseline, or use the session timestamp when
+   the entry has no baseline. A move on one side wins, including a rewind.
+   If both moved and content hashes do not conflict, prefer the greater
+   percentage. Break remaining ties or edition conflicts by reading-state
+   time (`stateUpdatedAt`, falling back to `t`). Adopt the winning anchor.
+   Merely opening a book updates recency without resetting progress.
+2. Merge bookmarks separately by stable ID and latest `createdAt`. Retain the
+   latest deletion time for each ID in `bookmarkTombstones`. Suppress deleted
+   IDs even when an offline device returns. Never reuse IDs.
+3. Removing history records the book ID and deletion time locally and in sync.
+   Remove its cached content without deleting the remote book. Suppress older
+   or equally recent entries. A later explicit reopen clears the tombstone.
+4. Read history bytes and version together, including during a backend merge.
+   Use conditional writes where supported. On conflict, reread and merge again
+   for at most three attempts. Never bypass a missing required validator.
+   Acknowledge only successfully synchronized edits. Keep changes made during
+   upload pending.
+
+### Switching backends and scheduling
+
+Switching to local preserves history and settings. Disconnecting the active
+account removes its baseline and falls back to local. [Probe a new backend](../src/components/library/CloudConnectionsModal.tsx)
+before switching. Abort on errors. Pull directly if local history is empty.
+For an empty destination offer local upload or starting with empty cloud
+history. If both have history, offer merge or explicit replacement in either
+direction. Allow cancellation before changing anything.
+
+Persist locally before flushing on hide, page hide and reader close. Flush
+after uploads that recalculate progress and after debounced chapter changes
+(30-second throttle). Pull on return to visibility with throttling. Schedule
+the next dirty sync 60 seconds after any completed cycle, including manual
+status-bar sync. Preserve pending edits offline or on network failure and
+retry when connectivity returns.
+
+## Downloads and replacement
+
+- [Resumable downloads](../src/sync/resumableDownload.ts) use sequential ranges
+  for known sizes over 256 KiB. Start at 64 KiB and [adapt](../src/sync/adaptiveDownloadRange.ts)
+  for four seconds of body transfer, growing at most fourfold up to 16 MiB.
+  Shrink after failures. On a slow 206 response persist the received prefix
+  to OPFS and checkpoint offset, size and validators in `partialDownloads`.
+  Resume at the first unwritten byte. A full 200 replaces from byte zero.
+  Restart on 416 or version change. Preserve retry delays of 1, 2 and 4 seconds,
+  interrupted partial files, the resume badge and seven-day cleanup.
+- [Open cached books](../src/sync/cloudBookLoader.ts) immediately offline or
+  without authentication. Online, bound the metadata probe and allow cached
+  fallback on network failure. Compare ETag, revision, size and modification
+  time. Reparse replacements in the worker, update the hash, recalculate
+  progress and notify the user. Reuse uploaded files for anchor resolution
+  and cover extraction without downloading them again.
+- For an unreadable replacement, surface the parse error and discard invalid
+  content. Never silently open stale content or create history for a failed
+  first open. Keep identity, progress, anchors, bookmarks and deletion records
+  for recovery when a corrected file opens.
+
+## Provider-specific constraints
+
+- [Dropbox](../src/storage/dropbox/DropboxProvider.ts) uses OAuth PKCE with
+  offline refresh and `/.cloudreader/` for sync. Default the editable books
+  subfolder to `Books`. List before creating missing folders or fetching
+  optional config. Preserve pagination for listing and native search.
+  Use revisions for history updates and create-only mode for absent history.
+- [WebDAV](../src/storage/webdav/WebDavProvider.ts) defaults PROPFIND, HEAD
+  and GET to `no-store`. List the parent at depth one before MKCOL and keep
+  the 405 race fallback. Respect read-only mode. Require a strong quoted ETag
+  from GET for existing history and send it unchanged in `If-Match`. Create
+  missing history with `If-None-Match: *`.
+- [OneDrive Personal](../src/storage/onedrive/OneDriveProvider.ts) uses MSAL
+  redirect and PKCE. Default to writable `approot/Books` with AppFolder scope.
+  Do not duplicate the Books prefix. Honor saved subpaths and legacy drive
+  mode. Request consent before expanding drive read or write access and
+  reauthorize on client ID changes. Sync stays in the app folder. Initial
+  migration uses create-only conflict handling. Concurrent replacements can
+  overwrite each other. Native search and extended catalog are unavailable.
+- Retry Graph 401 once with forced refresh. Keep diagnostics free of secrets.
+  Resolve missing download annotations by item ID. Never send Graph bearer
+  tokens to signed transfer URLs. Use simple PUT through the configured limit.
+  For larger files create the target by parent ID, handle existing-file
+  conflicts and open a session by item ID. Personal drives can reject sessions
+  addressed by filename. Use aligned 10 MiB fragments, retry against
+  `nextExpectedRanges` and recreate expired sessions.

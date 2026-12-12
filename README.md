@@ -146,6 +146,10 @@ This repository includes [`.github/workflows/deploy-pages.yml`](.github/workflow
 3. In the [Dropbox App Console](https://www.dropbox.com/developers/apps) under **OAuth 2 → Redirect URIs**, add your published GitHub Pages URL (with trailing slash), for example:
    `https://<username>.github.io/<repo-name>/`
 
-## Roadmap & Future Work
+## Project documentation
 
-See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the phased blueprint beyond the current web PWA: lazy WASM `.7z` / `.rar` archives and stress testing (Phase 5), additional browser-compatible providers (Google Drive `drive.appdata` sync-only, S3-compatible, pCloud), and a future Tauri v2 native build (Desktop + Android) sharing the same frontend. [`AGENTS.md`](AGENTS.md) is the detailed architectural specification the implementation follows.
+The engineering guides cover [book ingestion and storage](docs/books.md),
+[reader and library behavior](docs/reader.md), and [cloud sync](docs/cloud-sync.md).
+See the [AlReader migration notes](docs/alreader-format.md) for import details.
+The [roadmap](docs/ROADMAP.md) describes proposed features and native builds.
+[AGENTS.md](AGENTS.md) contains the working rules for coding agents.
