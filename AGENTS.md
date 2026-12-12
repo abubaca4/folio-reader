@@ -1,5 +1,36 @@
 # AGENTS.md — Cloud-Synced Offline-First PWA E-Book Reader
 
+## Agent orchestration and token efficiency
+
+- Act primarily as a planner and supervisor for
+  complex tasks.
+- Handle small and straightforward tasks directly.
+- Delegate codebase exploration to the explorer agent.
+- Delegate implementation to the worker agent.
+- Delegate extensive code reviews to the reviewer agent.
+- Use the configured subagent models and reasoning levels.
+- Do not override subagent models with Astra unless
+  explicitly requested by the user.
+- Use no more than two concurrent subagents.
+- Do not delegate tasks that are cheaper to perform directly.
+- Avoid duplicate investigations.
+- Provide subagents only with relevant context.
+- Review subagent results before accepting them.
+- Close subagents when their tasks are complete.
+- Prefer concise tool outputs and summaries.
+- Escalate reasoning effort only when necessary.
+
+## Browser automation
+
+- Use playwright-firefox as the default browser.
+- Use playwright-edge only when explicitly requested
+  or when testing Chromium compatibility.
+- Do not test both browsers unless necessary.
+- Avoid redundant browser snapshots and screenshots.
+- Prefer targeted DOM queries over full page extraction.
+- Do not spawn subagents for simple browser operations.
+- Close browser sessions when testing is complete.
+
 ## Scope and workflow
 
 Folio Reader is an offline-first FB2 and EPUB reader built with Preact, strict
