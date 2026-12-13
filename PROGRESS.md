@@ -3,9 +3,13 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Embedded DjVu outlines verified for new and previously imported books.
+- **Active Task**: Library cache status and file size fix verified. No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Book properties after cache eviction
+  - [x] Pass history sizes and local availability through LibraryView and BookPropertiesModal.
+  - [x] Check cached, pinned, evicted and synced-only books, translations, guide and version.
 
 - [x] DjVu outlines
   - [x] Decode NAVM and resolve page destinations in the DjVu worker.
@@ -305,6 +309,12 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.50.1, master**. Typecheck, 449 watchdog tests in 41 files and build passed.
+  Startup 262.76 kB raw / 74.38 kB gzip. Firefox with seeded metadata at
+  1280 × 800 (EN) and 390 × 844 (RU) showed the original size after clearing
+  cache and unknown size for a history-only entry. No overflow, console errors
+  or failed requests. No live cloud account used.
 
 - **0.50.0, master**. Typecheck, 446 watchdog tests in 41 files, build and
   bundle analysis passed. Startup JS 262.61 kB raw and 74.33 kB gzip.

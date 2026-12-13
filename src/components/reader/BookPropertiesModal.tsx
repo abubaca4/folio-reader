@@ -6,8 +6,14 @@ import { getAsset, getCoverThumbnail, subscribeCoverThumbnailsUpdated } from '@/
 import type { BookMetadata } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
 
+type HistoryOnlyBook = Pick<BookMetadata, 'pathHash' | 'relativePath' | 'title' | 'authors' | 'syncBookId'> & {
+  cached: false;
+  format: string;
+  fileSize?: number;
+};
+
 export interface BookPropertiesModalProps {
-  book: BookMetadata;
+  book: BookMetadata | HistoryOnlyBook;
   onTogglePin: () => void;
   beforeEncodingChange?: () => Promise<void>;
   onEncodingChange?: (book: BookMetadata) => void;
@@ -22,6 +28,7 @@ export function BookPropertiesModal({
   onClose,
 }: BookPropertiesModalProps) {
   const { t } = useI18n();
+  const local = 'cached' in book ? undefined : book;
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [coverExpanded, setCoverExpanded] = useState(false);
   const [thumbRev, setThumbRev] = useState(0);
@@ -31,14 +38,14 @@ export function BookPropertiesModal({
   useEffect(() => () => pending.current?.abort(), [book.pathHash]);
 
   async function changeEncoding() {
-    if (pending.current) return;
+    if (pending.current || !local) return;
     const controller = new AbortController();
     pending.current = controller;
     setEditing(true);
     setFailed(false);
     try {
       await beforeEncodingChange?.();
-      const updated = await editTextEncoding(book, controller.signal);
+      const updated = await editTextEncoding(local, controller.signal);
       if (!controller.signal.aborted) onEncodingChange?.(updated);
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) setFailed(true);
@@ -60,8 +67,8 @@ export function BookPropertiesModal({
     let active = true;
     let url: string | null = null;
     const load = async () => {
-      if (book.coverAssetId) {
-        const asset = await getAsset(book.pathHash, book.coverAssetId);
+      if (local?.coverAssetId) {
+        const asset = await getAsset(book.pathHash, local.coverAssetId);
         if (!active) return;
         if (asset?.blob) {
           url = URL.createObjectURL(asset.blob);
@@ -87,7 +94,7 @@ export function BookPropertiesModal({
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [book.pathHash, book.coverAssetId, book.syncBookId, thumbRev]);
+  }, [book.pathHash, local?.coverAssetId, book.syncBookId, thumbRev]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -153,7 +160,7 @@ export function BookPropertiesModal({
                   data-testid="properties-pin-btn"
                   onClick={onTogglePin}
                 >
-                  {book.isPinned ? t('library.unpin') : t('library.pin')}
+                  {local?.isPinned ? t('library.unpin') : t('library.pin')}
                 </button>
               </div>
             </div>
@@ -162,13 +169,13 @@ export function BookPropertiesModal({
             <dt>{t('reader.format')}</dt>
             <dd>{book.format.toUpperCase()}</dd>
 
-            {book.format === 'txt' && book.opfsKey && book.textEncoding && (
+            {local?.format === 'txt' && local.opfsKey && local.textEncoding && (
               <>
                 <dt>{t('encoding.title')}</dt>
                 <dd>
                   <button type="button" class="nav-btn" data-testid="properties-encoding-btn"
                     disabled={editing} onClick={changeEncoding}>
-                    {book.textEncoding.toUpperCase()} · {t('encoding.change')}
+                    {local.textEncoding.toUpperCase()} · {t('encoding.change')}
                   </button>
                   {failed && <p role="alert">{t('encoding.failed')}</p>}
                 </dd>
@@ -176,50 +183,54 @@ export function BookPropertiesModal({
             )}
 
             <dt>{t('reader.fileSize')}</dt>
-            <dd>{formatBytes(book.fileSize)}</dd>
+            <dd data-testid="properties-file-size">
+              {book.fileSize && book.fileSize > 0 ? formatBytes(book.fileSize) : t('reader.sizeUnknown')}
+            </dd>
 
             <dt>{t('reader.filePath')}</dt>
             <dd>{book.relativePath}</dd>
 
             <dt>{t('reader.cacheStatus')}</dt>
-            <dd>{book.isPinned ? t('library.pinned') : t('library.cached')}</dd>
+            <dd data-testid="properties-cache-status">
+              {!local ? t('library.notCached') : local.isPinned ? t('library.pinned') : t('library.cached')}
+            </dd>
 
-            {book.language && (
+            {local?.language && (
               <>
                 <dt>{t('reader.language')}</dt>
-                <dd>{book.language}</dd>
+                <dd>{local.language}</dd>
               </>
             )}
 
-            {book.year && (
+            {local?.year && (
               <>
                 <dt>{t('reader.year')}</dt>
-                <dd>{book.year}</dd>
+                <dd>{local.year}</dd>
               </>
             )}
 
-            {book.series && (
+            {local?.series && (
               <>
                 <dt>{t('reader.series')}</dt>
                 <dd>
-                  {book.series}
-                  {book.seriesNumber ? ` #${book.seriesNumber}` : ''}
+                  {local.series}
+                  {local.seriesNumber ? ` #${local.seriesNumber}` : ''}
                 </dd>
               </>
             )}
 
-            {book.genres.length > 0 && (
+            {local && local.genres.length > 0 && (
               <>
                 <dt>{t('reader.genres')}</dt>
-                <dd>{book.genres.join(', ')}</dd>
+                <dd>{local.genres.join(', ')}</dd>
               </>
             )}
           </dl>
 
-          {book.annotation && (
+          {local?.annotation && (
             <div class="properties-annotation">
               <strong>{t('reader.annotation')}</strong>
-              <div dangerouslySetInnerHTML={{ __html: book.annotation }} />
+              <div dangerouslySetInnerHTML={{ __html: local.annotation }} />
             </div>
           )}
           </div>

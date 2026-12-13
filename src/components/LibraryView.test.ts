@@ -190,6 +190,50 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     resetConnectionStoreForTests();
   });
 
+  it('keeps the file size but changes cache status after clearing unpinned books', async () => {
+    await putBookMetadata(makeBook({ pathHash: 'dune', syncBookId: 'bk_dune', contentHash: 'hash_dune' }));
+    await putBookMetadata(makeBook({ pathHash: 'pinned', isPinned: true, title: 'Pinned copy',
+      fileName: 'Pinned.txt', relativePath: 'local/Pinned.txt', contentHash: 'hash_pinned' }));
+    render(h(LibraryView, {}), host);
+    const click = async (id: string) => {
+      const selector = '[data-testid="' + id + '"]';
+      await vi.waitFor(() => expect(host.querySelector(selector)).not.toBeNull());
+      host.querySelector<HTMLButtonElement>(selector)!.click();
+    };
+    const check = async (id: string, status: string) => {
+      await click('context-btn-' + id);
+      await click('ctx-book-properties');
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="properties-cache-status"]')?.textContent).toBe(status);
+        expect(host.querySelector('[data-testid="properties-file-size"]')?.textContent).toBe('2.0 KB');
+      });
+      await click('book-info-panel');
+    };
+    await check('dune', 'Cached');
+    await click('clear-unpinned-cache-btn');
+    await click('confirm-dialog-confirm');
+    await check('cloud:bk_dune', 'Not cached');
+    await check('pinned', 'Pinned');
+  });
+
+  it.each([undefined, 4096])('shows device availability and the known size for history-only entries (%s)', async fileSize => {
+    await putPersistedProgressIndex([{ bookId: 'remote', fileName: 'Remote.epub', pathSuffix: 'Remote.epub',
+      contentHash: 'remote-hash', fileSize, p: 20, t: 1000 }]);
+    render(h(LibraryView, {}), host);
+    const button = (id: string) => host.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]');
+    await vi.waitFor(() => expect(button('context-btn-cloud:remote')).not.toBeNull());
+    button('context-btn-cloud:remote')!.click();
+    await vi.waitFor(() => expect(button('ctx-book-properties')).not.toBeNull());
+    button('ctx-book-properties')!.click();
+    await vi.waitFor(() => expect(button('properties-cache-status')?.textContent).toBe('Not cached'));
+    expect(button('properties-file-size')?.textContent).toBe(fileSize ? '4.0 KB' : 'Unknown');
+    const pick = vi.spyOn(host.querySelector<HTMLInputElement>('[data-testid="file-input"]')!, 'click')
+      .mockImplementation(() => {});
+    button('properties-pin-btn')!.click();
+    await vi.waitFor(() => expect(pick).toHaveBeenCalledOnce());
+    expect(button('book-info-panel')).toBeNull();
+  });
+
   it('renders recent-first rows (cached green badge + cloud source icon), tap-to-open, pin icon, and context menu actions', async () => {
     const syncFiles = new Map<string, Uint8Array>();
     const progressEntries: ProgressIndexEntry[] = [

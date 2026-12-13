@@ -61,7 +61,7 @@ import {
   subscribeSyncEngineConfigured,
   subscribeSyncUpdated,
 } from '@/sync';
-import type { BookFormat, BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
+import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
 
 const LazyCloudBrowserView = lazyView(
@@ -393,7 +393,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const [cloudLookupHint, setCloudLookupHint] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [contextItem, setContextItem] = useState<UnifiedHistoryItem | null>(null);
-  const [propertiesBook, setPropertiesBook] = useState<BookMetadata | null>(null);
+  const [propertiesKey, setPropertiesKey] = useState<string | null>(null);
+  const propertiesItem = propertiesKey ? historyItems.find(item => item.key === propertiesKey) : undefined;
   const [uncachedPromptState, setUncachedPromptState] = useState<{
     item: UnifiedHistoryItem;
     sources: BookSourceProvider[];
@@ -599,6 +600,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         title: idx.title || displayFileName,
         author: idx.author,
         format: inferFormatFromName(displayFileName, idx.format),
+        fileSize: idx.fileSize,
         percent: Math.round(idx.p * 10) / 10,
         lastReadAt: idx.t,
         isCached: false,
@@ -644,6 +646,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       (existing.copies ??= [{ ...existing }]).push(item);
       existing.isPinned = existing.isPinned || item.isPinned;
       existing.isCached = existing.isCached || item.isCached;
+      if (!existing.fileSize || (item.localBook?.fileSize && !existing.localBook)) {
+        existing.fileSize = item.fileSize;
+      }
       if (!existing.localBook && item.localBook) existing.localBook = item.localBook;
     }
     setHistoryItems(deduped);
@@ -1603,31 +1608,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           title={contextItem.title}
           author={contextItem.author}
           isCached={contextItem.isCached}
-          onBookProperties={() => {
-            if (contextItem.localBook) {
-              setPropertiesBook({ ...contextItem.localBook, isPinned: contextItem.isPinned });
-              return;
-            }
-            setPropertiesBook({
-              pathHash: contextItem.key,
-              relativePath: contextItem.sourceUri ?? contextItem.relativePath ?? contextItem.fileName,
-              fileName: contextItem.fileName,
-              format: (isSupportedReaderFormat(contextItem.format)
-                ? contextItem.format
-                : 'fb2') as BookFormat,
-              title: contextItem.title,
-              authors: contextItem.author ? [contextItem.author] : [],
-              genres: [],
-              syncBookId: contextItem.bookId,
-              chapterCount: 0,
-              totalChars: 0,
-              fileSize: contextItem.fileSize ?? 0,
-              isPinned: false,
-              lastOpenedAt: contextItem.lastReadAt,
-              addedAt: contextItem.lastReadAt,
-              toc: [],
-            });
-          }}
+          onBookProperties={() => setPropertiesKey(contextItem.key)}
           onRemoveFromCache={async () => {
             if (contextItem.localBook) {
               // Retain progress from the most recently read copy last.
@@ -1682,20 +1663,24 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         />
       )}
 
-      {propertiesBook && (
+      {propertiesItem && (
         <BookPropertiesModal
-          book={propertiesBook}
-          onEncodingChange={updated => {
-            setPropertiesBook(updated);
-            void refreshLibrary();
+          book={propertiesItem.localBook ? { ...propertiesItem.localBook, isPinned: propertiesItem.isPinned } : {
+            pathHash: propertiesItem.key,
+            relativePath: propertiesItem.sourceUri ?? propertiesItem.relativePath ?? propertiesItem.fileName,
+            title: propertiesItem.title,
+            authors: propertiesItem.author ? [propertiesItem.author] : [],
+            format: propertiesItem.format,
+            fileSize: propertiesItem.fileSize,
+            syncBookId: propertiesItem.bookId,
+            cached: false,
           }}
-          onTogglePin={async () => {
-            const item = historyItems.find(row => row.localBook?.pathHash === propertiesBook.pathHash);
-            if (!item) return;
-            await toggleCachedPin(item);
-            setPropertiesBook(current => current === propertiesBook ? { ...current, isPinned: !item.isPinned } : current);
+          onEncodingChange={() => void refreshLibrary()}
+          onTogglePin={() => {
+            if (!propertiesItem.localBook) setPropertiesKey(null);
+            void handleTogglePinHistoryItem(propertiesItem);
           }}
-          onClose={() => setPropertiesBook(null)}
+          onClose={() => setPropertiesKey(null)}
         />
       )}
 

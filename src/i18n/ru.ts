@@ -52,6 +52,8 @@ export const ru: Record<TranslationKey, string> = {
   'library.unpin': 'Открепить',
   'library.pinned': 'Закреплено',
   'library.cached': 'В кэше',
+  'library.notCached': 'Не в кэше',
+  'reader.sizeUnknown': 'Неизвестен',
   'library.evictOld': 'Очистить незакреплённый кэш книг',
   'library.clearUnpinnedConfirmTitle': 'Очистить незакреплённый кэш книг?',
   'library.clearUnpinnedConfirmBody': 'Будет удалено незакреплённых книг: {count} ({size}). Закреплённые книги, прогресс чтения, закладки, настройки и пользовательские шрифты/фоны сохранятся.',

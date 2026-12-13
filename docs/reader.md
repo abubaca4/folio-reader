@@ -95,6 +95,9 @@ Avoid polling scroll position after a jump.
 - Search from the current position or book start. Keep snippets and previous
   and next matches. Support jumping by percentage, virtual page or slider.
   Book properties show cached cover, bibliographic data, path and cache state.
+  Only a local copy can appear as cached or pinned. History-only entries show
+  the original file size when known, including after eviction. Missing sizes
+  appear as unknown.
 - Keep page turns on left/right arrows, Page Up/Down and Space. Up/down arrows
   step by line in paginated mode. Preserve Ctrl/Cmd+F for search, T for TOC,
   F for fullscreen, S for sync and Escape for closing overlays or fullscreen.

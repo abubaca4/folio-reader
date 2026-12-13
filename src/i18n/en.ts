@@ -50,6 +50,8 @@ export const en = {
   'library.unpin': 'Unpin',
   'library.pinned': 'Pinned',
   'library.cached': 'Cached',
+  'library.notCached': 'Not cached',
+  'reader.sizeUnknown': 'Unknown',
   'library.evictOld': 'Clear unpinned book cache',
   'library.clearUnpinnedConfirmTitle': 'Clear unpinned book cache?',
   'library.clearUnpinnedConfirmBody': 'This will delete {count} unpinned book(s) ({size}) from local storage. Pinned books, reading progress, bookmarks, settings, and custom fonts/backgrounds will be preserved.',
