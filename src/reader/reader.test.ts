@@ -1088,6 +1088,23 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
+  it('shows the saved WebDAV address and archive member instead of the cache key', () => {
+    const book = makeMeta({
+      sourceId: 'webdav:default',
+      sourceUri: 'reader~nas.example@webdav:/Series/Book.fb2.zip',
+      relativePath: 'cloud/webdav:default/Series/Book.fb2.zip::Book.fb2',
+      archiveInnerPath: 'Book.fb2',
+    });
+    const host = document.createElement('div');
+    try {
+      render(h(BookPropertiesModal, { book, onTogglePin: vi.fn(), onClose: vi.fn() }), host);
+      expect(host.querySelector('[data-testid="properties-file-path"]')?.textContent)
+        .toBe('WebDAV · reader@nas.example · /Series/Book.fb2.zip::Book.fb2');
+    } finally {
+      render(null, host);
+    }
+  });
+
   it('opens and closes fullscreen cover lightbox in BookPropertiesModal', async () => {
     const meta = makeMeta({ pathHash: 'cover-book', coverAssetId: 'cover.png' });
     await putAssetsBatch([

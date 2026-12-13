@@ -3,10 +3,12 @@ import { editTextEncoding } from '@/parsers/parserClient';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import { getAsset, getCoverThumbnail, subscribeCoverThumbnailsUpdated } from '@/storage';
+import { buildCleanSourceUri } from '@/sync/localHistory';
+import { displaySourcePath } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
 
-type HistoryOnlyBook = Pick<BookMetadata, 'pathHash' | 'relativePath' | 'title' | 'authors' | 'syncBookId'> & {
+type HistoryOnlyBook = Pick<BookMetadata, 'pathHash' | 'relativePath' | 'title' | 'authors' | 'syncBookId' | 'archiveInnerPath'> & {
   cached: false;
   format: string;
   fileSize?: number;
@@ -29,6 +31,10 @@ export function BookPropertiesModal({
 }: BookPropertiesModalProps) {
   const { t } = useI18n();
   const local = 'cached' in book ? undefined : book;
+  const path = local?.sourceId ? buildCleanSourceUri(local) : book.relativePath;
+  const displayPath = displaySourcePath(book.archiveInnerPath && !path.includes('::')
+    ? `${path}::${book.archiveInnerPath}`
+    : path);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [coverExpanded, setCoverExpanded] = useState(false);
   const [thumbRev, setThumbRev] = useState(0);
@@ -188,7 +194,7 @@ export function BookPropertiesModal({
             </dd>
 
             <dt>{t('reader.filePath')}</dt>
-            <dd>{book.relativePath}</dd>
+            <dd data-testid="properties-file-path">{displayPath}</dd>
 
             <dt>{t('reader.cacheStatus')}</dt>
             <dd data-testid="properties-cache-status">

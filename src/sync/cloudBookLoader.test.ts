@@ -23,7 +23,7 @@ import {
   resetFolioDBForTests,
   subscribeCoverThumbnailsUpdated,
 } from '@/storage';
-import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
+import { webDavAccountLabel, type BookSourceProvider, type CloudFileEntry } from '@/storage/providers';
 import {
   buildCloudSourcePathKey,
   handleUploadedCloudBookFile,
@@ -128,6 +128,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       size: file.size, mtime: revision, eTag: String(revision) });
     const provider: BookSourceProvider = {
       sourceId: 'webdav:nas', providerType: 'webdav', displayName: 'NAS',
+      getAccountLabel: () => 'reader',
       isAuthenticated: async () => true, authenticate: async () => {}, logout: async () => {},
       getFileMeta: async () => entry(), listDirectory: async () => [entry()],
       downloadFileStream: async () => file.stream(),
@@ -206,6 +207,26 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     }
   });
 
+  it('retains the WebDAV source and selected member of a multi-book ZIP in history', async () => {
+    const writer = new ZipWriter(new BlobWriter(), { level: 0, useWebWorkers: false });
+    for (const name of ['one.fb2', 'two.fb2']) await writer.add(name, new TextReader(valid));
+    const remote = remoteFixture('collection.zip');
+    remote.provider.getAccountLabel = () => webDavAccountLabel('https://nas.example/dav', 'reader');
+    remote.replace(await writer.close());
+    const archive = await remote.open();
+    if (archive.kind !== 'archive-directory') throw new Error('Expected archive');
+    const selected = await importBookFromOpfsFile({
+      opfsKey: archive.opfsKey, relativePath: archive.archivePath, fileName: archive.archiveName,
+      archiveInnerPath: 'two.fb2',
+    });
+    if (selected.kind !== 'book') throw new Error('Expected selected book');
+    await linkImportedLocalBook(await archive.linkSource(selected.metadata));
+    expect((await getPersistedProgressIndex())[0]).toMatchObject({
+      sourceId: 'webdav:nas', sourceUri: 'reader~nas.example@webdav:/Books/collection.zip',
+      archiveInnerPath: 'two.fb2',
+    });
+  });
+
   it('keeps separate TXT progress identities for different members of one archive', async () => {
     const writer = new ZipWriter(new BlobWriter(), { level: 0, useWebWorkers: false });
     for (const [fileName, raw] of [['first/story.txt', 'First book'], ['second/story.txt', 'Second book']] as const) {
@@ -226,6 +247,48 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     expect(new Set(entries.map(entry => entry.contentHash)).size).toBe(2);
   });
 
+  it('skips background file checks after switching the WebDAV user', async () => {
+    const remote = remoteFixture();
+    const first = await remote.open();
+    if (first.kind !== 'book') throw new Error('Expected book');
+    const probe = vi.spyOn(remote.provider, 'getFileMeta');
+    remote.provider.getAccountLabel = () => 'other';
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => null, getBookSourceProviders: () => [remote.provider],
+    });
+    expect(await engine.checkRemoteBookUpdate(first.metadata)).toEqual({
+      status: 'skipped', reason: 'account-mismatch',
+    });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('opens and updates separate cached files when a WebDAV connection changes account', async () => {
+    const original = remoteFixture();
+    const current = remoteFixture();
+    original.provider.getAccountLabel = () => webDavAccountLabel('https://nas.example/dav', 'reader')!;
+    current.provider.getAccountLabel = () => webDavAccountLabel('https://nas.example/dav', 'second')!;
+    original.replace(valid);
+    current.replace(valid.replace('Readable paragraph', 'Different contents'));
+    expect(current.entry()).toEqual(original.entry());
+
+    const first = await original.open();
+    const second = await current.open();
+    if (first.kind !== 'book' || second.kind !== 'book') throw new Error('Expected books');
+    expect(second.fromCache).toBe(false);
+    expect(second.metadata.pathHash).not.toBe(first.metadata.pathHash);
+    expect(second.metadata.sourceUri).toBe('second~nas.example@webdav:/Books/Novel.fb2');
+    expect((await getBookChapters(second.metadata.pathHash))[0]?.html).toContain('Different contents');
+    expect(await current.open()).toMatchObject({ fromCache: true, metadata: { pathHash: second.metadata.pathHash } });
+
+    const uploaded = current.replace(valid.replace('Readable paragraph', 'Replacement text'));
+    await expect(handleUploadedCloudBookFile({
+      entry: current.entry(), sourceProvider: current.provider, file: uploaded,
+      existingCachedMeta: first.metadata,
+    })).resolves.toMatchObject({ updatedHistoryOrCache: true });
+    expect((await getBookChapters(second.metadata.pathHash))[0]?.html).toContain('Replacement text');
+    expect((await getBookChapters(first.metadata.pathHash))[0]?.html).toContain('Readable paragraph');
+  });
+
   it.each(['download', 'upload', 'background'] as const)('rejects a corrupt %s replacement and restores the corrected book without resetting history', async (mode) => {
     const remote = remoteFixture();
     const first = await remote.open();
@@ -236,7 +299,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     const before = await getPersistedProgressIndex();
     const file = remote.replace(invalid);
     const replace = mode === 'download' ? remote.open() : mode === 'background'
-      ? new CloudSyncEngine({ getSyncProvider: () => null, getBookSourceProvider: () => remote.provider }).checkRemoteBookUpdate(first.metadata)
+      ? new CloudSyncEngine({ getSyncProvider: () => null, getBookSourceProviders: () => [remote.provider] }).checkRemoteBookUpdate(first.metadata)
       : handleUploadedCloudBookFile({ entry: remote.entry(), sourceProvider: remote.provider, existingCachedMeta: first.metadata, file });
     await expect(replace).rejects.toBeInstanceOf(BookParseError);
     expect(await getBookMetadata(pathHash)).toBeUndefined();

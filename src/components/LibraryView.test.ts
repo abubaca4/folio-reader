@@ -234,6 +234,59 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(button('book-info-panel')).toBeNull();
   });
 
+  it.each([
+    { savedLabel: 'old-account', sourceId: 'webdav:default', configuredUsers: ['new-account'] },
+    { savedLabel: 'old-account~old-server.example', sourceId: 'webdav:default', configuredUsers: ['old-account'] },
+    { savedLabel: 'old-account', sourceId: 'webdav:default', configuredUsers: ['OLD-ACCOUNT'] },
+    { savedLabel: undefined, sourceId: 'webdav:default', configuredUsers: ['old-account'] },
+    { savedLabel: 'old-account', sourceId: undefined, configuredUsers: ['old-account', 'old-account'] },
+  ])('asks before opening an uncached book on an uncertain WebDAV account (%o)', async ({
+    savedLabel, sourceId, configuredUsers,
+  }) => {
+    const store = getConnectionStore();
+    const probes = configuredUsers.map((username, index) => {
+      const connection = store.upsertWebDavConnection({
+        sourceId: index === 0 ? 'webdav:default' : 'webdav:other',
+        baseUrl: `https://nas-${index}.example/dav`,
+        displayName: 'Books (old-account)',
+        auth: { type: 'basic', username, password: 'test' },
+      });
+      return vi.spyOn(store.getBookSourceProvider(connection.sourceId)!, 'getFileMeta')
+        .mockResolvedValue(null);
+    });
+    const authority = savedLabel ? `${savedLabel}@webdav` : 'webdav';
+    await putPersistedProgressIndex([{
+      bookId: 'dav-book', contentHash: 'dav-book-hash', fileName: 'Dune.fb2', pathSuffix: 'Books/Dune.fb2',
+      sourceUri: `${authority}:/Books/Dune.fb2`, sourceId, p: 35, t: 2000,
+    }]);
+    render(h(LibraryView, {}), host);
+    const row = () => host.querySelector<HTMLElement>('[data-testid="book-row-cloud:dav-book"]');
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    row()!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).not.toBeNull());
+    for (const probe of probes) expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('opens a cached WebDAV book locally after the saved connection changes user', async () => {
+    const store = getConnectionStore();
+    const sourceId = 'webdav:default';
+    store.upsertWebDavConnection({
+      sourceId, baseUrl: 'https://nas.example/dav',
+      auth: { type: 'basic', username: 'new-account', password: 'test' },
+    });
+    const probe = vi.spyOn(store.getBookSourceProvider(sourceId)!, 'getFileMeta').mockResolvedValue(null);
+    await putBookMetadata(makeBook({
+      pathHash: 'cached-dav', sourceId, sourceUri: 'old-account@webdav:/Dune.fb2',
+      relativePath: 'cloud/webdav:default/Dune.fb2', opfsKey: 'books/Dune.fb2',
+    }));
+    render(h(LibraryView, {}), host);
+    const row = () => host.querySelector<HTMLElement>('[data-testid="book-row-cached-dav"]');
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    row()!.click();
+    await vi.waitFor(() => expect(window.location.hash).toBe('#/reader/cached-dav'));
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it('renders recent-first rows (cached green badge + cloud source icon), tap-to-open, pin icon, and context menu actions', async () => {
     const syncFiles = new Map<string, Uint8Array>();
     const progressEntries: ProgressIndexEntry[] = [
@@ -1370,7 +1423,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     try {
       configureCloudSyncEngine({
         getSyncProvider: () => syncProvider,
-        getBookSourceProvider: (id) => store.getBookSourceProvider(id),
+        getBookSourceProviders: () => store.getBookSourceProviders(),
         fileStore,
         compute: nodeCompute,
         now: () => 12_000,
@@ -1752,13 +1805,14 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       const provider: BookSourceProvider = {
         sourceId, providerType: 'webdav', displayName: 'Race', isAuthenticated: async () => true,
         authenticate: async () => {}, logout: async () => {}, getFileMeta: meta,
-        listDirectory: async () => [], downloadFileStream: vi.fn(),
+        listDirectory: async () => [], downloadFileStream: vi.fn(), getAccountLabel: () => 'nas.example',
       };
       vi.spyOn(store, 'getBookSourceProvider').mockReturnValue(provider);
+      vi.spyOn(store, 'getBookSourceProviders').mockReturnValue([provider]);
       await putBookMetadata(makeBook({ pathHash: 'A', relativePath: 'A.fb2', fileName: 'A.fb2',
-        sourceId, opfsKey: 'books/A', remoteEtag: 'old' }));
+        sourceId, sourceUri: 'nas.example@webdav:/A.fb2', opfsKey: 'books/A', remoteEtag: 'old' }));
       await putPersistedProgressIndex([{ bookId: 'B', fileName: 'B.fb2', pathSuffix: 'B.fb2',
-        contentHash: 'hash-B', sourceId, sourceUri: 'webdav:/B.fb2', p: 5, t: 1 }]);
+        contentHash: 'hash-B', sourceId, sourceUri: 'nas.example@webdav:/B.fb2', p: 5, t: 1 }]);
       render(h(LibraryView, {}), host);
       await vi.waitFor(() => expect(row('cloud:B')).not.toBeNull());
       return meta;

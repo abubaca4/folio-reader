@@ -14,10 +14,17 @@ import {
   type CloudFileEntry,
   normalizeRelativePosixPath,
 } from '@/storage/providers';
+import { computePathHash } from '@/utils/pathHash';
 import { MIN_RANGE_BYTES, writeAdaptiveRange } from './adaptiveDownloadRange';
 
 export const CHUNKED_DOWNLOAD_THRESHOLD_BYTES = 256 * 1024;
 export const TRANSIENT_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
+
+/** WebDAV connection IDs stay the same when the credentials are edited. */
+export function getCloudFileCacheSourceId(provider: BookSourceProvider): string {
+  const accountLabel = provider.providerType === 'webdav' ? provider.getAccountLabel?.() : undefined;
+  return accountLabel ? `${provider.sourceId}@${encodeURIComponent(accountLabel)}` : provider.sourceId;
+}
 
 export interface DownloadProgressInfo {
   downloadedBytes: number;
@@ -257,13 +264,16 @@ export async function downloadCloudFileResumable(
   } = options;
 
   const cleanRemotePath = normalizeRelativePosixPath(entry.relativePath);
-  const partialKey = makePartialDownloadKey(sourceProvider.sourceId, cleanRemotePath);
-  const defaultPartOpfsKey = makePartialDownloadOpfsKey(sourceProvider.sourceId, cleanRemotePath);
+  const accountId = getCloudFileCacheSourceId(sourceProvider);
+  const partialKey = makePartialDownloadKey(accountId, cleanRemotePath);
+  const defaultPartOpfsKey = accountId === sourceProvider.sourceId
+    ? makePartialDownloadOpfsKey(accountId, cleanRemotePath)
+    : `downloads/${await computePathHash(partialKey)}.part`;
   const cache = new CacheManager(fileStore);
 
   await cache.purgeExpiredPartialDownloads().catch(() => 0);
 
-  let existingPartial = await getPartialDownload(sourceProvider.sourceId, cleanRemotePath);
+  let existingPartial = await getPartialDownload(accountId, cleanRemotePath);
   const partOpfsKey = existingPartial?.partOpfsKey ?? defaultPartOpfsKey;
 
   const liveMeta = await sourceProvider.getFileMeta(cleanRemotePath).catch(() => null);
@@ -301,7 +311,7 @@ export async function downloadCloudFileResumable(
   const persistCheckpoint = async (bytesDone: number) => {
     await putPartialDownload({
       key: partialKey,
-      accountId: sourceProvider.sourceId,
+      accountId,
       remotePath: cleanRemotePath,
       partOpfsKey,
       totalSize,

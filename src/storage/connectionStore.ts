@@ -20,7 +20,7 @@ import {
 } from './dropbox/DropboxProvider';
 import { getOneDriveAuthErrorCodes, isOneDriveClientId, type OneDriveBooksRoot, type OneDriveConnectionConfig } from './onedrive/config';
 import type { OneDriveProvider } from './onedrive/OneDriveProvider';
-import { normalizeRelativePosixPath } from './providers';
+import { normalizeRelativePosixPath, webDavAccountLabel } from './providers';
 import { loadSyncedSettings, recordMetadataCatalogSourceFlag } from './settingsStore';
 import type { MetadataCatalogSourceFlag } from '@/types/reader';
 import type {
@@ -163,16 +163,17 @@ function sanitizeWebDavAuth(raw: unknown): WebDavAuthConfig {
   return { type: 'none' };
 }
 
-function getWebDavAccountLabel(config: WebDavConnectionConfig): string {
-  if (config.auth.type === 'basic' && config.auth.username.trim()) {
-    return config.auth.username.trim().replace(/[/@:\s]+/g, '_');
-  }
-  try {
-    const parsed = new URL(config.baseUrl);
-    return (parsed.hostname || 'webdav').replace(/[/@:\s]+/g, '_');
-  } catch {
-    return 'webdav';
-  }
+function webDavLabel({ baseUrl, auth }: WebDavConnectionConfig) {
+  return webDavAccountLabel(baseUrl, auth.type === 'basic' ? auth.username : '');
+}
+
+async function clearSourceListings(sourceId: string) {
+  await Promise.all([
+    purgeAccountDirectoryCache(sourceId).catch(() => {}),
+    getFolioDB()
+      .then((db) => db.delete('syncCache', `__metadata_catalog_v1_${sourceId}`))
+      .catch(() => {}),
+  ]);
 }
 
 class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
@@ -214,8 +215,8 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
     return !this.config.readOnly;
   }
 
-  getAccountLabel(): string {
-    return getWebDavAccountLabel(this.config);
+  getAccountLabel(): string | undefined {
+    return webDavLabel(this.config);
   }
 
   getCatalogSourceIdentity(): CatalogSourceIdentity {
@@ -729,6 +730,10 @@ export class ConnectionStore {
     if (providerChanged) {
       this.providerCache.delete(sourceId);
     }
+    if (existing && (existing.baseUrl !== nextConfig.baseUrl ||
+        existing.booksRootPath !== nextConfig.booksRootPath || webDavLabel(existing) !== webDavLabel(nextConfig))) {
+      void clearSourceListings(sourceId);
+    }
     this.saveState({ ...state, connections: nextConnections });
     return nextConfig;
   }
@@ -764,10 +769,7 @@ export class ConnectionStore {
     deletePersistedLastSyncAt(sourceId);
     await Promise.all([
       deleteSyncBackendBaseline(sourceId).catch(() => {}),
-      purgeAccountDirectoryCache(sourceId).catch(() => {}),
-      getFolioDB()
-        .then((db) => db.delete('syncCache', `__metadata_catalog_v1_${sourceId}`))
-        .catch(() => {}),
+      clearSourceListings(sourceId),
     ]);
   }
 

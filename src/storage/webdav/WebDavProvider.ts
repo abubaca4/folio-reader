@@ -13,6 +13,7 @@ import {
   type SyncFileMeta,
   type SyncProvider,
   validateCloudEntryName,
+  webDavAccountLabel,
 } from '@/storage/providers';
 import {
   isBlockedMixedContentWebDavUrl,
@@ -317,10 +318,6 @@ function readStreamFallbackFromResponse(response: Response): ReadableStream<Uint
   });
 }
 
-function sanitizeUriLabel(raw: string): string {
-  return raw.trim().replace(/[/@:\s]+/g, '_');
-}
-
 export class WebDavProvider implements BookSourceProvider, SyncProvider {
   readonly sourceId: string;
   readonly providerType = 'webdav' as const;
@@ -349,12 +346,8 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
   }
 
-  getAccountLabel(): string {
-    if (this.auth.type === 'basic' && this.auth.username.trim()) {
-      return sanitizeUriLabel(this.auth.username);
-    }
-    const parsed = new URL(this.normalizedBaseUrl);
-    return sanitizeUriLabel(parsed.hostname || 'webdav');
+  getAccountLabel(): string | undefined {
+    return webDavAccountLabel(this.normalizedBaseUrl, this.auth.type === 'basic' ? this.auth.username : '');
   }
 
   getCatalogSourceIdentity(): CatalogSourceIdentity {

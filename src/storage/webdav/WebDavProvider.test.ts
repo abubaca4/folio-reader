@@ -10,6 +10,11 @@ import {
   clearPersistedSyncCache,
   clearSyncQueue,
   ConnectionStore,
+  parseSourceUri,
+  resolveWebDavHistorySource,
+  displaySourcePath,
+  getCachedDirectoryListing,
+  putCachedDirectoryListing,
   type DropboxKeyValueStorage,
   isBlockedMixedContentWebDavUrl,
   putBookMetadata,
@@ -82,6 +87,39 @@ function createMemoryStorage(): DropboxKeyValueStorage {
 }
 
 describe('WebDavProvider & WebDAV Integration', () => {
+  it('clears previous WebDAV listings on an account change but keeps them on password rotation', async () => {
+    const store = new ConnectionStore({ storage: createMemoryStorage() });
+    const update = (username: string, password: string) => store.upsertWebDavConnection({
+      baseUrl: 'https://nas.example/dav', sourceId: 'webdav:listing',
+      auth: { type: 'basic', username, password },
+    });
+    const { sourceId } = update('reader', 'previous');
+    await putCachedDirectoryListing(sourceId, '', []);
+    update('reader', 'changed');
+    expect(await getCachedDirectoryListing(sourceId, '')).not.toBeNull();
+    update('other', 'changed');
+    await vi.waitFor(async () => expect(await getCachedDirectoryListing(sourceId, '')).toBeNull());
+  });
+
+  it('resolves WebDAV history by login and host across devices, independent of password or local ID', () => {
+    const store = new ConnectionStore({ storage: createMemoryStorage() });
+    const auth = { type: 'basic' as const, username: 'reader', password: 'changed' };
+    store.upsertWebDavConnection({ sourceId: 'webdav:default', baseUrl: 'https://other.example/dav', auth });
+    store.upsertWebDavConnection({ sourceId: 'webdav:home', baseUrl: 'https://nas.example:8443/dav', auth });
+    const remote = new WebDavProvider({
+      baseUrl: 'https://NAS.example:8443/dav', auth: { ...auth, password: 'previous' },
+    });
+    const uri = remote.formatSourceUri('Books/Title.epub');
+    const resolve = (path: string) => resolveWebDavHistorySource(
+      store.getBookSourceProviders(), 'webdav:default', parseSourceUri(path),
+    );
+    expect(displaySourcePath(uri)).toBe('WebDAV · reader@nas.example:8443 · /Books/Title.epub');
+    expect(resolve(uri)?.sourceId).toBe('webdav:home');
+    expect(resolve('reader@webdav:/Books/Title.epub')).toBeUndefined();
+    expect(resolve(uri.replace('8443', '9000'))).toBeUndefined();
+    expect(resolve(uri.replace('reader', 'another'))).toBeUndefined();
+  });
+
   it('parses namespace-varied PROPFIND XML, decodes Cyrillic UTF-8 hrefs, skips queried folder, and preserves case', async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
@@ -169,7 +207,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
       eTag: 'etag-book-1',
     });
     expect(provider.formatSourceUri('SciFi/Трудно быть богом.fb2')).toBe(
-      'алиса@webdav:/SciFi/Трудно быть богом.fb2'
+      '%D0%B0%D0%BB%D0%B8%D1%81%D0%B0~nas.local%3A8443@webdav:/SciFi/Трудно быть богом.fb2'
     );
   });
 

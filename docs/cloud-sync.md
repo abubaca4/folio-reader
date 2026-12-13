@@ -147,6 +147,16 @@ ordinary launch with an empty route can resume the last book automatically.
   collection exists after a 405. Respect read-only mode. Require a strong quoted ETag
   from GET for existing history and send it unchanged in `If-Match`. Create
   missing history with `If-None-Match: *`.
+  New history addresses use `user~host@webdav:/path`. The two label parts are
+  escaped separately and include the non-default port when present. Sync only
+  the login and host in this label. Passwords, tokens and URL credentials stay
+  out. Paths are relative to the configured books folder. Local connection
+  IDs can survive account changes and differ across devices. Require a unique
+  account match before automatically fetching books from history or checking
+  for updates. A legacy username alone can match a single compatible connection
+  but cannot identify the original server. On ambiguity keep cached books
+  readable offline and ask for a source for missing books. Keep WebDAV book
+  payloads and resumable downloads separate across account changes.
 - [OneDrive Personal](../src/storage/onedrive/OneDriveProvider.ts) uses MSAL
   redirect and PKCE. Default to writable `approot/Books` with AppFolder scope.
   Do not duplicate the Books prefix. Honor saved subpaths and legacy drive

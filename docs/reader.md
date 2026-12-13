@@ -98,6 +98,9 @@ Avoid polling scroll position after a jump.
   Only a local copy can appear as cached or pinned. History-only entries show
   the original file size when known, including after eviction. Missing sizes
   appear as unknown.
+  Show the saved cloud source and relative path in both history and cached
+  book properties. Keep the archive member visible after `::` when known.
+  WebDAV properties display the login and host when the address includes both.
 - Keep page turns on left/right arrows, Page Up/Down and Space. Up/down arrows
   step by line in paginated mode. Preserve Ctrl/Cmd+F for search, T for TOC,
   F for fullscreen, S for sync and Escape for closing overlays or fullscreen.

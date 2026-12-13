@@ -453,7 +453,7 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
     const engine = new CloudSyncEngine({
       getSyncProvider: () => store.getSyncProvider('webdav:nas'),
       getActiveSyncSourceId: () => store.getActiveSyncSourceId(),
-      getBookSourceProvider: (id) => store.getBookSourceProvider(id),
+      getBookSourceProviders: () => store.getBookSourceProviders(),
       now: () => 7000,
     });
     await expect(
@@ -1250,7 +1250,7 @@ describe('CloudSyncEngine', () => {
 
     const engine = new CloudSyncEngine({
       getSyncProvider: () => syncProvider,
-      getBookSourceProvider: () => sourceProvider,
+      getBookSourceProviders: () => [sourceProvider],
       fileStore,
       compute: nodeCompute,
       reparseBook: reparseMock,

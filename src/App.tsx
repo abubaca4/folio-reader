@@ -377,7 +377,7 @@ export function App({
     const engine = configureCloudSyncEngine({
       getSyncProvider: () => store.getActiveSyncProvider(),
       getActiveSyncSourceId: () => store.getActiveSyncSourceId(),
-      getBookSourceProvider: (sourceId) => store.getBookSourceProvider(sourceId),
+      getBookSourceProviders: () => store.getBookSourceProviders(),
       onSyncedSettingsApplied: (synced) =>
         store.applyMetadataCatalogFlags(synced.metadataCatalogSources),
     });

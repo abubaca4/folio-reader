@@ -3,9 +3,17 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Library cache status and file size fix verified. No pending steps.
+- **Active Task**: WebDAV source display and account checks verified. No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] WebDAV history
+  - [x] Check account matching in LibraryView and cover changed accounts with tests.
+  - [x] Share WebDAV account selection with background updates in providers, App and syncEngine.
+  - [x] Include the server in WebDAV addresses across both providers and isolate cached books and partial downloads by account.
+  - [x] Keep the source when selecting a ZIP member and save its path in localHistory.
+  - [x] Show source URIs in BookPropertiesModal, verify archive paths and cloud cache behavior.
+  - [x] Update guides and version, run checks.
 
 - [x] Book properties after cache eviction
   - [x] Pass history sizes and local availability through LibraryView and BookPropertiesModal.
@@ -309,6 +317,14 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.50.2, master**. Typecheck, 461 watchdog tests in 41 files and build passed.
+  Startup 262.98 kB raw / 74.47 kB gzip. Firefox at 1280 × 800 (EN) and
+  390 × 844 (RU) showed the saved user, host, port and path before and after
+  caching and prompted for an uncached book after changing users. An initial
+  partial mock tried the reserved test host. Repeated with mocked file transfer,
+  no console errors or overflow. No user server contacted. Legacy user-only
+  addresses cannot identify a server retroactively.
 
 - **0.50.1, master**. Typecheck, 449 watchdog tests in 41 files and build passed.
   Startup 262.76 kB raw / 74.38 kB gzip. Firefox with seeded metadata at

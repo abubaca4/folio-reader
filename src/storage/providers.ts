@@ -260,6 +260,66 @@ export function parseSourceUri(uri: string): ParsedSourceUri | null {
   };
 }
 
+// Keep the existing <label>@webdav grammar readable by earlier clients.
+export function webDavAccountLabel(baseUrl: string, username = ''): string | undefined {
+  const escapePart = (part: string) => encodeURIComponent(part).replace(/~/g, '%7E');
+  try {
+    const host = new URL(baseUrl).host;
+    return host ? `${escapePart(username.trim())}~${escapePart(host)}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function splitWebDavLabel(label: string) {
+  const parts = label.split('~');
+  if (parts.length !== 2 || !parts[1]) return null;
+  try {
+    return { user: decodeURIComponent(parts[0]!), host: decodeURIComponent(parts[1]) };
+  } catch {
+    return null;
+  }
+}
+
+export function displaySourcePath(path: string): string {
+  const uri = parseSourceUri(path);
+  if (uri?.providerType !== 'webdav' || !uri.accountLabel) return path;
+  const account = splitWebDavLabel(uri.accountLabel);
+  if (!account) return path;
+  const authority = account.user ? `${account.user}@${account.host}` : account.host;
+  return `WebDAV · ${authority} · /${uri.relativePath}`;
+}
+
+export function matchesWebDavAccount(provider: BookSourceProvider, savedUri: string | undefined): boolean {
+  if (provider.providerType !== 'webdav') return true;
+  const saved = savedUri ? parseSourceUri(savedUri) : null;
+  const current = provider.getAccountLabel?.();
+  if (!current || saved?.providerType !== 'webdav' || !saved.accountLabel) return false;
+  if (current === saved.accountLabel) return true;
+  // Old history stores only the username (or the hostname for anonymous access).
+  if (saved.accountLabel.includes('~')) return false;
+  const account = splitWebDavLabel(current);
+  if (!account) return false;
+  const legacy = account.user || new URL(`https://${account.host}`).hostname;
+  return legacy.replace(/[/@:\s]+/g, '_') === saved.accountLabel;
+}
+
+// Connection IDs survive credential edits and usernames can repeat on different servers.
+export function resolveWebDavHistorySource(
+  providers: BookSourceProvider[],
+  sourceId: string | undefined,
+  uri: ParsedSourceUri | null,
+): BookSourceProvider | undefined {
+  if (uri?.providerType !== 'webdav' || !uri.accountLabel) return undefined;
+  const matches = providers.filter(
+    provider => provider.providerType === 'webdav' && matchesWebDavAccount(provider, uri.sourceUri),
+  );
+  if (matches.length !== 1) return undefined;
+  const current = providers.find(provider => provider.sourceId === sourceId);
+  if (current && current !== matches[0] && !uri.accountLabel.includes('~')) return undefined;
+  return matches[0];
+}
+
 const LOCAL_CLOUD_CACHE_PREFIX_RE = /^cloud\/[^/]+\//i;
 
 /**

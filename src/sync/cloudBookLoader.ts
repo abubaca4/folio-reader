@@ -22,6 +22,8 @@ import {
   type BookSourceProvider,
   type CloudFileEntry,
   formatSourceUri,
+  matchesWebDavAccount,
+  parseSourceUri,
   stripLocalCloudCachePrefix,
 } from '@/storage/providers';
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
@@ -40,6 +42,7 @@ import {
 import {
   blobToReadableStream,
   downloadCloudFileResumable,
+  getCloudFileCacheSourceId,
   type DownloadProgressInfo,
 } from './resumableDownload';
 import type { CloudSyncEngine } from './syncEngine';
@@ -76,6 +79,7 @@ export type OpenCloudBookResult =
     }
   | {
       kind: 'archive-directory';
+      linkSource: (member: BookMetadata) => Promise<BookMetadata>;
       opfsKey: string;
       archivePath: string;
       archiveName: string;
@@ -85,6 +89,31 @@ export type OpenCloudBookResult =
 function buildCloudRelativePath(sourceId: string, remotePath: string): string {
   const cleanRemote = remotePath.replace(/^\/+/, '');
   return `cloud/${sourceId}/${cleanRemote}`;
+}
+
+export function matchesCloudCachedAccount(provider: BookSourceProvider, sourceUri?: string): boolean {
+  if (provider.providerType === 'webdav' && !provider.getAccountLabel) {
+    return !sourceUri || !parseSourceUri(sourceUri)?.accountLabel;
+  }
+  return matchesWebDavAccount(provider, sourceUri);
+}
+
+async function getCloudBookCacheLocation(provider: BookSourceProvider, remotePath: string) {
+  const cacheSourceId = getCloudFileCacheSourceId(provider);
+  const localRelPath = buildCloudRelativePath(cacheSourceId, remotePath);
+  const expectedPathHash = await computePathHash(localRelPath);
+  const existing = await getBookMetadata(expectedPathHash);
+  if (existing || cacheSourceId === provider.sourceId) {
+    return { localRelPath, expectedPathHash, existingMeta: existing };
+  }
+
+  const legacyPath = buildCloudRelativePath(provider.sourceId, remotePath);
+  const legacyHash = await computePathHash(legacyPath);
+  const legacy = await getBookMetadata(legacyHash);
+  if (legacy && matchesCloudCachedAccount(provider, legacy.sourceUri)) {
+    return { localRelPath: legacyPath, expectedPathHash: legacyHash, existingMeta: legacy };
+  }
+  return { localRelPath, expectedPathHash, existingMeta: undefined };
 }
 
 function resolveSourceUri(provider: BookSourceProvider, remotePath: string): string {
@@ -173,9 +202,10 @@ export async function refreshCachedCloudBookFromFile(params: {
     syncEngine,
     fallbackProgressEntry,
   } = params;
+  if (!matchesCloudCachedAccount(sourceProvider, existingMeta.sourceUri)) return null;
   const platform = getPlatform();
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
-  const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, cleanRemotePath);
+  const localRelPath = existingMeta.relativePath.split('::')[0]!;
   const targetOpfsKey = existingMeta.opfsKey || `raw_${existingMeta.pathHash}_${entry.name}`;
   const sourcePathKey = buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath);
 
@@ -198,7 +228,9 @@ export async function refreshCachedCloudBookFromFile(params: {
   const freshMeta = (await getBookMetadata(existingMeta.pathHash)) ?? existingMeta;
   const resolvedSyncBookId = freshMeta.syncBookId ?? fallbackProgressEntry?.bookId;
   const updatedMeta = withRemoteVersionFields(ingestRes.metadata, sourceProvider, entry, {
-    sourceUri: freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+    sourceUri: sourceProvider.providerType === 'webdav'
+      ? resolveSourceUri(sourceProvider, cleanRemotePath)
+      : freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
     contentHash: newContentHash,
     syncBookId: resolvedSyncBookId,
     isPinned: freshMeta.isPinned,
@@ -281,7 +313,7 @@ export async function handleUploadedCloudBookFile(params: {
   const sourcePathKey = buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath);
 
   const matchedProgress =
-    matchRemoteEntryProgress(progressIndex, {
+    matchRemoteEntryProgress(progressIndex.filter(item => matchesCloudCachedAccount(sourceProvider, item.sourceUri)), {
       relativePath: cleanRemotePath,
       name: entry.name,
       size: entry.size || file.size,
@@ -289,12 +321,14 @@ export async function handleUploadedCloudBookFile(params: {
       providerHashKey: sourceProvider.sourceId,
     }) ?? null;
 
-  if (existingCachedMeta) {
+  const location = await getCloudBookCacheLocation(sourceProvider, cleanRemotePath);
+  const cached = location.existingMeta ?? existingCachedMeta;
+  if (cached && matchesCloudCachedAccount(sourceProvider, cached.sourceUri)) {
     const res = await refreshCachedCloudBookFromFile({
       sourceProvider,
       entry,
       file,
-      existingMeta: existingCachedMeta,
+      existingMeta: cached,
       zipCodepage,
       syncEngine,
       fallbackProgressEntry: matchedProgress?.entry,
@@ -303,8 +337,7 @@ export async function handleUploadedCloudBookFile(params: {
   }
 
   if (matchedProgress) {
-    const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, cleanRemotePath);
-    const expectedHash = await computePathHash(localRelPath);
+    const { localRelPath, expectedPathHash: expectedHash } = location;
     const nowMs = Date.now();
     const syntheticExisting: BookMetadata = {
       pathHash: expectedHash,
@@ -324,7 +357,7 @@ export async function handleUploadedCloudBookFile(params: {
       lastOpenedAt: matchedProgress.entry.t || nowMs,
       addedAt: nowMs,
       sourceId: sourceProvider.sourceId,
-      sourceUri: matchedProgress.entry.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+      sourceUri: resolveSourceUri(sourceProvider, cleanRemotePath),
       syncBookId: matchedProgress.entry.bookId,
       contentHash: matchedProgress.entry.contentHash,
     };
@@ -396,10 +429,13 @@ export async function openOrCacheCloudBook(
   const platform = getPlatform();
   const cache = new CacheManager(platform.fileStore);
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
-  const localRelPath = buildCloudRelativePath(sourceProvider.sourceId, cleanRemotePath);
-  const expectedPathHash = await computePathHash(localRelPath);
-
-  const existingMeta = await getBookMetadata(expectedPathHash);
+  const { localRelPath, expectedPathHash, existingMeta } = await getCloudBookCacheLocation(sourceProvider, cleanRemotePath);
+  const linkSource = async (member: BookMetadata) => {
+    const sourceUri = resolveSourceUri(sourceProvider, cleanRemotePath);
+    const linked = withRemoteVersionFields(member, sourceProvider, entry, { sourceUri });
+    await putBookMetadata(linked);
+    return linked;
+  };
   if (existingMeta) {
     if (pinAfterCache && !existingMeta.isPinned) {
       await cache.setPinned(existingMeta.pathHash, true);
@@ -473,7 +509,9 @@ export async function openOrCacheCloudBook(
         const newContentHash = parsedHash ?? (blob ? await computeSampledContentHash(blob) : latestMeta.contentHash);
         const freshMeta = (await getBookMetadata(latestMeta.pathHash)) ?? latestMeta;
         const updatedMeta = withRemoteVersionFields(reparsed.metadata, sourceProvider, effectiveEntry, {
-          sourceUri: freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+          sourceUri: sourceProvider.providerType === 'webdav'
+            ? resolveSourceUri(sourceProvider, cleanRemotePath)
+            : freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
           contentHash: newContentHash,
           syncBookId: freshMeta.syncBookId,
           isPinned: freshMeta.isPinned,
@@ -509,7 +547,7 @@ export async function openOrCacheCloudBook(
         };
       }
     await deleteBookContentData(latestMeta.pathHash);
-    return reparsed;
+    return { ...reparsed, linkSource };
   }
 
   onProgress?.({ stage: 'reading', percent: 2 });
@@ -544,13 +582,7 @@ export async function openOrCacheCloudBook(
   });
 
   if (ingestRes.kind === 'archive-directory') {
-    return {
-      kind: 'archive-directory',
-      opfsKey: ingestRes.opfsKey,
-      archivePath: ingestRes.archivePath,
-      archiveName: ingestRes.archiveName,
-      entries: ingestRes.entries,
-    };
+    return { ...ingestRes, linkSource };
   }
 
   let meta = ingestRes.metadata;

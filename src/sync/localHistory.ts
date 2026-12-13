@@ -410,11 +410,11 @@ export function buildLocalProgressIndexEntry(
     sourceId: meta.sourceId || undefined,
     providerHashes,
     format: meta.format,
+    archiveInnerPath: meta.archiveInnerPath,
     ...(meta.format === 'txt' && contentHash && meta.contentHash === contentHash ? {
       textEncoding: meta.textEncodingUpdatedAt ? meta.textEncoding : undefined,
       textEncodingUpdatedAt: meta.textEncodingUpdatedAt,
       textEncodingFingerprint: meta.textEncodingFingerprint,
-      archiveInnerPath: meta.archiveInnerPath,
     } : {}),
     fileSize: meta.fileSize > 0 ? meta.fileSize : undefined,
     title: meta.title || undefined,

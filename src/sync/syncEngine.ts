@@ -35,7 +35,7 @@ import {
 } from '@/storage/coverThumbnails';
 import { removeBookPayload } from '@/storage/cacheManager';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
-import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
+import { parseSourceUri, resolveWebDavHistorySource, type BookSourceProvider, type SyncProvider } from '@/storage/providers';
 import {
   applyRemoteSyncedSettings,
   getSyncedSettingsUpdatedAt,
@@ -161,7 +161,7 @@ export interface SyncBackendProbeResult {
 export interface CloudSyncEngineOptions {
   getSyncProvider: () => SyncProvider | null;
   getActiveSyncSourceId?: () => string | null;
-  getBookSourceProvider?: (sourceId: string) => BookSourceProvider | undefined;
+  getBookSourceProviders?: () => BookSourceProvider[];
   fileStore?: LocalFileStore;
   compute?: HeavyComputeAdapter;
   reparseBook?: (meta: BookMetadata) => Promise<BookMetadata>;
@@ -319,7 +319,7 @@ function mergeProgressEntry(
 export class CloudSyncEngine {
   private readonly getSyncProvider: () => SyncProvider | null;
   private readonly getActiveSyncSourceId?: () => string | null;
-  private readonly getBookSourceProvider?: (sourceId: string) => BookSourceProvider | undefined;
+  private readonly getBookSourceProviders?: () => BookSourceProvider[];
   private readonly fileStoreOverride?: LocalFileStore;
   private readonly computeOverride?: HeavyComputeAdapter;
   private readonly reparseBookOverride?: (meta: BookMetadata) => Promise<BookMetadata>;
@@ -361,7 +361,7 @@ export class CloudSyncEngine {
   constructor(options: CloudSyncEngineOptions) {
     this.getSyncProvider = options.getSyncProvider;
     this.getActiveSyncSourceId = options.getActiveSyncSourceId;
-    this.getBookSourceProvider = options.getBookSourceProvider;
+    this.getBookSourceProviders = options.getBookSourceProviders;
     this.fileStoreOverride = options.fileStore;
     this.computeOverride = options.compute;
     this.reparseBookOverride = options.reparseBook;
@@ -1875,14 +1875,20 @@ export class CloudSyncEngine {
     book: BookMetadata,
     signal?: AbortSignal
   ): Promise<RemoteBookUpdateResult> {
-    if (!book.sourceId || !book.opfsKey || !this.getBookSourceProvider) {
+    if (!book.sourceId || !book.opfsKey || !this.getBookSourceProviders) {
       return { status: 'skipped', reason: 'not-a-cloud-book' };
     }
     if (!this.isOnline()) {
       return { status: 'skipped', reason: 'offline' };
     }
 
-    const sourceProvider = this.getBookSourceProvider(book.sourceId);
+    const providers = this.getBookSourceProviders();
+    const sourceProvider = providers.find(provider => provider.sourceId === book.sourceId);
+    const uri = book.sourceUri ? parseSourceUri(book.sourceUri) : null;
+    if ((sourceProvider?.providerType === 'webdav' || uri?.providerType === 'webdav') &&
+        resolveWebDavHistorySource(providers, book.sourceId, uri) !== sourceProvider) {
+      return { status: 'skipped', reason: 'account-mismatch' };
+    }
     if (!sourceProvider || !(await sourceProvider.isAuthenticated())) {
       return { status: 'skipped', reason: 'unauthenticated' };
     }

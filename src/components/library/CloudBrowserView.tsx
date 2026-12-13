@@ -24,7 +24,6 @@ import {
   evictDirectoryCachePrefix,
   formatCloudError,
   getAllCoverThumbnails,
-  getBookMetadata,
   getCachedDirectoryListing,
   getConnectionStore,
   isSupportedCloudBookFileName,
@@ -40,13 +39,15 @@ import {
   useCloudConnections,
   validateCloudEntryName,
 } from '@/storage';
-import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
+import { stripLocalCloudCachePrefix, type BookSourceProvider, type CloudFileEntry } from '@/storage/providers';
 import {
   buildCloudSourcePathKey,
+  getCloudFileCacheSourceId,
   getCloudSyncEngine,
   getLocalMetadataCatalog,
   handleUploadedCloudBookFile,
   hasRemoteBookVersionChanged,
+  matchesCloudCachedAccount,
   matchBookIdentity,
   matchRemoteEntryProgress,
   type MetadataCatalogEntry,
@@ -58,7 +59,6 @@ import {
 } from '@/sync';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
-import { computePathHash } from '@/utils/pathHash';
 import { CloudSearchWorkerClient } from './cloudSearchClient';
 import { MetadataCatalogScanControl } from './MetadataCatalogScanControl';
 
@@ -1008,22 +1008,19 @@ export function CloudBrowserView({
     const map = new Map<string, BookMetadata>();
     const prefix = `cloud/${sourceProvider.sourceId}/`.toLowerCase();
     for (const book of cachedBooks) {
-      const basePath = book.relativePath.includes('::')
-        ? book.relativePath.slice(0, book.relativePath.indexOf('::'))
-        : book.relativePath;
-      const lower = basePath.toLowerCase();
-      if (lower.startsWith(prefix)) {
-        map.set(lower.slice(prefix.length), book);
-      } else if (book.sourceId === sourceProvider.sourceId) {
-        map.set(lower, book);
+      if (!matchesCloudCachedAccount(sourceProvider, book.sourceUri)) continue;
+      const basePath = book.relativePath.split('::')[0]!.toLowerCase();
+      if (book.sourceId === sourceProvider.sourceId || basePath.startsWith(prefix)) {
+        map.set(stripLocalCloudCachePrefix(basePath), book);
       }
     }
     return map;
-  }, [cachedBooks, sourceProvider.sourceId]);
+  }, [cachedBooks, sourceProvider]);
 
   const cachedByNameAndSize = useMemo(() => {
     const map = new Map<string, BookMetadata>();
     for (const book of cachedBooks) {
+      if (book.sourceId === sourceProvider.sourceId && !matchesCloudCachedAccount(sourceProvider, book.sourceUri)) continue;
       if (book.fileName && book.fileSize > 0) {
         const key = `${book.fileName.trim().toLowerCase()}::${book.fileSize}`;
         if (!map.has(key)) {
@@ -1032,7 +1029,7 @@ export function CloudBrowserView({
       }
     }
     return map;
-  }, [cachedBooks]);
+  }, [cachedBooks, sourceProvider]);
 
   const [thumbRecordsById, setThumbRecordsById] = useState<Map<string, CoverThumbnailRecord>>(
     () => new Map()
@@ -1044,6 +1041,7 @@ export function CloudBrowserView({
   const [partialsByRemotePath, setPartialsByRemotePath] = useState<
     Map<string, PartialDownloadRecord>
   >(() => new Map());
+  const fileCacheSourceId = getCloudFileCacheSourceId(sourceProvider);
 
   useEffect(() => {
     return subscribeCoverThumbnailsUpdated(() => {
@@ -1053,7 +1051,7 @@ export function CloudBrowserView({
 
   useEffect(() => {
     let active = true;
-    void listPartialDownloadsForAccount(sourceProvider.sourceId)
+    void listPartialDownloadsForAccount(fileCacheSourceId)
       .then((rows) => {
         if (!active) return;
         const next = new Map<string, PartialDownloadRecord>();
@@ -1068,7 +1066,7 @@ export function CloudBrowserView({
     return () => {
       active = false;
     };
-  }, [sourceProvider.sourceId, cachedBooks, partialRefreshNonce]);
+  }, [fileCacheSourceId, cachedBooks, partialRefreshNonce]);
 
   useEffect(() => {
     let active = true;
@@ -1441,11 +1439,7 @@ export function CloudBrowserView({
           const validName = validateCloudEntryName(uploadedFile.name);
           if (!validName || !isSupportedCloudBookFileName(validName)) continue;
           const relPath = joinRelativePosixPath(currentPath, validName);
-          const expectedLocalPath = `cloud/${sourceProvider.sourceId}/${relPath.replace(/^\/+/, '')}`;
-          const pathHash = await computePathHash(expectedLocalPath);
-          const existingCached =
-            cachedByRelativePath.get(relPath.toLowerCase()) ??
-            (await getBookMetadata(pathHash));
+          const existingCached = cachedByRelativePath.get(relPath.toLowerCase());
 
           const liveEntry: CloudFileEntry = refreshedEntries?.find(
             (item) => !item.isFolder && item.relativePath.toLowerCase() === relPath.toLowerCase()

@@ -41,6 +41,7 @@ import {
   listBooks,
   listBookStates,
   parseSourceUri,
+  resolveWebDavHistorySource,
   resolveCloudSourcePathKey,
   resolveCanonicalBookThumbnailId,
   type StorageBreakdown,
@@ -112,6 +113,7 @@ interface UnifiedHistoryItem {
   bookId?: string;
   sourceId?: string;
   sourceUri?: string;
+  archiveInnerPath?: string;
   relativePath?: string;
   fileName: string;
   providerType?: string;
@@ -416,6 +418,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     archivePath: string;
     archiveName: string;
     entries: ZipBookEntry[];
+    linkSource?: (member: BookMetadata) => Promise<BookMetadata>;
   } | null>(null);
 
   const resetOpen = useCallback((keepArchive: boolean) => {
@@ -609,6 +612,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         bookId: idx.bookId,
         sourceId: idx.sourceId,
         sourceUri: idx.sourceUri,
+        archiveInnerPath: idx.archiveInnerPath,
         relativePath: cleanRelPath,
         fileName: displayFileName,
         providerType:
@@ -826,6 +830,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       });
       if (!intent.current()) return;
       setArchiveChoice(null);
+      if (result.kind === 'book' && archiveChoice.linkSource) {
+        result.metadata = await archiveChoice.linkSource(result.metadata);
+      }
       await handleIngestResult(intent, result, true);
     } catch (err) {
       if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError')) setErrorMsg(parseError(err));
@@ -842,9 +849,15 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     const state = store.getState();
     const candidates = store.getBookSourceProviders();
     const connectionsById = new Map(state.connections.map((c) => [c.sourceId, c]));
+    const parsedUri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
+    const configured = item.sourceId ? connectionsById.get(item.sourceId) : undefined;
+
+    if (parsedUri?.providerType === 'webdav' || configured?.providerType === 'webdav') {
+      const match = resolveWebDavHistorySource(candidates, item.sourceId, parsedUri);
+      return match && (await match.isAuthenticated().catch(() => false)) ? match : null;
+    }
 
     if (item.sourceId) {
-      const configured = connectionsById.get(item.sourceId);
       if (configured?.enabled) {
         const direct = store.getBookSourceProvider(item.sourceId);
         if (direct && (await direct.isAuthenticated().catch(() => false))) {
@@ -853,7 +866,6 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       }
     }
 
-    const parsedUri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
     if (!parsedUri || parsedUri.providerType === 'local') {
       return null;
     }
@@ -996,6 +1008,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           archivePath: res.archivePath,
           archiveName: res.archiveName,
           entries: res.entries,
+          linkSource: res.linkSource,
         });
         return;
       }
@@ -1668,6 +1681,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           book={propertiesItem.localBook ? { ...propertiesItem.localBook, isPinned: propertiesItem.isPinned } : {
             pathHash: propertiesItem.key,
             relativePath: propertiesItem.sourceUri ?? propertiesItem.relativePath ?? propertiesItem.fileName,
+            archiveInnerPath: propertiesItem.archiveInnerPath,
             title: propertiesItem.title,
             authors: propertiesItem.author ? [propertiesItem.author] : [],
             format: propertiesItem.format,
