@@ -105,6 +105,7 @@ export const en = {
   'library.onedriveClientIdFormat': 'Use the Application (client) ID from Microsoft Entra: five groups of hexadecimal characters (8-4-4-4-12) separated by hyphens.',
   'library.onedriveConnected': 'OneDrive connected. You can select it as a sync backend in Cloud Connections.',
   'library.onedriveLoginFailed': 'Could not sign in to OneDrive{code}. Try again in Cloud Connections.',
+  'library.dropboxAccountMismatch': 'To reconnect Dropbox, choose the same account or add the other account as a new connection.',
   'library.onedriveAccountMismatch': 'To reconnect OneDrive, choose the same Microsoft account or add the other account as a new connection.',
   'library.onedriveWriteNotGranted': 'Microsoft did not grant write access. Reconnect and approve the permission to change OneDrive files.',
   'library.onedriveBooksReadOnly': 'Books read-only',

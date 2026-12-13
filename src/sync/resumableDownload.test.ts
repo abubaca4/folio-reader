@@ -18,6 +18,7 @@ import { CloudBrowserView } from '@/components/library/CloudBrowserView';
 import {
   downloadCloudFileResumable,
   DownloadInterruptedError,
+  getCloudFileCacheSourceId,
 } from './resumableDownload';
 
 function bytesStream(data: Uint8Array): ReadableStream<Uint8Array> {
@@ -314,6 +315,7 @@ describe('resumable chunked cloud downloads', () => {
     const fileStore = new IndexedDBFallbackFileStore();
     const payload = makePayload(6_000, 41);
     let failSecondChunk = true;
+    let accountLabel = 'dbid:resumeAccount';
     const seenRanges: number[] = [];
 
     const entry: CloudFileEntry = {
@@ -330,6 +332,7 @@ describe('resumable chunked cloud downloads', () => {
       sourceId: 'dropbox:resume-test',
       providerType: 'dropbox',
       displayName: 'Resume Dropbox',
+      getAccountLabel: () => accountLabel,
       async isAuthenticated() {
         return true;
       },
@@ -383,7 +386,8 @@ describe('resumable chunked cloud downloads', () => {
     // Verify 1 initial + 3 retries attempted for chunk at offset 2000
     expect(seenRanges).toEqual([0, 2000, 2000, 2000, 2000]);
 
-    const partial = await getPartialDownload('dropbox:resume-test', 'Classics/WarAndPeace.fb2');
+    const originalCacheId = getCloudFileCacheSourceId(provider);
+    const partial = await getPartialDownload(originalCacheId, entry.relativePath);
     expect(partial?.downloadedBytes).toBe(2000);
     expect(partial?.etag).toBe('"etag-wp"');
     expect((await fileStore.getFile(partial!.partOpfsKey))?.size).toBe(2000);
@@ -413,8 +417,23 @@ describe('resumable chunked cloud downloads', () => {
       host.remove();
     }
 
-    // Reconnect and resume: starts cleanly from offset 2000 without re-fetching 0..1999
     failSecondChunk = false;
+    accountLabel = 'dbid:anotherAccount';
+    seenRanges.length = 0;
+    const other = await downloadCloudFileResumable({
+      sourceProvider: provider,
+      entry,
+      finalOpfsKey: 'raw_other_final',
+      fileStore,
+      chunkSizeBytes: 2000,
+      retryDelaysMs: [0, 0, 0],
+    });
+    expect(other.resumed).toBe(false);
+    expect(seenRanges).toEqual([0, 2000, 4000]);
+    expect(await getPartialDownload(originalCacheId, entry.relativePath)).toEqual(partial);
+
+    // Return to the original account and resume from its checkpoint.
+    accountLabel = 'dbid:resumeAccount';
     seenRanges.length = 0;
     const resumed = await downloadCloudFileResumable({
       sourceProvider: provider,

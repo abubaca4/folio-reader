@@ -110,7 +110,8 @@ describe('DropboxProvider', () => {
     expect(tokens.refreshToken).toBe('dbx-refresh-1');
     expect(tokens.expiresAt).toBe(1_000_000 + 14_400_000);
     expect(await provider.isAuthenticated()).toBe(true);
-    expect(provider.formatSourceUri('SciFi/Dune.epub')).toBe('dbid:AAA1112@dropbox:/SciFi/Dune.epub');
+    expect(provider.getAccountLabel()).toBe('dbid:AAA111222');
+    expect(provider.formatSourceUri('SciFi/Dune.epub')).toBe('dbid%3AAAA111222@dropbox:/SciFi/Dune.epub');
   });
 
   it('deduplicates concurrent token refreshes and retries once on 401', async () => {

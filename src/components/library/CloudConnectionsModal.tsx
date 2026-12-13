@@ -702,7 +702,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                       <option key={conn.sourceId} value={conn.sourceId}>
                         {conn.displayName}
                         {conn.providerType === 'dropbox'
-                          ? ` (${conn.accountLabel ?? conn.sourceId})`
+                          ? ` (${conn.accountId?.replace(/^dbid:/, '') ?? conn.accountLabel ?? conn.sourceId})`
                           : conn.providerType === 'webdav'
                             ? ` (${getWebDavHostLabel(conn.baseUrl)})`
                             : ''}
@@ -765,7 +765,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             )}
                           </span>
                         </div>
-                        <div class="muted" style={{ fontSize: '0.8rem' }}>
+                        <div class="muted" style={{ fontSize: '0.8rem', overflowWrap: 'anywhere' }}>
                           {isWebDav ? (
                             <>
                               {getWebDavHostLabel(conn.baseUrl)}
@@ -777,7 +777,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                           ) : (
                             <>
                               {isAuthed ? t('library.connected') : t('library.connect')}
-                              {isDropbox && conn.accountLabel ? ` • ${conn.accountLabel}` : ''}
+                              {isDropbox && (conn.accountId || conn.accountLabel) ? ` • ${conn.accountId?.replace(/^dbid:/, '') ?? conn.accountLabel}` : ''}
                               {oneDriveBooksRoot && ` • ${t(oneDriveBooksRoot === 'app' ? 'library.onedriveBooksRootApp' : 'library.onedriveBooksRootDrive')}`}
                               {conn.booksSubfolder ? ` • /${conn.booksSubfolder}` : ''}
                             </>

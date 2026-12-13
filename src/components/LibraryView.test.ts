@@ -267,6 +267,28 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     for (const probe of probes) expect(probe).not.toHaveBeenCalled();
   });
 
+  it.each(['dropbox', 'onedrive'] as const)('does not use a reused %s slot or display name to open history', async providerType => {
+    const store = getConnectionStore();
+    const sourceId = providerType + ':default';
+    const probe = vi.fn();
+    const other: BookSourceProvider = {
+      sourceId, providerType, displayName: 'old-user', getAccountLabel: () => 'new-user',
+      isAuthenticated: async () => true, authenticate: vi.fn(), logout: vi.fn(),
+      listDirectory: vi.fn(), getFileMeta: probe, downloadFileStream: vi.fn(),
+    };
+    vi.spyOn(store, 'getBookSourceProviders').mockReturnValue([other]);
+    await putPersistedProgressIndex([{
+      bookId: 'previous', contentHash: 'previous-hash', fileName: 'Story.fb2', pathSuffix: 'Story.fb2',
+      sourceId, sourceUri: `old-user@${providerType}:/Story.fb2`, p: 12, t: 5000,
+    }]);
+    render(h(LibraryView, {}), host);
+    const row = () => host.querySelector<HTMLElement>('[data-testid="book-row-cloud:previous"]');
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    row()!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="uncached-book-prompt-modal"]')).not.toBeNull());
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it('opens a cached WebDAV book locally after the saved connection changes user', async () => {
     const store = getConnectionStore();
     const sourceId = 'webdav:default';
@@ -1184,6 +1206,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         sourceId: 'webdav:nas-covers',
         providerType: 'webdav',
         displayName: 'Cover NAS',
+        getAccountLabel: () => 'alex~nas.example',
         async isAuthenticated() {
           return true;
         },
@@ -1320,7 +1343,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         pathSuffix: 'fantasy/the hobbit.fb2',
         fileName: 'the hobbit.fb2',
         sourceId: 'dropbox:deviceA',
-        sourceUri: 'alex@dropbox:/cloud/dropbox:deviceA/Fantasy/The Hobbit.fb2',
+        sourceUri: 'dbid%3AAlexFullId123@dropbox:/cloud/dropbox:deviceA/Fantasy/The Hobbit.fb2',
         title: 'The Hobbit',
         author: 'J.R.R. Tolkien',
         p: 42.5,
@@ -1378,6 +1401,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         JSON.stringify({
           accessToken: 'valid-token-b',
           expiresAt: Date.now() + 3_600_000,
+          accountId: 'dbid:AlexFullId123',
           accountLabel: 'alex',
         }),
       ],
@@ -1386,7 +1410,6 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       sourceId: 'dropbox:deviceB',
       appKey: 'public-key-123',
       displayName: 'Personal Dropbox',
-      accountLabel: 'alex',
       tokenStorage: {
         getItem: (k) => tokenMap.get(k) ?? null,
         setItem: (k, v) => {

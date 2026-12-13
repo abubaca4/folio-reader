@@ -20,10 +20,26 @@ import { MIN_RANGE_BYTES, writeAdaptiveRange } from './adaptiveDownloadRange';
 export const CHUNKED_DOWNLOAD_THRESHOLD_BYTES = 256 * 1024;
 export const TRANSIENT_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 
-/** WebDAV connection IDs stay the same when the credentials are edited. */
+const unidentifiedSourceKeys = new WeakMap<BookSourceProvider, string>();
+
+/** Existing local connection IDs can outlive their credentials. */
 export function getCloudFileCacheSourceId(provider: BookSourceProvider): string {
-  const accountLabel = provider.providerType === 'webdav' ? provider.getAccountLabel?.() : undefined;
-  return accountLabel ? `${provider.sourceId}@${encodeURIComponent(accountLabel)}` : provider.sourceId;
+  if (!provider.getAccountLabel) return provider.sourceId;
+  const accountLabel = provider.getAccountLabel();
+  if (accountLabel) {
+    if (provider.providerType !== 'webdav' && provider.sourceId === `${provider.providerType}:${accountLabel}` &&
+        !/[\\/]|::/.test(provider.sourceId)) {
+      return provider.sourceId;
+    }
+    return `${provider.sourceId}@${encodeURIComponent(accountLabel)}`;
+  }
+  let key = unidentifiedSourceKeys.get(provider);
+  if (!key) {
+    // Keep credentials without an account ID isolated from earlier sessions.
+    key = `${provider.sourceId}@unidentified:${crypto.randomUUID()}`;
+    unidentifiedSourceKeys.set(provider, key);
+  }
+  return key;
 }
 
 export interface DownloadProgressInfo {
@@ -266,9 +282,9 @@ export async function downloadCloudFileResumable(
   const cleanRemotePath = normalizeRelativePosixPath(entry.relativePath);
   const accountId = getCloudFileCacheSourceId(sourceProvider);
   const partialKey = makePartialDownloadKey(accountId, cleanRemotePath);
-  const defaultPartOpfsKey = accountId === sourceProvider.sourceId
-    ? makePartialDownloadOpfsKey(accountId, cleanRemotePath)
-    : `downloads/${await computePathHash(partialKey)}.part`;
+  const defaultPartOpfsKey = sourceProvider.getAccountLabel
+    ? `downloads/${await computePathHash(partialKey)}.part`
+    : makePartialDownloadOpfsKey(accountId, cleanRemotePath);
   const cache = new CacheManager(fileStore);
 
   await cache.purgeExpiredPartialDownloads().catch(() => 0);

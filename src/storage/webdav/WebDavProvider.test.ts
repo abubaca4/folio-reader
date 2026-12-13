@@ -11,7 +11,7 @@ import {
   clearSyncQueue,
   ConnectionStore,
   parseSourceUri,
-  resolveWebDavHistorySource,
+  resolveCloudHistorySource,
   displaySourcePath,
   getCachedDirectoryListing,
   putCachedDirectoryListing,
@@ -110,7 +110,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
       baseUrl: 'https://NAS.example:8443/dav', auth: { ...auth, password: 'previous' },
     });
     const uri = remote.formatSourceUri('Books/Title.epub');
-    const resolve = (path: string) => resolveWebDavHistorySource(
+    const resolve = (path: string) => resolveCloudHistorySource(
       store.getBookSourceProviders(), 'webdav:default', parseSourceUri(path),
     );
     expect(displaySourcePath(uri)).toBe('WebDAV · reader@nas.example:8443 · /Books/Title.epub');

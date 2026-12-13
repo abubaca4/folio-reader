@@ -9,7 +9,7 @@ import {
   putCoverThumbnail,
   subscribeCoverThumbnailsUpdated,
 } from './db';
-import { parseSourceUri, stripLocalCloudCachePrefix } from './providers';
+import { cloudThumbnailSourceId, parseSourceUri, stripLocalCloudCachePrefix } from './providers';
 
 export { notifyCoverThumbnailsUpdated, subscribeCoverThumbnailsUpdated };
 
@@ -317,15 +317,15 @@ export function resolveCloudSourcePathKey(params: {
 }): string | undefined {
   const sourceId = params.sourceId?.trim();
   if (!sourceId) return undefined;
+  const parsed = params.sourceUri ? parseSourceUri(params.sourceUri) : null;
   let rel = params.relativePath ? stripLocalCloudCachePrefix(params.relativePath) : '';
   if (!rel && params.sourceUri) {
-    const parsed = parseSourceUri(params.sourceUri);
     if (parsed?.relativePath) {
       rel = stripLocalCloudCachePrefix(parsed.relativePath);
     }
   }
   const clean = rel.replace(/^\/+/, '').toLowerCase();
-  return clean ? `${sourceId}:${clean}` : undefined;
+  return clean ? `${cloudThumbnailSourceId(sourceId, parsed?.providerType, parsed?.accountLabel)}:${clean}` : undefined;
 }
 
 export async function syncUpdatedBookCoverThumbnail(params: {

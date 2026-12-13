@@ -270,15 +270,15 @@ describe('ConnectionStore & OAuth PKCE callback', () => {
       replacedUrls.push(next);
     });
 
-    expect(result).toEqual({ handled: true, sourceId: 'dropbox:personal' });
+    expect(result).toEqual({ handled: true, sourceId: 'dropbox:dbid:ALEX123456' });
     expect(replacedUrls).toEqual(['/folio-reader/#/settings']);
-    expect(store.getActiveSyncSourceId()).toBe('dropbox:personal');
-    expect(store.getConnection('dropbox:personal')).toMatchObject({
+    expect(store.getActiveSyncSourceId()).toBe('dropbox:dbid:ALEX123456');
+    expect(store.getConnection('dropbox:dbid:ALEX123456')).toMatchObject({
       displayName: 'Personal Dropbox',
       appKey: 'key-personal',
     });
     expect(store.getBookSourceProviders()).toHaveLength(2);
-    expect(await store.getBookSourceProvider('dropbox:personal')?.isAuthenticated()).toBe(true);
+    expect(await store.getBookSourceProvider('dropbox:dbid:ALEX123456')?.isAuthenticated()).toBe(true);
     expect(store.getActiveSyncProvider()?.providerType).toBe('dropbox');
 
     // Non-OAuth startup URL returns handled: false without modifying URL.
@@ -1210,6 +1210,7 @@ describe('CloudSyncEngine', () => {
       sourceId: 'dropbox:default',
       providerType: 'dropbox',
       displayName: 'Dropbox',
+      getAccountLabel: () => 'alex',
       async isAuthenticated() {
         return true;
       },

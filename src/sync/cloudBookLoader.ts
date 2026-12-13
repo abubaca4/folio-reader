@@ -22,7 +22,8 @@ import {
   type BookSourceProvider,
   type CloudFileEntry,
   formatSourceUri,
-  matchesWebDavAccount,
+  matchesCloudAccount,
+  cloudThumbnailSourceId,
   parseSourceUri,
   stripLocalCloudCachePrefix,
 } from '@/storage/providers';
@@ -92,10 +93,21 @@ function buildCloudRelativePath(sourceId: string, remotePath: string): string {
 }
 
 export function matchesCloudCachedAccount(provider: BookSourceProvider, sourceUri?: string): boolean {
-  if (provider.providerType === 'webdav' && !provider.getAccountLabel) {
-    return !sourceUri || !parseSourceUri(sourceUri)?.accountLabel;
+  if (!provider.getAccountLabel) {
+    const saved = sourceUri ? parseSourceUri(sourceUri) : null;
+    return !sourceUri || (saved?.providerType === provider.providerType && !saved.accountLabel);
   }
-  return matchesWebDavAccount(provider, sourceUri);
+  return matchesCloudAccount(provider, sourceUri);
+}
+
+export function mayMatchCloudBookByPath(
+  provider: BookSourceProvider,
+  book: { sourceId?: string; sourceUri?: string },
+): boolean {
+  const savedType = (book.sourceUri && parseSourceUri(book.sourceUri)?.providerType)
+    || book.sourceId?.split(':')[0];
+  return (savedType !== provider.providerType && book.sourceId !== provider.sourceId)
+    || matchesCloudCachedAccount(provider, book.sourceUri);
 }
 
 async function getCloudBookCacheLocation(provider: BookSourceProvider, remotePath: string) {
@@ -173,8 +185,13 @@ function withRemoteVersionFields(
   };
 }
 
-export function buildCloudSourcePathKey(sourceId: string, remotePath: string): string {
+export function buildCloudSourcePathKey(source: string | BookSourceProvider, remotePath: string): string {
   const clean = stripLocalCloudCachePrefix(remotePath).replace(/^\/+/, '').toLowerCase();
+  if (typeof source === 'string') return `${source}:${clean}`;
+  const accountLabel = source.getAccountLabel?.();
+  const sourceId = accountLabel
+    ? cloudThumbnailSourceId(source.sourceId, source.providerType, accountLabel)
+    : getCloudFileCacheSourceId(source);
   return `${sourceId}:${clean}`;
 }
 
@@ -207,7 +224,7 @@ export async function refreshCachedCloudBookFromFile(params: {
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
   const localRelPath = existingMeta.relativePath.split('::')[0]!;
   const targetOpfsKey = existingMeta.opfsKey || `raw_${existingMeta.pathHash}_${entry.name}`;
-  const sourcePathKey = buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath);
+  const sourcePathKey = buildCloudSourcePathKey(sourceProvider, cleanRemotePath);
 
   await platform.fileStore.writeFromStream(targetOpfsKey, blobToReadableStream(file));
 
@@ -228,9 +245,7 @@ export async function refreshCachedCloudBookFromFile(params: {
   const freshMeta = (await getBookMetadata(existingMeta.pathHash)) ?? existingMeta;
   const resolvedSyncBookId = freshMeta.syncBookId ?? fallbackProgressEntry?.bookId;
   const updatedMeta = withRemoteVersionFields(ingestRes.metadata, sourceProvider, entry, {
-    sourceUri: sourceProvider.providerType === 'webdav'
-      ? resolveSourceUri(sourceProvider, cleanRemotePath)
-      : freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+    sourceUri: resolveSourceUri(sourceProvider, cleanRemotePath),
     contentHash: newContentHash,
     syncBookId: resolvedSyncBookId,
     isPinned: freshMeta.isPinned,
@@ -310,7 +325,7 @@ export async function handleUploadedCloudBookFile(params: {
     syncEngine,
   } = params;
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
-  const sourcePathKey = buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath);
+  const sourcePathKey = buildCloudSourcePathKey(sourceProvider, cleanRemotePath);
 
   const matchedProgress =
     matchRemoteEntryProgress(progressIndex.filter(item => matchesCloudCachedAccount(sourceProvider, item.sourceUri)), {
@@ -509,9 +524,7 @@ export async function openOrCacheCloudBook(
         const newContentHash = parsedHash ?? (blob ? await computeSampledContentHash(blob) : latestMeta.contentHash);
         const freshMeta = (await getBookMetadata(latestMeta.pathHash)) ?? latestMeta;
         const updatedMeta = withRemoteVersionFields(reparsed.metadata, sourceProvider, effectiveEntry, {
-          sourceUri: sourceProvider.providerType === 'webdav'
-            ? resolveSourceUri(sourceProvider, cleanRemotePath)
-            : freshMeta.sourceUri ?? resolveSourceUri(sourceProvider, cleanRemotePath),
+          sourceUri: resolveSourceUri(sourceProvider, cleanRemotePath),
           contentHash: newContentHash,
           syncBookId: freshMeta.syncBookId,
           isPinned: freshMeta.isPinned,
@@ -533,7 +546,7 @@ export async function openOrCacheCloudBook(
         await syncUpdatedBookCoverThumbnail({
           meta: updatedMeta,
           prevMeta: latestMeta,
-          sourcePathKey: buildCloudSourcePathKey(sourceProvider.sourceId, cleanRemotePath),
+          sourcePathKey: buildCloudSourcePathKey(sourceProvider, cleanRemotePath),
         }).catch(() => {});
         if (syncEngine) {
           await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
@@ -609,7 +622,10 @@ export async function openOrCacheCloudBook(
     ? await syncEngine.getCachedOrLoadProgressIndex()
     : await getPersistedProgressIndex();
   if (progressIdx.length > 0) {
-    const match = matchBookIdentity(progressIdx, {
+    const candidates = progressIdx.filter(item =>
+      (contentHash && item.contentHash.trim().toLowerCase() === contentHash) || mayMatchCloudBookByPath(sourceProvider, item),
+    );
+    const match = matchBookIdentity(candidates, {
       contentHash: contentHash || undefined,
       providerHash: entry.providerHash,
       providerHashKey: sourceProvider.sourceId,

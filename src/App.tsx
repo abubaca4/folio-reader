@@ -410,6 +410,8 @@ export function App({
           setCloudConfigNotice(t('library.onedriveConnected'));
         }
         if (store.getActiveSyncProvider()) void engine.syncIfStale(20_000);
+      } else if (oauthOutcome.providerType === 'dropbox' && oauthOutcome.error === 'account_mismatch') {
+        setCloudConfigNotice(t('library.dropboxAccountMismatch'));
       } else if (oauthOutcome.handled && !oauthOutcome.error) {
         if (oauthOutcome.appliedCloudConfigSubfolder) {
           setCloudConfigNotice(

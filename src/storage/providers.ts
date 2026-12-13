@@ -220,7 +220,12 @@ export function joinRelativePosixPath(parentPath: string, childName: string): st
   return `${normParent}/${cleanChild}`;
 }
 
-const SOURCE_URI_RE = /^(?:([^/@:\s]+)@)?([a-z0-9][a-z0-9._-]*):\/(.*)$/i;
+// Older Dropbox clients wrote the colon in dbid: literally.
+const SOURCE_URI_RE = /^(?:((?:dbid:)?[^/@:\s]+)@)?([a-z0-9][a-z0-9._-]*):\/(.*)$/i;
+
+function usesProviderAccountId(provider: string): boolean {
+  return provider === 'dropbox' || provider === 'onedrive';
+}
 
 /**
  * Format a canonical sourceUri:
@@ -238,7 +243,8 @@ export function formatSourceUri(params: {
   }
   const normalizedPath = normalizeRelativePosixPath(params.relativePath);
   const label = params.accountLabel?.trim();
-  const authority = label ? `${label}@${provider}` : provider;
+  const encoded = label && usesProviderAccountId(provider) ? encodeURIComponent(label) : label;
+  const authority = encoded ? `${encoded}@${provider}` : provider;
   return `${authority}:/${normalizedPath}`;
 }
 
@@ -249,8 +255,15 @@ export function parseSourceUri(uri: string): ParsedSourceUri | null {
   const trimmed = uri.trim();
   const match = SOURCE_URI_RE.exec(trimmed);
   if (!match) return null;
-  const accountLabel = match[1]?.trim() || undefined;
+  let accountLabel = match[1]?.trim() || undefined;
   const providerType = match[2]!.toLowerCase();
+  if (accountLabel && usesProviderAccountId(providerType)) {
+    try {
+      accountLabel = decodeURIComponent(accountLabel);
+    } catch {
+      return null;
+    }
+  }
   const relativePath = normalizeRelativePosixPath(match[3] ?? '');
   return {
     sourceUri: formatSourceUri({ providerType, relativePath, accountLabel }),
@@ -283,6 +296,11 @@ function splitWebDavLabel(label: string) {
 
 export function displaySourcePath(path: string): string {
   const uri = parseSourceUri(path);
+  if (uri?.accountLabel && usesProviderAccountId(uri.providerType)) {
+    const dropbox = uri.providerType === 'dropbox';
+    const id = dropbox ? uri.accountLabel.replace(/^dbid:/, '') : uri.accountLabel;
+    return `${dropbox ? 'Dropbox' : 'OneDrive'} · ${id} · /${uri.relativePath}`;
+  }
   if (uri?.providerType !== 'webdav' || !uri.accountLabel) return path;
   const account = splitWebDavLabel(uri.accountLabel);
   if (!account) return path;
@@ -290,12 +308,25 @@ export function displaySourcePath(path: string): string {
   return `WebDAV · ${authority} · /${uri.relativePath}`;
 }
 
-export function matchesWebDavAccount(provider: BookSourceProvider, savedUri: string | undefined): boolean {
-  if (provider.providerType !== 'webdav') return true;
-  const saved = savedUri ? parseSourceUri(savedUri) : null;
+export function matchesCloudAccount(provider: BookSourceProvider, savedUri: string | undefined): boolean {
+  return matchesParsedAccount(provider, savedUri ? parseSourceUri(savedUri) : null);
+}
+
+export function cloudThumbnailSourceId(sourceId: string, providerType?: string, accountLabel?: string): string {
+  if (!providerType || !usesProviderAccountId(providerType) || !accountLabel) return sourceId;
+  // Older thumbnail storage lowercases lookup keys. Escape uppercase letters to keep IDs distinct.
+  const label = encodeURIComponent(accountLabel).replace(/%[\da-fA-F]{2}|[A-Z]/g, token =>
+    token.startsWith('%') ? token.toLowerCase() : `%${token.charCodeAt(0).toString(16)}`,
+  );
+  return `${providerType}@${label}`;
+}
+
+function matchesParsedAccount(provider: BookSourceProvider, saved: ParsedSourceUri | null): boolean {
+  if (!saved?.accountLabel || saved.providerType !== provider.providerType) return false;
   const current = provider.getAccountLabel?.();
-  if (!current || saved?.providerType !== 'webdav' || !saved.accountLabel) return false;
+  if (!current) return false;
   if (current === saved.accountLabel) return true;
+  if (provider.providerType !== 'webdav') return false;
   // Old history stores only the username (or the hostname for anonymous access).
   if (saved.accountLabel.includes('~')) return false;
   const account = splitWebDavLabel(current);
@@ -305,18 +336,18 @@ export function matchesWebDavAccount(provider: BookSourceProvider, savedUri: str
 }
 
 // Connection IDs survive credential edits and usernames can repeat on different servers.
-export function resolveWebDavHistorySource(
+export function resolveCloudHistorySource(
   providers: BookSourceProvider[],
   sourceId: string | undefined,
   uri: ParsedSourceUri | null,
 ): BookSourceProvider | undefined {
-  if (uri?.providerType !== 'webdav' || !uri.accountLabel) return undefined;
-  const matches = providers.filter(
-    provider => provider.providerType === 'webdav' && matchesWebDavAccount(provider, uri.sourceUri),
-  );
+  if (!uri?.accountLabel || uri.providerType === 'local') return undefined;
+  const matches = providers.filter(provider => matchesParsedAccount(provider, uri));
   if (matches.length !== 1) return undefined;
-  const current = providers.find(provider => provider.sourceId === sourceId);
-  if (current && current !== matches[0] && !uri.accountLabel.includes('~')) return undefined;
+  if (uri.providerType === 'webdav' && !uri.accountLabel.includes('~')) {
+    const current = providers.find(provider => provider.sourceId === sourceId);
+    if (current && current !== matches[0]) return undefined;
+  }
   return matches[0];
 }
 

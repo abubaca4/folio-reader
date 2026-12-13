@@ -107,6 +107,7 @@ export const ru: Record<TranslationKey, string> = {
   'library.onedriveClientIdFormat': 'Скопируйте Application (client) ID из Microsoft Entra: пять групп шестнадцатеричных символов (8-4-4-4-12), разделённых дефисами.',
   'library.onedriveConnected': 'OneDrive подключён. Его можно выбрать для синхронизации в настройках облака.',
   'library.onedriveLoginFailed': 'Не удалось войти в OneDrive{code}. Повторите попытку в настройках облака.',
+  'library.dropboxAccountMismatch': 'Для повторного подключения выберите ту же учётную запись Dropbox или добавьте другую отдельным подключением.',
   'library.onedriveAccountMismatch': 'Для повторного подключения выберите ту же учётную запись Microsoft или добавьте другую отдельным подключением.',
   'library.onedriveWriteNotGranted': 'Microsoft не предоставил право записи. Подключитесь заново и разрешите изменение файлов OneDrive.',
   'library.onedriveBooksReadOnly': 'Книги только для чтения',

@@ -38,7 +38,6 @@ export interface DropboxAuthTokens {
   /** UTC epoch ms when `accessToken` expires */
   expiresAt: number;
   accountId?: string;
-  accountLabel?: string;
 }
 
 export interface DropboxPkceTransaction {
@@ -57,7 +56,7 @@ export interface DropboxKeyValueStorage {
 export interface DropboxProviderOptions {
   /** Unique source identifier for multi-account support (default: `'dropbox:default'`) */
   sourceId?: string;
-  /** Human-readable label shown in UI & `sourceUri` when account email/name is not fetched */
+  /** Human-readable label shown in the UI */
   displayName?: string;
   /** Optional public Dropbox App Key (falls back to `VITE_DROPBOX_APP_KEY`) */
   appKey?: string;
@@ -68,8 +67,6 @@ export interface DropboxProviderOptions {
   booksSubfolder?: string;
   /** Folder under App Folder root `/` for sync files (default: `'.cloudreader'`) */
   syncFolder?: string;
-  /** Optional account label override used in canonical `sourceUri` (`<accountLabel>@dropbox:/...`) */
-  accountLabel?: string;
   /** Optional fetch implementation override (for testing) */
   fetchFn?: typeof fetch;
   /** Optional storage override for persisted tokens (defaults to `localStorage`) */
@@ -355,7 +352,6 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   private appKey: string;
   private booksSubfolder: string;
   private syncFolder: string;
-  private accountLabelOverride?: string;
   private readonly fetchFn: typeof fetch;
   private readonly tokenStorage: DropboxKeyValueStorage;
   private readonly pkceStorage: DropboxKeyValueStorage;
@@ -377,7 +373,6 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     this.appKey = (options.appKey ?? DEFAULT_DROPBOX_APP_KEY).trim();
     this.booksSubfolder = normalizeRelativePosixPath(options.booksSubfolder ?? '');
     this.syncFolder = normalizeRelativePosixPath(options.syncFolder ?? DEFAULT_SYNC_DIR) || DEFAULT_SYNC_DIR;
-    this.accountLabelOverride = options.accountLabel?.trim() || undefined;
     this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
     this.tokenStorage = options.tokenStorage ?? getDefaultStorage('local');
     this.pkceStorage = options.pkceStorage ?? getDefaultStorage('session');
@@ -418,25 +413,14 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     }
   }
 
-  /** Account label used in `<accountLabel>@dropbox:/<relativePath>` URIs. */
-  getAccountLabel(): string {
-    if (this.accountLabelOverride) return this.accountLabelOverride;
-    const tokens = this.readTokens();
-    if (tokens?.accountLabel) return tokens.accountLabel;
-    if (tokens?.accountId) return tokens.accountId.slice(0, 12);
-    return 'user';
+  getAccountLabel(): string | undefined {
+    return this.readTokens()?.accountId?.trim() || undefined;
   }
 
   getCatalogSourceIdentity(): CatalogSourceIdentity {
-    const tokens = this.readTokens();
-    const acct =
-      tokens?.accountId?.trim() ||
-      tokens?.accountLabel?.trim() ||
-      this.accountLabelOverride ||
-      this.sourceId;
     return {
       providerType: this.providerType,
-      accountIdOrUrl: acct,
+      accountIdOrUrl: this.getAccountLabel() ?? this.sourceId,
       booksSubfolder: this.booksSubfolder,
     };
   }
@@ -478,7 +462,6 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
         refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken : undefined,
         expiresAt: typeof parsed.expiresAt === 'number' ? parsed.expiresAt : 0,
         accountId: typeof parsed.accountId === 'string' ? parsed.accountId : undefined,
-        accountLabel: typeof parsed.accountLabel === 'string' ? parsed.accountLabel : undefined,
       };
       this.cachedTokens = normalized;
       return normalized;
@@ -608,6 +591,13 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
    * using PKCE `code_verifier` (zero `client_secret`), and store tokens locally.
    */
   async handleOAuthCallback(callbackUrl: string): Promise<DropboxAuthTokens> {
+    const tokens = await this.exchangeOAuthCode(callbackUrl);
+    this.saveOAuthTokens(tokens);
+    return tokens;
+  }
+
+  /** Keeps the result separate from saved credentials until the account is resolved. */
+  async exchangeOAuthCode(callbackUrl: string): Promise<DropboxAuthTokens & { accountId: string }> {
     const appKey = this.requireAppKey();
     const parsedUrl = new URL(callbackUrl);
     const errorCode = parsedUrl.searchParams.get('error');
@@ -673,14 +663,24 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     this.writePendingPkce(null);
 
     const expiresInSec = typeof data.expires_in === 'number' ? data.expires_in : 14_400;
-    const nextTokens: DropboxAuthTokens = {
+    const accountId = data.account_id?.trim();
+    if (!accountId) {
+      throw new DropboxApiError('Dropbox OAuth response has no account ID', 400, undefined, 'AUTH_EXPIRED');
+    }
+    return {
       accessToken: data.access_token,
       refreshToken: data.refresh_token,
       expiresAt: this.now() + expiresInSec * 1000,
-      accountId: data.account_id,
+      accountId,
     };
-    this.writeTokens(nextTokens);
-    return nextTokens;
+  }
+
+  saveOAuthTokens(tokens: DropboxAuthTokens & { accountId: string }): void {
+    const existingAccount = this.getAccountLabel();
+    if (existingAccount && existingAccount !== tokens.accountId) {
+      throw new Error('account_mismatch');
+    }
+    this.writeTokens(tokens);
   }
 
   async refreshAccessToken(): Promise<DropboxAuthTokens> {
@@ -727,6 +727,9 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       }
 
       const data = (await response.json()) as DropboxTokenResponse;
+      if (current.accountId && data.account_id && current.accountId !== data.account_id) {
+        throw new DropboxApiError('Dropbox token refresh changed accounts', 401, undefined, 'AUTH_EXPIRED');
+      }
       const expiresInSec = typeof data.expires_in === 'number' ? data.expires_in : 14_400;
       const updated: DropboxAuthTokens = {
         ...current,

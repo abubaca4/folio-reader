@@ -45,7 +45,7 @@ describe('OneDrive connection registry', () => {
     const restarted = new ConnectionStore(options);
     const replace = vi.fn();
     const outcome = await restarted.completeOAuthRedirectCallback(callback, replace);
-    expect(outcome).toMatchObject({ handled: true, providerType: 'onedrive', sourceId: expect.stringMatching(/^onedrive:/) });
+    expect(outcome).toMatchObject({ handled: true, providerType: 'onedrive', sourceId: 'onedrive:account-one' });
     expect(replace).toHaveBeenNthCalledWith(1, '/nested/folio/?keep=yes');
     expect(replace).toHaveBeenLastCalledWith(`/nested/folio/?keep=yes${returnHash}`);
     expect(finishOneDriveLogin).toHaveBeenCalledWith(clientId, 'https://reader.test/nested/folio/', '#code=some-code&state=msal-state&session_state=session');

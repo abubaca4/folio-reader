@@ -18,12 +18,15 @@ import {
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
+  putBookMetadata,
   putBookState,
   putPersistedProgressIndex,
   resetFolioDBForTests,
+  resolveCloudSourcePathKey,
   subscribeCoverThumbnailsUpdated,
 } from '@/storage';
-import { webDavAccountLabel, type BookSourceProvider, type CloudFileEntry } from '@/storage/providers';
+import { formatSourceUri, webDavAccountLabel, type BookSourceProvider, type CloudFileEntry } from '@/storage/providers';
+import { computePathHash } from '@/utils/pathHash';
 import {
   buildCloudSourcePathKey,
   handleUploadedCloudBookFile,
@@ -121,7 +124,8 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
   const progress = { anchor, percent: 40, updatedAt: 555,
     bookmarks: [{ id: 'keep', label: 'Here', createdAt: 550, anchor }], bookmarkTombstones: { removed: 554 } };
 
-  function remoteFixture(name = 'Novel.fb2') {
+  function remoteFixture(name = 'Novel.fb2', identity: Partial<Pick<BookSourceProvider,
+    'sourceId' | 'providerType' | 'getAccountLabel'>> = {}) {
     let file = new File([valid], name);
     let revision = 1;
     const entry = (): CloudFileEntry => ({ id: name, name, relativePath: `Books/${name}`, isFolder: false,
@@ -132,6 +136,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       isAuthenticated: async () => true, authenticate: async () => {}, logout: async () => {},
       getFileMeta: async () => entry(), listDirectory: async () => [entry()],
       downloadFileStream: async () => file.stream(),
+      ...identity,
     };
     return { provider, entry, replace(text: BlobPart) { revision++; return file = new File([text], name); },
       open: () => openOrCacheCloudBook({ sourceProvider: provider, entry: entry() }) };
@@ -262,11 +267,14 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
-  it('opens and updates separate cached files when a WebDAV connection changes account', async () => {
-    const original = remoteFixture();
-    const current = remoteFixture();
-    original.provider.getAccountLabel = () => webDavAccountLabel('https://nas.example/dav', 'reader')!;
-    current.provider.getAccountLabel = () => webDavAccountLabel('https://nas.example/dav', 'second')!;
+  it.each([
+    ['webdav', 'reader~nas.example', 'second~nas.example'],
+    ['dropbox', 'dbid:FullAccountID', 'dbid:FullAccountId'],
+    ['onedrive', 'first.tenant', 'second.tenant'],
+  ])('opens and updates separate cached files when a legacy %s connection changes account', async (providerType, firstId, secondId) => {
+    const sourceId = `${providerType}:default`;
+    const original = remoteFixture('Novel.fb2', { providerType, sourceId, getAccountLabel: () => firstId });
+    const current = remoteFixture('Novel.fb2', { providerType, sourceId, getAccountLabel: () => secondId });
     original.replace(valid);
     current.replace(valid.replace('Readable paragraph', 'Different contents'));
     expect(current.entry()).toEqual(original.entry());
@@ -276,7 +284,15 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     if (first.kind !== 'book' || second.kind !== 'book') throw new Error('Expected books');
     expect(second.fromCache).toBe(false);
     expect(second.metadata.pathHash).not.toBe(first.metadata.pathHash);
-    expect(second.metadata.sourceUri).toBe('second~nas.example@webdav:/Books/Novel.fb2');
+    expect(second.metadata.sourceUri).toBe(formatSourceUri({
+      providerType, accountLabel: secondId, relativePath: current.entry().relativePath,
+    }));
+    if (providerType !== 'webdav') {
+      const oldThumbnailKey = buildCloudSourcePathKey(original.provider, original.entry().relativePath);
+      const newThumbnailKey = buildCloudSourcePathKey(current.provider, current.entry().relativePath);
+      expect(newThumbnailKey.toLowerCase()).not.toBe(oldThumbnailKey.toLowerCase());
+      expect(newThumbnailKey).toBe(resolveCloudSourcePathKey(second.metadata));
+    }
     expect((await getBookChapters(second.metadata.pathHash))[0]?.html).toContain('Different contents');
     expect(await current.open()).toMatchObject({ fromCache: true, metadata: { pathHash: second.metadata.pathHash } });
 
@@ -287,6 +303,25 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     })).resolves.toMatchObject({ updatedHistoryOrCache: true });
     expect((await getBookChapters(second.metadata.pathHash))[0]?.html).toContain('Replacement text');
     expect((await getBookChapters(first.metadata.pathHash))[0]?.html).toContain('Readable paragraph');
+  });
+
+  it('reuses an older OneDrive cache path when the full account ID agrees', async () => {
+    const sourceId = 'onedrive:legacy-uuid';
+    const accountLabel = 'account.tenant';
+    const remote = remoteFixture('Novel.fb2', { providerType: 'onedrive', sourceId, getAccountLabel: () => accountLabel });
+    const entry = remote.entry();
+    const relativePath = `cloud/${sourceId}/${entry.relativePath}`;
+    const pathHash = await computePathHash(relativePath);
+    await putBookMetadata({
+      pathHash, relativePath, sourceId, format: 'fb2', fileName: entry.name,
+      sourceUri: formatSourceUri({ providerType: 'onedrive', accountLabel, relativePath: entry.relativePath }),
+      remoteEtag: entry.eTag, remoteSize: entry.size, remoteMtime: entry.mtime,
+      title: 'Legacy book', authors: [], genres: [], toc: [], chapterCount: 1, totalChars: 12,
+      fileSize: entry.size, addedAt: 10, lastOpenedAt: 10, isPinned: true,
+    });
+    const download = vi.spyOn(remote.provider, 'downloadFileStream');
+    expect(await remote.open()).toMatchObject({ fromCache: true, metadata: { pathHash, isPinned: true } });
+    expect(download).not.toHaveBeenCalled();
   });
 
   it.each(['download', 'upload', 'background'] as const)('rejects a corrupt %s replacement and restores the corrected book without resetting history', async (mode) => {
@@ -528,6 +563,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     const provider: BookSourceProvider = {
       sourceId: 'webdav:nas',
       providerType: 'webdav',
+      getAccountLabel: () => 'reader~nas.example',
       displayName: 'Home NAS',
       canWrite: true,
       isAuthenticated: async () => true,
@@ -563,7 +599,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       pathSuffix: 'books/serialstory.fb2',
       fileName: 'SerialStory.fb2',
       sourceId: 'webdav:nas',
-      sourceUri: 'Home NAS@webdav:/Books/SerialStory.fb2',
+      sourceUri: 'reader~nas.example@webdav:/Books/SerialStory.fb2',
       format: 'fb2',
       title: 'Serial Story',
       author: 'A B',

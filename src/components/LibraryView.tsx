@@ -41,7 +41,7 @@ import {
   listBooks,
   listBookStates,
   parseSourceUri,
-  resolveWebDavHistorySource,
+  resolveCloudHistorySource,
   resolveCloudSourcePathKey,
   resolveCanonicalBookThumbnailId,
   type StorageBreakdown,
@@ -841,68 +841,10 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     }
   };
 
-  const resolveProviderForCloudItem = async (item: {
-    sourceId?: string;
-    sourceUri?: string;
-  }) => {
-    const store = getConnectionStore();
-    const state = store.getState();
-    const candidates = store.getBookSourceProviders();
-    const connectionsById = new Map(state.connections.map((c) => [c.sourceId, c]));
-    const parsedUri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
-    const configured = item.sourceId ? connectionsById.get(item.sourceId) : undefined;
-
-    if (parsedUri?.providerType === 'webdav' || configured?.providerType === 'webdav') {
-      const match = resolveWebDavHistorySource(candidates, item.sourceId, parsedUri);
-      return match && (await match.isAuthenticated().catch(() => false)) ? match : null;
-    }
-
-    if (item.sourceId) {
-      if (configured?.enabled) {
-        const direct = store.getBookSourceProvider(item.sourceId);
-        if (direct && (await direct.isAuthenticated().catch(() => false))) {
-          return direct;
-        }
-      }
-    }
-
-    if (!parsedUri || parsedUri.providerType === 'local') {
-      return null;
-    }
-
-    if (parsedUri.accountLabel) {
-      const targetLabel = parsedUri.accountLabel.toLowerCase();
-      for (const p of candidates) {
-        if (p.providerType !== parsedUri.providerType) continue;
-        const conn = connectionsById.get(p.sourceId);
-        const providerLabel = p.getAccountLabel?.()?.toLowerCase();
-        const connLabel =
-          conn?.providerType === 'dropbox'
-            ? conn.accountLabel?.toLowerCase()
-            : conn?.providerType === 'onedrive'
-              ? conn.accountId.toLowerCase()
-              : undefined;
-        const acctMatch =
-          providerLabel === targetLabel ||
-          connLabel === targetLabel ||
-          p.displayName.toLowerCase().includes(targetLabel);
-        if (acctMatch && (await p.isAuthenticated().catch(() => false))) {
-          return p;
-        }
-      }
-      return null;
-    }
-
-    if (!item.sourceId) {
-      for (const p of candidates) {
-        if (p.providerType !== parsedUri.providerType) continue;
-        if (await p.isAuthenticated().catch(() => false)) {
-          return p;
-        }
-      }
-    }
-
-    return null;
+  const resolveProviderForCloudItem = async (item: Pick<UnifiedHistoryItem, 'sourceId' | 'sourceUri'>) => {
+    const uri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
+    const match = resolveCloudHistorySource(getConnectionStore().getBookSourceProviders(), item.sourceId, uri);
+    return match && (await match.isAuthenticated().catch(() => false)) ? match : null;
   };
 
   const getConnectedCloudBookSources = async (): Promise<BookSourceProvider[]> => {

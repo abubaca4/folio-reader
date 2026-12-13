@@ -35,7 +35,7 @@ import {
 } from '@/storage/coverThumbnails';
 import { removeBookPayload } from '@/storage/cacheManager';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
-import { parseSourceUri, resolveWebDavHistorySource, type BookSourceProvider, type SyncProvider } from '@/storage/providers';
+import { parseSourceUri, resolveCloudHistorySource, type BookSourceProvider, type SyncProvider } from '@/storage/providers';
 import {
   applyRemoteSyncedSettings,
   getSyncedSettingsUpdatedAt,
@@ -1883,13 +1883,12 @@ export class CloudSyncEngine {
     }
 
     const providers = this.getBookSourceProviders();
-    const sourceProvider = providers.find(provider => provider.sourceId === book.sourceId);
     const uri = book.sourceUri ? parseSourceUri(book.sourceUri) : null;
-    if ((sourceProvider?.providerType === 'webdav' || uri?.providerType === 'webdav') &&
-        resolveWebDavHistorySource(providers, book.sourceId, uri) !== sourceProvider) {
+    const sourceProvider = resolveCloudHistorySource(providers, book.sourceId, uri);
+    if (!sourceProvider) {
       return { status: 'skipped', reason: 'account-mismatch' };
     }
-    if (!sourceProvider || !(await sourceProvider.isAuthenticated())) {
+    if (!(await sourceProvider.isAuthenticated())) {
       return { status: 'skipped', reason: 'unauthenticated' };
     }
 

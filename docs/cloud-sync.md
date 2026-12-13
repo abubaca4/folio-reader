@@ -52,6 +52,30 @@ filename alone. Use available title and author to disambiguate matches.
 Keep the book ID across a matched edition change and resolve the
 [saved anchor](books.md) against the new text.
 
+## Source identity
+
+Use the provider type and a stable account identity for new connections,
+book addresses, automatic reopening, update checks and cache isolation.
+
+- For managed services use the full provider-issued user ID. Dropbox uses
+  `account_id` including any `dbid:` prefix. OneDrive uses MSAL `homeAccountId`.
+  Treat IDs as opaque, case-sensitive strings. Escape reserved characters in
+  source URIs and decode once when reading. A shortened display label, email,
+  connection name, local slot or application client ID cannot identify an account.
+- For self-hosted services such as WebDAV and future FTP providers use the
+  server address including any non-default port and the login. Include an
+  endpoint path when it distinguishes services on a host. Never put passwords,
+  tokens or URL credentials in history. See WebDAV compatibility below.
+- Keep existing device-local keys when upgrading or reconnecting to preserve
+  tokens, offline files and sync baselines. Resolve the saved account across
+  devices even if these local keys differ. Reconnect only to the same known
+  account. Adding another account creates a separate connection.
+- Require one exact match before contacting a managed source. A missing or
+  truncated historical ID cannot establish ownership. Open available cached
+  books locally and prompt for a source otherwise. Only a confirmed open may
+  associate a file with a new account. Book content and reading progress can
+  still match across accounts under the book identity rules above.
+
 ## Handoff and deletion
 
 The [sync engine](../src/sync/syncEngine.ts) keeps a baseline per backend in

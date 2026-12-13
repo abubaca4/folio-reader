@@ -48,6 +48,7 @@ import {
   handleUploadedCloudBookFile,
   hasRemoteBookVersionChanged,
   matchesCloudCachedAccount,
+  mayMatchCloudBookByPath,
   matchBookIdentity,
   matchRemoteEntryProgress,
   type MetadataCatalogEntry,
@@ -1020,7 +1021,7 @@ export function CloudBrowserView({
   const cachedByNameAndSize = useMemo(() => {
     const map = new Map<string, BookMetadata>();
     for (const book of cachedBooks) {
-      if (book.sourceId === sourceProvider.sourceId && !matchesCloudCachedAccount(sourceProvider, book.sourceUri)) continue;
+      if (!mayMatchCloudBookByPath(sourceProvider, book)) continue;
       if (book.fileName && book.fileSize > 0) {
         const key = `${book.fileName.trim().toLowerCase()}::${book.fileSize}`;
         if (!map.has(key)) {
@@ -1030,6 +1031,11 @@ export function CloudBrowserView({
     }
     return map;
   }, [cachedBooks, sourceProvider]);
+
+  const matchingPathProgress = useMemo(
+    () => progressIndex.filter(entry => mayMatchCloudBookByPath(sourceProvider, entry)),
+    [progressIndex, sourceProvider],
+  );
 
   const [thumbRecordsById, setThumbRecordsById] = useState<Map<string, CoverThumbnailRecord>>(
     () => new Map()
@@ -1105,7 +1111,7 @@ export function CloudBrowserView({
             ? cachedByNameAndSize.get(`${entry.name.trim().toLowerCase()}::${entry.size}`)
             : undefined);
         const progressMatch =
-          matchRemoteEntryProgress(progressIndex, {
+          matchRemoteEntryProgress(matchingPathProgress, {
             relativePath: entry.relativePath,
             name: entry.name,
             size: entry.size,
@@ -1122,7 +1128,7 @@ export function CloudBrowserView({
               })
             : null);
         const sourcePathRec = thumbRecordsBySourcePath.get(
-          buildCloudSourcePathKey(sourceProvider.sourceId, entry.relativePath)
+          buildCloudSourcePathKey(sourceProvider, entry.relativePath)
         );
         const candidateBookId =
           cachedMeta?.syncBookId ??
@@ -1150,8 +1156,9 @@ export function CloudBrowserView({
     thumbRecordsBySourcePath,
     cachedByRelativePath,
     cachedByNameAndSize,
+    matchingPathProgress,
     progressIndex,
-    sourceProvider.sourceId,
+    sourceProvider,
   ]);
 
   const breadcrumbs = currentPath ? currentPath.split('/').filter(Boolean) : [];
@@ -1279,7 +1286,7 @@ export function CloudBrowserView({
         ? cachedByNameAndSize.get(`${entry.name.trim().toLowerCase()}::${entry.size}`)
         : undefined);
     const progressMatch =
-      matchRemoteEntryProgress(progressIndex, {
+      matchRemoteEntryProgress(matchingPathProgress, {
         relativePath: entry.relativePath,
         name: entry.name,
         size: entry.size,
@@ -1296,7 +1303,7 @@ export function CloudBrowserView({
           })
         : null);
     const sourcePathRec = thumbRecordsBySourcePath.get(
-      buildCloudSourcePathKey(sourceProvider.sourceId, entry.relativePath)
+      buildCloudSourcePathKey(sourceProvider, entry.relativePath)
     );
     const matchedBookId =
       cachedMeta?.syncBookId ??

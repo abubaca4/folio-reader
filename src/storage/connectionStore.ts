@@ -60,6 +60,7 @@ export interface DropboxConnectionConfig {
   appKey: string;
   booksSubfolder: string;
   syncFolder: string;
+  accountId?: string;
   accountLabel?: string;
   enabled: boolean;
   metadataCatalogEnabled?: boolean;
@@ -96,7 +97,7 @@ export interface OAuthCallbackOutcome {
   handled: boolean;
   sourceId?: string;
   appliedCloudConfigSubfolder?: string;
-  providerType?: 'onedrive';
+  providerType?: 'onedrive' | 'dropbox';
   error?: string;
 }
 
@@ -452,6 +453,7 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
             typeof item.accountLabel === 'string' && item.accountLabel.trim()
               ? item.accountLabel.trim()
               : undefined,
+          accountId: typeof item.accountId === 'string' ? item.accountId.trim() || undefined : undefined,
           enabled: item.enabled !== false,
           metadataCatalogEnabled: Boolean(item.metadataCatalogEnabled),
           lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
@@ -618,6 +620,7 @@ export class ConnectionStore {
       appKey: (input.appKey ?? existing?.appKey ?? DEFAULT_DROPBOX_APP_KEY).trim(),
       booksSubfolder: input.booksSubfolder ?? existing?.booksSubfolder ?? '',
       syncFolder: input.syncFolder?.trim() || existing?.syncFolder || '.cloudreader',
+      accountId: input.accountId?.trim() || existing?.accountId,
       accountLabel: input.accountLabel?.trim() || existing?.accountLabel,
       enabled: input.enabled ?? existing?.enabled ?? true,
       metadataCatalogEnabled:
@@ -631,6 +634,7 @@ export class ConnectionStore {
       existing.appKey === nextConfig.appKey &&
       existing.booksSubfolder === nextConfig.booksSubfolder &&
       existing.syncFolder === nextConfig.syncFolder &&
+      existing.accountId === nextConfig.accountId &&
       existing.accountLabel === nextConfig.accountLabel &&
       existing.enabled === nextConfig.enabled &&
       Boolean(existing.metadataCatalogEnabled) === Boolean(nextConfig.metadataCatalogEnabled) &&
@@ -818,7 +822,6 @@ export class ConnectionStore {
       appKey: config.appKey,
       booksSubfolder: config.booksSubfolder,
       syncFolder: config.syncFolder,
-      accountLabel: config.accountLabel,
       ...this.providerFactoryOptions,
       onTokensChanged: (tokens) => {
         const latest = this.getState();
@@ -829,7 +832,7 @@ export class ConnectionStore {
           if (prev.providerType === 'dropbox') {
             updated[idx] = {
               ...prev,
-              accountLabel: tokens.accountLabel ?? prev.accountLabel,
+              accountId: tokens.accountId ?? prev.accountId,
               lastConnectedAt: (this.providerFactoryOptions?.now ?? Date.now)(),
             };
             this.saveState({ ...latest, connections: updated });
@@ -1122,12 +1125,11 @@ export class ConnectionStore {
       appKey: options?.appKey?.trim() || existing?.appKey?.trim() || DEFAULT_DROPBOX_APP_KEY,
       booksSubfolder: options?.booksSubfolder ?? existing?.booksSubfolder ?? '',
       syncFolder: existing?.syncFolder || '.cloudreader',
-      accountLabel: existing?.accountLabel,
       enabled: true,
       metadataCatalogEnabled: existing?.metadataCatalogEnabled ?? false,
       lastConnectedAt: existing?.lastConnectedAt,
     };
-    const provider = this.getOrCreateDropboxProvider(cfg);
+    const provider = new DropboxProvider({ sourceId, appKey: cfg.appKey, ...this.providerFactoryOptions });
 
     const pending: PendingOAuthSession = {
       sourceId: cfg.sourceId,
@@ -1275,7 +1277,7 @@ export class ConnectionStore {
       stage = 'save_connection';
       const state = this.getState();
       const previous = pending.sourceId ? this.getConnection(pending.sourceId) : state.connections.find((conn) =>
-        conn.providerType === 'onedrive' && conn.clientId === pending.clientId && conn.accountId === accountId);
+        conn.providerType === 'onedrive' && conn.accountId === accountId);
       if (pending.sourceId && (previous?.providerType !== 'onedrive' || previous.accountId !== accountId)) {
         console.warn('[OneDrive] Microsoft callback rejected', { reason: 'account_mismatch', redirectUri });
         return { handled: true, providerType: 'onedrive', error: 'account_mismatch' };
@@ -1288,7 +1290,7 @@ export class ConnectionStore {
         console.warn('[OneDrive] Microsoft callback rejected', { reason: 'drive_read_scope_not_granted', redirectUri });
         return { handled: true, providerType: 'onedrive', error: 'login_failed' };
       }
-      const sourceId = previous?.sourceId ?? `onedrive:${crypto.randomUUID()}`;
+      const sourceId = previous?.sourceId ?? `onedrive:${accountId}`;
       const connection: OneDriveConnectionConfig = {
         sourceId,
         providerType: 'onedrive',
@@ -1433,47 +1435,61 @@ export class ConnectionStore {
       appKey: pendingCfg?.appKey?.trim() || existingConn?.appKey?.trim() || DEFAULT_DROPBOX_APP_KEY,
       booksSubfolder: pendingCfg?.booksSubfolder ?? existingConn?.booksSubfolder ?? '',
       syncFolder: existingConn?.syncFolder || '.cloudreader',
-      accountLabel: existingConn?.accountLabel,
       enabled: true,
       metadataCatalogEnabled: existingConn?.metadataCatalogEnabled ?? false,
       lastConnectedAt: existingConn?.lastConnectedAt,
     };
-    const provider = this.getOrCreateDropboxProvider(cfg);
+    const provider = new DropboxProvider({ sourceId: cfg.sourceId, appKey: cfg.appKey, ...this.providerFactoryOptions });
 
     try {
-      const tokens = await provider.handleOAuthCallback(href);
+      const tokens = await provider.exchangeOAuthCode(href);
+      const configuredId = existingConn?.accountId;
+      const tokenId = existingConn ? provider.getAccountLabel() : undefined;
+      if ((configuredId && configuredId !== tokens.accountId) || (tokenId && tokenId !== tokens.accountId)) {
+        return { handled: true, providerType: 'dropbox', sourceId: targetSourceId, error: 'account_mismatch' };
+      }
 
+      const knownConnection = configuredId || tokenId ? existingConn : undefined;
+      const previous = knownConnection ?? this.getState().connections.find((conn): conn is DropboxConnectionConfig =>
+        conn.providerType === 'dropbox' &&
+        (conn.accountId ?? this.getOrCreateDropboxProvider(conn).getAccountLabel()) === tokens.accountId);
+      const sourceId = previous?.sourceId ?? `dropbox:${tokens.accountId}`;
+      const tokenProvider = new DropboxProvider({ sourceId, appKey: cfg.appKey, ...this.providerFactoryOptions });
+      tokenProvider.saveOAuthTokens(tokens);
+      this.providerCache.delete(sourceId);
       this.upsertDropboxConnection({
-        sourceId: cfg.sourceId,
+        sourceId,
         displayName: cfg.displayName,
         appKey: cfg.appKey,
         booksSubfolder: cfg.booksSubfolder,
-        syncFolder: cfg.syncFolder,
+        syncFolder: previous?.syncFolder ?? cfg.syncFolder,
         enabled: true,
-        metadataCatalogEnabled: cfg.metadataCatalogEnabled,
-        accountLabel: tokens.accountLabel ?? provider.getAccountLabel(),
+        metadataCatalogEnabled: previous?.metadataCatalogEnabled ?? cfg.metadataCatalogEnabled,
+        accountId: tokens.accountId,
         lastConnectedAt: (this.providerFactoryOptions?.now ?? Date.now)(),
       });
       const latest = this.getState();
-      const nextSyncId = latest.activeSyncSourceId ?? targetSourceId;
+      // A sign-in for an unverified legacy slot can create a different account.
+      // Keep the selected sync backend until the user explicitly changes it.
+      const nextSyncId = latest.activeSyncSourceId ?? sourceId;
       if (latest.activeSyncSourceId !== nextSyncId) {
         this.saveState({ ...latest, activeSyncSourceId: nextSyncId });
       }
 
       let appliedCloudConfigSubfolder: string | undefined;
       const allowAutoSub = pending?.applyRemoteConfigIfEmpty ?? !(existingConn?.providerType === 'dropbox' && existingConn.booksSubfolder.trim());
-      const remoteApplied = await this.applyRemoteCloudConfig(targetSourceId, {
+      const remoteApplied = await this.applyRemoteCloudConfig(sourceId, {
         allowAutoApplySubfolder: allowAutoSub,
       });
       if (remoteApplied.appliedSubfolder) {
         appliedCloudConfigSubfolder = remoteApplied.appliedSubfolder;
       } else if (!remoteApplied.found) {
-        await this.persistCloudConfigForConnection(targetSourceId);
+        await this.persistCloudConfigForConnection(sourceId);
       }
 
       return {
         handled: true,
-        sourceId: targetSourceId,
+        sourceId,
         ...(appliedCloudConfigSubfolder ? { appliedCloudConfigSubfolder } : {}),
       };
     } catch (err) {

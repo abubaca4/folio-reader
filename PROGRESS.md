@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: WebDAV source display and account checks verified. No pending steps.
+- **Active Task**: Dropbox and OneDrive account identity verified. No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Cloud account identity
+  - [x] Use full Dropbox account_id and OneDrive homeAccountId for OAuth, account labels and new connections.
+  - [x] Match history and background checks by exact account in providers, LibraryView and syncEngine.
+  - [x] Separate book and download cache by account, preserve compatible old entries and test.
+  - [x] Document provider rules, update version and run checks.
 
 - [x] WebDAV history
   - [x] Check account matching in LibraryView and cover changed accounts with tests.
@@ -317,6 +323,13 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.50.3, master**. Typecheck, 471 watchdog tests in 41 files and build passed.
+  Startup 263.97 kB raw / 74.67 kB gzip. Firefox at 1280 × 800 (EN) and
+  390 × 844 (RU) displayed account IDs without overflow and prompted for a
+  mismatched Dropbox account. No failed assets or console errors. OAuth tested
+  with simulated providers only. Legacy truncated IDs cannot establish ownership.
+  AGENTS.md is 7,496 bytes. Relative guide links checked.
 
 - **0.50.2, master**. Typecheck, 461 watchdog tests in 41 files and build passed.
   Startup 262.98 kB raw / 74.47 kB gzip. Firefox at 1280 × 800 (EN) and

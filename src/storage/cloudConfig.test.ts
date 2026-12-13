@@ -64,6 +64,73 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     expect(parseCloudConfigJson(new TextEncoder().encode('{"schemaVersion":99}'))).toBeNull();
   });
 
+  it('binds Dropbox credentials to the full account ID and rejects another account on reconnect', async () => {
+    const storage = createMemoryKv();
+    const tokenStorage = createMemoryKv();
+    const pkceStorage = createMemoryKv();
+    const sessionStorage = createMemoryKv();
+    const accountId = 'dbid:account-with-complete-id';
+    let callbackAccount = accountId;
+    const settings = {
+      storage,
+      sessionStorage,
+      providerFactoryOptions: {
+        tokenStorage,
+        pkceStorage,
+        fetchFn: async (url: RequestInfo | URL) =>
+          String(url) === 'https://api.dropboxapi.com/oauth2/token'
+            ? Response.json({ access_token: `token-for-${callbackAccount}`, account_id: callbackAccount })
+            : new Response('{}', { status: 404 }),
+      },
+    };
+    let store = new ConnectionStore(settings);
+    const signIn = async (sourceId: string) => {
+      const pending = await store.createPendingDropboxAuth({ sourceId, appKey: 'test-app-key' });
+      return store.completeOAuthRedirectCallback(`http://localhost:5173/?code=abc&state=${pending.state}`);
+    };
+
+    const sourceId = `dropbox:${accountId}`;
+    expect(await signIn('dropbox:default')).toMatchObject({ handled: true, sourceId });
+    expect(store.getConnection(sourceId)).toMatchObject({ accountId });
+    expect(store.getBookSourceProvider(sourceId)?.getAccountLabel?.()).toBe(accountId);
+    expect(tokenStorage.getItem('folio-reader:dropbox:tokens:dropbox:default')).toBeNull();
+    const tokenKey = `folio-reader:dropbox:tokens:${sourceId}`;
+    expect(JSON.parse(tokenStorage.getItem(tokenKey) ?? '{}')).toMatchObject({ accountId });
+
+    expect(await signIn('dropbox:new-on-this-device')).toMatchObject({ handled: true, sourceId });
+    expect(store.listConnections()).toHaveLength(1);
+    store = new ConnectionStore(settings);
+    callbackAccount = 'dbid:another-account';
+    const previousTokens = tokenStorage.getItem(tokenKey);
+    expect(await signIn(sourceId)).toMatchObject({ error: 'account_mismatch' });
+    expect(tokenStorage.getItem(tokenKey)).toBe(previousTokens);
+    expect(store.getConnection(sourceId)).toMatchObject({ accountId });
+
+    tokenStorage.removeItem(tokenKey);
+    store = new ConnectionStore(settings);
+    expect(await signIn(sourceId)).toMatchObject({ error: 'account_mismatch' });
+    expect(tokenStorage.getItem(tokenKey)).toBeNull();
+
+    const legacySource = 'dropbox:legacy';
+    store.upsertDropboxConnection({ sourceId: legacySource, accountLabel: 'dbid:another' });
+    store.setActiveSyncSourceId(legacySource);
+    expect(await signIn(legacySource)).toMatchObject({ sourceId: `dropbox:${callbackAccount}` });
+    expect(store.getActiveSyncSourceId()).toBe(legacySource);
+    expect(tokenStorage.getItem(`folio-reader:dropbox:tokens:${legacySource}`)).toBeNull();
+
+    const previousSource = 'dropbox:previous';
+    const previousAccountId = 'dbid:confirmed-before-upgrade';
+    store.upsertDropboxConnection({ sourceId: previousSource });
+    tokenStorage.setItem(`folio-reader:dropbox:tokens:${previousSource}`, JSON.stringify({
+      accessToken: 'legacy-token',
+      accountId: previousAccountId,
+      expiresAt: Date.now() + 3600_000,
+    }));
+    callbackAccount = previousAccountId;
+    expect(await signIn(previousSource)).toMatchObject({ sourceId: previousSource });
+    expect(store.getConnection(previousSource)).toMatchObject({ accountId: previousAccountId });
+  });
+
   it('auto-applies Dropbox /.cloudreader/cloud-config.json subfolder & catalog toggle on OAuth callback only when user left subfolder empty', async () => {
     expect(DROPBOX_CLOUD_CONFIG_PATH).toBe('/.cloudreader/cloud-config.json');
     const remoteConfigBytes = serializeCloudConfigJson({
@@ -90,6 +157,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
                 access_token: 'dbx-access-1',
                 expires_in: 3600,
                 refresh_token: 'dbx-refresh-1',
+                account_id: 'dbid:catalog-test-1',
               }),
               { status: 200 }
             );
@@ -158,7 +226,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     expect(outcome.error).toBeUndefined();
     expect(outcome.appliedCloudConfigSubfolder).toBe('SharedLibrary/Books');
 
-    const conn = store.getConnection('dropbox:default');
+    const conn = store.getConnection('dropbox:dbid:catalog-test-1');
     expect(conn?.providerType).toBe('dropbox');
     if (conn?.providerType === 'dropbox') {
       expect(conn.booksSubfolder).toBe('SharedLibrary/Books');
@@ -186,7 +254,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
         fetchFn: async (input, init) => {
           const url = String(input);
           if (url === 'https://api.dropboxapi.com/oauth2/token') {
-            return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), {
+            return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600, account_id: 'dbid:catalog-test-2' }), {
               status: 200,
             });
           }
@@ -244,7 +312,8 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     );
     expect(outcome.appliedCloudConfigSubfolder).toBeUndefined();
 
-    const conn = store.getConnection('dropbox:custom');
+    const conn = store.getConnection('dropbox:dbid:catalog-test-2');
+    expect(conn?.providerType).toBe('dropbox');
     if (conn?.providerType === 'dropbox') {
       expect(conn.booksSubfolder).toBe('ManualSub');
     }

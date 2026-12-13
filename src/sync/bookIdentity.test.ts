@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatSourceUri,
+  displaySourcePath,
+  resolveCloudHistorySource,
+  type BookSourceProvider,
   normalizeRelativePosixPath,
   parseSourceUri,
   stripSourceUriPrefix,
@@ -56,6 +59,36 @@ describe('synced TXT encoding', () => {
 });
 
 describe('canonical sourceUri helpers', () => {
+  it.each([
+    ['dropbox', 'dbid:ABC1234xyz', 'ABC1234xyz'],
+    ['dropbox', 'Opaque+value@domain/123%', 'Opaque+value@domain/123%'],
+    ['onedrive', 'User123.tenant', 'User123.tenant'],
+  ] as const)('resolves %s by the complete case-sensitive ID %s across devices', (providerType, accountLabel, visible) => {
+    const relativePath = 'Книги/Story.epub';
+    const uri = formatSourceUri({ providerType, accountLabel, relativePath });
+    const parsed = parseSourceUri(uri);
+    expect(parsed).toMatchObject({ accountLabel, relativePath, sourceUri: uri });
+    expect(displaySourcePath(uri)).toContain(` · ${visible} · /Книги/Story.epub`);
+    const provider = (sourceId: string, id: string) => ({
+      sourceId, providerType, displayName: accountLabel, getAccountLabel: () => id,
+    } as BookSourceProvider);
+    const old = provider('device:default', accountLabel.toLowerCase());
+    const correct = provider('device:other', accountLabel);
+    const resolve = (sources: BookSourceProvider[]) => resolveCloudHistorySource(sources, old.sourceId, parsed);
+    expect(resolve([old, correct])).toBe(correct);
+    expect(resolve([old])).toBeUndefined();
+    expect(resolve([correct, provider('duplicate', accountLabel)])).toBeUndefined();
+    expect(resolveCloudHistorySource([correct], correct.sourceId, parseSourceUri(`${providerType}:/Story.epub`))).toBeUndefined();
+  });
+
+  it('recovers a legacy Dropbox path without treating the truncated ID as an account match', () => {
+    const uri = parseSourceUri('dbid:ABC1234@dropbox:/Story.epub');
+    expect(uri?.relativePath).toBe('Story.epub');
+    const provider = { sourceId: 'dropbox:default', providerType: 'dropbox',
+      getAccountLabel: () => 'dbid:ABC1234xyz' } as BookSourceProvider;
+    expect(resolveCloudHistorySource([provider], provider.sourceId, uri)).toBeUndefined();
+  });
+
   it('formats, parses, and strips canonical <accountOrLabel>@<providerType>:/<relativePath> URIs', () => {
     const cloudUri = formatSourceUri({
       accountLabel: 'alex',

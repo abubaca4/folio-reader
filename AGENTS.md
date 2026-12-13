@@ -91,6 +91,9 @@ TypeScript, Vite and Workbox. Keep the web app usable on its own.
   providers and parsers. Keep heavy parsing, archive extraction, indexing and
   compression off the UI thread. Stream raw books to OPFS and store derived
   data in IndexedDB. Support complete 8+ MB text FB2 and 275+ MB illustrated EPUB.
+- **Source identity.** For managed clouds use the provider's stable user ID.
+  For self-hosted sources use the server address and login. Follow the
+  [account matching rules](docs/cloud-sync.md#source-identity) for history and caches.
 - **Data safety.** Support multiple book sources and at most one active sync
   backend. Preserve offline edits, structural positions, bookmarks and deletion
   records through upgrades, failed imports and backend changes. Cache eviction
