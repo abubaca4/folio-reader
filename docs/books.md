@@ -13,11 +13,17 @@
   chapter, so retain their fragment IDs. Omit punctuation-only scene breaks
   from navigation. Very large inputs and floating objects remain limitations.
 - Open standalone [PDF](../src/parsers/pdfParser.ts) from the window with the
-  local PDF.js worker and OPFS byte ranges. Precache both .mjs assets. There
-  are no HTML chapter rows. Map outline destinations to zero-based physical
-  pages. Skip broken links without discarding valid children. The original
-  file must remain available. Documents relying on external CMaps or special
-  image decoders can render incompletely.
+  local PDF.js worker and OPFS byte ranges. Precache both .mjs assets plus
+  the PDF.js data files the worker fetches by URL — built-in CMaps,
+  standard-font data, the JPX/JBIG2/CCITT WASM decoders and the CMYK ICC
+  profile — under `pdfjs/` (see the `folio-pdfjs-assets` plugin in
+  [vite.config.ts](../vite.config.ts) and `pdfAssetUrls` in the parser).
+  Without those bases the matching images and fonts render blank while the
+  rest of the page draws, so never drop them. There are no HTML chapter
+  rows. Map outline destinations to zero-based physical pages. Skip broken
+  links without discarding valid children. The original file must remain
+  available. Documents relying on CMaps outside the bundled Adobe set or on
+  JavaScript actions inside the PDF can still render incompletely.
 - [DjVu](../src/parsers/djvuParser.ts) uses a dedicated worker and the scalar
   djvu-rs WebAssembly build. Keep the Vite alias and precache the local WASM.
   The decoder reads ranges of the OPFS blob. The [text source](../src/workers/djvuTextSource.ts)

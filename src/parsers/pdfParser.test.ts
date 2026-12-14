@@ -7,9 +7,20 @@ import {
   getVirtualPageNumber, virtualPageToLocation,
 } from '@/reader/chapterMetrics';
 import { inferBookFormatFromFileName } from './registry';
-import { pdfOutline } from './pdfParser';
+import { pdfAssetUrls, pdfOutline } from './pdfParser';
 
 describe('document import and PDF navigation', () => {
+  it('points PDF.js data assets at the deployment subpath, not the origin root', () => {
+    expect(pdfAssetUrls('https://example.github.io/reader/#/reader/abc123')).toEqual({
+      cMapUrl: 'https://example.github.io/reader/pdfjs/cmaps/',
+      standardFontDataUrl: 'https://example.github.io/reader/pdfjs/standard_fonts/',
+      wasmUrl: 'https://example.github.io/reader/pdfjs/wasm/',
+      iccUrl: 'https://example.github.io/reader/pdfjs/iccs/',
+    });
+    expect(pdfAssetUrls('http://localhost:5173/#/library').cMapUrl)
+      .toBe('http://localhost:5173/pdfjs/cmaps/');
+  });
+
   it('recognizes standalone documents case-insensitively', () => {
     for (const format of ['docx', 'doc', 'rtf', 'pdf', 'djvu']) {
       expect(inferBookFormatFromFileName('draft.' + format.toUpperCase())).toBe(format);

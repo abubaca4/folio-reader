@@ -104,6 +104,80 @@ function devTestBooksPlugin(): Plugin {
   };
 }
 
+/**
+ * PDF.js fetches built-in CMaps, standard-font data, WASM image decoders
+ * (JPXDecode/JBIG2Decode/CCITTFaxDecode) and a CMYK ICC profile by URL at
+ * render time. Omitting those bases makes the matching images and fonts
+ * render blank while the rest of the page draws. Copy the data files from
+ * pdfjs-dist verbatim — PDF.js builds `${base}${name}.bcmap` URLs, so file
+ * names must be preserved — and precache them with the shell.
+ */
+const pdfjsDistDir = path.resolve(__dirname, 'node_modules/pdfjs-dist');
+const pdfjsWasmFiles = [
+  'openjpeg.wasm',
+  'openjpeg_nowasm_fallback.js',
+  'jbig2.wasm',
+  'jbig2_nowasm_fallback.js',
+  'qcms_bg.wasm',
+];
+const pdfjsAssetFiles = new Map<string, string[]>(
+  (['cmaps', 'standard_fonts', 'iccs'] as const).map((dir) => [
+    dir,
+    readdirSync(path.join(pdfjsDistDir, dir)).filter((name) => !name.startsWith('LICENSE')),
+  ])
+);
+pdfjsAssetFiles.set('wasm', [
+  ...pdfjsWasmFiles,
+  ...readdirSync(path.join(pdfjsDistDir, 'wasm')).filter((name) => name.startsWith('LICENSE')),
+]);
+
+function pdfjsAssetsPlugin(): Plugin {
+  const assetTypes: Record<string, string> = {
+    '.bcmap': 'application/octet-stream',
+    '.icc': 'application/octet-stream',
+    '.pfb': 'application/octet-stream',
+    '.ttf': 'font/ttf',
+    '.wasm': 'application/wasm',
+    '.js': 'text/javascript; charset=utf-8',
+  };
+  return {
+    name: 'folio-pdfjs-assets',
+    generateBundle() {
+      for (const [dir, files] of pdfjsAssetFiles) {
+        for (const name of files) {
+          this.emitFile({
+            type: 'asset',
+            fileName: `pdfjs/${dir}/${name}`,
+            source: readFileSync(path.join(pdfjsDistDir, dir, name)),
+          });
+        }
+      }
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = decodeURIComponent((req.url ?? '').split('?')[0]);
+        const marker = pathname.indexOf('/pdfjs/');
+        if (marker < 0) {
+          next();
+          return;
+        }
+        const [dir, name] = pathname.slice(marker + '/pdfjs/'.length).split('/');
+        const files = dir ? pdfjsAssetFiles.get(dir) : undefined;
+        if (!name || !files?.includes(name)) {
+          res.statusCode = 404;
+          res.end('Not found');
+          return;
+        }
+        const filePath = path.join(pdfjsDistDir, dir, name);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', assetTypes[path.extname(name)] ?? 'application/octet-stream');
+        res.setHeader('Content-Length', statSync(filePath).size);
+        createReadStream(filePath).pipe(res);
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const analyze = process.env.ANALYZE === 'true';
   // Local test-book streaming stays out of production bundles so release builds
@@ -111,6 +185,7 @@ export default defineConfig(({ mode }) => {
   const devTestBooksEnabled = mode !== 'production';
   const plugins: PluginOption[] = [
     preact(),
+    pdfjsAssetsPlugin(),
     {
       name: 'djvu-notices',
       apply: 'build',
@@ -156,7 +231,7 @@ export default defineConfig(({ mode }) => {
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,wasm}'],
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,wasm,bcmap,pfb,ttf,icc}'],
         globIgnores: ['stats.html'],
         navigateFallback: null,
       },

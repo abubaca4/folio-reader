@@ -3,9 +3,17 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Dropbox and OneDrive account identity verified. No pending steps.
+- **Active Task**: PDF data assets shipped (0.50.4) and the flaky cloud-search test precondition fixed. No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] PDF data assets (partial text/images missing)
+  - [x] Reproduce with Mozilla PDF.js samples in Firefox: JPXDecode, JBIG2Decode and CCITTFaxDecode pages render blank (`nullopenjpeg_nowasm_fallback.js` / `nulljbig2_nowasm_fallback.js`), non-embedded CID fonts with built-in CMaps render blank (`Ensure that the cMapUrl API parameter is provided`), and the CID-0 row of `mixedfonts.pdf` is empty while core and embedded-font rows show.
+  - [x] `vite.config.ts` — emit pdfjs-dist `cmaps/`, `standard_fonts/`, selected `wasm/` decoders and the CMYK ICC profile under `pdfjs/` in build (precached) and serve them in dev.
+  - [x] `src/parsers/pdfParser.ts` — pass page-relative `cMapUrl`, `standardFontDataUrl`, `wasmUrl`, `iccUrl` and enable `useWasm`; add a regression test for the document parameters.
+  - [x] `docs/books.md` — replace the incomplete-rendering limitation with the shipped asset contract.
+  - [x] Re-verify the samples in Firefox (dev and production build at `/reader/`, including offline reload), run typecheck/tests/build, bump patch, record checks.
+  - [x] Flaky `LibraryView.test.ts` cloud-search test (test-only): the first full-suite run failed `expected null not to be null` on the metadata toggle. Root cause is the same precondition race as the earlier scroll test: the toggle renders only after the async catalog load sets `hasIndexedCatalog`, but `vi.waitFor` only required the search input and folder row, so under full-suite load it passed before the toggle mounted. Fix: require the toggle itself in the same `vi.waitFor`. Isolated test passed repeatedly and the full suite passed twice (472/472). No shipped-code change for this item.
 
 - [x] Cloud account identity
   - [x] Use full Dropbox account_id and OneDrive homeAccountId for OAuth, account labels and new connections.
@@ -323,6 +331,20 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.50.4, master**. PDF.js now receives its data assets: page-relative
+  `cMapUrl`, `standardFontDataUrl`, `wasmUrl` and `iccUrl` with `useWasm`
+  enabled, copied verbatim from pdfjs-dist under `pdfjs/` by the
+  `folio-pdfjs-assets` Vite plugin and precached (266 entries, 6,498 KiB;
+  startup unchanged at 263.97 kB raw / 74.68 kB gzip). Typecheck, 472
+  watchdog tests in 41 files (full suite run twice; one unrelated
+  cloud-search flake fixed in its `waitFor` precondition, see the active
+  plan) and build passed. Firefox verified the Mozilla samples before
+  (blank JPX/JBIG2/CCITT pages, blank CJK page, empty CID-0 row in
+  `mixedfonts.pdf`) and after (all render; CID-0 row present), in dev and
+  in the production build served at `/reader/`, including an offline
+  reload after service-worker activation. Copies of the samples remain in
+  gitignored `test-books/` for manual rechecks.
 
 - **0.50.3, master**. Typecheck, 471 watchdog tests in 41 files and build passed.
   Startup 263.97 kB raw / 74.67 kB gzip. Firefox at 1280 × 800 (EN) and
