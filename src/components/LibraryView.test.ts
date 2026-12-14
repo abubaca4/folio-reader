@@ -2717,9 +2717,14 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
+    // The metadata toggle renders only after the async catalog load sets
+    // hasIndexedCatalog, which is independent of the directory listing, so
+    // waiting for the search input + folder row alone can pass before the
+    // toggle exists (seen as a full-suite flake, worse on slower CI runners).
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="cloud-search-input"]')).not.toBeNull();
       expect(host.querySelector('[data-testid="cloud-folder-Archive"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="cloud-search-metadata-toggle"]')).not.toBeNull();
     });
 
     const searchInput = host.querySelector('[data-testid="cloud-search-input"]') as HTMLInputElement;
