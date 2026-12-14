@@ -1,9 +1,10 @@
-import type { PDFDocumentProxy } from 'pdfjs-dist';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
 import pdfModuleUrl from 'pdfjs-dist/legacy/build/pdf.min.mjs?url';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { putBookMetadata } from '@/storage/db';
 import type { BookMetadata, TocItem } from '@/types/book';
 import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
+import { forgetPdfPassword, pdfPasswordErrorCode, recallPdfPassword, rememberPdfPassword } from './pdfPassword';
 
 export function loadPdfModule(): Promise<typeof import('pdfjs-dist')> {
   return import(/* @vite-ignore */ pdfModuleUrl);
@@ -26,7 +27,7 @@ export function pdfAssetUrls(pageUrl: string) {
 
 // Use the same local, prebuilt modules in dev and the offline PWA. PDF.js
 // owns its worker. Only the requested ranges of the source enter JS memory.
-export async function openPdf(blob: Blob) {
+export async function openPdf(blob: Blob, password?: string) {
   const pdf = await loadPdfModule();
   pdf.GlobalWorkerOptions.workerSrc = workerUrl;
   const chunk = 128 * 1024;
@@ -42,6 +43,7 @@ export async function openPdf(blob: Blob) {
   const task = pdf.getDocument({
     range, rangeChunkSize: chunk, disableStream: true, disableAutoFetch: true,
     useWasm: true, useSystemFonts: true, canvasMaxAreaInBytes: 32 * 1024 * 1024,
+    ...(password === undefined ? {} : { password }),
     ...pdfAssetUrls(typeof window === 'undefined' ? 'http://localhost/' : window.location.href),
   });
   return task;
@@ -78,9 +80,34 @@ export class PdfParser implements BookFormatParser {
   canParse(name: string) { return /\.pdf$/i.test(name); }
 
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    const task = await openPdf(ctx.blob);
+    // Only encrypted PDFs that actually need a password reach the prompt:
+    // unencrypted documents and owner-restricted files with an empty user
+    // password open silently. A stored password is tried first so repeat
+    // opens stay silent too.
+    let password = ctx.pdfPassword ?? recallPdfPassword(ctx.pathHash);
+    let incorrect = false;
+    let doc: PDFDocumentProxy | undefined;
+    let task: PDFDocumentLoadingTask | undefined;
+    while (!doc) {
+      task = await openPdf(ctx.blob, password);
+      try {
+        doc = await task.promise;
+      } catch (error) {
+        await task.destroy().catch(() => {});
+        const code = pdfPasswordErrorCode(error);
+        if (!code) throw error;
+        if (code === 2) {
+          forgetPdfPassword(ctx.pathHash);
+          incorrect = true;
+        }
+        if (!ctx.requestPdfPassword) throw error;
+        const entered = await ctx.requestPdfPassword(incorrect, ctx.fileName, ctx.pathHash);
+        if (entered === null) throw new DOMException('PDF password cancelled', 'AbortError');
+        password = entered;
+        rememberPdfPassword(ctx.pathHash, entered);
+      }
+    }
     try {
-      const doc = await task.promise;
       ctx.onProgress?.({ stage: 'parsing', percent: 60 });
       const toc = await pdfOutline(doc).catch(() => []);
       const metadata = await doc.getMetadata().catch(() => null);
@@ -98,7 +125,7 @@ export class PdfParser implements BookFormatParser {
       ctx.onProgress?.({ stage: 'saving', percent: 100 });
       return book;
     } finally {
-      await task.destroy();
+      await task?.destroy();
     }
   }
 }

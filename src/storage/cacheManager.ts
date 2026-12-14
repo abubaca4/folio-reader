@@ -27,6 +27,7 @@ import {
   upsertLocalProgressIndexForBook,
 } from '@/sync/localHistory';
 import { resetAllSettingsToDefaults } from './settingsStore';
+import { clearPdfPasswords, forgetPdfPassword } from '@/parsers/pdfPassword';
 
 export type { CacheLimitPreset };
 
@@ -151,6 +152,8 @@ export class CacheManager {
    * and local history entry. Does not touch any remote cloud files.
    */
   async removeFromHistory(pathHash: string): Promise<number> {
+    // The device-local PDF password goes with the history entry.
+    forgetPdfPassword(pathHash);
     const meta = await removeBookPayload(pathHash, this.fileStore);
     await deleteBookState(pathHash);
     if (meta) {
@@ -305,6 +308,7 @@ export class CacheManager {
       }
     }
     await clearAppServiceData();
+    clearPdfPasswords();
     resetAllSettingsToDefaults();
     setLanguagePreference('auto');
   }

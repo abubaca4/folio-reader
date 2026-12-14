@@ -484,7 +484,10 @@ export async function openOrCacheCloudBook(
 
     // Remote file changed: download & re-parse while preserving reading anchor & recalculating %/fileSize
     onProgress?.({ stage: 'reading', percent: 2 });
-    const interactive = latestMeta.format === 'txt';
+    // TXT reparse may ask for the encoding; PDF reparse may ask for a
+    // password when the stored one is missing or no longer valid. Cancelling
+    // either aborts before the cached book is replaced.
+    const interactive = latestMeta.format === 'txt' || latestMeta.format === 'pdf';
     const finalOpfsKey = interactive
       ? `raw_${expectedPathHash}_${Date.now()}_${effectiveEntry.name}`
       : latestMeta.opfsKey || `raw_${expectedPathHash}_${effectiveEntry.name}`;

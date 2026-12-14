@@ -26,6 +26,7 @@ import {
   resetFolioDBForTests,
 } from './db';
 import { sanitizeOpfsKey } from './opfsStore';
+import { clearPdfPasswords, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { loadReaderSettings, saveReaderSettings } from './settingsStore';
 import type { BookMetadata } from '@/types/book';
 
@@ -131,6 +132,18 @@ describe('storage & LRU cache manager', () => {
     resume(true);
     expect(await pin).toBeUndefined();
     expect(await getBookMetadata(book.pathHash)).toBeUndefined();
+  });
+
+  it('clears the saved PDF password together with the history entry, but keeps it on cache eviction', async () => {
+    clearPdfPasswords();
+    const cache = new CacheManager(new IndexedDBFallbackFileStore());
+    const book = makeBook({ pathHash: 'pdf-password-book', format: 'pdf', fileName: 'pdf-password-book.pdf' });
+    await putBookMetadata(book);
+    rememberPdfPassword(book.pathHash, 'secret');
+    await cache.evictBook(book.pathHash);
+    expect(recallPdfPassword(book.pathHash)).toBe('secret');
+    await cache.removeFromHistory(book.pathHash);
+    expect(recallPdfPassword(book.pathHash)).toBeUndefined();
   });
 
   it('does not let a stale touch overwrite a newer pin or resurrect deleted metadata', async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { editTextEncoding } from '@/parsers/parserClient';
+import { forgetPdfPassword, recallPdfPassword } from '@/parsers/pdfPassword';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import { getAsset, getCoverThumbnail, subscribeCoverThumbnailsUpdated } from '@/storage';
@@ -41,6 +42,10 @@ export function BookPropertiesModal({
   const pending = useRef<AbortController | null>(null);
   const [editing, setEditing] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Device-local saved PDF password (never synced); shown only when present.
+  const [savedPassword, setSavedPassword] = useState<string | undefined>(
+    () => book.format === 'pdf' ? recallPdfPassword(book.pathHash) : undefined
+  );
   useEffect(() => () => pending.current?.abort(), [book.pathHash]);
 
   async function changeEncoding() {
@@ -184,6 +189,33 @@ export function BookPropertiesModal({
                     {local.textEncoding.toUpperCase()} · {t('encoding.change')}
                   </button>
                   {failed && <p role="alert">{t('encoding.failed')}</p>}
+                </dd>
+              </>
+            )}
+
+            {book.format === 'pdf' && savedPassword !== undefined && (
+              <>
+                <dt>{t('pdf.passwordSaved')}</dt>
+                <dd>
+                  <input
+                    type="text"
+                    class="text-input"
+                    readOnly
+                    value={savedPassword}
+                    aria-label={t('pdf.passwordSaved')}
+                    data-testid="properties-pdf-password"
+                  />{' '}
+                  <button
+                    type="button"
+                    class="nav-btn"
+                    data-testid="properties-pdf-password-forget"
+                    onClick={() => {
+                      forgetPdfPassword(book.pathHash);
+                      setSavedPassword(undefined);
+                    }}
+                  >
+                    {t('pdf.passwordForget')}
+                  </button>
                 </dd>
               </>
             )}

@@ -15,6 +15,8 @@ export interface IngestRequest {
   archiveEntryIndex?: number;
   archiveInnerPath?: string;
   encodingPort?: MessagePort;
+  pdfPassword?: string;
+  pdfPasswordPort?: MessagePort;
   encodingAction?: 'edit' | 'refresh';
   onProgress?: (progress: ParseProgress) => void;
 }
@@ -133,10 +135,22 @@ export async function ingestFromOpfs(
   }
 }
 
+function pdfPasswordRequester(
+  req: IngestRequest
+): ((incorrect: boolean, fileName: string, pathHash: string) => Promise<string | null>) | undefined {
+  const port = req.pdfPasswordPort;
+  if (!port) return undefined;
+  return (incorrect, fileName, pathHash) => new Promise<string | null>((resolve) => {
+    port.onmessage = event => resolve(typeof event.data === 'string' ? event.data : null);
+    port.postMessage({ incorrect, fileName, pathHash });
+  });
+}
+
 async function ingest(
   req: IngestRequest, fileStore: LocalFileStore, selectPath: (path: string) => void,
   stageText: (existing?: BookMetadata) => string | undefined
 ): Promise<IngestResult> {
+  const requestPdfPassword = pdfPasswordRequester(req);
   const rawBlob = await fileStore.getFile(req.opfsKey);
   if (!rawBlob) {
     throw new Error(`Source file not found in local store: ${req.opfsKey}`);
@@ -197,6 +211,8 @@ async function ingest(
     const metadata = await parser.ingest({
       blob: extractedBlob,
       stagedTextKey,
+      pdfPassword: req.pdfPassword,
+      requestPdfPassword,
       ...(chosen.format === 'txt' && await chooseEncoding(req, extractedBlob, chosen.fileName, existing)),
       pathHash,
       relativePath: virtualPath,
@@ -225,6 +241,8 @@ async function ingest(
   const metadata = await parser.ingest({
     blob: rawBlob,
     stagedTextKey,
+    pdfPassword: req.pdfPassword,
+    requestPdfPassword,
     ...(parser.format === 'txt' && await chooseEncoding(req, rawBlob, req.fileName, existing)),
     pathHash,
     relativePath: req.relativePath,

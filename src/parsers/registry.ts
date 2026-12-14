@@ -21,6 +21,9 @@ export interface ParseContext {
   opfsKey?: string;
   archiveInnerPath?: string;
   zipCodepage?: ZipCodepage;
+  pdfPassword?: string;
+  /** Interactive encrypted-PDF prompt; resolves null when the user cancels. */
+  requestPdfPassword?: (incorrect: boolean, fileName: string, pathHash: string) => Promise<string | null>;
   textEncoding?: string;
   textEncodingUpdatedAt?: number;
   textEncodingFingerprint?: string;

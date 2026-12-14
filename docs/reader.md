@@ -18,7 +18,9 @@
   page has side margins. Buttons zoom from the center. Touch allows native
   pinch zoom. Render a selectable [PDF.js text layer](../src/components/reader/pdfTextLayer.ts)
   at CSS scale on the current page only. Copy selected PDF text runs with
-  explicit line breaks. For DjVu, project OCR zones over the scan and copy
+  explicit line breaks. A password-protected PDF asks for its password only
+  when needed; a saved password (shown in book properties) reopens it
+  silently. For DjVu, project OCR zones over the scan and copy
   the corresponding substring of the original OCR. Keep the canvas usable if text is
   missing. Cancel superseded renders and bound canvas allocation. Hide reflow controls
   and text search. Keep bookmarks available without an outline.

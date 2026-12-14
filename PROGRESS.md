@@ -3,9 +3,21 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: PDF data assets shipped (0.50.4) and the flaky cloud-search test precondition fixed. No pending steps.
+- **Active Task**: Encrypted PDF password prompt shipped (0.51.0). No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Encrypted PDF password prompt
+  - [x] `src/parsers/pdfPassword.ts` — PasswordException code detection (1 = needed, 2 = incorrect) and device-local password storage keyed by pathHash (never synced).
+  - [x] `src/parsers/pdfParser.ts` — `openPdf(blob, password)`, ingest loop: stored/supplied password first, interactive prompt with incorrect-password retry, cancel aborts.
+  - [x] `src/parsers/registry.ts`, `src/parsers/ingestService.ts`, `src/parsers/parserClient.ts` — thread `pdfPassword`/`requestPdfPassword`/`pdfPasswordPort` through ingest like the encoding channel; prompt only on interactive imports.
+  - [x] `src/components/PdfPasswordDialog.tsx` (+css) — imperative `promptPdfPassword` mirroring `promptTextEncoding`, plus a declarative form for PdfView.
+  - [x] `src/components/reader/PdfView.tsx` — on PasswordException prompt in the reader, forget a rejected stored password, cancel keeps the unreadable banner.
+  - [x] `src/sync/cloudBookLoader.ts` — remote-refresh reparse of PDF is interactive too (stored password first, prompt fallback, cancel preserves the cached book).
+  - [x] `src/components/reader/BookPropertiesModal.tsx` — show the saved PDF password when one is stored (with a forget action); password stays device-local, sync format unchanged.
+  - [x] History removal clears the saved password: `CacheManager.removeFromHistory`, sync tombstone/prune paths, and full app-data reset.
+  - [x] `src/i18n/en.ts`, `src/i18n/ru.ts` — password dialog strings.
+  - [x] Tests for password storage/error detection and the dialog; browser verification with a real encrypted PDF (wrong password, correct password, silent reopen, cancel) in dev and at a subpath; typecheck/tests/build, minor bump, docs and checks recorded.
 
 - [x] PDF data assets (partial text/images missing)
   - [x] Reproduce with Mozilla PDF.js samples in Firefox: JPXDecode, JBIG2Decode and CCITTFaxDecode pages render blank (`nullopenjpeg_nowasm_fallback.js` / `nulljbig2_nowasm_fallback.js`), non-embedded CID fonts with built-in CMaps render blank (`Ensure that the cMapUrl API parameter is provided`), and the CID-0 row of `mixedfonts.pdf` is empty while core and embedded-font rows show.
@@ -331,6 +343,22 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.51.0, master**. Encrypted PDFs prompt for a password only when PDF.js
+  actually rejects the document as password protected; a correct password
+  is stored device-locally (separate `folio-pdf-passwords-v1` key, never in
+  synced metadata/progress/settings, sync format unchanged), reopened
+  silently, shown in book properties with a forget action, and cleared
+  together with the history entry (explicit removal, sync tombstone/prune,
+  app-data reset). Typecheck, 480 watchdog tests in 43 files and build
+  passed (startup 266.42 kB raw / 75.40 kB gzip). Firefox verified a real
+  AES-256 encrypted sample in dev and in the production build at `/reader/`:
+  prompt on import, incorrect-password message, correct password opens,
+  silent reopen, cancel shows the unreadable banner in the reader, mobile
+  390 × 844 dialog fits, unencrypted PDFs still open without any prompt,
+  and removing the book from history cleared the stored password. The
+  encrypted fixture remains in gitignored `test-books/encrypted-sample.pdf`
+  (password `secret123`) for manual rechecks.
 
 - **0.50.4, master**. PDF.js now receives its data assets: page-relative
   `cMapUrl`, `standardFontDataUrl`, `wasmUrl` and `iccUrl` with `useWasm`

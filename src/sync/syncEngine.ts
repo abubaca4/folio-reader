@@ -4,6 +4,7 @@ import {
   setLanguagePreference,
 } from '@/i18n';
 import { BookParseError } from '@/parsers/bookParseError';
+import { forgetPdfPassword } from '@/parsers/pdfPassword';
 import { getPlatform } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
@@ -808,6 +809,7 @@ export class CloudSyncEngine {
           if (ts !== undefined && Math.max(latest.lastOpenedAt, current?.updatedAt ?? 0) <= ts) {
             await tx.objectStore('states').delete(path);
             await tx.done;
+            forgetPdfPassword(path);
             await removeBookPayload(path, this.fileStore);
             await deleteCoverThumbnailForBook({ bookId: id, pathHash: path, sourcePathKey: resolveCloudSourcePathKey(latest) });
           }
@@ -1939,6 +1941,7 @@ export class CloudSyncEngine {
       });
 
     const reparsed = await reparse(book).catch(async (error: unknown) => {
+      forgetPdfPassword(book.pathHash);
       await removeBookPayload(book.pathHash, this.fileStore);
       throw new BookParseError(book.fileName, error);
     });
@@ -2037,7 +2040,19 @@ export class CloudSyncEngine {
     }
 
     if (params.pathHash) {
+      // Saved PDF passwords are device-local and leave with the history entry.
+      forgetPdfPassword(params.pathHash);
       await deleteCoverThumbnail(params.pathHash).catch(() => {});
+    }
+    // Local copies matched only by bookId/sourceUri also lose theirs.
+    for (const meta of await listBooks().catch(() => [] as BookMetadata[])) {
+      if (
+        deletedBookIds.has(meta.syncBookId ?? '') ||
+        deletedBookIds.has(`bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`) ||
+        (targetUri && meta.sourceUri === targetUri)
+      ) {
+        forgetPdfPassword(meta.pathHash);
+      }
     }
     if (matchedSourcePathKey) {
       await deleteCoverThumbnailForBook({ sourcePathKey: matchedSourcePathKey }).catch(() => {});
@@ -2098,6 +2113,7 @@ export class CloudSyncEngine {
       if (meta.isPinned) continue;
       const fallbackId = meta.syncBookId ?? `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
       if (removedIds.has(fallbackId)) {
+        forgetPdfPassword(meta.pathHash);
         await removeBookPayload(meta.pathHash, this.fileStore);
         await deleteBookState(meta.pathHash);
         await deleteCoverThumbnailForBook({

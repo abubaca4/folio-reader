@@ -23,7 +23,13 @@
   rows. Map outline destinations to zero-based physical pages. Skip broken
   links without discarding valid children. The original file must remain
   available. Documents relying on CMaps outside the bundled Adobe set or on
-  JavaScript actions inside the PDF can still render incompletely.
+  JavaScript actions inside the PDF can still render incompletely. An
+  encrypted PDF that actually requires a user password prompts for it only
+  when PDF.js rejects the document as password protected (unencrypted files
+  and files with an empty user password open silently). A correct password
+  is kept in device-local storage only — never in synced metadata or the
+  progress index — and is forgotten with the history entry, from book
+  properties, or when the file's password changes. Sync format is unchanged.
 - [DjVu](../src/parsers/djvuParser.ts) uses a dedicated worker and the scalar
   djvu-rs WebAssembly build. Keep the Vite alias and precache the local WASM.
   The decoder reads ranges of the OPFS blob. The [text source](../src/workers/djvuTextSource.ts)

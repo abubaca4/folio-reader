@@ -16,6 +16,7 @@ import { ReaderView, resolveDesktopExitFullscreenCompact } from '@/components/re
 import { TocModal } from '@/components/reader/TocModal';
 import { SettingsView } from '@/components/SettingsView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
+import { clearPdfPasswords, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { getPlatform } from '@/platform';
 import {
   applyRemoteSyncedSettings,
@@ -1102,6 +1103,31 @@ describe('reader metrics, anchoring, search & settings', () => {
         .toBe('WebDAV · reader@nas.example · /Series/Book.fb2.zip::Book.fb2');
     } finally {
       render(null, host);
+    }
+  });
+
+  it('shows the saved PDF password in book properties and forgets it on request', async () => {
+    clearPdfPasswords();
+    const book = makeMeta({ format: 'pdf', pathHash: 'locked-pdf', fileName: 'locked.pdf' });
+    const host = document.createElement('div');
+    try {
+      render(h(BookPropertiesModal, { book, onTogglePin: vi.fn(), onClose: vi.fn() }), host);
+      expect(host.querySelector('[data-testid="properties-pdf-password"]')).toBeNull();
+
+      rememberPdfPassword(book.pathHash, 'open-sesame');
+      render(null, host);
+      render(h(BookPropertiesModal, { book, onTogglePin: vi.fn(), onClose: vi.fn() }), host);
+      const input = host.querySelector<HTMLInputElement>('[data-testid="properties-pdf-password"]');
+      expect(input).not.toBeNull();
+      expect(input!.value).toBe('open-sesame');
+
+      host.querySelector<HTMLButtonElement>('[data-testid="properties-pdf-password-forget"]')!.click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(recallPdfPassword(book.pathHash)).toBeUndefined();
+      expect(host.querySelector('[data-testid="properties-pdf-password"]')).toBeNull();
+    } finally {
+      render(null, host);
+      clearPdfPasswords();
     }
   });
 

@@ -7,6 +7,7 @@ import { getPlatform } from '@/platform';
 import { openPdf } from '@/parsers/pdfParser';
 import type { BookMetadata } from '@/types/book';
 import type { ReaderLocationUpdate } from '@/types/reader';
+import { forgetPdfPassword, pdfPasswordErrorCode, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { renderPdfTextLayer } from './pdfTextLayer';
 import './PdfView.css';
 import './djvuTextLayer.css';
@@ -41,6 +42,7 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
   const wheelGesture = useRef({ lastAt: -Infinity, lastTurnAt: -Infinity, panned: false });
   const [doc, setDoc] = useState<PDFDocumentProxy | DjvuDocument>();
   const [failed, setFailed] = useState(false);
+  const [enteredPassword, setEnteredPassword] = useState<string>();
   const [mode, setMode] = useState<'auto' | 'width' | number>('auto');
   const [limits, setLimits] = useState({ defaultZoom: 1, widthZoom: 1, maxZoom: 5 });
   const zoom = mode === 'auto' ? limits.defaultZoom : mode === 'width' ? limits.widthZoom : Math.min(mode, limits.maxZoom);
@@ -55,6 +57,7 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
     let active = true;
     let task: PDFDocumentLoadingTask | undefined;
     let djvu: DjvuDocument | undefined;
+    const promptAbort = new AbortController();
     void (async () => {
       const blob = book.opfsKey && await getPlatform().fileStore.getFile(book.opfsKey);
       if (!blob) throw new Error('Missing document');
@@ -67,17 +70,38 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
         setDoc(djvu);
         return;
       }
-      task = await openPdf(blob);
+      // A saved password is tried silently; the prompt appears only when
+      // PDF.js actually requires one for this document.
+      task = await openPdf(blob, enteredPassword ?? recallPdfPassword(book.pathHash));
       if (!active) return task.destroy();
       const pdf = await task.promise;
       if (active) setDoc(pdf);
-    })().catch(() => { if (active) setFailed(true); });
+    })().catch(async (error) => {
+      if (!active) return;
+      const code = book.format === 'pdf' ? pdfPasswordErrorCode(error) : undefined;
+      if (!code) {
+        setFailed(true);
+        return;
+      }
+      if (code === 2) forgetPdfPassword(book.pathHash);
+      try {
+        const { promptPdfPassword } = await import('@/components/PdfPasswordDialog');
+        const password = await promptPdfPassword(
+          { fileName: book.fileName, incorrect: code === 2 }, promptAbort.signal);
+        if (!active) return;
+        rememberPdfPassword(book.pathHash, password);
+        setEnteredPassword(password);
+      } catch {
+        if (active) setFailed(true);
+      }
+    });
     return () => {
       active = false;
+      promptAbort.abort();
       djvu?.destroy();
       void task?.destroy().catch(() => {});
     };
-  }, [book.opfsKey, book.contentHash]);
+  }, [book.opfsKey, book.contentHash, enteredPassword]);
 
   useLayoutEffect(() => {
     const el = viewport.current!;

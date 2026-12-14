@@ -8,6 +8,7 @@ import type { BookMetadata, BookStateRecord, ReadingAnchor, ZipCodepage } from '
 import { computePathHash } from '@/utils/pathHash';
 import type { SearchBookOptions } from '@/reader/bookSearchScan';
 import type { ParserJobs, ParserRequest, WorkerOutboundMessage } from '@/workers/parser.worker';
+import { recallPdfPassword, rememberPdfPassword } from './pdfPassword';
 import { serveHeaderPages, type HeaderPageReader } from './catalogHeaderPort';
 import type { HeaderInfo } from './catalogHeaderCore';
 import { epubChapterRequest } from './epubChapterRequest';
@@ -93,6 +94,15 @@ async function runWorkerIngest(
   // PDF and DjVu have dedicated workers.
   const worker = /\.(pdf|djvu?)$/i.test(payload.fileName) ? null : getParserWorker();
   const channel = interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
+  // Encrypted PDFs prompt from inside ingest (like TXT encoding), including
+  // PDFs inside ZIP archives, which are ingested in the worker. The prompt
+  // only fires when PDF.js actually rejects the document as password
+  // protected; unencrypted files never reach it.
+  const passwordChannel = interactive && /\.(pdf|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
+  if (!payload.pdfPassword && /\.pdf$/i.test(payload.fileName)) {
+    // Workers cannot read localStorage; hand a saved password over silently.
+    payload.pdfPassword = recallPdfPassword(await computePathHash(payload.relativePath));
+  }
   let promptError: unknown;
   if (channel) {
     // Bootstrap an empty device's index before the worker looks for a choice.
@@ -109,8 +119,26 @@ async function runWorkerIngest(
       }
     };
   }
+  if (passwordChannel) {
+    payload.pdfPasswordPort = passwordChannel.port2;
+    passwordChannel.port1.onmessage = async ({ data }) => {
+      try {
+        const { promptPdfPassword } = await import('@/components/PdfPasswordDialog');
+        const password = await promptPdfPassword(data, signal);
+        // Persist on the main thread too: a worker cannot write localStorage.
+        if (typeof data?.pathHash === 'string' && data.pathHash) rememberPdfPassword(data.pathHash, password);
+        passwordChannel.port1.postMessage(password);
+      } catch (error) {
+        promptError = error;
+        passwordChannel.port1.postMessage(null);
+      }
+    };
+  }
   try {
-    if (worker) return await dispatch(worker, 'ingest', payload, { onProgress, transfer: channel ? [channel.port2] : [] });
+    const transfer = [channel?.port2, passwordChannel?.port2].filter(
+      (port): port is MessagePort => port !== undefined && worker !== null
+    );
+    if (worker) return await dispatch(worker, 'ingest', payload, { onProgress, transfer });
     const { ingestFromOpfs } = await import('./ingestService');
     return await ingestFromOpfs({ ...payload, onProgress });
   } catch (error) {
@@ -121,6 +149,8 @@ async function runWorkerIngest(
   } finally {
     channel?.port1.close();
     channel?.port2.close();
+    passwordChannel?.port1.close();
+    passwordChannel?.port2.close();
   }
 }
 
