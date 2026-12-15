@@ -543,6 +543,52 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(host.querySelector('[data-testid="pin-btn-dup-host"]')?.getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('shows the synced edition size in a grouped row even when the old edition was opened last', async () => {
+    await putBookMetadata(makeBook({
+      pathHash: 'dup-legacy',
+      relativePath: 'cloud/webdav:nas/Books/Same.zip::member.fb2',
+      fileName: 'member.fb2',
+      archiveInnerPath: 'member.fb2',
+      title: 'Same Book',
+      fileSize: 213700,
+      contentHash: 'a'.repeat(64),
+      syncBookId: 'bk-legacy',
+      sourceId: 'webdav:nas',
+      sourceUri: 'user@webdav:/Books/Same.zip::member.fb2',
+      lastOpenedAt: 9500,
+    }));
+    await putBookState({ pathHash: 'dup-legacy', updatedAt: 9500, percent: 99.8 });
+    await putBookMetadata(makeBook({
+      pathHash: 'dup-host',
+      relativePath: 'cloud/webdav:nas@user~nas.example/Books/Same.zip::member.fb2',
+      fileName: 'member.fb2',
+      archiveInnerPath: 'member.fb2',
+      title: 'Same Book',
+      fileSize: 226300,
+      contentHash: 'b'.repeat(64),
+      syncBookId: 'bk-host',
+      sourceId: 'webdav:nas',
+      sourceUri: 'user~nas.example@webdav:/Books/Same.zip::member.fb2',
+      lastOpenedAt: 8000,
+    }));
+    await putBookState({ pathHash: 'dup-host', updatedAt: 8000, percent: 99.8 });
+    await putPersistedProgressIndex([{
+      bookId: 'bk-host', contentHash: 'b'.repeat(64), fileName: 'member.fb2',
+      pathSuffix: 'Books/Same.zip::member.fb2', archiveInnerPath: 'member.fb2',
+      sourceUri: 'user~nas.example@webdav:/Books/Same.zip::member.fb2',
+      title: 'Same Book', author: 'Frank Herbert', fileSize: 226300, p: 99.8, t: 9000,
+    }]);
+
+    render(h(LibraryView, {}), host);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-dup-host"]')).not.toBeNull();
+    });
+    expect(host.querySelector('[data-testid="book-row-dup-legacy"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
+    expect(host.textContent).toContain('221.0 KB');
+    expect(host.textContent).not.toContain('208.7 KB');
+  });
+
   it('opens Library Side Drawer with Open from file/cloud, ZIP codepage, and capability badges', async () => {
     const store = getConnectionStore();
     store.upsertDropboxConnection({

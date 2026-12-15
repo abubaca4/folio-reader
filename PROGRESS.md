@@ -3,9 +3,14 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Duplicate recent entries: cache probe for zip members, canonical grouping, same-bookId absorption shipped (`0.52.2`). No pending steps.
+- **Active Task**: Grouped duplicate row displays the synced edition copy shipped (`0.52.3`). No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Grouped duplicate row prefers the synced-edition copy (`0.52.3`): user report — after visual grouping the row still showed the old edition's size (213.7 KB) until opening it refreshed that record to 226.3 KB. Cause: the grouped row's display fields come from the newest-by-`lastReadAt` copy, which may be the old edition record. Fix: carry the matched synced entry's hash on each history item (`syncedContentHash`) and, during dedupe merge, adopt `fileSize`/`localBook` from the copy whose `contentHash` equals that target hash (opening the row then opens the current edition directly, no redundant re-download into the stale record).
+  - [x] `src/components/LibraryView.tsx` — `syncedContentHash` + merge preference.
+  - [x] `src/components/LibraryView.test.ts` — regression: newest copy is the old edition, row shows synced edition size.
+  - [x] `docs/reader.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — contract, patch bump, checks.
 
 - [x] Duplicate recent entries for one cloud book (`0.52.2`): user screenshots (0.51.0) show two cached rows for the same WebDAV `.fb2.zip` member under legacy `user@webdav:` and new `user@host` identities, different editions/hashes, both at the correct place. Causes: (1) `getCloudBookCacheLocation` probes only the outer zip path, never the stored `outer::member` virtual path, so a re-download creates a second record instead of refreshing in place; (2) Recent grouping keys by `contentHash` first, so different editions never collapse. Fix without touching sync semantics: (a) cache-location fallback scan for the single account-compatible `::member` record; (b) Recent grouping union (hash OR `bookId` OR canonical provider+path+member with account-compatible label); (c) absorption in the sync engine on pull cycles — when local records share a `bookId` and canonical path, the winner's hash equals the received index entry, its payload exists, and the loser's anchor chapter resolves in the winner, merge pin/bookmarks into the winner and delete the loser record/payload/state; the shared index entry is never tombstoned.
   - [x] `src/sync/cloudBookLoader.ts` — zip-member cache-location fallback.
@@ -371,6 +376,17 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.52.3, master**. A grouped duplicate row now displays (and opens)
+  the copy whose edition matches the synced index entry: history items
+  carry `syncedContentHash` from their matched entry, and the dedupe
+  merge adopts that copy's `fileSize`/`localBook` even when an
+  older-edition copy was opened more recently. Previously the row
+  showed the stale copy's size (213.7 KB) until opening it refreshed
+  that record in place to the new edition (226.3 KB) — now the current
+  edition copy is used directly, with no redundant re-download.
+  Typecheck, 486 watchdog tests in 43 files and build passed
+  (startup 269.13 kB raw / 76.17 kB gzip).
 
 - **0.52.2, master**. Duplicate Recent rows for one cloud book (legacy
   `user@webdav:` vs host-qualified identity, different editions) are

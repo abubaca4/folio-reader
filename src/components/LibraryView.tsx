@@ -110,6 +110,7 @@ interface UnifiedHistoryItem {
   isPinned: boolean;
   localBook?: BookMetadata;
   contentHash?: string;
+  syncedContentHash?: string;
   bookId?: string;
   sourceId?: string;
   sourceUri?: string;
@@ -596,6 +597,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         isPinned: book.isPinned,
         localBook: book,
         contentHash: book.contentHash || syncedEntry?.contentHash || undefined,
+        syncedContentHash: syncedEntry?.contentHash || undefined,
         bookId: book.syncBookId ?? syncedEntry?.bookId,
         sourceId: book.sourceId,
         sourceUri: book.sourceUri ?? syncedEntry?.sourceUri,
@@ -627,6 +629,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         isCached: false,
         isPinned: false,
         contentHash: idx.contentHash || undefined,
+        syncedContentHash: idx.contentHash || undefined,
         bookId: idx.bookId,
         sourceId: idx.sourceId,
         sourceUri: idx.sourceUri,
@@ -698,6 +701,22 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         existing.fileSize = item.fileSize;
       }
       if (!existing.localBook && item.localBook) existing.localBook = item.localBook;
+      // Display fields (size, opened copy) should come from the copy whose
+      // edition matches the synced index entry, even when an older-edition
+      // copy was opened more recently and therefore won the row.
+      const targetHash = (existing.syncedContentHash ?? item.syncedContentHash)?.trim().toLowerCase();
+      if (targetHash) {
+        if (!existing.syncedContentHash && item.syncedContentHash) {
+          existing.syncedContentHash = item.syncedContentHash;
+        }
+        const existingHash = existing.contentHash?.trim().toLowerCase();
+        const itemHash = item.contentHash?.trim().toLowerCase();
+        if (existingHash !== targetHash && itemHash === targetHash) {
+          existing.contentHash = item.contentHash;
+          if (item.fileSize) existing.fileSize = item.fileSize;
+          if (item.localBook) existing.localBook = item.localBook;
+        }
+      }
     });
     setHistoryItems(deduped);
     void cacheMgr.getStorageBreakdown().then((breakdown) => {

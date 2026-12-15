@@ -144,7 +144,8 @@ intact and the link still opens correctly.
   or format, progress, last read, cache or provider status and pin action.
   Group copies by content hash, `bookId`, or canonical cloud path
   (provider + account-compatible label + relative path including any
-  `::member`) — different editions of one book collapse into one row.
+  `::member`) — different editions of one book collapse into one row,
+  displaying/opening the copy whose edition matches the synced entry.
   Pin one cached copy for offline access.
   Unpin, cache removal and history removal apply to the whole displayed group.
 - A row opens the book. If an uncached book lacks a source binding, offer
