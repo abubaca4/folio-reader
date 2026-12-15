@@ -3,9 +3,14 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Sync downloads changed versions of all cached books shipped (`0.52.0`). No pending steps.
+- **Active Task**: Sync sweep filters cached books by the received progress-index hashes shipped (`0.52.1`). No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Sync sweep filters by received index hashes (`0.52.1`): user refinement — do not probe the server for every cached book; only books whose entry in the just-received `progress-index` has a different `contentHash` than the cached copy (matched by `syncBookId`, then `sourceUri`, then identity match) are probed/downloaded. Use the pre-merge remote entries returned by `mergeHistory` (the merged index can keep the local hash when local progress wins a conflict). Unchanged-hash cached books cost zero provider requests; external server replacements not reflected in the index are still caught by the open-time probes.
+  - [x] `src/sync/syncEngine.ts` — return remote entries from `mergeHistory`; filter sweep by hash/size.
+  - [x] `src/sync/syncEngine.test.ts` — seed remote index; assert unchanged cached book is not probed, changed one is downloaded, history-only skipped.
+  - [x] `docs/cloud-sync.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — contract, patch bump, checks.
 
 - [x] Sync downloads changed versions of all cached books (`0.52.0`): user decision — after sync pulls progress, download new versions for every locally cached cloud book (pinned or not) whose server copy changed; unchanged cached books are only probed, history-only books are not downloaded. Implementation: in `runSyncCycle` after `mergeHistory`, on forcePull cycles only (manual / visibility / startup pulls; not the opened-book pull, not dirty-only flushes from the reader, not backend-switch cycles), sequentially run the existing `checkRemoteBookUpdate` for each cached book with an OPFS payload, isolating per-book failures. Add an in-flight guard inside `checkRemoteBookUpdate` so the reader-open check and the sweep cannot download the same book concurrently. Report `updatedBooks` in `SyncCycleResult` and refresh the library when it is non-zero.
   - [x] `src/sync/syncEngine.ts` — cached-book sweep + in-flight guard + `updatedBooks`.
@@ -359,6 +364,20 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.52.1, master**. The cached-book sweep on pull cycles no longer
+  probes every cached book on the server: candidates are selected from
+  the pre-merge remote entries of the just-received progress index —
+  a cached book is probed/downloaded only when its index entry
+  `contentHash` (matched by `syncBookId`, then `sourceUri`, then
+  identity match) differs from the cached copy's hash (size mismatch
+  also counts). Unchanged cached books cost zero provider requests.
+  The merged index cannot be used for this filter because its hash
+  follows the progress-conflict winner, so `mergeHistory` now returns
+  the remote entries separately. Typecheck, 481 watchdog tests in 43
+  files and build passed (startup 267.92 kB raw / 75.81 kB gzip);
+  the sweep regression seeds a remote index and asserts the unchanged
+  cached book is never probed. Real-provider two-device retest pending.
 
 - **0.52.0, master**. Pull sync cycles (manual sync, visibility/startup
   refresh via `syncIfStale`) now also refresh cached book files: after

@@ -49,7 +49,7 @@ import { computeCatalogSourceKey, serializeCloudConfigJson } from '@/storage/clo
 import type { CloudFileEntry, DropboxKeyValueStorage } from '@/storage';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
-import { findProgressTextEncoding, type ProgressIndexEntry } from './bookIdentity';
+import { computeSampledContentHash, findProgressTextEncoding, type ProgressIndexEntry } from './bookIdentity';
 import { upsertLocalProgressIndexForBook } from './localHistory';
 import {
   ASSETS_MANIFEST_PATH,
@@ -1274,22 +1274,26 @@ describe('CloudSyncEngine', () => {
   it('sync pull downloads new editions of cached books only when the server copy changed', async () => {
     const syncProvider = createMemorySyncProvider(true);
     const fileStore = createMemoryFileStore();
+    const unchangedBytes = new Uint8Array([2, 2, 2]);
     await fileStore.writeBytes('raw_book_1', new Uint8Array([1, 1, 1]));
-    await fileStore.writeBytes('raw_book_2', new Uint8Array([2, 2, 2]));
+    await fileStore.writeBytes('raw_book_2', unchangedBytes);
     // raw_book_3 intentionally absent: history-only book without a local payload.
 
     const changedBook = makeBook({
       pathHash: 'hash-book-1', opfsKey: 'raw_book_1', relativePath: 'BOOKS/Dune.epub',
+      syncBookId: 'bk-book-1', fileSize: 3,
       remoteEtag: 'rev-1', remoteSize: 4096, remoteMtime: 5000, isPinned: false,
     });
     const unchangedBook = makeBook({
       pathHash: 'hash-book-2', opfsKey: 'raw_book_2', relativePath: 'BOOKS/Other.epub',
       fileName: 'Other.epub', sourceUri: 'alex@dropbox:/BOOKS/Other.epub',
-      remoteEtag: 'rev-1', remoteSize: 4096, remoteMtime: 5000, isPinned: false,
+      syncBookId: 'bk-book-2', fileSize: unchangedBytes.byteLength,
+      remoteEtag: 'rev-1', remoteSize: unchangedBytes.byteLength, remoteMtime: 5000, isPinned: false,
     });
     const historyOnlyBook = makeBook({
       pathHash: 'hash-book-3', opfsKey: 'raw_book_3', relativePath: 'BOOKS/Gone.epub',
       fileName: 'Gone.epub', sourceUri: 'alex@dropbox:/BOOKS/Gone.epub',
+      syncBookId: 'bk-book-3',
       remoteEtag: 'rev-1', remoteSize: 4096, remoteMtime: 5000, isPinned: true,
     });
     await putBookMetadata(changedBook);
@@ -1297,6 +1301,26 @@ describe('CloudSyncEngine', () => {
     await putBookMetadata(historyOnlyBook);
 
     const newBytes = new TextEncoder().encode('New edition bytes');
+    // The received index: Dune changed on the other device (new hash),
+    // Other is still the cached edition, Gone differs but has no payload.
+    const remoteEntries: ProgressIndexEntry[] = [
+      {
+        bookId: 'bk-book-1', contentHash: await computeSampledContentHash(newBytes),
+        pathSuffix: 'BOOKS/Dune.epub', fileName: 'Dune.epub', sourceUri: changedBook.sourceUri,
+        fileSize: newBytes.byteLength, p: 42, t: 9000,
+      },
+      {
+        bookId: 'bk-book-2', contentHash: await computeSampledContentHash(unchangedBytes),
+        pathSuffix: 'BOOKS/Other.epub', fileName: 'Other.epub', sourceUri: unchangedBook.sourceUri,
+        fileSize: unchangedBytes.byteLength, p: 10, t: 9000,
+      },
+      {
+        bookId: 'bk-book-3', contentHash: 'f'.repeat(64),
+        pathSuffix: 'BOOKS/Gone.epub', fileName: 'Gone.epub', sourceUri: historyOnlyBook.sourceUri,
+        fileSize: 999, p: 0, t: 9000,
+      },
+    ];
+    syncProvider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify({ entries: remoteEntries, tombstones: {} })));
     const getFileMeta = vi.fn(async (relativePath: string): Promise<CloudFileEntry> =>
       relativePath === 'BOOKS/Dune.epub'
         ? {
@@ -1349,8 +1373,9 @@ describe('CloudSyncEngine', () => {
     expect(pulled.outcome).toBe('synced');
     expect(pulled.updatedBooks).toBe(1);
     expect(downloadFileStream.mock.calls.map(([path]) => path)).toEqual(['BOOKS/Dune.epub']);
-    // Both cached books are probed; the history-only book is not even probed.
-    expect(getFileMeta.mock.calls.map(([path]) => path).sort()).toEqual(['BOOKS/Dune.epub', 'BOOKS/Other.epub']);
+    // Only the hash-changed cached book reaches the server: the unchanged
+    // cached book costs no probe, and the history-only book is skipped.
+    expect(getFileMeta.mock.calls.map(([path]) => path)).toEqual(['BOOKS/Dune.epub']);
     expect((await getBookMetadata(changedBook.pathHash))?.remoteEtag).toBe('rev-2-updated');
     expect((await getBookMetadata(unchangedBook.pathHash))?.remoteEtag).toBe('rev-1');
   });

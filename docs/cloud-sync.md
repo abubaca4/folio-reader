@@ -135,11 +135,15 @@ retry when connectivity returns.
   and cover extraction without downloading them again.
 - On pull cycles (manual sync, visibility/startup refresh — not dirty-only
   flushes from reading or the opened-book pull), also download new editions
-  of locally cached cloud books: probe every cached book (pinned or not) and
-  re-download only those whose server ETag/size/mtime changed, isolating
-  per-book failures. History-only books without a local payload are not
-  downloaded. Pinning only protects a cached copy from eviction; it does not
-  gate this update check.
+  of locally cached cloud books. The just-received progress index selects
+  candidates: only cached books whose index entry `contentHash` differs
+  from the cached copy are probed on the server (then re-downloaded only on
+  a live ETag/size/mtime change), isolating per-book failures; unchanged
+  books cost no provider requests. History-only books without a local
+  payload are not downloaded. Pinning only protects a cached copy from
+  eviction; it does not gate this update check. Server replacements not
+  reflected in the index (external edits) are still caught by the
+  open-time probes.
 - For an unreadable replacement, surface the parse error and discard invalid
   content. Never silently open stale content or create history for a failed
   first open. Keep identity, progress, anchors, bookmarks and deletion records

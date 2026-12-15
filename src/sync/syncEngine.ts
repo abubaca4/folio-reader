@@ -838,7 +838,7 @@ export class CloudSyncEngine {
         const entry = local.get(id);
         if (entry) await deleteCoverThumbnailForBook({ bookId: id, sourcePathKey: resolveCloudSourcePathKey(entry) });
       }
-      return { sortedIndex, mergedTombstones, syncedBooks: pushed.size, pulledBookIds, indexChanged };
+      return { sortedIndex, mergedTombstones, syncedBooks: pushed.size, pulledBookIds, indexChanged, remoteEntries: remote.entries };
     }
   }
 
@@ -1782,19 +1782,20 @@ export class CloudSyncEngine {
     });
 
     try {
-      const { sortedIndex, mergedTombstones, syncedBooks, pulledBookIds, indexChanged } =
+      const { sortedIndex, mergedTombstones, syncedBooks, pulledBookIds, indexChanged, remoteEntries } =
         await this.mergeHistory(provider, baseline?.entries ?? [], !targetProvider, options?.openedBook);
       // Record the acknowledged common ancestor even if a subsequent settings or asset request fails.
       await putSyncBackendBaseline({ backendId, entries: sortedIndex, tombstones: mergedTombstones,
         lastSyncAt: baseline?.lastSyncAt ?? 0, settingsUpdatedAt: baseline?.settingsUpdatedAt });
       // On pull cycles (manual sync, visibility/startup refresh), also bring
-      // locally cached book files up to date: probe every cached cloud book
-      // and re-download only the ones whose server copy changed. Not on the
-      // opened-book pull (the reader checks that book itself), not on
-      // dirty-only flushes from reading, and not during backend switches.
+      // locally cached book files up to date: only cached books whose entry
+      // in the just-received index carries a different content hash than the
+      // cached copy are probed on the server and re-downloaded when changed.
+      // Not on the opened-book pull (the reader checks that book itself), not
+      // on dirty-only flushes from reading, and not during backend switches.
       let updatedCachedBooks = 0;
       if (forcePull && !options?.openedBook && !targetProvider) {
-        updatedCachedBooks = await this.downloadChangedCachedBooks();
+        updatedCachedBooks = await this.downloadChangedCachedBooks(remoteEntries);
       }
       if (options?.openedBook) {
         const progressItems = queue.filter(q => q.type === QUEUE_TYPE_BOOK_STATE || q.type === QUEUE_TYPE_PROGRESS_INDEX || q.type === 'recent');
@@ -1884,14 +1885,23 @@ export class CloudSyncEngine {
   }
 
   /**
-   * Re-downloads new editions of locally cached cloud books after a pull:
-   * every cached book (pinned or not) is probed via `checkRemoteBookUpdate`,
-   * which downloads only when the server copy changed. History-only books
-   * without a local payload are left alone; per-book failures are isolated
-   * so one unreadable edition cannot fail the whole sync cycle.
+   * Re-downloads new editions of locally cached cloud books after a pull.
+   * Only books whose entry in the just-received progress index carries a
+   * different `contentHash` than the cached copy are probed on the server
+   * (via `checkRemoteBookUpdate`, which itself downloads only on a live
+   * meta change); unchanged cached books cost no provider requests.
+   * History-only books without a local payload are left alone; per-book
+   * failures are isolated so one unreadable edition cannot fail the cycle.
+   * Server replacements not reflected in the index (external edits) are
+   * still caught by the open-time probes.
    */
-  private async downloadChangedCachedBooks(): Promise<number> {
+  private async downloadChangedCachedBooks(remoteEntries: ProgressIndexEntry[]): Promise<number> {
     if (!this.getBookSourceProviders || !this.isOnline()) return 0;
+    const byId = new Map(remoteEntries.map(e => [e.bookId, e]));
+    const bySourceUri = new Map<string, ProgressIndexEntry>();
+    for (const entry of remoteEntries) {
+      if (entry.sourceUri && !bySourceUri.has(entry.sourceUri)) bySourceUri.set(entry.sourceUri, entry);
+    }
     const books = await listBooks().catch(() => [] as BookMetadata[]);
     let updated = 0;
     for (const book of books) {
@@ -1899,6 +1909,24 @@ export class CloudSyncEngine {
       if (!this.isOnline()) break;
       const cached = await this.fileStore.exists(book.opfsKey).catch(() => false);
       if (!cached) continue;
+      const entry = (book.syncBookId ? byId.get(book.syncBookId) : undefined)
+        ?? (book.sourceUri ? bySourceUri.get(book.sourceUri) : undefined)
+        ?? matchBookIdentity(remoteEntries, {
+            contentHash: book.contentHash,
+            providerHash: book.providerHash,
+            providerHashKey: book.sourceId,
+            pathOrUri: book.sourceUri ?? book.relativePath,
+            fileName: book.fileName,
+            archiveInnerPath: book.archiveInnerPath,
+            title: book.title,
+            author: book.authors?.[0],
+            fileSize: book.fileSize,
+          })?.entry;
+      if (!entry) continue;
+      const sameHash = Boolean(book.contentHash && entry.contentHash
+        && book.contentHash.toLowerCase() === entry.contentHash.toLowerCase());
+      const sameSize = !entry.fileSize || !book.fileSize || entry.fileSize === book.fileSize;
+      if (sameHash && sameSize) continue;
       try {
         const result = await this.checkRemoteBookUpdate(book);
         if (result.status === 'updated') updated++;
