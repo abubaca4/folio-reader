@@ -3,9 +3,15 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Encrypted PDF password prompt shipped (0.51.0). No pending steps.
+- **Active Task**: Paginated chapter page numbers use virtual pages like the overall status shipped (0.51.1). No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Paginated chapter page numbers use virtual pages like the overall status (`0.51.1`): user report — in page-by-page view the pages inside a chapter are counted by the number of rendered columns, not as in the overall status. Fix: report `getChapterVirtualPage(metrics, chapterIndex, fraction)` in `PaginatedView` (same basis as both scroll modes, the TOC `pageLength` and the overall status bar: chapter weights / `charsPerPage`); rendered column count stays only for navigation/turn bounds. Update the two tests that encoded rendered counts, bump patch, run checks.
+  - [x] `src/components/reader/PaginatedView.tsx` — emit virtual page/total in `emitCurrentLocation`.
+  - [x] `src/reader/chapterMetrics.ts` — refresh the `getChapterVirtualPage` comment (now shared by all modes).
+  - [x] `src/reader/reader.test.ts` — regression assertions for virtual chapter pages.
+  - [x] `package.json`, `package-lock.json`, `PROGRESS.md`, `docs/reader.md` — version, checks, contract note.
 
 - [x] Encrypted PDF password prompt
   - [x] `src/parsers/pdfPassword.ts` — PasswordException code detection (1 = needed, 2 = incorrect) and device-local password storage keyed by pathHash (never synced).
@@ -343,6 +349,24 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.51.1, master**. In paginated mode the header's in-chapter count
+  (`[page/total] Chapter`) now reports virtual pages via
+  `getChapterVirtualPage` (chapter weight / `charsPerPage` and the
+  in-chapter fraction) — the same basis as the overall status bar
+  (`getVirtualPageNumber`/`totalVirtualPages`), the TOC `pageLength`
+  and both scroll modes — instead of the number of rendered CSS
+  columns (which also shifted with the hidden-prefix `origin`
+  mechanism). Navigation, turn bounds and anchors still use the
+  rendered column count; only the reported numbers changed. The two
+  tests that encoded rendered counts now assert virtual pages even
+  when the mocked rendered width differs (2 rendered columns vs. 3
+  virtual; image-load re-emit keeps 1/1 instead of following the
+  rendered count). Typecheck, 480 watchdog tests in 43 files and
+  build passed (startup 266.42 kB raw / 75.40 kB gzip). Firefox dev
+  check with `synthetic-multi-chapter.epub` in paginated mode:
+  header `[1/9] Chapter 1` against overall status `0.00% 1/350`,
+  unchanged across 1280 × 800 and 390 × 844, no console errors.
 
 - **0.51.0, master**. Encrypted PDFs prompt for a password only when PDF.js
   actually rejects the document as password protected; a correct password

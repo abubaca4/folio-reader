@@ -68,6 +68,12 @@ of the document limits alignment. If a drawer covers the text after scrolling,
 locate the first visible line with a text range before unmounting the view.
 Avoid polling scroll position after a jump.
 
+Report the in-chapter page count in all modes from virtual pages
+(chapter weight / `charsPerPage`, via `getChapterVirtualPage`), matching
+the overall status bar and the TOC. In paginated mode the rendered
+column count is used only for navigation and turn bounds, never for
+the reported numbers.
+
 ## Input, notes and navigation
 
 - Map the invisible, configurable [3 × 3 grid](../src/reader/tapZones.ts) to the

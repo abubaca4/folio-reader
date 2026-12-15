@@ -703,13 +703,17 @@ describe('reader metrics, anchoring, search & settings', () => {
       }), host);
       await vi.waitFor(() => {
         expect(host.querySelector('img')?.src).toBe('blob:picture');
-        expect(onLocationChange).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 2 }));
+        // Virtual pages (weight 40 / 1024 chars per page), not the 2 rendered columns.
+        expect(onLocationChange).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 1, totalPagesInChapter: 1 }));
       });
+      const callsBeforeLoad = onLocationChange.mock.calls.length;
       pages = 3;
       host.querySelector('img')!.dispatchEvent(new Event('load'));
-      await vi.waitFor(() => expect(onLocationChange).toHaveBeenLastCalledWith(
-        expect.objectContaining({ pageInChapter: 3, totalPagesInChapter: 3 })
-      ));
+      // The image load re-measures and re-emits, but the reported
+      // chapter pages stay virtual (1) instead of following the
+      // rendered column count to 3.
+      await vi.waitFor(() => expect(onLocationChange.mock.calls.length).toBeGreaterThan(callsBeforeLoad));
+      expect(onLocationChange).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 1, totalPagesInChapter: 1 }));
       expect(host.querySelector('[hidden]')).toBeNull();
     } finally {
       render(null, host);
@@ -2467,8 +2471,10 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
-  it('counts only prose columns and keeps the preview until a slide has landed', async () => {
-    const book = makeMeta({ pathHash: 'slide-note', chapterCount: 1, chapterWeights: [120] });
+  it('reports virtual chapter pages, not rendered columns, and keeps the preview until a slide has landed', async () => {
+    // Weight 3072 / 1024 chars per page = 3 virtual pages, while the
+    // mocked prose width renders only 2 columns.
+    const book = makeMeta({ pathHash: 'slide-note', chapterCount: 1, chapterWeights: [3072] });
     const chapter: ChapterRecord = {
       pathHash: book.pathHash, chapterIndex: 0, chapterId: 'ch-0', title: 'Notes',
       html: '<p data-block="0">Text <a data-footnote="n">1</a></p><p data-block="1">Last line</p>',
@@ -2496,7 +2502,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(h(PaginatedView, { ...props, turnRequest: null }), host);
       const preview = () => host.querySelector('.paginated-footnote-preview');
       await vi.waitFor(() => expect(preview()?.textContent).toContain('Note'));
-      expect(location).toHaveBeenLastCalledWith(expect.objectContaining({ totalPagesInChapter: 2 }));
+      expect(location).toHaveBeenLastCalledWith(expect.objectContaining({ totalPagesInChapter: 3 }));
       const columns = host.querySelector<HTMLElement>('.paginated-columns')!;
       const animations = vi.fn().mockReturnValue([{ playState: 'running' }]);
       columns.getAnimations = animations;
@@ -2506,7 +2512,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       animations.mockReturnValue([]);
       columns.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'transform' }));
       await vi.waitFor(() => expect(preview()).toBeNull());
-      expect(location).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 2, chapterFraction: 1 }));
+      expect(location).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 3, totalPagesInChapter: 3, chapterFraction: 1 }));
     } finally {
       render(null, host);
       host.remove();

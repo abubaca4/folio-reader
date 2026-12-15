@@ -142,9 +142,10 @@ export function getChapterTocStats(
   return { startPercent, startPage, pageLength };
 }
 
-// Virtual page within a chapter (1-based) for scroll modes, mirroring
-// paginated mode's real page count: total from the chapter's virtual
-// page length, current page from the in-chapter fraction.
+// Virtual page within a chapter (1-based), shared by all reading
+// modes so the in-chapter count matches the overall status bar and
+// the TOC: total from the chapter's virtual page length, current
+// page from the in-chapter fraction.
 export function getChapterVirtualPage(
   metrics: BookChapterMetrics,
   chapterIndex: number,

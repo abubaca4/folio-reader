@@ -10,7 +10,7 @@ import {
 import { adjacentColumnAnchor, columnTopAnchor, startColumnsAt } from '@/reader/columnLayout';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
 import { clampToScreenSize } from '@/reader/scrollChrome';
-import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import { type BookChapterMetrics, computeGlobalPercent, getChapterVirtualPage } from '@/reader/chapterMetrics';
 import {
   isInteractiveOrSelectionTap,
   isTouchOrMobileViewport,
@@ -506,17 +506,21 @@ export function PaginatedView({
     const fraction = chapterFraction(idx, count);
     const anchor = captureCurrentAnchor();
     lastAnchorRef.current = anchor;
+    // Report virtual pages (chapter weight / charsPerPage), like the
+    // overall status bar and both scroll modes — not the number of
+    // rendered columns, which depends on layout and the hidden prefix.
+    const virtualPage = getChapterVirtualPage(metrics, chapter.chapterIndex, fraction);
 
     onLocationChange({
       chapterIndex: chapter.chapterIndex,
       chapterTitle: chapter.title,
       chapterFraction: fraction,
       globalPercent: anchor.globalPercent,
-      pageInChapter: (origin?.page ?? 0) + idx + 1,
-      totalPagesInChapter: (origin?.page ?? 0) + count,
+      pageInChapter: virtualPage.page,
+      totalPagesInChapter: virtualPage.total,
       anchor,
     });
-  }, [captureCurrentAnchor, chapter, onLocationChange, origin, chapterFraction]);
+  }, [captureCurrentAnchor, chapter, metrics, onLocationChange, chapterFraction]);
 
   useLayoutEffect(() => {
     if (!layout.measured || pageIndex !== pageIndexRef.current || totalPages !== totalPagesRef.current ||
