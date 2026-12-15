@@ -1380,6 +1380,101 @@ describe('CloudSyncEngine', () => {
     expect((await getBookMetadata(unchangedBook.pathHash))?.remoteEtag).toBe('rev-1');
   });
 
+  async function absorbFixture(entryHash: string) {
+    const syncProvider = createMemorySyncProvider(true);
+    const fileStore = createMemoryFileStore();
+    const newBytes = new TextEncoder().encode('New edition bytes');
+    const winnerHash = await computeSampledContentHash(newBytes);
+    await fileStore.writeBytes('raw_loser', new Uint8Array([1, 1, 1]));
+    await fileStore.writeBytes('raw_winner', newBytes);
+    const anchor = {
+      chapterId: 'ch1', chapterIndex: 0, blockIndex: 1, charOffset: 2,
+      contextBefore: 'a', contextAfter: 'b', globalPercent: 99.8, updatedAt: 8000,
+    };
+    await putBookMetadata(makeBook({
+      pathHash: 'dup-legacy', relativePath: 'cloud/webdav:nas/Books/Same.zip::member.fb2',
+      sourceUri: 'user@webdav:/Books/Same.zip::member.fb2', sourceId: 'webdav:nas',
+      syncBookId: 'bk-shared', contentHash: 'a'.repeat(64), archiveInnerPath: 'member.fb2',
+      fileName: 'member.fb2', title: 'Same', isPinned: true, lastOpenedAt: 8000,
+      remoteEtag: 'rev-2', remoteSize: newBytes.byteLength, remoteMtime: 9000,
+      chapterIds: ['ch1', 'ch2'], spineHrefs: ['ch1', 'ch2'], opfsKey: 'raw_loser', fileSize: 3,
+    }));
+    await putBookMetadata(makeBook({
+      pathHash: 'dup-host', relativePath: 'cloud/webdav:nas@user~nas.example/Books/Same.zip::member.fb2',
+      sourceUri: 'user~nas.example@webdav:/Books/Same.zip::member.fb2', sourceId: 'webdav:nas',
+      syncBookId: 'bk-shared', contentHash: winnerHash, archiveInnerPath: 'member.fb2',
+      fileName: 'member.fb2', title: 'Same', isPinned: false, lastOpenedAt: 9000,
+      remoteEtag: 'rev-2', remoteSize: newBytes.byteLength, remoteMtime: 9000,
+      chapterIds: ['ch1', 'ch2'], spineHrefs: ['ch1', 'ch2'], opfsKey: 'raw_winner', fileSize: newBytes.byteLength,
+    }));
+    await putBookState({
+      pathHash: 'dup-host', updatedAt: 9000, percent: 99.8,
+      anchor: { ...anchor, updatedAt: 9000 },
+    });
+    await putBookState({
+      pathHash: 'dup-legacy', updatedAt: 8000, percent: 99.8, anchor,
+      bookmarks: [{ id: 'loser-mark', label: 'L', createdAt: 7000, anchor }],
+    });
+    const remoteEntries: ProgressIndexEntry[] = [{
+      bookId: 'bk-shared', contentHash: entryHash,
+      pathSuffix: 'Books/Same.zip::member.fb2', fileName: 'member.fb2',
+      sourceUri: 'user~nas.example@webdav:/Books/Same.zip::member.fb2',
+      archiveInnerPath: 'member.fb2', fileSize: newBytes.byteLength, p: 99.8, t: 9000,
+      stateUpdatedAt: 9000,
+    }];
+    syncProvider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify({ entries: remoteEntries, tombstones: {} })));
+    const sourceProvider: BookSourceProvider = {
+      sourceId: 'webdav:nas', providerType: 'webdav', displayName: 'NAS',
+      getAccountLabel: () => 'user~nas.example',
+      async isAuthenticated() { return true; },
+      async authenticate() {},
+      async logout() {},
+      async listDirectory() { return []; },
+      async getFileMeta(relativePath: string): Promise<CloudFileEntry> {
+        return {
+          id: 'id:1', name: 'Same.zip', relativePath, isFolder: false,
+          size: newBytes.byteLength, mtime: 9000, eTag: 'rev-2', providerHash: 'ph2',
+        };
+      },
+      async downloadFileStream() {
+        return new ReadableStream<Uint8Array>({ start(c) { c.enqueue(newBytes); c.close(); } });
+      },
+    };
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      getBookSourceProviders: () => [sourceProvider],
+      fileStore,
+      compute: nodeCompute,
+      reparseBook: vi.fn(async (target: BookMetadata): Promise<BookMetadata> => ({ ...target })),
+    });
+    return { engine, fileStore, winnerHash };
+  }
+
+  it('absorbs a duplicate cached record into the same-bookId winner whose hash matches the index', async () => {
+    const winnerHash = await computeSampledContentHash(new TextEncoder().encode('New edition bytes'));
+    const { engine, fileStore } = await absorbFixture(winnerHash);
+    await engine.syncNow({ forcePull: true });
+
+    expect(await getBookMetadata('dup-legacy')).toBeUndefined();
+    expect(await fileStore.exists('raw_loser')).toBe(false);
+    const winner = await getBookMetadata('dup-host');
+    expect(winner?.isPinned).toBe(true);
+    expect(await fileStore.exists('raw_winner')).toBe(true);
+    const winnerState = await getBookState('dup-host');
+    expect(winnerState?.bookmarks?.map(b => b.id)).toContain('loser-mark');
+    // The shared index entry survives untouched: one entry, no tombstone.
+    expect((await getPersistedProgressIndex()).map(e => e.bookId)).toEqual(['bk-shared']);
+    expect((await getPersistedTombstones())['bk-shared']).toBeUndefined();
+  });
+
+  it('keeps duplicate records when no record carries the index edition hash', async () => {
+    const { engine, fileStore } = await absorbFixture('f'.repeat(64));
+    await engine.syncNow({ forcePull: true });
+    expect(await getBookMetadata('dup-legacy')).toBeDefined();
+    expect(await getBookMetadata('dup-host')).toBeDefined();
+    expect(await fileStore.exists('raw_loser')).toBe(true);
+  });
+
   it('stores per-path directory listings locally in IndexedDB, evicts 404 prefixes, and purges by account', async () => {
     await putCachedDirectoryListing('dropbox:main', '', [
       { id: 'f1', name: 'SciFi', relativePath: 'SciFi', isFolder: true, size: 0, mtime: 10 },

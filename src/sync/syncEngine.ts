@@ -1796,6 +1796,7 @@ export class CloudSyncEngine {
       let updatedCachedBooks = 0;
       if (forcePull && !options?.openedBook && !targetProvider) {
         updatedCachedBooks = await this.downloadChangedCachedBooks(remoteEntries);
+        await this.absorbDuplicateLocalBooks(remoteEntries).catch(() => 0);
       }
       if (options?.openedBook) {
         const progressItems = queue.filter(q => q.type === QUEUE_TYPE_BOOK_STATE || q.type === QUEUE_TYPE_PROGRESS_INDEX || q.type === 'recent');
@@ -1882,6 +1883,68 @@ export class CloudSyncEngine {
     } catch (err) {
       return this.handleSyncCycleError(err);
     }
+  }
+
+  /**
+   * Absorbs duplicate local records of one cloud book: when several cached
+   * records share a `syncBookId` and canonical path (e.g. cached under a
+   * legacy and a host-qualified WebDAV identity), and one winner record
+   * already carries the edition whose hash the received index entry has
+   * (its transition to the saved position therefore already happened),
+   * merge the losers' pin flag and bookmarks into the winner and delete
+   * the loser records/payloads. The shared index entry is deliberately
+   * left untouched — no tombstone — so other devices are unaffected.
+   * Losers whose anchor chapter does not resolve in the winner, or whose
+   * state is fresher than the winner's, are kept for a later cycle.
+   */
+  private async absorbDuplicateLocalBooks(remoteEntries: ProgressIndexEntry[]): Promise<number> {
+    const entryById = new Map(remoteEntries.map(e => [e.bookId, e]));
+    const books = await listBooks().catch(() => [] as BookMetadata[]);
+    const groups = new Map<string, BookMetadata[]>();
+    for (const book of books) {
+      if (!book.syncBookId || !book.sourceId) continue;
+      const key = `${book.syncBookId}|${getProviderTypeFromSourceId(book.sourceId) ?? ''}:${extractCleanRemotePath(book)}`;
+      const group = groups.get(key);
+      if (group) group.push(book);
+      else groups.set(key, [book]);
+    }
+    let absorbed = 0;
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      const entry = entryById.get(group[0]!.syncBookId!);
+      if (!entry?.contentHash) continue;
+      let winner = group.find(b => b.contentHash?.toLowerCase() === entry.contentHash.toLowerCase());
+      if (!winner?.opfsKey) continue;
+      if (!(await this.fileStore.exists(winner.opfsKey).catch(() => false))) continue;
+      const winnerIds = winner.chapterIds ?? winner.spineHrefs;
+      let winnerState = await getBookState(winner.pathHash);
+      for (const loser of group) {
+        if (loser.pathHash === winner.pathHash) continue;
+        const loserState = await getBookState(loser.pathHash);
+        const loserTs = loserState?.updatedAt ?? loser.lastOpenedAt ?? 0;
+        const winnerTs = winnerState?.updatedAt ?? winner.lastOpenedAt ?? 0;
+        if (loserState && loserTs > winnerTs) continue;
+        const anchorChapterId = loserState?.anchor?.chapterId;
+        if (anchorChapterId && winnerIds && winnerIds.length > 0
+          && !winnerIds.includes(anchorChapterId)
+          && winnerState?.anchor?.chapterId !== anchorChapterId) continue;
+        if (!winner.isPinned && loser.isPinned) {
+          winner = { ...winner, isPinned: true };
+          await putBookMetadata(winner).catch(() => {});
+        }
+        const baseState = winnerState
+          ?? (loserState ? { ...loserState, pathHash: winner.pathHash } : undefined);
+        if (baseState) {
+          const mergedState = { ...baseState, ...mergeBookmarks(winnerState ?? {}, loserState ?? {}) };
+          await putBookState(mergedState).catch(() => {});
+          winnerState = mergedState;
+        }
+        await deleteBookState(loser.pathHash).catch(() => {});
+        await removeBookPayload(loser.pathHash, this.fileStore).catch(() => {});
+        absorbed++;
+      }
+    }
+    return absorbed;
   }
 
   /**

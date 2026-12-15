@@ -144,6 +144,15 @@ retry when connectivity returns.
   eviction; it does not gate this update check. Server replacements not
   reflected in the index (external edits) are still caught by the
   open-time probes.
+- Duplicate local records of one cloud book (same `syncBookId` and canonical
+  path, e.g. cached under legacy and host-qualified WebDAV identities) are
+  absorbed on pull cycles: when one record already carries the edition whose
+  hash the received index entry has, its payload exists, and the loser's
+  anchor chapter resolves in the winner, merge pin and bookmarks into the
+  winner and delete the loser record/payload/state. The shared index entry
+  is never tombstoned. The cache-location probe likewise finds a single
+  account-compatible `::member` record across cache namespaces so archive
+  members refresh in place instead of duplicating.
 - For an unreadable replacement, surface the parse error and discard invalid
   content. Never silently open stale content or create history for a failed
   first open. Keep identity, progress, anchors, bookmarks and deletion records

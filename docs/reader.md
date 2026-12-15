@@ -142,7 +142,10 @@ intact and the link still opens correctly.
   waiting for quota scans. Keep the source strip, device picker and desktop
   drop support. Clear unpinned payloads only after confirmation. Show cover
   or format, progress, last read, cache or provider status and pin action.
-  Group copies by content hash. Pin one cached copy for offline access.
+  Group copies by content hash, `bookId`, or canonical cloud path
+  (provider + account-compatible label + relative path including any
+  `::member`) — different editions of one book collapse into one row.
+  Pin one cached copy for offline access.
   Unpin, cache removal and history removal apply to the whole displayed group.
 - A row opens the book. If an uncached book lacks a source binding, offer
   device or cloud lookup with a target hint, or go straight to the file picker

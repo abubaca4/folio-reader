@@ -3,9 +3,16 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Sync sweep filters cached books by the received progress-index hashes shipped (`0.52.1`). No pending steps.
+- **Active Task**: Duplicate recent entries: cache probe for zip members, canonical grouping, same-bookId absorption shipped (`0.52.2`). No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Duplicate recent entries for one cloud book (`0.52.2`): user screenshots (0.51.0) show two cached rows for the same WebDAV `.fb2.zip` member under legacy `user@webdav:` and new `user@host` identities, different editions/hashes, both at the correct place. Causes: (1) `getCloudBookCacheLocation` probes only the outer zip path, never the stored `outer::member` virtual path, so a re-download creates a second record instead of refreshing in place; (2) Recent grouping keys by `contentHash` first, so different editions never collapse. Fix without touching sync semantics: (a) cache-location fallback scan for the single account-compatible `::member` record; (b) Recent grouping union (hash OR `bookId` OR canonical provider+path+member with account-compatible label); (c) absorption in the sync engine on pull cycles — when local records share a `bookId` and canonical path, the winner's hash equals the received index entry, its payload exists, and the loser's anchor chapter resolves in the winner, merge pin/bookmarks into the winner and delete the loser record/payload/state; the shared index entry is never tombstoned.
+  - [x] `src/sync/cloudBookLoader.ts` — zip-member cache-location fallback.
+  - [x] `src/components/LibraryView.tsx` — canonical grouping union.
+  - [x] `src/sync/syncEngine.ts` — same-bookId duplicate absorption after pull.
+  - [x] Tests — `cloudBookLoader.test.ts`, `LibraryView.test.ts`, `syncEngine.test.ts`.
+  - [x] `docs/cloud-sync.md`, `docs/reader.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — contracts, patch bump, checks.
 
 - [x] Sync sweep filters by received index hashes (`0.52.1`): user refinement — do not probe the server for every cached book; only books whose entry in the just-received `progress-index` has a different `contentHash` than the cached copy (matched by `syncBookId`, then `sourceUri`, then identity match) are probed/downloaded. Use the pre-merge remote entries returned by `mergeHistory` (the merged index can keep the local hash when local progress wins a conflict). Unchanged-hash cached books cost zero provider requests; external server replacements not reflected in the index are still caught by the open-time probes.
   - [x] `src/sync/syncEngine.ts` — return remote entries from `mergeHistory`; filter sweep by hash/size.
@@ -364,6 +371,26 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.52.2, master**. Duplicate Recent rows for one cloud book (legacy
+  `user@webdav:` vs host-qualified identity, different editions) are
+  handled at three layers, none of which changes index sync semantics:
+  (a) `getCloudBookCacheLocation` falls back to the single
+  account-compatible `::member` record across cache namespaces, so
+  archive members refresh in place instead of duplicating on
+  re-download; (b) Recent grouping is now a union over contentHash,
+  `bookId`, and canonical provider+account-compatible-label+path
+  (including `::member`), so different editions of one book show one
+  row with group-wide pin/remove actions; (c) on pull cycles the sync
+  engine absorbs same-`bookId` duplicate records when the winner
+  already carries the index entry's edition hash, has its payload,
+  and the loser's anchor chapter resolves in the winner — merging pin
+  and bookmarks, then deleting the loser record/payload/state. The
+  shared index entry is never tombstoned. Typecheck, 485 watchdog
+  tests in 43 files and build passed (startup 269.13 kB raw /
+  76.18 kB gzip), incl. regression tests for the zip-member probe,
+  cross-edition grouping, and absorption (+ its no-adopt negative).
+  Real-device retest on the affected phone pending.
 
 - **0.52.1, master**. The cached-book sweep on pull cycles no longer
   probes every cached book on the server: candidates are selected from

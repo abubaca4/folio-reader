@@ -503,6 +503,46 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
   });
 
+  it('merges different editions of one canonical cloud path across legacy and host-qualified WebDAV labels', async () => {
+    await putBookMetadata(makeBook({
+      pathHash: 'dup-legacy',
+      relativePath: 'cloud/webdav:nas/Books/Same.zip::member.fb2',
+      fileName: 'member.fb2',
+      archiveInnerPath: 'member.fb2',
+      title: 'Same Book',
+      contentHash: 'a'.repeat(64),
+      syncBookId: 'bk-legacy',
+      sourceId: 'webdav:nas',
+      sourceUri: 'user@webdav:/Books/Same.zip::member.fb2',
+      isPinned: true,
+      lastOpenedAt: 8000,
+    }));
+    await putBookState({ pathHash: 'dup-legacy', updatedAt: 8000, percent: 50 });
+    await putBookMetadata(makeBook({
+      pathHash: 'dup-host',
+      relativePath: 'cloud/webdav:nas@user~nas.example/Books/Same.zip::member.fb2',
+      fileName: 'member.fb2',
+      archiveInnerPath: 'member.fb2',
+      title: 'Same Book',
+      contentHash: 'b'.repeat(64),
+      syncBookId: 'bk-host',
+      sourceId: 'webdav:nas',
+      sourceUri: 'user~nas.example@webdav:/Books/Same.zip::member.fb2',
+      lastOpenedAt: 9000,
+    }));
+    await putBookState({ pathHash: 'dup-host', updatedAt: 9000, percent: 90.1 });
+
+    render(h(LibraryView, {}), host);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-dup-host"]')).not.toBeNull();
+    });
+    expect(host.querySelector('[data-testid="book-row-dup-legacy"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
+    expect(host.textContent).toContain('90.1%');
+    // Pinned flag is kept from any copy in the group.
+    expect(host.querySelector('[data-testid="pin-btn-dup-host"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('opens Library Side Drawer with Open from file/cloud, ZIP codepage, and capability badges', async () => {
     const store = getConnectionStore();
     store.upsertDropboxConnection({

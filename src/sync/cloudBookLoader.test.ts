@@ -18,6 +18,7 @@ import {
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
+  listBooks,
   putBookMetadata,
   putBookState,
   putPersistedProgressIndex,
@@ -230,6 +231,28 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       sourceId: 'webdav:nas', sourceUri: 'reader~nas.example@webdav:/Books/collection.zip',
       archiveInnerPath: 'two.fb2',
     });
+  });
+
+  it('refreshes a cached ZIP member in place after the WebDAV account label changes', async () => {
+    const makeZip = async (body: string) => {
+      const writer = new ZipWriter(new BlobWriter(), { level: 0, useWebWorkers: false });
+      await writer.add('12_novel.fb2', new TextReader(makeFb2Doc([{ title: 'Chapter One', body }])));
+      return writer.close();
+    };
+    const remote = remoteFixture('Novel.zip', { getAccountLabel: () => 'reader' });
+    remote.replace(await makeZip('Readable paragraph'));
+    const first = await remote.open();
+    if (first.kind !== 'book') throw new Error('Expected book');
+
+    remote.provider.getAccountLabel = () => webDavAccountLabel('https://nas.example/dav', 'reader');
+    remote.replace(await makeZip('Different contents, longer edition'));
+    const second = await remote.open();
+    if (second.kind !== 'book') throw new Error('Expected book');
+
+    // The legacy-namespace member record is refreshed, not duplicated.
+    expect(second.metadata.pathHash).toBe(first.metadata.pathHash);
+    expect((await listBooks()).filter((b) => b.archiveInnerPath)).toHaveLength(1);
+    expect((await getBookChapters(first.metadata.pathHash))[0]?.html).toContain('Different contents');
   });
 
   it('keeps separate TXT progress identities for different members of one archive', async () => {

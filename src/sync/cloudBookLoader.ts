@@ -14,6 +14,7 @@ import {
   getBookMetadata,
   getBookState,
   getPersistedProgressIndex,
+  listBooks,
   putBookMetadata,
   putBookState,
   syncUpdatedBookCoverThumbnail,
@@ -124,6 +125,24 @@ async function getCloudBookCacheLocation(provider: BookSourceProvider, remotePat
   const legacy = await getBookMetadata(legacyHash);
   if (legacy && matchesCloudCachedAccount(provider, legacy.sourceUri)) {
     return { localRelPath: legacyPath, expectedPathHash: legacyHash, existingMeta: legacy };
+  }
+  // Archive members are stored under the virtual path `outer.zip::member.fb2`,
+  // which neither probe above hashes. When exactly one account-compatible
+  // member record exists for this outer archive (e.g. cached before the
+  // WebDAV account label gained its host), refresh that record in place
+  // instead of creating a duplicate under the new cache namespace.
+  const cleanOuter = stripLocalCloudCachePrefix(remotePath);
+  if (!cleanOuter.includes('::')) {
+    const candidates = (await listBooks().catch(() => [] as BookMetadata[])).filter((m) =>
+      m.archiveInnerPath
+      && stripLocalCloudCachePrefix(m.relativePath).startsWith(`${cleanOuter}::`)
+      && (m.sourceId?.split(':')[0] === provider.providerType
+        || parseSourceUri(m.sourceUri ?? '')?.providerType === provider.providerType)
+      && matchesCloudCachedAccount(provider, m.sourceUri));
+    if (candidates.length === 1) {
+      const candidate = candidates[0]!;
+      return { localRelPath: candidate.relativePath, expectedPathHash: candidate.pathHash, existingMeta: candidate };
+    }
   }
   return { localRelPath, expectedPathHash, existingMeta: undefined };
 }

@@ -131,6 +131,24 @@ function isLocalOriginItem(
   return true;
 }
 
+// Canonical identity of a cloud book for grouping duplicate rows: same
+// provider, account-compatible label (legacy WebDAV `user` vs `user~host`
+// collapse to the user), and clean relative path including any `::member`.
+function canonicalHistoryKey(
+  item: Pick<UnifiedHistoryItem, 'providerType' | 'sourceUri' | 'relativePath'>,
+): string | null {
+  const providerType = item.providerType?.trim().toLowerCase();
+  if (!providerType || providerType === 'local') return null;
+  const parsed = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
+  const rawPath = parsed?.relativePath ?? item.relativePath;
+  if (!rawPath) return null;
+  const clean = stripLocalCloudCachePrefix(rawPath);
+  if (!clean) return null;
+  let label = parsed?.accountLabel ?? '';
+  if (providerType === 'webdav') label = label.split('~')[0] ?? label;
+  return `${providerType}:${label}:${clean}`;
+}
+
 function renderSourceIcon(providerType: string | undefined) {
   if (providerType === 'dropbox') {
     return <DropboxIcon className="cloud-source-icon" />;
@@ -627,24 +645,50 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     const combined = [...merged, ...cloudByBookId.values()].sort(
       (a, b) => b.lastReadAt - a.lastReadAt
     );
-    // The same book opened from two sources (e.g. WebDAV + OneDrive) can leave
-    // two cached copies / progress entries sharing one contentHash. Merge them
-    // into a single row: the newest row wins (including its source icon), while
+    // The same book opened from two sources (e.g. WebDAV + OneDrive), or cached
+    // again after an edition/source-identity change, can leave two rows. Merge
+    // rows sharing a contentHash, a bookId, or the canonical cloud path into a
+    // single row: the newest row wins (including its source icon), while
     // cached/pinned flags and a local cached copy are kept from any duplicate.
-    const deduped: UnifiedHistoryItem[] = [];
-    const byIdentity = new Map<string, UnifiedHistoryItem>();
-    for (const item of combined) {
-      const hash = item.contentHash?.trim().toLowerCase();
-      const key = hash ? `h:${hash}` : item.bookId ? `id:${item.bookId}` : null;
-      if (!key) {
-        deduped.push(item);
-        continue;
+    const parent = combined.map((_, i) => i);
+    const findRoot = (x: number): number => {
+      let root = x;
+      while (parent[root] !== root) root = parent[root]!;
+      while (parent[x] !== root) {
+        const next = parent[x]!;
+        parent[x] = root;
+        x = next;
       }
-      const existing = byIdentity.get(key);
+      return root;
+    };
+    const keyOwner = new Map<string, number>();
+    combined.forEach((item, idx) => {
+      const keys: string[] = [];
+      const hash = item.contentHash?.trim().toLowerCase();
+      if (hash) keys.push(`h:${hash}`);
+      if (item.bookId) keys.push(`id:${item.bookId}`);
+      const canonical = canonicalHistoryKey(item);
+      if (canonical) keys.push(`p:${canonical}`);
+      for (const key of keys) {
+        const owner = keyOwner.get(key);
+        if (owner === undefined) {
+          keyOwner.set(key, idx);
+        } else {
+          const a = findRoot(owner);
+          const b = findRoot(idx);
+          if (a !== b) parent[b] = a;
+        }
+      }
+    });
+    const deduped: UnifiedHistoryItem[] = [];
+    const rowByRoot = new Map<number, UnifiedHistoryItem>();
+    combined.forEach((item, idx) => {
+      const root = findRoot(idx);
+      const existing = rowByRoot.get(root);
       if (!existing) {
-        byIdentity.set(key, item);
+        rowByRoot.set(root, item);
         deduped.push(item);
-        continue;
+        return;
       }
       // Preserve per-copy paths/IDs before combining the badges and cached fallback.
       (existing.copies ??= [{ ...existing }]).push(item);
@@ -654,7 +698,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         existing.fileSize = item.fileSize;
       }
       if (!existing.localBook && item.localBook) existing.localBook = item.localBook;
-    }
+    });
     setHistoryItems(deduped);
     void cacheMgr.getStorageBreakdown().then((breakdown) => {
       if (seq === refreshSeqRef.current) setStorageBreakdown(breakdown);
