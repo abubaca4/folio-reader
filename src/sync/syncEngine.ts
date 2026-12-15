@@ -107,6 +107,8 @@ export interface SyncCycleResult {
   syncedBooks: number;
   pulledBooks: number;
   conflicts: number;
+  /** Cached cloud books whose server copy changed and were re-downloaded this cycle. */
+  updatedBooks?: number;
   assetWarning?: string;
   error?: string;
   errorCode?: CloudErrorCode;
@@ -345,6 +347,7 @@ export class CloudSyncEngine {
   private readonly sessionBaseMap = new Map<string, number>();
   private activeSyncPromise: Promise<SyncCycleResult> | null = null;
   private openedBookPull: Promise<SyncCycleResult> | null = null;
+  private readonly remoteBookUpdateInFlight = new Set<string>();
   private lastBackgroundPullAt = 0;
   private timerId: ReturnType<typeof setTimeout> | null = null;
   private periodicSyncActive = false;
@@ -1784,6 +1787,15 @@ export class CloudSyncEngine {
       // Record the acknowledged common ancestor even if a subsequent settings or asset request fails.
       await putSyncBackendBaseline({ backendId, entries: sortedIndex, tombstones: mergedTombstones,
         lastSyncAt: baseline?.lastSyncAt ?? 0, settingsUpdatedAt: baseline?.settingsUpdatedAt });
+      // On pull cycles (manual sync, visibility/startup refresh), also bring
+      // locally cached book files up to date: probe every cached cloud book
+      // and re-download only the ones whose server copy changed. Not on the
+      // opened-book pull (the reader checks that book itself), not on
+      // dirty-only flushes from reading, and not during backend switches.
+      let updatedCachedBooks = 0;
+      if (forcePull && !options?.openedBook && !targetProvider) {
+        updatedCachedBooks = await this.downloadChangedCachedBooks();
+      }
       if (options?.openedBook) {
         const progressItems = queue.filter(q => q.type === QUEUE_TYPE_BOOK_STATE || q.type === QUEUE_TYPE_PROGRESS_INDEX || q.type === 'recent');
         await deleteSyncQueueItems(progressItems.flatMap(q => q.id ?? []));
@@ -1847,7 +1859,8 @@ export class CloudSyncEngine {
         syncedBooks > 0 ||
         pulledBookIds.size > 0 ||
         indexChanged ||
-        assetsChanged
+        assetsChanged ||
+        updatedCachedBooks > 0
       ) {
         this.emitSyncUpdated({
           reason: 'sync-cycle',
@@ -1862,6 +1875,7 @@ export class CloudSyncEngine {
         syncedBooks,
         pulledBooks: pulledBookIds.size,
         conflicts: 0,
+        ...(updatedCachedBooks > 0 ? { updatedBooks: updatedCachedBooks } : {}),
         ...(assetWarning ? { assetWarning } : {}),
       };
     } catch (err) {
@@ -1870,10 +1884,52 @@ export class CloudSyncEngine {
   }
 
   /**
+   * Re-downloads new editions of locally cached cloud books after a pull:
+   * every cached book (pinned or not) is probed via `checkRemoteBookUpdate`,
+   * which downloads only when the server copy changed. History-only books
+   * without a local payload are left alone; per-book failures are isolated
+   * so one unreadable edition cannot fail the whole sync cycle.
+   */
+  private async downloadChangedCachedBooks(): Promise<number> {
+    if (!this.getBookSourceProviders || !this.isOnline()) return 0;
+    const books = await listBooks().catch(() => [] as BookMetadata[]);
+    let updated = 0;
+    for (const book of books) {
+      if (!book.sourceId || !book.opfsKey) continue;
+      if (!this.isOnline()) break;
+      const cached = await this.fileStore.exists(book.opfsKey).catch(() => false);
+      if (!cached) continue;
+      try {
+        const result = await this.checkRemoteBookUpdate(book);
+        if (result.status === 'updated') updated++;
+      } catch {
+        // Next sync or book open retries this edition.
+      }
+    }
+    return updated;
+  }
+
+  /**
    * Background check for an updated cloud book edition (`eTag` / `size` / `mtime` changed).
    * Streams updated file to OPFS, re-parses, updates `contentHash`, and re-resolves saved `ReadingAnchor`.
+   * Concurrent checks for the same book (reader open vs. sync sweep) are coalesced.
    */
   async checkRemoteBookUpdate(
+    book: BookMetadata,
+    signal?: AbortSignal
+  ): Promise<RemoteBookUpdateResult> {
+    if (this.remoteBookUpdateInFlight.has(book.pathHash)) {
+      return { status: 'skipped', reason: 'update-in-progress' };
+    }
+    this.remoteBookUpdateInFlight.add(book.pathHash);
+    try {
+      return await this.checkRemoteBookUpdateUnlocked(book, signal);
+    } finally {
+      this.remoteBookUpdateInFlight.delete(book.pathHash);
+    }
+  }
+
+  private async checkRemoteBookUpdateUnlocked(
     book: BookMetadata,
     signal?: AbortSignal
   ): Promise<RemoteBookUpdateResult> {

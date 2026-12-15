@@ -1271,6 +1271,90 @@ describe('CloudSyncEngine', () => {
     expect(savedState?.anchor?.chapterIndex).toBe(4);
   });
 
+  it('sync pull downloads new editions of cached books only when the server copy changed', async () => {
+    const syncProvider = createMemorySyncProvider(true);
+    const fileStore = createMemoryFileStore();
+    await fileStore.writeBytes('raw_book_1', new Uint8Array([1, 1, 1]));
+    await fileStore.writeBytes('raw_book_2', new Uint8Array([2, 2, 2]));
+    // raw_book_3 intentionally absent: history-only book without a local payload.
+
+    const changedBook = makeBook({
+      pathHash: 'hash-book-1', opfsKey: 'raw_book_1', relativePath: 'BOOKS/Dune.epub',
+      remoteEtag: 'rev-1', remoteSize: 4096, remoteMtime: 5000, isPinned: false,
+    });
+    const unchangedBook = makeBook({
+      pathHash: 'hash-book-2', opfsKey: 'raw_book_2', relativePath: 'BOOKS/Other.epub',
+      fileName: 'Other.epub', sourceUri: 'alex@dropbox:/BOOKS/Other.epub',
+      remoteEtag: 'rev-1', remoteSize: 4096, remoteMtime: 5000, isPinned: false,
+    });
+    const historyOnlyBook = makeBook({
+      pathHash: 'hash-book-3', opfsKey: 'raw_book_3', relativePath: 'BOOKS/Gone.epub',
+      fileName: 'Gone.epub', sourceUri: 'alex@dropbox:/BOOKS/Gone.epub',
+      remoteEtag: 'rev-1', remoteSize: 4096, remoteMtime: 5000, isPinned: true,
+    });
+    await putBookMetadata(changedBook);
+    await putBookMetadata(unchangedBook);
+    await putBookMetadata(historyOnlyBook);
+
+    const newBytes = new TextEncoder().encode('New edition bytes');
+    const getFileMeta = vi.fn(async (relativePath: string): Promise<CloudFileEntry> =>
+      relativePath === 'BOOKS/Dune.epub'
+        ? {
+            id: 'id:1', name: 'Dune.epub', relativePath, isFolder: false,
+            size: newBytes.byteLength, mtime: 9999, eTag: 'rev-2-updated', providerHash: 'dbx-new-hash-2',
+          }
+        : {
+            id: 'id:2', name: 'Other.epub', relativePath, isFolder: false,
+            size: 4096, mtime: 5000, eTag: 'rev-1', providerHash: 'dbx-provider-hash-1',
+          });
+    const downloadFileStream = vi.fn(async (_relativePath: string) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(newBytes);
+          controller.close();
+        },
+      }));
+    const sourceProvider: BookSourceProvider = {
+      sourceId: 'dropbox:default',
+      providerType: 'dropbox',
+      displayName: 'Dropbox',
+      getAccountLabel: () => 'alex',
+      async isAuthenticated() {
+        return true;
+      },
+      async authenticate() {},
+      async logout() {},
+      async listDirectory() {
+        return [];
+      },
+      getFileMeta,
+      downloadFileStream,
+    };
+
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => syncProvider,
+      getBookSourceProviders: () => [sourceProvider],
+      fileStore,
+      compute: nodeCompute,
+      reparseBook: vi.fn(async (target: BookMetadata): Promise<BookMetadata> => ({ ...target })),
+    });
+
+    // A plain flush with a clean queue does not pull, so nothing is probed or downloaded.
+    const plain = await engine.syncNow();
+    expect(plain.outcome).toBe('noop-clean');
+    expect(getFileMeta).not.toHaveBeenCalled();
+    expect(downloadFileStream).not.toHaveBeenCalled();
+
+    const pulled = await engine.syncNow({ forcePull: true });
+    expect(pulled.outcome).toBe('synced');
+    expect(pulled.updatedBooks).toBe(1);
+    expect(downloadFileStream.mock.calls.map(([path]) => path)).toEqual(['BOOKS/Dune.epub']);
+    // Both cached books are probed; the history-only book is not even probed.
+    expect(getFileMeta.mock.calls.map(([path]) => path).sort()).toEqual(['BOOKS/Dune.epub', 'BOOKS/Other.epub']);
+    expect((await getBookMetadata(changedBook.pathHash))?.remoteEtag).toBe('rev-2-updated');
+    expect((await getBookMetadata(unchangedBook.pathHash))?.remoteEtag).toBe('rev-1');
+  });
+
   it('stores per-path directory listings locally in IndexedDB, evicts 404 prefixes, and purges by account', async () => {
     await putCachedDirectoryListing('dropbox:main', '', [
       { id: 'f1', name: 'SciFi', relativePath: 'SciFi', isFolder: true, size: 0, mtime: 10 },

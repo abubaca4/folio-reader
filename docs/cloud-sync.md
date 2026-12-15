@@ -133,6 +133,13 @@ retry when connectivity returns.
   time. Reparse replacements in the worker, update the hash, recalculate
   progress and notify the user. Reuse uploaded files for anchor resolution
   and cover extraction without downloading them again.
+- On pull cycles (manual sync, visibility/startup refresh — not dirty-only
+  flushes from reading or the opened-book pull), also download new editions
+  of locally cached cloud books: probe every cached book (pinned or not) and
+  re-download only those whose server ETag/size/mtime changed, isolating
+  per-book failures. History-only books without a local payload are not
+  downloaded. Pinning only protects a cached copy from eviction; it does not
+  gate this update check.
 - For an unreadable replacement, surface the parse error and discard invalid
   content. Never silently open stale content or create history for a failed
   first open. Keep identity, progress, anchors, bookmarks and deletion records

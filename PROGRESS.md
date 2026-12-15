@@ -3,9 +3,14 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Link text not stretched by justification in prose shipped (0.51.2). No pending steps.
+- **Active Task**: Sync downloads changed versions of all cached books shipped (`0.52.0`). No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Sync downloads changed versions of all cached books (`0.52.0`): user decision — after sync pulls progress, download new versions for every locally cached cloud book (pinned or not) whose server copy changed; unchanged cached books are only probed, history-only books are not downloaded. Implementation: in `runSyncCycle` after `mergeHistory`, on forcePull cycles only (manual / visibility / startup pulls; not the opened-book pull, not dirty-only flushes from the reader, not backend-switch cycles), sequentially run the existing `checkRemoteBookUpdate` for each cached book with an OPFS payload, isolating per-book failures. Add an in-flight guard inside `checkRemoteBookUpdate` so the reader-open check and the sweep cannot download the same book concurrently. Report `updatedBooks` in `SyncCycleResult` and refresh the library when it is non-zero.
+  - [x] `src/sync/syncEngine.ts` — cached-book sweep + in-flight guard + `updatedBooks`.
+  - [x] `src/sync/syncEngine.test.ts` — regression: forcePull downloads only the changed cached book (pinned and unpinned), skips unchanged and history-only; plain sync does not.
+  - [x] `docs/cloud-sync.md`, `package.json`, `package-lock.json`, `PROGRESS.md` — contract, minor bump, checks.
 
 - [x] Link spaces not stretched by justification (`0.51.2`): user report — a displayed URL wraps as `https://t.` + huge gap + `me/` (href correct, opens t.me). Cause reproduced in Firefox: the book's link *text* contains a space (`https://t. me/...`, href attribute clean); with default `text-align: justify` that sole space on a non-last line expands to fill the line, underline drawn across it. Fix: `.reader-prose a { text-justify: none; }` (verified in Firefox; harmless no-op difference in Chromium). CSS regression assertion, bump patch, run checks.
   - [x] `src/styles/app.css` — `text-justify: none` on prose anchors.
@@ -354,6 +359,23 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.52.0, master**. Pull sync cycles (manual sync, visibility/startup
+  refresh via `syncIfStale`) now also refresh cached book files: after
+  `mergeHistory`, `downloadChangedCachedBooks` probes every locally
+  cached cloud book (pinned or not, OPFS payload present) through the
+  existing `checkRemoteBookUpdate` and re-downloads only the editions
+  whose server ETag/size/mtime changed, with per-book failure isolation.
+  Excluded: opened-book pulls (reader checks that book itself),
+  dirty-only flushes (reader chapter changes, periodic tick), backend
+  switches, and history-only books without a payload. `checkRemoteBookUpdate`
+  gained an in-flight guard so the reader-open check and the sweep cannot
+  download the same book concurrently; the cycle result reports
+  `updatedBooks`. Previously sync moved only the percent/anchor, so a
+  phone showed the new edition's percent while still holding the old
+  file until the book was opened. Typecheck, 481 watchdog tests in 43
+  files (incl. the new sweep regression) and build passed (startup
+  267.23 kB raw / 75.60 kB gzip). Real-provider two-device retest pending.
 
 - **0.51.2, master**. Prose anchors carry `text-justify: none`:
   with the default justified alignment, a space inside a link's
