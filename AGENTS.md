@@ -29,7 +29,10 @@
 - Avoid redundant browser snapshots and screenshots.
 - Prefer targeted DOM queries over full page extraction.
 - Do not spawn subagents for simple browser operations.
-- Close browser sessions when testing is complete.
+- Close browser sessions when testing is complete. `browser_close`
+  alone may leave the MCP-launched browser process running (observed
+  with Playwright Firefox): verify no `ms-playwright-mcp` browser
+  processes remain and terminate that tree if needed.
 
 ## Scope and workflow
 
