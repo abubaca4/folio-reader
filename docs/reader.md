@@ -74,6 +74,11 @@ the overall status bar and the TOC. In paginated mode the rendered
 column count is used only for navigation and turn bounds, never for
 the reported numbers.
 
+Keep justification from stretching spaces inside links
+(`text-justify: none` on prose anchors): a space inside a displayed
+URL would otherwise expand across the line while the `href` stays
+intact and the link still opens correctly.
+
 ## Input, notes and navigation
 
 - Map the invisible, configurable [3 × 3 grid](../src/reader/tapZones.ts) to the

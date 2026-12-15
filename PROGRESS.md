@@ -3,9 +3,14 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Paginated chapter page numbers use virtual pages like the overall status shipped (0.51.1). No pending steps.
+- **Active Task**: Link text not stretched by justification in prose shipped (0.51.2). No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Link spaces not stretched by justification (`0.51.2`): user report — a displayed URL wraps as `https://t.` + huge gap + `me/` (href correct, opens t.me). Cause reproduced in Firefox: the book's link *text* contains a space (`https://t. me/...`, href attribute clean); with default `text-align: justify` that sole space on a non-last line expands to fill the line, underline drawn across it. Fix: `.reader-prose a { text-justify: none; }` (verified in Firefox; harmless no-op difference in Chromium). CSS regression assertion, bump patch, run checks.
+  - [x] `src/styles/app.css` — `text-justify: none` on prose anchors.
+  - [x] `src/styles/themeAndAssets.test.ts` — CSS regression assertion.
+  - [x] `package.json`, `package-lock.json`, `PROGRESS.md`, `docs/reader.md` — version, checks, contract note.
 
 - [x] Paginated chapter page numbers use virtual pages like the overall status (`0.51.1`): user report — in page-by-page view the pages inside a chapter are counted by the number of rendered columns, not as in the overall status. Fix: report `getChapterVirtualPage(metrics, chapterIndex, fraction)` in `PaginatedView` (same basis as both scroll modes, the TOC `pageLength` and the overall status bar: chapter weights / `charsPerPage`); rendered column count stays only for navigation/turn bounds. Update the two tests that encoded rendered counts, bump patch, run checks.
   - [x] `src/components/reader/PaginatedView.tsx` — emit virtual page/total in `emitCurrentLocation`.
@@ -349,6 +354,21 @@ Previous milestone: Keep `coverThumbnails` 100% consistent with book updates and
 - [ ] **5.2 Full Stress & Offline Verification**: Large-file performance/memory benchmarks, full PWA offline reload verification across Firefox & Edge
 
 ## Last Verified State
+
+- **0.51.2, master**. Prose anchors carry `text-justify: none`:
+  with the default justified alignment, a space inside a link's
+  displayed text (e.g. `https://t. me/...` in the source while the
+  `href` is clean) expanded across the whole line on non-last
+  lines, so the URL looked broken (`https://t.` + gap + `me/`,
+  underline drawn across the gap) although it opened correctly.
+  Reproduced in isolation in Firefox (gap only with the space in
+  the text; clean URL wraps at slashes) and fixed by the rule;
+  Chromium does not stretch there either way. Typecheck, 480
+  watchdog tests in 43 files and build passed (startup 266.42 kB
+  raw / 75.41 kB gzip), incl. a CSS regression assertion. Firefox
+  dev check in the real reader: computed `text-justify: none` on
+  prose anchors and a natural-width space in an injected spaced
+  URL, no console errors.
 
 - **0.51.1, master**. In paginated mode the header's in-chapter count
   (`[page/total] Chapter`) now reports virtual pages via

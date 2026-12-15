@@ -1302,6 +1302,13 @@
   margin: 12px auto;
 }
 
+/* Justified prose must not stretch spaces inside a link across the
+   line (a space inside a displayed URL would otherwise gape while
+   the href stays intact). */
+.reader-prose a {
+  text-justify: none;
+}
+
 .reader-prose a.folio-footnote-ref {
   color: var(--color-link);
   font-size: 0.76em;
