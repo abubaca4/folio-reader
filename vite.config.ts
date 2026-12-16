@@ -123,7 +123,7 @@ const pdfjsWasmFiles = [
 const pdfjsAssetFiles = new Map<string, string[]>(
   (['cmaps', 'standard_fonts', 'iccs'] as const).map((dir) => [
     dir,
-    readdirSync(path.join(pdfjsDistDir, dir)).filter((name) => !name.startsWith('LICENSE')),
+    readdirSync(path.join(pdfjsDistDir, dir)),
   ])
 );
 pdfjsAssetFiles.set('wasm', [

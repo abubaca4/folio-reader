@@ -3,7 +3,8 @@ import {
   type LanguagePreference,
   setLanguagePreference,
 } from '@/i18n';
-import { BookParseError } from '@/parsers/bookParseError';
+import { stageBookReplacement } from './bookReplacement';
+import { createHistoryAccountResolver, historyArchiveMember } from './historySource';
 import { forgetPdfPassword } from '@/parsers/pdfPassword';
 import { getPlatform } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
@@ -23,7 +24,6 @@ import {
   listBooks,
   listBookStates,
   listSyncQueue,
-  putBookMetadata,
   putBookState,
   putSyncBackendBaseline,
   readPersistedLastSyncAt,
@@ -34,7 +34,7 @@ import {
   resolveCloudSourcePathKey,
   syncUpdatedBookCoverThumbnail,
 } from '@/storage/coverThumbnails';
-import { removeBookPayload } from '@/storage/cacheManager';
+import { CacheManager, removeBookPayload } from '@/storage/cacheManager';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import { parseSourceUri, resolveCloudHistorySource, type BookSourceProvider, type SyncProvider } from '@/storage/providers';
 import {
@@ -64,6 +64,8 @@ import {
   editLocalHistory,
   type HistorySnapshot,
   extractCleanRemotePath,
+  findEditionAnchor,
+  isNewerBookEdition,
   getProviderTypeFromSourceId,
   recalculateBookStateAfterReplace,
   readReplacementChapters,
@@ -109,6 +111,7 @@ export interface SyncCycleResult {
   conflicts: number;
   /** Cached cloud books whose server copy changed and were re-downloaded this cycle. */
   updatedBooks?: number;
+  failedBookUpdates?: number;
   assetWarning?: string;
   error?: string;
   errorCode?: CloudErrorCode;
@@ -541,7 +544,7 @@ export class CloudSyncEngine {
         providerHashKey: meta.sourceId ?? providerType,
         pathOrUri: sourceUri,
         fileName: meta.fileName,
-        archiveInnerPath: meta.format === 'txt' ? meta.archiveInnerPath : undefined,
+        archiveInnerPath: meta.archiveInnerPath,
         title: meta.title,
         author: meta.authors[0],
       });
@@ -798,6 +801,9 @@ export class CloudSyncEngine {
         const entry = merged.get(id);
         const previous = stateByPath.get(path);
         const ack = entry && entryToBookStateRecord(path, entry);
+        if (ack && entry?.contentHash && entry.contentHash !== meta.contentHash) {
+          ack.positionContentHash = entry.contentHash;
+        }
         const ts = committed.tombstones[id];
         if (ack && ts === undefined) {
           this.recordSessionBaseUpdatedAt(path, ack.updatedAt);
@@ -838,7 +844,7 @@ export class CloudSyncEngine {
         const entry = local.get(id);
         if (entry) await deleteCoverThumbnailForBook({ bookId: id, sourcePathKey: resolveCloudSourcePathKey(entry) });
       }
-      return { sortedIndex, mergedTombstones, syncedBooks: pushed.size, pulledBookIds, indexChanged, remoteEntries: remote.entries };
+      return { sortedIndex, mergedTombstones, syncedBooks: pushed.size, pulledBookIds, indexChanged, previousStates: stateByPath, remoteEntries: remote.entries };
     }
   }
 
@@ -1782,21 +1788,22 @@ export class CloudSyncEngine {
     });
 
     try {
-      const { sortedIndex, mergedTombstones, syncedBooks, pulledBookIds, indexChanged, remoteEntries } =
+      const { sortedIndex, mergedTombstones, syncedBooks, pulledBookIds, indexChanged, remoteEntries, previousStates } =
         await this.mergeHistory(provider, baseline?.entries ?? [], !targetProvider, options?.openedBook);
       // Record the acknowledged common ancestor even if a subsequent settings or asset request fails.
       await putSyncBackendBaseline({ backendId, entries: sortedIndex, tombstones: mergedTombstones,
         lastSyncAt: baseline?.lastSyncAt ?? 0, settingsUpdatedAt: baseline?.settingsUpdatedAt });
-      // On pull cycles (manual sync, visibility/startup refresh), also bring
-      // locally cached book files up to date: only cached books whose entry
-      // in the just-received index carries a different content hash than the
-      // cached copy are probed on the server and re-downloaded when changed.
+      // Manual, visibility and startup pulls check changed or unknown hashes
+      // and retry pending replacements, using the index received before merge.
       // Not on the opened-book pull (the reader checks that book itself), not
       // on dirty-only flushes from reading, and not during backend switches.
       let updatedCachedBooks = 0;
+      let failedBookUpdates = 0;
       if (forcePull && !options?.openedBook && !targetProvider) {
-        updatedCachedBooks = await this.downloadChangedCachedBooks(remoteEntries);
-        await this.absorbDuplicateLocalBooks(remoteEntries).catch(() => 0);
+        const sweep = await this.downloadChangedCachedBooks(remoteEntries, backendId);
+        updatedCachedBooks = sweep.updated;
+        failedBookUpdates = sweep.failed;
+        await this.absorbDuplicateLocalBooks(remoteEntries, previousStates);
       }
       if (options?.openedBook) {
         const progressItems = queue.filter(q => q.type === QUEUE_TYPE_BOOK_STATE || q.type === QUEUE_TYPE_PROGRESS_INDEX || q.type === 'recent');
@@ -1878,6 +1885,7 @@ export class CloudSyncEngine {
         pulledBooks: pulledBookIds.size,
         conflicts: 0,
         ...(updatedCachedBooks > 0 ? { updatedBooks: updatedCachedBooks } : {}),
+        ...(failedBookUpdates ? { failedBookUpdates } : {}),
         ...(assetWarning ? { assetWarning } : {}),
       };
     } catch (err) {
@@ -1897,13 +1905,16 @@ export class CloudSyncEngine {
    * Losers whose anchor chapter does not resolve in the winner, or whose
    * state is fresher than the winner's, are kept for a later cycle.
    */
-  private async absorbDuplicateLocalBooks(remoteEntries: ProgressIndexEntry[]): Promise<number> {
+  private async absorbDuplicateLocalBooks(
+    remoteEntries: ProgressIndexEntry[], previousStates: Map<string, BookStateRecord>,
+  ): Promise<number> {
     const entryById = new Map(remoteEntries.map(e => [e.bookId, e]));
     const books = await listBooks().catch(() => [] as BookMetadata[]);
+    const account = createHistoryAccountResolver([...books, ...remoteEntries], this.getBookSourceProviders?.());
     const groups = new Map<string, BookMetadata[]>();
     for (const book of books) {
       if (!book.syncBookId || !book.sourceId) continue;
-      const key = `${book.syncBookId}|${getProviderTypeFromSourceId(book.sourceId) ?? ''}:${extractCleanRemotePath(book)}`;
+      const key = `${book.syncBookId}|${getProviderTypeFromSourceId(book.sourceId) ?? ''}:${extractCleanRemotePath(book).split('::')[0]}::${historyArchiveMember(book) ?? ''}`;
       const group = groups.get(key);
       if (group) group.push(book);
       else groups.set(key, [book]);
@@ -1915,32 +1926,73 @@ export class CloudSyncEngine {
       if (!entry?.contentHash) continue;
       let winner = group.find(b => b.contentHash?.toLowerCase() === entry.contentHash.toLowerCase());
       if (!winner?.opfsKey) continue;
-      if (!(await this.fileStore.exists(winner.opfsKey).catch(() => false))) continue;
-      const winnerIds = winner.chapterIds ?? winner.spineHrefs;
-      let winnerState = await getBookState(winner.pathHash);
+      for (const copy of group) {
+        if (copy !== winner && copy.opfsKey && await isNewerBookEdition(winner, copy, previousStates.get(winner.pathHash))
+          && await this.fileStore.exists(copy.opfsKey)) winner = copy;
+      }
+      if (!winner.opfsKey || !(await this.fileStore.exists(winner.opfsKey))) continue;
       for (const loser of group) {
         if (loser.pathHash === winner.pathHash) continue;
-        const loserState = await getBookState(loser.pathHash);
-        const loserTs = loserState?.updatedAt ?? loser.lastOpenedAt ?? 0;
-        const winnerTs = winnerState?.updatedAt ?? winner.lastOpenedAt ?? 0;
-        if (loserState && loserTs > winnerTs) continue;
-        const anchorChapterId = loserState?.anchor?.chapterId;
-        if (anchorChapterId && winnerIds && winnerIds.length > 0
-          && !winnerIds.includes(anchorChapterId)
-          && winnerState?.anchor?.chapterId !== anchorChapterId) continue;
-        if (!winner.isPinned && loser.isPinned) {
-          winner = { ...winner, isPinned: true };
-          await putBookMetadata(winner).catch(() => {});
+        const [winnerState, loserState] = await Promise.all([getBookState(winner.pathHash), getBookState(loser.pathHash)]);
+        if (loserState && loserState.updatedAt > (winnerState?.updatedAt ?? winner.lastOpenedAt)) continue;
+        // Both records can already have the same merged anchor. Check the original
+        // position against the actual winning text, including renamed chapters.
+        const original = previousStates.get(loser.pathHash) ?? loserState;
+        const anchor = original?.anchor;
+        const identical = !!winner.contentHash && winner.contentHash === loser.contentHash;
+        const sameAccount = account(winner.sourceUri) === account(loser.sourceUri);
+        const hit = !identical && anchor ? await findEditionAnchor(winner, anchor) : undefined;
+        if (!identical && !sameAccount && !hit) continue;
+        if (!identical && anchor && !hit) {
+          const ids = winner.chapterIds ?? winner.spineHrefs;
+          if (!ids?.includes(anchor.chapterId) || (anchor.contextBefore + anchor.contextAfter).trim().length >= 8) continue;
         }
-        const baseState = winnerState
-          ?? (loserState ? { ...loserState, pathHash: winner.pathHash } : undefined);
-        if (baseState) {
-          const mergedState = { ...baseState, ...mergeBookmarks(winnerState ?? {}, loserState ?? {}) };
-          await putBookState(mergedState).catch(() => {});
-          winnerState = mergedState;
+        let base = winnerState ?? loserState;
+        if (base && hit && base.anchor && anchor && base.anchor.contextBefore === anchor.contextBefore &&
+          base.anchor.contextAfter === anchor.contextAfter) {
+          base = recalculateBookStateAfterReplace(loser, winner, { ...base, positionContentHash: undefined }, this.now(), [hit]);
         }
-        await deleteBookState(loser.pathHash).catch(() => {});
-        await removeBookPayload(loser.pathHash, this.fileStore).catch(() => {});
+        const mergedState = base && {
+          ...base, pathHash: winner.pathHash, ...mergeBookmarks(winnerState ?? {}, loserState ?? {}),
+        };
+        const target = winner;
+        const committed = await new CacheManager(this.fileStore).runWithQuotaRecovery(async () => {
+          const db = await getFolioDB();
+          const tx = db.transaction(['books', 'states', 'chapters', 'footnotes', 'assets'], 'readwrite');
+          const booksStore = tx.objectStore('books');
+          const states = tx.objectStore('states');
+          const [current, other, currentState, otherState] = await Promise.all([
+            booksStore.get(target.pathHash), booksStore.get(loser.pathHash),
+            states.get(target.pathHash), states.get(loser.pathHash),
+          ]);
+          if (!current || !other || current.opfsKey !== target.opfsKey || other.opfsKey !== loser.opfsKey ||
+            current.contentHash !== target.contentHash || other.contentHash !== loser.contentHash ||
+            current.syncBookId !== target.syncBookId || other.syncBookId !== loser.syncBookId ||
+            JSON.stringify(currentState) !== JSON.stringify(winnerState) || JSON.stringify(otherState) !== JSON.stringify(loserState)) {
+            await tx.done;
+            return false;
+          }
+          const range = IDBKeyRange.bound([loser.pathHash], [loser.pathHash, []], false, true);
+          try {
+            if (!current.isPinned && other.isPinned) await booksStore.put({ ...current, isPinned: true });
+            if (mergedState) await states.put(mergedState);
+            await states.delete(loser.pathHash);
+            await booksStore.delete(loser.pathHash);
+            await tx.objectStore('chapters').delete(range);
+            await tx.objectStore('footnotes').delete(range);
+            await tx.objectStore('assets').delete(range);
+            const released = other.opfsKey && !(await booksStore.index('by-opfsKey').count(other.opfsKey));
+            await tx.done;
+            forgetPdfPassword(loser.pathHash);
+            if (released && other.opfsKey) await this.fileStore.deleteFile(other.opfsKey).catch(() => {});
+          } catch (error) {
+            try { tx.abort(); } catch { /* Already aborted by IndexedDB. */ }
+            await tx.done.catch(() => {});
+            throw error;
+          }
+          return true;
+        }, { protectedPathHashes: [target.pathHash, loser.pathHash] });
+        if (!committed) continue;
         absorbed++;
       }
     }
@@ -1949,8 +2001,7 @@ export class CloudSyncEngine {
 
   /**
    * Re-downloads new editions of locally cached cloud books after a pull.
-   * Only books whose entry in the just-received progress index carries a
-   * different `contentHash` than the cached copy are probed on the server
+   * Probe missing or changed hashes and retry previously interrupted updates
    * (via `checkRemoteBookUpdate`, which itself downloads only on a live
    * meta change); unchanged cached books cost no provider requests.
    * History-only books without a local payload are left alone; per-book
@@ -1958,22 +2009,27 @@ export class CloudSyncEngine {
    * Server replacements not reflected in the index (external edits) are
    * still caught by the open-time probes.
    */
-  private async downloadChangedCachedBooks(remoteEntries: ProgressIndexEntry[]): Promise<number> {
-    if (!this.getBookSourceProviders || !this.isOnline()) return 0;
+  private async downloadChangedCachedBooks(remoteEntries: ProgressIndexEntry[], backendId: string) {
+    if (!this.getBookSourceProviders) return { updated: 0, failed: 0 };
+    // A local reading edit can win the merge and publish its old hash before
+    // the download finishes. Keep failed probes across restarts for this backend.
+    const db = await getFolioDB();
+    const key = 'pending-book-updates:' + backendId;
+    const pending = new Map((await db.get('syncCache', key))?.value as [string, string][] | undefined);
     const byId = new Map(remoteEntries.map(e => [e.bookId, e]));
     const bySourceUri = new Map<string, ProgressIndexEntry>();
     for (const entry of remoteEntries) {
-      if (entry.sourceUri && !bySourceUri.has(entry.sourceUri)) bySourceUri.set(entry.sourceUri, entry);
+      if (entry.sourceUri && !historyArchiveMember(entry) && !bySourceUri.has(entry.sourceUri)) bySourceUri.set(entry.sourceUri, entry);
     }
-    const books = await listBooks().catch(() => [] as BookMetadata[]);
+    const books = await listBooks();
     let updated = 0;
+    let failed = 0;
     for (const book of books) {
       if (!book.sourceId || !book.opfsKey) continue;
-      if (!this.isOnline()) break;
       const cached = await this.fileStore.exists(book.opfsKey).catch(() => false);
       if (!cached) continue;
       const entry = (book.syncBookId ? byId.get(book.syncBookId) : undefined)
-        ?? (book.sourceUri ? bySourceUri.get(book.sourceUri) : undefined)
+        ?? (book.sourceUri && !historyArchiveMember(book) ? bySourceUri.get(book.sourceUri) : undefined)
         ?? matchBookIdentity(remoteEntries, {
             contentHash: book.contentHash,
             providerHash: book.providerHash,
@@ -1988,16 +2044,26 @@ export class CloudSyncEngine {
       if (!entry) continue;
       const sameHash = Boolean(book.contentHash && entry.contentHash
         && book.contentHash.toLowerCase() === entry.contentHash.toLowerCase());
-      const sameSize = !entry.fileSize || !book.fileSize || entry.fileSize === book.fileSize;
-      if (sameHash && sameSize) continue;
+      const retry = pending.get(book.pathHash) === book.opfsKey;
+      if (sameHash && !retry) continue;
       try {
         const result = await this.checkRemoteBookUpdate(book);
         if (result.status === 'updated') updated++;
+        if (result.status !== 'skipped') {
+          pending.delete(book.pathHash);
+          continue;
+        }
       } catch {
-        // Next sync or book open retries this edition.
+        // Staged downloads leave the previous edition readable.
+        failed++;
       }
+      pending.set(book.pathHash, book.opfsKey);
     }
-    return updated;
+    const liveKeys = new Set(books.map(book => book.pathHash));
+    for (const path of pending.keys()) if (!liveKeys.has(path)) pending.delete(path);
+    if (pending.size) await db.put('syncCache', { key, value: [...pending], updatedAt: this.now() });
+    else await db.delete('syncCache', key);
+    return { updated, failed };
   }
 
   /**
@@ -2059,58 +2125,29 @@ export class CloudSyncEngine {
       return { status: 'up-to-date' };
     }
 
-    const stream = await sourceProvider.downloadFileStream(outerRelativePath, signal);
-    await this.fileStore.writeFromStream(book.opfsKey, stream);
-
-    const reparse =
-      this.reparseBookOverride ??
-      (async (target: BookMetadata): Promise<BookMetadata> => {
-        const basePath =
-          target.archiveInnerPath && target.relativePath.includes('::')
-            ? target.relativePath.slice(0, target.relativePath.indexOf('::'))
-            : target.relativePath;
-        const outerName = target.archiveInnerPath
-          ? basePath.split('/').pop() || target.fileName
-          : target.fileName;
-        const { importBookFromOpfsFile } = await import('@/parsers/parserClient');
-        const request = {
-          opfsKey: target.opfsKey!,
-          relativePath: basePath,
-          fileName: outerName,
-          zipCodepage: target.zipCodepage,
-          archiveInnerPath: target.archiveInnerPath,
-        };
-        const result = await importBookFromOpfsFile(request);
-        if (result.kind !== 'book') {
-          throw new Error('Expected book ingest result during remote update re-parse');
-        }
-        return result.metadata;
-      });
-
-    const reparsed = await reparse(book).catch(async (error: unknown) => {
-      forgetPdfPassword(book.pathHash);
-      await removeBookPayload(book.pathHash, this.fileStore);
-      throw new BookParseError(book.fileName, error);
+    const staged = await stageBookReplacement({
+      book, fileStore: this.fileStore, signal, reparse: this.reparseBookOverride,
+      write: async key => this.fileStore.writeFromStream(key,
+        await sourceProvider.downloadFileStream(outerRelativePath, signal)),
     });
-    const parsedHash = reparsed.format === 'txt' ? reparsed.contentHash : undefined;
-    const updatedBlob = parsedHash ? undefined : await this.fileStore.getFile(book.opfsKey);
-    const newContentHash = parsedHash ?? (updatedBlob ? await computeSampledContentHash(updatedBlob) : book.contentHash);
-    const latestBook = await getBookMetadata(book.pathHash);
-    const updatedMeta: BookMetadata = {
-      ...reparsed,
-      isPinned: latestBook?.isPinned ?? book.isPinned,
-      sourceId: book.sourceId,
-      sourceUri: book.sourceUri,
-      syncBookId: latestBook?.syncBookId ?? book.syncBookId,
-      contentHash: newContentHash,
-      providerHash: remoteMeta.providerHash,
-      remoteEtag: remoteMeta.eTag,
-      ...(book.sourceId?.startsWith('dropbox') && remoteMeta.eTag ? { remoteRev: remoteMeta.eTag } : {}),
-      remoteSize: remoteMeta.size,
-      remoteMtime: remoteMeta.mtime,
-      remoteLastModified: remoteMeta.mtime,
-    };
-    await putBookMetadata(updatedMeta);
+    let updatedMeta: BookMetadata;
+    try {
+      updatedMeta = await staged.commit((parsed, current) => ({
+        ...parsed,
+        sourceId: current.sourceId,
+        sourceUri: current.sourceUri,
+        syncBookId: current.syncBookId,
+        contentHash: staged.contentHash,
+        providerHash: remoteMeta.providerHash,
+        remoteEtag: remoteMeta.eTag,
+        ...(book.sourceId?.startsWith('dropbox') && remoteMeta.eTag ? { remoteRev: remoteMeta.eTag } : {}),
+        remoteSize: remoteMeta.size,
+        remoteMtime: remoteMeta.mtime,
+        remoteLastModified: remoteMeta.mtime,
+      }));
+    } finally {
+      await staged.discard();
+    }
 
     const savedState = await getBookState(updatedMeta.pathHash);
     const parsedChapters = await readReplacementChapters(updatedMeta, savedState);
@@ -2158,7 +2195,7 @@ export class CloudSyncEngine {
     const matchesIndex = (entry: ProgressIndexEntry) =>
       (targetBookId && entry.bookId === targetBookId) ||
       (targetUri && entry.sourceUri === targetUri) ||
-      (targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix);
+      (!targetBookId && !targetUri && targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix);
 
     const deletedBookIds = new Set<string>();
     if (targetBookId) {

@@ -4,7 +4,7 @@ import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { putBookMetadata } from '@/storage/db';
 import type { BookMetadata, TocItem } from '@/types/book';
 import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
-import { forgetPdfPassword, pdfPasswordErrorCode, recallPdfPassword, rememberPdfPassword } from './pdfPassword';
+import { pdfPasswordErrorCode, recallPdfPassword, rememberPdfPassword } from './pdfPassword';
 
 export function loadPdfModule(): Promise<typeof import('pdfjs-dist')> {
   return import(/* @vite-ignore */ pdfModuleUrl);
@@ -96,15 +96,11 @@ export class PdfParser implements BookFormatParser {
         await task.destroy().catch(() => {});
         const code = pdfPasswordErrorCode(error);
         if (!code) throw error;
-        if (code === 2) {
-          forgetPdfPassword(ctx.pathHash);
-          incorrect = true;
-        }
+        incorrect = code === 2;
         if (!ctx.requestPdfPassword) throw error;
         const entered = await ctx.requestPdfPassword(incorrect, ctx.fileName, ctx.pathHash);
         if (entered === null) throw new DOMException('PDF password cancelled', 'AbortError');
         password = entered;
-        rememberPdfPassword(ctx.pathHash, entered);
       }
     }
     try {
@@ -122,6 +118,7 @@ export class PdfParser implements BookFormatParser {
         isPinned: false, addedAt: now, lastOpenedAt: now,
       };
       await putBookMetadata(book);
+      if (password !== undefined) rememberPdfPassword(ctx.pathHash, password);
       ctx.onProgress?.({ stage: 'saving', percent: 100 });
       return book;
     } finally {

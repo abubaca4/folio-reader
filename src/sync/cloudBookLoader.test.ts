@@ -5,7 +5,10 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BookParseError } from '@/parsers/bookParseError';
 import { importSingleLocalFile, linkImportedLocalBook } from '@/parsers/localImportHelper';
+import * as parserClient from '@/parsers/parserClient';
 import { importBookFromOpfsFile } from '@/parsers/parserClient';
+import { forgetPdfPassword, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
+import { promptPdfPassword } from '@/components/PdfPasswordDialog';
 import { computeSampledContentHash } from './bookIdentity';
 import { CloudSyncEngine, PROGRESS_INDEX_PATH } from './syncEngine';
 import { upsertLocalProgressIndexForBook } from './localHistory';
@@ -215,7 +218,9 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
 
   it('retains the WebDAV source and selected member of a multi-book ZIP in history', async () => {
     const writer = new ZipWriter(new BlobWriter(), { level: 0, useWebWorkers: false });
-    for (const name of ['one.fb2', 'two.fb2']) await writer.add(name, new TextReader(valid));
+    for (const name of ['one.fb2', 'two.fb2']) {
+      await writer.add(name, new TextReader(valid.replace('Readable paragraph', `Readable paragraph in ${name}`)));
+    }
     const remote = remoteFixture('collection.zip');
     remote.provider.getAccountLabel = () => webDavAccountLabel('https://nas.example/dav', 'reader');
     remote.replace(await writer.close());
@@ -231,12 +236,26 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       sourceId: 'webdav:nas', sourceUri: 'reader~nas.example@webdav:/Books/collection.zip',
       archiveInnerPath: 'two.fb2',
     });
+    const reopened = await remote.open();
+    expect(reopened).toMatchObject({
+      kind: 'archive-directory',
+      entries: [{ decodedPath: 'one.fb2' }, { decodedPath: 'two.fb2' }],
+    });
+    const other = await openOrCacheCloudBook({
+      sourceProvider: remote.provider,
+      entry: remote.entry(),
+      archiveInnerPath: 'one.fb2',
+    });
+    if (other.kind !== 'book') throw new Error('Expected first member from Recent');
+    expect(other.metadata.archiveInnerPath).toBe('one.fb2');
+    expect(other.metadata.contentHash).toBeTruthy();
+    expect(other.metadata.contentHash).not.toBe(selected.metadata.contentHash);
   });
 
   it('refreshes a cached ZIP member in place after the WebDAV account label changes', async () => {
-    const makeZip = async (body: string) => {
+    const makeZip = async (body: string, name = '12_novel.fb2') => {
       const writer = new ZipWriter(new BlobWriter(), { level: 0, useWebWorkers: false });
-      await writer.add('12_novel.fb2', new TextReader(makeFb2Doc([{ title: 'Chapter One', body }])));
+      await writer.add(name, new TextReader(makeFb2Doc([{ title: 'Chapter One', body }])));
       return writer.close();
     };
     const remote = remoteFixture('Novel.zip', { getAccountLabel: () => 'reader' });
@@ -245,12 +264,13 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     if (first.kind !== 'book') throw new Error('Expected book');
 
     remote.provider.getAccountLabel = () => webDavAccountLabel('https://nas.example/dav', 'reader');
-    remote.replace(await makeZip('Different contents, longer edition'));
+    remote.replace(await makeZip('Different contents, longer edition', 'renamed_novel.fb2'));
     const second = await remote.open();
     if (second.kind !== 'book') throw new Error('Expected book');
 
     // The legacy-namespace member record is refreshed, not duplicated.
     expect(second.metadata.pathHash).toBe(first.metadata.pathHash);
+    expect(second.metadata.archiveInnerPath).toBe('renamed_novel.fb2');
     expect((await listBooks()).filter((b) => b.archiveInnerPath)).toHaveLength(1);
     expect((await getBookChapters(first.metadata.pathHash))[0]?.html).toContain('Different contents');
   });
@@ -347,7 +367,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     expect(download).not.toHaveBeenCalled();
   });
 
-  it.each(['download', 'upload', 'background'] as const)('rejects a corrupt %s replacement and restores the corrected book without resetting history', async (mode) => {
+  it.each(['download', 'upload', 'background'] as const)('keeps the cached book after a corrupt %s replacement and installs the corrected book', async (mode) => {
     const remote = remoteFixture();
     const first = await remote.open();
     if (first.kind !== 'book') throw new Error('Expected book');
@@ -360,8 +380,10 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       ? new CloudSyncEngine({ getSyncProvider: () => null, getBookSourceProviders: () => [remote.provider] }).checkRemoteBookUpdate(first.metadata)
       : handleUploadedCloudBookFile({ entry: remote.entry(), sourceProvider: remote.provider, existingCachedMeta: first.metadata, file });
     await expect(replace).rejects.toBeInstanceOf(BookParseError);
-    expect(await getBookMetadata(pathHash)).toBeUndefined();
-    expect(await getBookChapters(pathHash)).toEqual([]);
+    expect(await getBookMetadata(pathHash)).toMatchObject({ opfsKey: first.metadata.opfsKey, contentHash: first.metadata.contentHash });
+    expect((await getBookChapters(pathHash))[0]?.html).toContain('Readable paragraph');
+    expect(await getPlatform().fileStore.exists(first.metadata.opfsKey!)).toBe(true);
+    expect((await getPlatform().fileStore.listKeys()).filter(key => key.startsWith('raw_replacement_'))).toEqual([]);
     expect(await getBookState(pathHash)).toMatchObject(progress);
     expect(await getPersistedProgressIndex()).toEqual(before);
     remote.replace(valid.replace('Readable paragraph', 'Readable paragraph, corrected.'));
@@ -371,6 +393,69 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       bookmarkTombstones: progress.bookmarkTombstones } });
     expect(await getPersistedProgressIndex()).toMatchObject([{ bookId: before[0]!.bookId,
       bookmarks: progress.bookmarks, bookmarkTombstones: progress.bookmarkTombstones }]);
+  });
+
+  it('restarts a failed stream after evicting the least recently read unrelated book', async () => {
+    const remote = remoteFixture();
+    const first = await remote.open();
+    if (first.kind !== 'book') throw new Error('Expected book');
+    const book = { ...first.metadata, lastOpenedAt: 1 };
+    await putBookMetadata(book);
+    const store = getPlatform().fileStore;
+    for (const [key, time] of [['old', 2], ['recent', 3]] as const) {
+      await putBookMetadata({ ...book, lastOpenedAt: time, pathHash: key, opfsKey: key,
+        relativePath: key, sourceId: undefined, sourceUri: undefined, contentHash: key, syncBookId: key });
+      await store.writeBytes(key, new Uint8Array([1]));
+    }
+    remote.replace(valid.replace('Readable paragraph', 'Updated paragraph'));
+    const download = vi.spyOn(remote.provider, 'downloadFileStream');
+    const write = vi.spyOn(store, 'writeFromStream').mockImplementationOnce(async (_, stream) => {
+      await stream.cancel();
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+    try {
+      const engine = new CloudSyncEngine({ getSyncProvider: () => null, getBookSourceProviders: () => [remote.provider] });
+      expect((await engine.checkRemoteBookUpdate(book)).status).toBe('updated');
+      expect(download).toHaveBeenCalledTimes(2);
+      expect(await store.exists('old')).toBe(false);
+      expect(await store.exists('recent')).toBe(true);
+      expect((await getBookChapters(book.pathHash))[0]?.html).toContain('Updated paragraph');
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('prompts for an updated PDF password during sync and preserves the old copy on cancel', async () => {
+    const remote = remoteFixture();
+    const first = await remote.open();
+    if (first.kind !== 'book') throw new Error('Expected book');
+    const opfsKey = first.metadata.opfsKey!;
+    const cached = { ...first.metadata, format: 'pdf' as const, fileName: 'Novel.pdf' };
+    await putBookMetadata(cached);
+    rememberPdfPassword(cached.pathHash, 'previous-password');
+    const parser = vi.spyOn(parserClient, 'importBookFromOpfsFile').mockImplementation(async options => {
+      expect(options).toMatchObject({ interactive: true, staged: true, pdfPassword: 'previous-password' });
+      await promptPdfPassword({ fileName: options.fileName, incorrect: true }, options.signal);
+      throw new Error('Expected password prompt to be cancelled');
+    });
+    const changed = remote.replace('new edition with a changed password');
+    const engine = new CloudSyncEngine({ getSyncProvider: () => null, getBookSourceProviders: () => [remote.provider] });
+    const update = expect(engine.checkRemoteBookUpdate(cached)).rejects.toMatchObject({ name: 'AbortError' });
+    try {
+      await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeTruthy());
+      expect(await listBooks()).toEqual([cached]);
+      const cancel = document.querySelector<HTMLButtonElement>('dialog footer button[type=button]')!;
+      cancel.click();
+      await update;
+      expect(await getBookMetadata(cached.pathHash)).toEqual(cached);
+      expect(await getPlatform().fileStore.listKeys()).toEqual([opfsKey]);
+      expect(await getPlatform().fileStore.getSize(opfsKey)).not.toBe(changed.size);
+      expect(recallPdfPassword(cached.pathHash)).toBe('previous-password');
+    } finally {
+      document.querySelector<HTMLButtonElement>('dialog footer button[type=button]')?.click();
+      parser.mockRestore();
+      forgetPdfPassword(cached.pathHash);
+    }
   });
 
   it.each(['not a book', invalid, '<FictionBook><body><section><p>  </p></section></body></FictionBook>',

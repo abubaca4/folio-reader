@@ -2,11 +2,44 @@ import 'fake-indexeddb/auto';
 import { h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
 import { ReaderView } from '@/components/reader/ReaderView';
+import { BookParseError } from '@/parsers/bookParseError';
 import { PARSER_VERSION } from '@/parsers';
 import { getBookState, loadReaderSettings, putBookMetadata, putBookState, saveReaderSettings } from '@/storage';
 import { configureCloudSyncEngine, resetCloudSyncEngineForTests } from '@/sync';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import * as chapterLoader from './chapterLoader';
+
+it('continues reading a cached chapter when the updated edition fails to parse', async () => {
+  const book: BookMetadata = {
+    pathHash: 'reader-cached-edition', relativePath: 'book.fb2', fileName: 'book.fb2', format: 'fb2',
+    parserVersion: PARSER_VERSION, title: 'Book', authors: [], genres: [], isPinned: true,
+    addedAt: 1, lastOpenedAt: 1, chapterCount: 1, chapterWeights: [100], chapterIds: ['chapter'],
+    totalChars: 100, fileSize: 1024, toc: [],
+  };
+  await putBookMetadata(book);
+  vi.spyOn(chapterLoader, 'loadBookChapter').mockResolvedValue({
+    pathHash: book.pathHash, chapterIndex: 0, chapterId: 'chapter', title: 'Chapter',
+    html: '<p data-block="0">Cached chapter text</p>', charCount: 100, cumulativeCharOffset: 0, blockCount: 1,
+  });
+  const engine = configureCloudSyncEngine({ getSyncProvider: () => null });
+  vi.spyOn(engine, 'checkRemoteBookUpdate').mockRejectedValue(new BookParseError(book.fileName, 'Malformed edition'));
+  const host = document.body.appendChild(document.createElement('div'));
+  try {
+    render(h(ReaderView, {
+      pathHash: book.pathHash, themeMode: 'light', onCycleTheme: vi.fn(),
+      isFullscreen: false, onFullscreenChange: vi.fn(),
+    }), host);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="reader-toast"]')?.textContent).toContain('new edition');
+      expect(host.querySelector('.reader-prose')?.textContent).toContain('Cached chapter text');
+    });
+  } finally {
+    render(null, host);
+    host.remove();
+    resetCloudSyncEngineForTests();
+    vi.restoreAllMocks();
+  }
+});
 
 it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
   'flushes after the destination is persisted and flushes once on close (%s)',

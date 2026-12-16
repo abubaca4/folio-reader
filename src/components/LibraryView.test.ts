@@ -543,7 +543,81 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(host.querySelector('[data-testid="pin-btn-dup-host"]')?.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('shows the synced edition size in a grouped row even when the old edition was opened last', async () => {
+  it('keeps different WebDAV hosts separate even with an ambiguous legacy login', async () => {
+    const copies = [
+      { id: 'legacy', label: 'user', hash: 'a' },
+      { id: 'first-host', label: 'user~first.example', hash: 'b' },
+      { id: 'second-host', label: 'user~second.example', hash: 'c' },
+    ];
+    for (const { id, label, hash } of copies) {
+      await putBookMetadata(makeBook({
+        pathHash: id,
+        relativePath: 'cloud/webdav:nas/Books/Same.fb2',
+        fileName: 'Same.fb2',
+        contentHash: hash.repeat(64),
+        syncBookId: id,
+        sourceId: 'webdav:nas',
+        sourceUri: `${label}@webdav:/Books/Same.fb2`,
+      }));
+    }
+    await putPersistedProgressIndex(copies.map(({ id, label, hash }) => ({
+      bookId: id, contentHash: hash.repeat(64), fileName: 'Same.fb2', pathSuffix: 'Books/Same.fb2',
+      sourceUri: `${label}@webdav:/Books/Same.fb2`, p: 0, t: 1,
+    })));
+
+    render(h(LibraryView, {}), host);
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(3));
+    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-first-host"]')!.click();
+    (await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]');
+      expect(button).not.toBeNull();
+      return button!;
+    })).click();
+    await vi.waitFor(async () => {
+      expect(await getBookMetadata('first-host')).toBeUndefined();
+      expect(await getBookMetadata('legacy')).toBeDefined();
+      expect(await getBookMetadata('second-host')).toBeDefined();
+      expect((await getPersistedProgressIndex()).map(entry => entry.bookId)).toEqual(['legacy', 'second-host']);
+    });
+  });
+
+  it('keeps different ZIP members separate even when older metadata shares the container hash and ID', async () => {
+    const sourceUri = 'user~nas.example@webdav:/Books/Collection.zip';
+    const sharedHash = 'a'.repeat(64);
+    for (const id of ['first', 'second']) {
+      await putBookMetadata(makeBook({
+        pathHash: id,
+        relativePath: `cloud/webdav:nas/Books/Collection.zip::${id}.fb2`,
+        archiveInnerPath: `${id}.fb2`,
+        fileName: `${id}.fb2`,
+        contentHash: sharedHash,
+        syncBookId: 'shared',
+        sourceId: 'webdav:nas',
+        sourceUri,
+      }));
+    }
+    await putPersistedProgressIndex([{
+      bookId: 'shared', contentHash: sharedHash, fileName: 'second.fb2',
+      pathSuffix: 'Books/Collection.zip::second.fb2', sourceUri, p: 0, t: 1,
+    }]);
+
+    render(h(LibraryView, {}), host);
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(2));
+    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-first"]')!.click();
+    (await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]');
+      expect(button).not.toBeNull();
+      return button!;
+    })).click();
+    await vi.waitFor(async () => {
+      expect(await getBookMetadata('first')).toBeUndefined();
+      expect(await getBookMetadata('second')).toBeDefined();
+      expect((await getPersistedProgressIndex()).map(entry => entry.bookId)).toEqual(['shared']);
+      expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
+    });
+  });
+
+  it.each([false, true])('shows the latest edition size despite a newer read of the old copy (both in index: %s)', async (bothInIndex) => {
     await putBookMetadata(makeBook({
       pathHash: 'dup-legacy',
       relativePath: 'cloud/webdav:nas/Books/Same.zip::member.fb2',
@@ -556,8 +630,16 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       sourceId: 'webdav:nas',
       sourceUri: 'user@webdav:/Books/Same.zip::member.fb2',
       lastOpenedAt: 9500,
+      totalChars: 1000,
     }));
-    await putBookState({ pathHash: 'dup-legacy', updatedAt: 9500, percent: 99.8 });
+    await putBookState({
+      pathHash: 'dup-legacy', updatedAt: 9500, percent: 99.8,
+      anchor: {
+        chapterId: 'old-chapter', chapterIndex: 0, blockIndex: 0, charOffset: 12,
+        contextBefore: 'The book has ', contextAfter: 'a recognizable passage.',
+        updatedAt: 9500, globalPercent: 99.8,
+      },
+    });
     await putBookMetadata(makeBook({
       pathHash: 'dup-host',
       relativePath: 'cloud/webdav:nas@user~nas.example/Books/Same.zip::member.fb2',
@@ -570,14 +652,31 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       sourceId: 'webdav:nas',
       sourceUri: 'user~nas.example@webdav:/Books/Same.zip::member.fb2',
       lastOpenedAt: 8000,
+      totalChars: 2000,
+      chapterIds: ['renamed-chapter'],
     }));
+    await putChaptersBatch([{
+      pathHash: 'dup-host',
+      chapterIndex: 0,
+      chapterId: 'renamed-chapter',
+      title: 'Renamed chapter',
+      html: '<p data-block="0">The book has a recognizable passage.</p>',
+      charCount: 36,
+      cumulativeCharOffset: 0,
+      blockCount: 1,
+    }]);
     await putBookState({ pathHash: 'dup-host', updatedAt: 8000, percent: 99.8 });
-    await putPersistedProgressIndex([{
+    const entries: ProgressIndexEntry[] = [{
       bookId: 'bk-host', contentHash: 'b'.repeat(64), fileName: 'member.fb2',
       pathSuffix: 'Books/Same.zip::member.fb2', archiveInnerPath: 'member.fb2',
       sourceUri: 'user~nas.example@webdav:/Books/Same.zip::member.fb2',
       title: 'Same Book', author: 'Frank Herbert', fileSize: 226300, p: 99.8, t: 9000,
-    }]);
+    }];
+    if (bothInIndex) entries.push({
+      ...entries[0]!, bookId: 'bk-legacy', contentHash: 'a'.repeat(64),
+      sourceUri: 'user@webdav:/Books/Same.zip::member.fb2', fileSize: 213700, t: 7500,
+    });
+    await putPersistedProgressIndex(entries);
 
     render(h(LibraryView, {}), host);
     await vi.waitFor(() => {

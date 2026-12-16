@@ -112,7 +112,8 @@ function extractBlocksFromChapterHtml(html: string): {
 
 function resolveAnchorPositionInChapterHtml(
   chapterHtml: string,
-  anchor: ReadingAnchor
+  anchor: ReadingAnchor,
+  requireFullContext = false
 ): {
   blockIndex: number;
   charOffset: number;
@@ -152,6 +153,7 @@ function resolveAnchorPositionInChapterHtml(
         };
       }
     }
+    if (requireFullContext) return null;
     const probeAfter = anchor.contextAfter.trim();
     const probeBefore = anchor.contextBefore.trim();
     for (const block of blocks) {
@@ -186,9 +188,46 @@ function resolveAnchorPositionInChapterHtml(
   return null;
 }
 
+/** A positional section id or a partial phrase alone cannot establish book identity. */
+export async function findEditionAnchor(book: BookMetadata, anchor?: ReadingAnchor) {
+  if (!anchor || (anchor.contextBefore + anchor.contextAfter).trim().length < 8) return;
+  const preferred = (book.chapterIds ?? book.spineHrefs)?.indexOf(anchor.chapterId) ?? -1;
+  const first = preferred >= 0 ? preferred : anchor.chapterIndex;
+  // Read one cached chapter at a time. Never extract an entire EPUB for duplicate detection.
+  for (let i = -1; i < book.chapterCount; i++) {
+    if (i === first) continue;
+    const index = i < 0 ? first : i;
+    if (index < 0 || index >= book.chapterCount) continue;
+    const chapter = await getChapter(book.pathHash, index);
+    if (chapter && resolveAnchorPositionInChapterHtml(chapter.html, anchor, true)?.matchedByContext) return chapter;
+  }
+}
+
+function chapterTitles(toc: BookMetadata['toc']): string[] {
+  return toc.flatMap(item => [item.title.trim(), ...chapterTitles(item.children)]);
+}
+
+export async function isNewerBookEdition(previous: BookMetadata, candidate: BookMetadata, state?: BookStateRecord) {
+  if (candidate.contentHash && candidate.contentHash === previous.contentHash) return false;
+  const later = (candidate.remoteMtime ?? candidate.remoteLastModified ?? 0) >
+    (previous.remoteMtime ?? previous.remoteLastModified ?? 0);
+  if (candidate.totalChars > previous.totalChars && await findEditionAnchor(candidate, state?.anchor)) return true;
+  if (previous.title !== candidate.title || previous.authors.join() !== candidate.authors.join()) return false;
+  const oldTitles = chapterTitles(previous.toc);
+  if (!oldTitles.length || oldTitles.some(title => !title)) return false;
+  const titles = chapterTitles(candidate.toc);
+  let matched = 0;
+  for (const title of titles) if (title === oldTitles[matched]) matched++;
+  if (matched !== oldTitles.length) return false;
+  if (titles.length > oldTitles.length) {
+    return candidate.chapterCount > previous.chapterCount && candidate.totalChars > previous.totalChars;
+  }
+  return previous.chapterCount === candidate.chapterCount && later && !!(previous.remoteMtime || previous.remoteLastModified);
+}
+
 export async function readReplacementChapters(book: BookMetadata, state?: BookStateRecord): Promise<ChapterRecord[]> {
   const anchor = state?.anchor;
-  if (!anchor) return [];
+  if (!anchor || (state.positionContentHash && state.positionContentHash === book.contentHash)) return [];
   if (book.format !== 'txt') return getBookChapters(book.pathHash).catch(() => []);
   // TXT ids are positional. Only the segment containing the anchor is needed.
   const segment = await getChapter(book.pathHash, anchor.chapterIndex).catch(() => undefined);
@@ -203,6 +242,11 @@ export function recalculateBookStateAfterReplace(
   chapters?: readonly ChapterRecord[]
 ): BookStateRecord | undefined {
   if (!savedState) return undefined;
+  if (savedState.positionContentHash) {
+    const { positionContentHash, ...position } = savedState;
+    if (positionContentHash === updatedMeta.contentHash) return position;
+    savedState = position;
+  }
   const prevMetrics = buildChapterMetrics(prevMeta);
   const newMetrics = buildChapterMetrics(updatedMeta);
 
@@ -227,8 +271,20 @@ export function recalculateBookStateAfterReplace(
       }
     }
 
-    // If chapterId didn't match directly (or wasn't present), search parsed chapters by fuzzy context
+    // A generated id such as sec-3 may now name a different chapter. Prefer the
+    // whole saved phrase to a partial hit in an earlier or recycled section.
     let matchedHtmlPos: ReturnType<typeof resolveAnchorPositionInChapterHtml> = null;
+    if (chapters && (anchor.contextBefore + anchor.contextAfter).trim().length >= 8) {
+      const preferred = chapters.find(ch => ch.chapterIndex === resolvedCh);
+      for (const ch of preferred ? [preferred, ...chapters.filter(ch => ch !== preferred)] : chapters) {
+        const hit = resolveAnchorPositionInChapterHtml(ch.html, anchor, true);
+        if (!hit?.matchedByContext) continue;
+        resolvedCh = ch.chapterIndex;
+        matchedHtmlPos = hit;
+        chapterFound = true;
+        break;
+      }
+    }
     if (!chapterFound && chapters && chapters.length > 0) {
       if (!anchor.chapterId || !updatedIds || updatedIds.length === 0) {
         const candidateIdx = Math.round(anchor.chapterIndex);
@@ -479,7 +535,7 @@ export async function upsertLocalProgressIndexForBook(
       providerHashKey: meta.sourceId ?? providerType,
       pathOrUri: sourceUri,
       fileName: meta.fileName,
-      archiveInnerPath: meta.format === 'txt' ? meta.archiveInnerPath : undefined,
+      archiveInnerPath: meta.archiveInnerPath,
       title: meta.title,
       author: meta.authors[0],
     });
@@ -568,7 +624,7 @@ export async function removeLocalProgressIndexEntries(params: {
     const next = entries.filter((entry) => !(
       (targetBookId && entry.bookId === targetBookId) ||
       (targetUri && entry.sourceUri === targetUri) ||
-      (targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix)
+      (!targetBookId && !targetUri && targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix)
     ));
     changed = next.length !== entries.length;
     return { entries: next, tombstones };

@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { putChaptersBatch } from '@/storage/db';
+import { recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
@@ -50,7 +52,7 @@ import type { CloudFileEntry, DropboxKeyValueStorage } from '@/storage';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
 import { computeSampledContentHash, findProgressTextEncoding, type ProgressIndexEntry } from './bookIdentity';
-import { upsertLocalProgressIndexForBook } from './localHistory';
+import { isNewerBookEdition, recalculateBookStateAfterReplace, upsertLocalProgressIndexForBook } from './localHistory';
 import {
   ASSETS_MANIFEST_PATH,
   mergeAssetManifests,
@@ -1271,7 +1273,7 @@ describe('CloudSyncEngine', () => {
     expect(savedState?.anchor?.chapterIndex).toBe(4);
   });
 
-  it('sync pull downloads new editions of cached books only when the server copy changed', async () => {
+  it.each(['remote', 'local-retry', 'missing-hash'])('pulls changed books with %s progress', async mode => {
     const syncProvider = createMemorySyncProvider(true);
     const fileStore = createMemoryFileStore();
     const unchangedBytes = new Uint8Array([2, 2, 2]);
@@ -1281,7 +1283,7 @@ describe('CloudSyncEngine', () => {
 
     const changedBook = makeBook({
       pathHash: 'hash-book-1', opfsKey: 'raw_book_1', relativePath: 'BOOKS/Dune.epub',
-      syncBookId: 'bk-book-1', fileSize: 3,
+      syncBookId: 'bk-book-1', contentHash: 'd'.repeat(64), fileSize: 3,
       remoteEtag: 'rev-1', remoteSize: 4096, remoteMtime: 5000, isPinned: false,
     });
     const unchangedBook = makeBook({
@@ -1299,20 +1301,23 @@ describe('CloudSyncEngine', () => {
     await putBookMetadata(changedBook);
     await putBookMetadata(unchangedBook);
     await putBookMetadata(historyOnlyBook);
+    if (mode === 'local-retry') {
+      await putBookState({ pathHash: changedBook.pathHash, percent: 42, updatedAt: 12000 });
+    }
 
     const newBytes = new TextEncoder().encode('New edition bytes');
     // The received index: Dune changed on the other device (new hash),
     // Other is still the cached edition, Gone differs but has no payload.
     const remoteEntries: ProgressIndexEntry[] = [
       {
-        bookId: 'bk-book-1', contentHash: await computeSampledContentHash(newBytes),
+        bookId: 'bk-book-1', contentHash: mode === 'missing-hash' ? '' : await computeSampledContentHash(newBytes),
         pathSuffix: 'BOOKS/Dune.epub', fileName: 'Dune.epub', sourceUri: changedBook.sourceUri,
         fileSize: newBytes.byteLength, p: 42, t: 9000,
       },
       {
         bookId: 'bk-book-2', contentHash: await computeSampledContentHash(unchangedBytes),
         pathSuffix: 'BOOKS/Other.epub', fileName: 'Other.epub', sourceUri: unchangedBook.sourceUri,
-        fileSize: unchangedBytes.byteLength, p: 10, t: 9000,
+        fileSize: 9999, p: 10, t: 9000,
       },
       {
         bookId: 'bk-book-3', contentHash: 'f'.repeat(64),
@@ -1360,7 +1365,7 @@ describe('CloudSyncEngine', () => {
       getBookSourceProviders: () => [sourceProvider],
       fileStore,
       compute: nodeCompute,
-      reparseBook: vi.fn(async (target: BookMetadata): Promise<BookMetadata> => ({ ...target })),
+      reparseBook: vi.fn(async (target: BookMetadata): Promise<BookMetadata> => ({ ...target, chapterCount: 10 })),
     });
 
     // A plain flush with a clean queue does not pull, so nothing is probed or downloaded.
@@ -1369,8 +1374,18 @@ describe('CloudSyncEngine', () => {
     expect(getFileMeta).not.toHaveBeenCalled();
     expect(downloadFileStream).not.toHaveBeenCalled();
 
+    if (mode === 'local-retry') {
+      getFileMeta.mockRejectedValueOnce(new Error('temporary network error'));
+      expect((await engine.syncNow({ forcePull: true })).failedBookUpdates).toBe(1);
+      expect(await fileStore.exists('raw_book_1')).toBe(true);
+      expect(downloadFileStream).not.toHaveBeenCalled();
+      getFileMeta.mockClear();
+    }
     const pulled = await engine.syncNow({ forcePull: true });
     expect(pulled.outcome).toBe('synced');
+    if (mode !== 'missing-hash') {
+      expect((await getBookState(changedBook.pathHash))?.percent).toBe(mode === 'remote' ? 42 : 21);
+    }
     expect(pulled.updatedBooks).toBe(1);
     expect(downloadFileStream.mock.calls.map(([path]) => path)).toEqual(['BOOKS/Dune.epub']);
     // Only the hash-changed cached book reaches the server: the unchanged
@@ -1453,10 +1468,12 @@ describe('CloudSyncEngine', () => {
   it('absorbs a duplicate cached record into the same-bookId winner whose hash matches the index', async () => {
     const winnerHash = await computeSampledContentHash(new TextEncoder().encode('New edition bytes'));
     const { engine, fileStore } = await absorbFixture(winnerHash);
+    rememberPdfPassword('dup-legacy', 'obsolete');
     await engine.syncNow({ forcePull: true });
 
     expect(await getBookMetadata('dup-legacy')).toBeUndefined();
     expect(await fileStore.exists('raw_loser')).toBe(false);
+    expect(recallPdfPassword('dup-legacy')).toBeUndefined();
     const winner = await getBookMetadata('dup-host');
     expect(winner?.isPinned).toBe(true);
     expect(await fileStore.exists('raw_winner')).toBe(true);
@@ -1465,6 +1482,106 @@ describe('CloudSyncEngine', () => {
     // The shared index entry survives untouched: one entry, no tombstone.
     expect((await getPersistedProgressIndex()).map(e => e.bookId)).toEqual(['bk-shared']);
     expect((await getPersistedTombstones())['bk-shared']).toBeUndefined();
+  });
+
+  it.each([false, true])('checks text before merging across WebDAV hosts with a shared id (found: %s)', async found => {
+    const hash = await computeSampledContentHash(new TextEncoder().encode('New edition bytes'));
+    const { engine, fileStore } = await absorbFixture(hash);
+    const old = (await getBookMetadata('dup-legacy'))!;
+    const next = (await getBookMetadata('dup-host'))!;
+    const state = (await getBookState(old.pathHash))!;
+    await putBookMetadata({ ...old, sourceUri: 'user~other.example@webdav:/Books/Same.zip::member.fb2' });
+    await putBookMetadata({ ...next, chapterIds: ['new', 'renamed'], totalChars: old.totalChars * 2 });
+    await putBookState({ ...state, updatedAt: 12000, anchor: {
+      ...state.anchor!, contextBefore: 'the reading ', contextAfter: 'position', updatedAt: 12000,
+    } });
+    await putChaptersBatch([{
+      pathHash: next.pathHash, chapterIndex: 1, chapterId: 'renamed', title: 'Renamed',
+      html: found ? '<p data-block="0">the reading position</p>' : '<p data-block="0">different book</p>',
+      blockCount: 1, cumulativeCharOffset: 10, charCount: 20,
+    }]);
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+    expect(await fileStore.exists('raw_loser')).toBe(!found);
+    if (found) expect((await getBookState(next.pathHash))?.anchor)
+      .toMatchObject({ chapterId: 'renamed', chapterIndex: 1, charOffset: 12 });
+  });
+
+  it('retains the previous copy if its original anchor cannot be found in the winning edition', async () => {
+    const hash = await computeSampledContentHash(new TextEncoder().encode('New edition bytes'));
+    const { engine, fileStore } = await absorbFixture(hash);
+    const winner = (await getBookMetadata('dup-host'))!;
+    await putBookMetadata({ ...winner, chapterIds: ['renamed', 'ch2'] });
+    await engine.syncNow({ forcePull: true });
+    expect(await fileStore.exists('raw_loser')).toBe(true);
+    expect((await getBookState('dup-legacy'))?.bookmarks?.[0]?.id).toBe('loser-mark');
+  });
+
+  it.each([true, false])('retries duplicate merge after LRU eviction when space can be freed (%s)', async canFree => {
+    const hash = await computeSampledContentHash(new TextEncoder().encode('New edition bytes'));
+    const { engine, fileStore } = await absorbFixture(hash);
+    if (canFree) {
+      for (const [id, time] of [['oldest', 10], ['newer', 20]] as const) {
+        await fileStore.writeBytes(id, new Uint8Array([1]));
+        await putBookMetadata(makeBook({ pathHash: id, opfsKey: id, isPinned: false, lastOpenedAt: time,
+          relativePath: id, sourceId: undefined, sourceUri: undefined, syncBookId: id }));
+      }
+    }
+    let failed = false;
+    const originalPut = IDBObjectStore.prototype.put;
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function(this: IDBObjectStore, value, key) {
+      if (!failed && this.name === 'states' && this.transaction.objectStoreNames.contains('assets')) {
+        failed = true;
+        throw new DOMException('No space', 'QuotaExceededError');
+      }
+      return originalPut.call(this, value, key);
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await engine.syncNow({ forcePull: true })).outcome).toBe(canFree ? 'synced' : 'error');
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+    expect(failed).toBe(true);
+    if (canFree) {
+      expect(await fileStore.exists('oldest')).toBe(false);
+      expect(await fileStore.exists('newer')).toBe(true);
+      expect(await fileStore.exists('raw_loser')).toBe(false);
+      expect((await getBookMetadata('dup-host'))?.isPinned).toBe(true);
+      expect((await getBookState('dup-host'))?.bookmarks?.[0]?.id).toBe('loser-mark');
+      return;
+    }
+    expect((await getBookMetadata('dup-host'))?.isPinned).toBe(false);
+    expect((await getBookMetadata('dup-legacy'))?.isPinned).toBe(true);
+    expect((await getBookState('dup-legacy'))?.bookmarks?.[0]?.id).toBe('loser-mark');
+    expect(await fileStore.exists('raw_loser')).toBe(true);
+  });
+
+  it('uses chapter order and server modification time when comparing equivalent editions', async () => {
+    const toc = ['One', 'Two'].map((title, chapterIndex) => ({ title, id: title, chapterIndex, children: [] }));
+    const old = makeBook({ toc, remoteMtime: 200 });
+    expect(await isNewerBookEdition(old, { ...old, remoteMtime: 300 })).toBe(true);
+    expect(await isNewerBookEdition(old, { ...old, remoteMtime: 100, lastOpenedAt: 9999 })).toBe(false);
+    expect(await isNewerBookEdition(old, { ...old, remoteMtime: 300, toc: toc.slice().reverse() })).toBe(false);
+  });
+
+  it('finds a full text anchor after chapter rename and id reuse, regardless of byte size', async () => {
+    const old = makeBook({ chapterCount: 1, chapterIds: ['sec-0'], totalChars: 1000, contentHash: 'old' });
+    const next = makeBook({ pathHash: 'new', chapterCount: 2, chapterIds: ['sec-0', 'renamed'],
+      totalChars: 2000, fileSize: 10, contentHash: 'new' });
+    const chapters = ['opening only', 'the opening words continue'].map((text, chapterIndex) => ({
+      pathHash: next.pathHash, chapterId: next.chapterIds![chapterIndex]!, chapterIndex, title: 'Changed',
+      html: '<p data-block="0">' + text + '</p>', blockCount: 1, cumulativeCharOffset: 0, charCount: text.length,
+    }));
+    await putChaptersBatch(chapters);
+    const state = { pathHash: old.pathHash, updatedAt: 2, percent: 30, anchor: {
+      chapterId: 'sec-0', chapterIndex: 0, blockIndex: 0, charOffset: 8, updatedAt: 2, globalPercent: 30,
+      contextBefore: 'opening ', contextAfter: 'words continue',
+    } };
+    expect(await isNewerBookEdition(old, next, state)).toBe(true);
+    expect(await isNewerBookEdition(old, { ...next, totalChars: 900, fileSize: 9000 }, state)).toBe(false);
+    expect(recalculateBookStateAfterReplace(old, next, state, 3, chapters)?.anchor)
+      .toMatchObject({ chapterId: 'renamed', chapterIndex: 1, charOffset: 12 });
   });
 
   it('keeps duplicate records when no record carries the index edition hash', async () => {

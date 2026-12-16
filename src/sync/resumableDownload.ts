@@ -1,3 +1,4 @@
+import { isQuotaExceededError } from '@/storage/cacheManager';
 import type { LocalFileStore } from '@/platform/types';
 import {
   CacheManager,
@@ -79,6 +80,7 @@ export class DownloadInterruptedError extends CloudStorageError {
 }
 
 export interface ResumableDownloadOptions {
+  protectedPathHash?: string;
   sourceProvider: BookSourceProvider;
   entry: CloudFileEntry;
   finalOpfsKey: string;
@@ -266,6 +268,13 @@ async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
 export async function downloadCloudFileResumable(
   options: ResumableDownloadOptions
 ): Promise<ResumableDownloadResult> {
+  const cache = new CacheManager(options.fileStore);
+  return cache.runWithQuotaRecovery(() => downloadAttempt(options, cache), {
+    protectedPathHash: options.protectedPathHash,
+  });
+}
+
+async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheManager): Promise<ResumableDownloadResult> {
   const {
     sourceProvider,
     entry,
@@ -285,7 +294,6 @@ export async function downloadCloudFileResumable(
   const defaultPartOpfsKey = sourceProvider.getAccountLabel
     ? `downloads/${await computePathHash(partialKey)}.part`
     : makePartialDownloadOpfsKey(accountId, cleanRemotePath);
-  const cache = new CacheManager(fileStore);
 
   await cache.purgeExpiredPartialDownloads().catch(() => 0);
 
@@ -491,6 +499,7 @@ export async function downloadCloudFileResumable(
       }
 
       if (!chunkSucceeded) {
+        if (isQuotaExceededError(lastErr)) throw lastErr;
         if (offset > 0) {
           throw new DownloadInterruptedError({
             providerType: sourceProvider.providerType,
@@ -562,9 +571,7 @@ export async function downloadCloudFileResumable(
     });
   }
 
-  await cache.runWithQuotaRecovery(async () => {
-    await fileStore.writeFromStream(finalOpfsKey, blobToReadableStream(finalPartBlob));
-  });
+  await fileStore.writeFromStream(finalOpfsKey, blobToReadableStream(finalPartBlob));
 
   await fileStore.deleteFile(partOpfsKey).catch(() => {});
   await deletePartialDownload(partialKey).catch(() => {});

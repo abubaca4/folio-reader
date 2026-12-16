@@ -2,6 +2,7 @@ import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import { isQuotaExceededError } from '@/storage/cacheManager';
 import { deleteBookContentData, deleteChaptersFrom, getBookMetadata, getBookState, getFolioDB, putBookMetadata } from '@/storage/db';
+import { computeSampledContentHash } from '@/sync/bookIdentity';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { type IngestResult, type ParseProgress, parserRegistry } from './registry';
@@ -208,7 +209,7 @@ async function ingest(
 
     const extractedBlob = await extractZipEntryBlob(rawBlob, chosen.entryIndex);
     const isSingleBookArchive = entries.length === 1;
-    const metadata = await parser.ingest({
+    let metadata = await parser.ingest({
       blob: extractedBlob,
       stagedTextKey,
       pdfPassword: req.pdfPassword,
@@ -224,6 +225,10 @@ async function ingest(
       zipCodepage: codepage,
       onProgress: req.onProgress,
     });
+    if (!isSingleBookArchive && !metadata.contentHash) {
+      metadata = { ...metadata, contentHash: await computeSampledContentHash(extractedBlob) };
+      await putBookMetadata(metadata);
+    }
     return {
       kind: 'book',
       metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing, fileStore, extractedBlob, stagedTextKey),

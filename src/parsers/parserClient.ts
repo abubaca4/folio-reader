@@ -8,7 +8,7 @@ import type { BookMetadata, BookStateRecord, ReadingAnchor, ZipCodepage } from '
 import { computePathHash } from '@/utils/pathHash';
 import type { SearchBookOptions } from '@/reader/bookSearchScan';
 import type { ParserJobs, ParserRequest, WorkerOutboundMessage } from '@/workers/parser.worker';
-import { recallPdfPassword, rememberPdfPassword } from './pdfPassword';
+import { recallPdfPassword } from './pdfPassword';
 import { serveHeaderPages, type HeaderPageReader } from './catalogHeaderPort';
 import type { HeaderInfo } from './catalogHeaderCore';
 import { epubChapterRequest } from './epubChapterRequest';
@@ -57,7 +57,9 @@ function dispatch<K extends keyof ParserJobs>(
         resolve(event.data.result);
       } else if (event.data.type === 'error') {
         cleanup();
-        reject(new Error(event.data.message));
+        const { message, name } = event.data;
+        reject(name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED'
+          ? new DOMException(message, name) : new Error(message));
       }
     };
     const handleError = (err: ErrorEvent) => {
@@ -94,13 +96,9 @@ async function runWorkerIngest(
   // PDF and DjVu have dedicated workers.
   const worker = /\.(pdf|djvu?)$/i.test(payload.fileName) ? null : getParserWorker();
   const channel = interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
-  // Encrypted PDFs prompt from inside ingest (like TXT encoding), including
-  // PDFs inside ZIP archives, which are ingested in the worker. The prompt
-  // only fires when PDF.js actually rejects the document as password
-  // protected; unencrypted files never reach it.
-  const passwordChannel = interactive && /\.(pdf|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
-  if (!payload.pdfPassword && /\.pdf$/i.test(payload.fileName)) {
-    // Workers cannot read localStorage; hand a saved password over silently.
+  // Encrypted PDFs prompt from inside ingest only when PDF.js requires a password.
+  const passwordChannel = interactive && /\.pdf$/i.test(payload.fileName) ? new MessageChannel() : null;
+  if (payload.pdfPassword === undefined && /\.pdf$/i.test(payload.fileName)) {
     payload.pdfPassword = recallPdfPassword(await computePathHash(payload.relativePath));
   }
   let promptError: unknown;
@@ -125,8 +123,6 @@ async function runWorkerIngest(
       try {
         const { promptPdfPassword } = await import('@/components/PdfPasswordDialog');
         const password = await promptPdfPassword(data, signal);
-        // Persist on the main thread too: a worker cannot write localStorage.
-        if (typeof data?.pathHash === 'string' && data.pathHash) rememberPdfPassword(data.pathHash, password);
         passwordChannel.port1.postMessage(password);
       } catch (error) {
         promptError = error;
@@ -135,9 +131,7 @@ async function runWorkerIngest(
     };
   }
   try {
-    const transfer = [channel?.port2, passwordChannel?.port2].filter(
-      (port): port is MessagePort => port !== undefined && worker !== null
-    );
+    const transfer = channel ? [channel.port2] : [];
     if (worker) return await dispatch(worker, 'ingest', payload, { onProgress, transfer });
     const { ingestFromOpfs } = await import('./ingestService');
     return await ingestFromOpfs({ ...payload, onProgress });
@@ -273,11 +267,13 @@ export async function importBookFromOpfsFile(options: {
   archiveInnerPath?: string;
   archiveEntryIndex?: number;
   onProgress?: (progress: ParseProgress) => void;
+  staged?: boolean;
+  pdfPassword?: string;
 }): Promise<IngestResult> {
   const cache = new CacheManager(getPlatform().fileStore);
   void cache.ensurePersistentStorage();
 
-  const result = await cache.runWithQuotaRecovery(() =>
+  const ingest = () =>
     runWorkerIngest(
       {
         opfsKey: options.opfsKey,
@@ -286,13 +282,15 @@ export async function importBookFromOpfsFile(options: {
         zipCodepage: options.zipCodepage,
         archiveEntryIndex: options.archiveEntryIndex,
         archiveInnerPath: options.archiveInnerPath,
+        pdfPassword: options.pdfPassword,
       },
       (prog) => {
         const scaled = 20 + Math.round(prog.percent * 0.8);
         options.onProgress?.({ stage: prog.stage, percent: Math.min(100, scaled) });
       }, options.interactive, options.signal
-    )
-  );
+    );
+  if (options.staged) return ingest();
+  const result = await cache.runWithQuotaRecovery(ingest);
 
   if (result.kind === 'book') {
     await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, result.metadata.pathHash);

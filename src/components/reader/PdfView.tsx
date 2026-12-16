@@ -42,7 +42,6 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
   const wheelGesture = useRef({ lastAt: -Infinity, lastTurnAt: -Infinity, panned: false });
   const [doc, setDoc] = useState<PDFDocumentProxy | DjvuDocument>();
   const [failed, setFailed] = useState(false);
-  const [enteredPassword, setEnteredPassword] = useState<string>();
   const [mode, setMode] = useState<'auto' | 'width' | number>('auto');
   const [limits, setLimits] = useState({ defaultZoom: 1, widthZoom: 1, maxZoom: 5 });
   const zoom = mode === 'auto' ? limits.defaultZoom : mode === 'width' ? limits.widthZoom : Math.min(mode, limits.maxZoom);
@@ -70,30 +69,32 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
         setDoc(djvu);
         return;
       }
-      // A saved password is tried silently; the prompt appears only when
-      // PDF.js actually requires one for this document.
-      task = await openPdf(blob, enteredPassword ?? recallPdfPassword(book.pathHash));
-      if (!active) return task.destroy();
-      const pdf = await task.promise;
-      if (active) setDoc(pdf);
-    })().catch(async (error) => {
-      if (!active) return;
-      const code = book.format === 'pdf' ? pdfPasswordErrorCode(error) : undefined;
-      if (!code) {
-        setFailed(true);
-        return;
+      let password = recallPdfPassword(book.pathHash);
+      let prompted = false;
+      while (active) {
+        task = await openPdf(blob, password);
+        if (!active) return task.destroy();
+        try {
+          const pdf = await task.promise;
+          if (!active) return;
+          if (prompted && password !== undefined) rememberPdfPassword(book.pathHash, password);
+          setDoc(pdf);
+          return;
+        } catch (error) {
+          const code = pdfPasswordErrorCode(error);
+          if (!active || !code) throw error;
+          await task.destroy().catch(() => {});
+          task = undefined;
+          if (!active) return;
+          if (code === 2 && !prompted) forgetPdfPassword(book.pathHash);
+          const { promptPdfPassword } = await import('@/components/PdfPasswordDialog');
+          password = await promptPdfPassword(
+            { fileName: book.fileName, incorrect: code === 2 }, promptAbort.signal);
+          prompted = true;
+        }
       }
-      if (code === 2) forgetPdfPassword(book.pathHash);
-      try {
-        const { promptPdfPassword } = await import('@/components/PdfPasswordDialog');
-        const password = await promptPdfPassword(
-          { fileName: book.fileName, incorrect: code === 2 }, promptAbort.signal);
-        if (!active) return;
-        rememberPdfPassword(book.pathHash, password);
-        setEnteredPassword(password);
-      } catch {
-        if (active) setFailed(true);
-      }
+    })().catch(() => {
+      if (active) setFailed(true);
     });
     return () => {
       active = false;
@@ -101,7 +102,7 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
       djvu?.destroy();
       void task?.destroy().catch(() => {});
     };
-  }, [book.opfsKey, book.contentHash, enteredPassword]);
+  }, [book.opfsKey, book.contentHash, book.pathHash]);
 
   useLayoutEffect(() => {
     const el = viewport.current!;

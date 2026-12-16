@@ -263,7 +263,63 @@ export async function updateCachedBookFields(
 export async function listBooks(): Promise<BookMetadata[]> {
   const db = await getFolioDB();
   const books = await db.getAll('books');
-  return books.sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+  return books.filter(book => !book.relativePath.startsWith('staged-book/'))
+    .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+}
+
+/** Publish a parsed edition and its derived records together. */
+export async function commitBookReplacement(
+  original: BookMetadata,
+  parsed: BookMetadata,
+  update: (parsed: BookMetadata, current: BookMetadata) => BookMetadata,
+  signal?: AbortSignal,
+  createIfMissing = false,
+) {
+  const db = await getFolioDB();
+  const tx = db.transaction(['books', 'chapters', 'footnotes', 'assets'], 'readwrite');
+  const books = tx.objectStore('books');
+  const saved = await books.get(original.pathHash);
+  if (signal?.aborted || (createIfMissing ? saved !== undefined :
+    !saved || saved.opfsKey !== original.opfsKey || (original.contentHash && saved.contentHash !== original.contentHash))) {
+    await tx.done;
+    throw new DOMException('Cached book changed', 'AbortError');
+  }
+  const current = saved ?? original;
+  const range = IDBKeyRange.bound([original.pathHash], [original.pathHash, []], false, true);
+  async function moveRecords(storeName: 'chapters' | 'footnotes' | 'assets') {
+    const store = tx.objectStore(storeName);
+    await store.delete(range);
+    let cursor = await store.index('by-pathHash').openCursor(parsed.pathHash);
+    while (cursor) {
+      await store.put({ ...cursor.value, pathHash: original.pathHash });
+      await cursor.delete();
+      cursor = await cursor.continue();
+    }
+  }
+  try {
+    const metadata = {
+      ...update(parsed, current),
+      pathHash: original.pathHash,
+      relativePath: original.relativePath,
+      opfsKey: parsed.opfsKey,
+      lastOpenedAt: current.lastOpenedAt,
+      addedAt: current.addedAt,
+      isPinned: current.isPinned,
+    };
+    await Promise.all([moveRecords('chapters'), moveRecords('footnotes'), moveRecords('assets')]);
+    signal?.throwIfAborted();
+    await books.delete(parsed.pathHash);
+    await books.put(metadata);
+    const releasedKey = original.opfsKey && !(await books.index('by-opfsKey').count(original.opfsKey))
+      ? original.opfsKey
+      : undefined;
+    await tx.done;
+    return { metadata, releasedKey };
+  } catch (error) {
+    try { tx.abort(); } catch { /* The underlying request may have already aborted it. */ }
+    await tx.done.catch(() => {});
+    throw error;
+  }
 }
 
 export async function putChaptersBatch(chapters: ChapterRecord[]): Promise<void> {

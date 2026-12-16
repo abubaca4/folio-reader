@@ -48,6 +48,7 @@ import {
   type DownloadProgressInfo,
 } from './resumableDownload';
 import type { CloudSyncEngine } from './syncEngine';
+import { stageBookReplacement } from './bookReplacement';
 
 async function parseDownloadedBook(options: Parameters<typeof importBookFromOpfsFile>[0]) {
   try {
@@ -65,6 +66,10 @@ export interface OpenCloudBookOptions {
   pinAfterCache?: boolean;
   /** When true (e.g. opening cached book from LibraryView while online), probe `getFileMeta`. */
   checkRemoteUpdate?: boolean;
+  /** An already selected member being reopened from Recent. */
+  preferredMember?: BookMetadata;
+  /** Member to extract when opening an uncached Recent entry. */
+  archiveInnerPath?: string;
   syncEngine?: CloudSyncEngine | null;
   onProgress?: (progress: ParseProgress) => void;
   onDownloadProgress?: (info: DownloadProgressInfo) => void;
@@ -132,7 +137,7 @@ async function getCloudBookCacheLocation(provider: BookSourceProvider, remotePat
   // WebDAV account label gained its host), refresh that record in place
   // instead of creating a duplicate under the new cache namespace.
   const cleanOuter = stripLocalCloudCachePrefix(remotePath);
-  if (!cleanOuter.includes('::')) {
+  if (/\.zip$/i.test(cleanOuter) && !cleanOuter.includes('::')) {
     const candidates = (await listBooks().catch(() => [] as BookMetadata[])).filter((m) =>
       m.archiveInnerPath
       && stripLocalCloudCachePrefix(m.relativePath).startsWith(`${cleanOuter}::`)
@@ -141,7 +146,14 @@ async function getCloudBookCacheLocation(provider: BookSourceProvider, remotePat
       && matchesCloudCachedAccount(provider, m.sourceUri));
     if (candidates.length === 1) {
       const candidate = candidates[0]!;
-      return { localRelPath: candidate.relativePath, expectedPathHash: candidate.pathHash, existingMeta: candidate };
+      const blob = candidate.opfsKey && await getPlatform().fileStore.getFile(candidate.opfsKey).catch(() => null);
+      if (blob) {
+        const { inspectZipArchive } = await import('@/parsers/zipArchive');
+        const members = await inspectZipArchive(blob, candidate.zipCodepage ?? 'auto').catch(() => []);
+        if (members.length === 1 && members[0]?.decodedPath === candidate.archiveInnerPath) {
+          return { localRelPath: candidate.relativePath, expectedPathHash: candidate.pathHash, existingMeta: candidate };
+        }
+      }
     }
   }
   return { localRelPath, expectedPathHash, existingMeta: undefined };
@@ -226,6 +238,7 @@ export async function refreshCachedCloudBookFromFile(params: {
   file: File;
   existingMeta: BookMetadata;
   zipCodepage?: ZipCodepage;
+  createIfMissing?: boolean;
   syncEngine?: CloudSyncEngine | null;
   fallbackProgressEntry?: ProgressIndexEntry;
 }): Promise<{ metadata: BookMetadata; state?: BookStateRecord } | null> {
@@ -235,41 +248,33 @@ export async function refreshCachedCloudBookFromFile(params: {
     file,
     existingMeta,
     zipCodepage = 'auto',
+    createIfMissing,
     syncEngine,
     fallbackProgressEntry,
   } = params;
   if (!matchesCloudCachedAccount(sourceProvider, existingMeta.sourceUri)) return null;
   const platform = getPlatform();
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
-  const localRelPath = existingMeta.relativePath.split('::')[0]!;
-  const targetOpfsKey = existingMeta.opfsKey || `raw_${existingMeta.pathHash}_${entry.name}`;
   const sourcePathKey = buildCloudSourcePathKey(sourceProvider, cleanRemotePath);
 
-  await platform.fileStore.writeFromStream(targetOpfsKey, blobToReadableStream(file));
-
-  const ingestRes = await parseDownloadedBook({
-    opfsKey: targetOpfsKey,
-    relativePath: localRelPath,
+  const staged = await stageBookReplacement({
+    book: existingMeta,
+    fileStore: platform.fileStore,
+    write: key => platform.fileStore.writeFromStream(key, blobToReadableStream(file)),
     fileName: entry.name,
     zipCodepage,
+    createIfMissing,
   });
-  if (ingestRes.kind !== 'book') {
-    await deleteBookContentData(existingMeta.pathHash);
-    throw new BookParseError(entry.name, 'Expected one book, got a multi-book archive');
+  let updatedMeta: BookMetadata;
+  try {
+    updatedMeta = await staged.commit((parsed, current) => withRemoteVersionFields(parsed, sourceProvider, entry, {
+      sourceUri: resolveSourceUri(sourceProvider, cleanRemotePath),
+      contentHash: staged.contentHash,
+      syncBookId: current.syncBookId ?? fallbackProgressEntry?.bookId,
+    }));
+  } finally {
+    await staged.discard();
   }
-
-  const parsedHash = ingestRes.metadata.format === 'txt' ? ingestRes.metadata.contentHash : undefined;
-  const blob = parsedHash ? undefined : await platform.fileStore.getFile(targetOpfsKey);
-  const newContentHash = parsedHash ?? (blob ? await computeSampledContentHash(blob) : existingMeta.contentHash);
-  const freshMeta = (await getBookMetadata(existingMeta.pathHash)) ?? existingMeta;
-  const resolvedSyncBookId = freshMeta.syncBookId ?? fallbackProgressEntry?.bookId;
-  const updatedMeta = withRemoteVersionFields(ingestRes.metadata, sourceProvider, entry, {
-    sourceUri: resolveSourceUri(sourceProvider, cleanRemotePath),
-    contentHash: newContentHash,
-    syncBookId: resolvedSyncBookId,
-    isPinned: freshMeta.isPinned,
-  });
-  await putBookMetadata(updatedMeta);
 
   const existingLocalState = await getBookState(existingMeta.pathHash);
   const prevState: BookStateRecord | undefined =
@@ -281,7 +286,7 @@ export async function refreshCachedCloudBookFromFile(params: {
           percent: fallbackProgressEntry.p,
           anchor: fallbackProgressEntry.anchor,
           bookmarks: fallbackProgressEntry.bookmarks,
-                    bookmarkTombstones: fallbackProgressEntry.bookmarkTombstones,
+          bookmarkTombstones: fallbackProgressEntry.bookmarkTombstones,
           syncBookId: fallbackProgressEntry.bookId,
           perBookOverrides: fallbackProgressEntry.perBookOverrides,
         }
@@ -402,6 +407,7 @@ export async function handleUploadedCloudBookFile(params: {
       file,
       existingMeta: syntheticExisting,
       zipCodepage,
+      createIfMissing: true,
       syncEngine,
       fallbackProgressEntry: matchedProgress.entry,
     });
@@ -463,7 +469,18 @@ export async function openOrCacheCloudBook(
   const platform = getPlatform();
   const cache = new CacheManager(platform.fileStore);
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
-  const { localRelPath, expectedPathHash, existingMeta } = await getCloudBookCacheLocation(sourceProvider, cleanRemotePath);
+  const requestedMember = options.preferredMember?.archiveInnerPath
+    ? await getBookMetadata(options.preferredMember.pathHash)
+    : undefined;
+  const location = requestedMember?.archiveInnerPath
+    && stripLocalCloudCachePrefix(requestedMember.relativePath).startsWith(`${cleanRemotePath}::`)
+    && matchesCloudCachedAccount(sourceProvider, requestedMember.sourceUri)
+    ? { localRelPath: requestedMember.relativePath, expectedPathHash: requestedMember.pathHash, existingMeta: requestedMember }
+    : await getCloudBookCacheLocation(sourceProvider, cleanRemotePath);
+  const { localRelPath, expectedPathHash } = location;
+  const existingMeta = options.archiveInnerPath && location.existingMeta?.archiveInnerPath !== options.archiveInnerPath
+    ? undefined
+    : location.existingMeta;
   const linkSource = async (member: BookMetadata) => {
     const sourceUri = resolveSourceUri(sourceProvider, cleanRemotePath);
     const linked = withRemoteVersionFields(member, sourceProvider, entry, { sourceUri });
@@ -501,88 +518,68 @@ export async function openOrCacheCloudBook(
       return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
     }
 
-    // Remote file changed: download & re-parse while preserving reading anchor & recalculating %/fileSize
     onProgress?.({ stage: 'reading', percent: 2 });
-    // TXT reparse may ask for the encoding; PDF reparse may ask for a
-    // password when the stored one is missing or no longer valid. Cancelling
-    // either aborts before the cached book is replaced.
-    const interactive = latestMeta.format === 'txt' || latestMeta.format === 'pdf';
-    const finalOpfsKey = interactive
-      ? `raw_${expectedPathHash}_${Date.now()}_${effectiveEntry.name}`
-      : latestMeta.opfsKey || `raw_${expectedPathHash}_${effectiveEntry.name}`;
-    let dl;
-    try {
-      dl = await downloadCloudFileResumable({
-        sourceProvider,
-        entry: { ...effectiveEntry, relativePath: cleanRemotePath },
-        finalOpfsKey,
-        fileStore: platform.fileStore,
-        signal,
-        onProgress: (info) => {
-          onDownloadProgress?.(info);
-          const scaled = Math.min(20, Math.round(info.percent * 0.2));
-          onProgress?.({ stage: 'reading', percent: scaled });
-        },
-      });
-    } catch (err) {
-      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
-      // Download writes a separate .part first. Only a still-cached book is a fallback.
-      if (!(await getBookMetadata(expectedPathHash)) || !(await platform.fileStore.exists(latestMeta.opfsKey || finalOpfsKey))) throw err;
-      return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
-    }
-    if (interactive) await syncEngine?.getCachedOrLoadProgressIndex();
-    const reparsed = await parseDownloadedBook({
-        opfsKey: dl.opfsKey,
-        interactive,
-        signal,
-        relativePath: localRelPath,
-        fileName: effectiveEntry.name,
-        zipCodepage,
-        onProgress,
-      });
-      if (reparsed.kind === 'book') {
-        const parsedHash = reparsed.metadata.format === 'txt' ? reparsed.metadata.contentHash : undefined;
-        const blob = parsedHash ? undefined : await platform.fileStore.getFile(dl.opfsKey);
-        const newContentHash = parsedHash ?? (blob ? await computeSampledContentHash(blob) : latestMeta.contentHash);
-        const freshMeta = (await getBookMetadata(latestMeta.pathHash)) ?? latestMeta;
-        const updatedMeta = withRemoteVersionFields(reparsed.metadata, sourceProvider, effectiveEntry, {
-          sourceUri: resolveSourceUri(sourceProvider, cleanRemotePath),
-          contentHash: newContentHash,
-          syncBookId: freshMeta.syncBookId,
-          isPinned: freshMeta.isPinned,
+    if (latestMeta.format === 'txt') await syncEngine?.getCachedOrLoadProgressIndex();
+    let downloaded = false;
+    const staged = await stageBookReplacement({
+      book: latestMeta,
+      fileStore: platform.fileStore,
+      fileName: effectiveEntry.name,
+      interactiveText: latestMeta.format === 'txt',
+      zipCodepage,
+      signal,
+      onProgress,
+      write: async finalOpfsKey => {
+        await downloadCloudFileResumable({
+          protectedPathHash: latestMeta.pathHash,
+          sourceProvider,
+          entry: { ...effectiveEntry, relativePath: cleanRemotePath },
+          finalOpfsKey,
+          fileStore: platform.fileStore,
+          signal,
+          onProgress: info => {
+            onDownloadProgress?.(info);
+            onProgress?.({ stage: 'reading', percent: Math.min(20, Math.round(info.percent * 0.2)) });
+          },
         });
-        await putBookMetadata(updatedMeta);
+        downloaded = true;
+      },
+    }).catch(async error => {
+      if (downloaded || signal?.aborted || error instanceof DOMException && error.name === 'AbortError') throw error;
+      if (!(await getBookMetadata(expectedPathHash)) || !latestMeta.opfsKey ||
+        !(await platform.fileStore.exists(latestMeta.opfsKey))) throw error;
+      return undefined;
+    });
+    if (!staged) return { kind: 'book', metadata: latestMeta, state: existingState, fromCache: true };
 
-        const parsedChapters = await readReplacementChapters(updatedMeta, existingState);
-        const updatedState = recalculateBookStateAfterReplace(
-          latestMeta,
-          updatedMeta,
-          existingState,
-          Date.now(),
-          parsedChapters
-        );
-        if (updatedState) {
-          await putBookState(updatedState);
-        }
-        await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
-        await syncUpdatedBookCoverThumbnail({
-          meta: updatedMeta,
-          prevMeta: latestMeta,
-          sourcePathKey: buildCloudSourcePathKey(sourceProvider, cleanRemotePath),
-        }).catch(() => {});
-        if (syncEngine) {
-          await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
-        }
-        return {
-          kind: 'book',
-          metadata: updatedMeta,
-          state: updatedState,
-          fromCache: false,
-          updatedFromCloud: true,
-        };
-      }
-    await deleteBookContentData(latestMeta.pathHash);
-    return { ...reparsed, linkSource };
+    let updatedMeta: BookMetadata;
+    try {
+      updatedMeta = await staged.commit((parsed, current) => withRemoteVersionFields(parsed, sourceProvider, effectiveEntry, {
+        sourceUri: resolveSourceUri(sourceProvider, cleanRemotePath),
+        contentHash: staged.contentHash,
+        syncBookId: current.syncBookId,
+      }));
+    } finally {
+      await staged.discard();
+    }
+
+    const currentState = await getBookState(updatedMeta.pathHash);
+    const updatedState = recalculateBookStateAfterReplace(
+      latestMeta,
+      updatedMeta,
+      currentState,
+      Date.now(),
+      await readReplacementChapters(updatedMeta, currentState),
+    );
+    if (updatedState) await putBookState(updatedState);
+    await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
+    await syncUpdatedBookCoverThumbnail({
+      meta: updatedMeta,
+      prevMeta: latestMeta,
+      sourcePathKey: buildCloudSourcePathKey(sourceProvider, cleanRemotePath),
+    }).catch(() => {});
+    if (syncEngine) await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
+    return { kind: 'book', metadata: updatedMeta, state: updatedState, fromCache: false, updatedFromCloud: true };
   }
 
   onProgress?.({ stage: 'reading', percent: 2 });
@@ -612,6 +609,7 @@ export async function openOrCacheCloudBook(
     signal,
     relativePath: localRelPath,
     fileName: entry.name,
+    archiveInnerPath: options.archiveInnerPath,
     zipCodepage,
     onProgress,
   });
@@ -621,7 +619,7 @@ export async function openOrCacheCloudBook(
   }
 
   let meta = ingestRes.metadata;
-  const archiveInnerPath = meta.format === 'txt' ? meta.archiveInnerPath : undefined;
+  const archiveInnerPath = meta.archiveInnerPath;
   const sourceUri = resolveSourceUri(sourceProvider, cleanRemotePath);
 
   let contentHash = meta.contentHash ?? '';

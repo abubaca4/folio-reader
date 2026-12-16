@@ -107,6 +107,8 @@ export interface BookmarkItem {
 }
 
 export interface BookStateRecord {
+  /** Local only. A received position may already refer to the pending edition. */
+  positionContentHash?: string;
   pathHash: string;
   updatedAt: number;
   percent: number;

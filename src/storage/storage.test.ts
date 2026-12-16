@@ -219,18 +219,22 @@ describe('storage & LRU cache manager', () => {
 
     await putBookMetadata(makeBook({ pathHash: 'old_unpinned', lastOpenedAt: 10 }));
     await store.writeBytes('opfs_old_unpinned', new Uint8Array([9]));
+    for (const [pathHash, lastOpenedAt] of [['protected', 1], ['pinned', 2], ['second', 20], ['third', 30], ['newest', 40]] as const) {
+      await putBookMetadata(makeBook({ pathHash, lastOpenedAt, isPinned: pathHash === 'pinned' }));
+    }
 
     let attempts = 0;
     const value = await cache.runWithQuotaRecovery(async () => {
       attempts += 1;
-      if (attempts === 1) {
+      if (attempts <= 2) {
         throw new DOMException('Quota exceeded', 'QuotaExceededError');
       }
       return 'ok';
-    });
+    }, { protectedPathHash: 'protected' });
 
     expect(value).toBe('ok');
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(3);
+    expect((await listBooks()).map(b => b.pathHash)).toEqual(['newest', 'third', 'pinned', 'protected']);
     expect(await getBookMetadata('old_unpinned')).toBeUndefined();
   });
 

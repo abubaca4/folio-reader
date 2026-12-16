@@ -606,11 +606,8 @@ export function ReaderView({
 
           void syncEngine.pullOpenedBookState(meta, baseUpdatedAt);
           void syncEngine.checkRemoteBookUpdate(meta).catch((err: unknown) => {
-            // Transport failure leaves the cached book readable. Parser failure does not.
             if (active && err instanceof BookParseError) {
-              setBook(null);
-              setLoading(false);
-              setErrorMsg(t('library.unreadableBook', { name: err.fileName }));
+              showToast(t('reader.bookUpdateUnreadable', { name: err.fileName }));
             }
           });
         }
@@ -632,7 +629,7 @@ export function ReaderView({
       }
       void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirty());
     };
-  }, [pathHash, persistBookStateNow, encodingRevision]);
+  }, [pathHash, persistBookStateNow, encodingRevision, showToast]);
 
   // Load current chapter for Paginated and Chapter Scroll modes.
   useEffect(() => {
@@ -1012,7 +1009,9 @@ export function ReaderView({
         const res = await syncEngine.syncNow({ forcePull: true, fullPush: true });
         if (res.outcome === 'synced') {
           if (res.lastSyncAt) setLastSyncAt(res.lastSyncAt);
-          showToast(t('reader.syncCompletedCloud'));
+          showToast(res.failedBookUpdates
+            ? t('reader.bookUpdatesPending', { count: res.failedBookUpdates })
+            : t('reader.syncCompletedCloud'));
         } else if (res.outcome === 'unauthenticated') {
           showToast(t('library.cloudNotConnectedError'));
         } else if (res.outcome === 'error') {

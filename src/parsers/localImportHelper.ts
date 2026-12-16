@@ -62,7 +62,7 @@ export async function linkImportedLocalBook(
 ): Promise<BookMetadata> {
   let meta = initialMeta;
   let contentHash = meta.contentHash ?? '';
-  if ((!contentHash || meta.format !== 'txt') && meta.opfsKey) {
+  if ((!contentHash || (meta.format !== 'txt' && !meta.archiveInnerPath)) && meta.opfsKey) {
     try {
       const blob = await getPlatform().fileStore.getFile(meta.opfsKey);
       if (blob) {
@@ -84,7 +84,7 @@ export async function linkImportedLocalBook(
           contentHash: contentHash || undefined,
           pathOrUri: meta.sourceUri ?? meta.relativePath,
           fileName: meta.fileName,
-          archiveInnerPath: meta.format === 'txt' ? meta.archiveInnerPath : undefined,
+          archiveInnerPath: meta.archiveInnerPath,
           title: meta.title,
           author: meta.authors[0],
         })

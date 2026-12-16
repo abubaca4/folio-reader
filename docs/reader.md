@@ -146,6 +146,11 @@ intact and the link still opens correctly.
   (provider + account-compatible label + relative path including any
   `::member`) — different editions of one book collapse into one row,
   displaying/opening the copy whose edition matches the synced entry.
+  Distinguish WebDAV hosts. Match a legacy login to a qualified account
+  only when unambiguous. Keep ZIP members separate even when old records
+  share the container hash or ID. When competing cached editions each
+  match an index entry, prefer a longer text containing the saved passage,
+  an expanded chapter list, or the same chapters with a newer server timestamp.
   Pin one cached copy for offline access.
   Unpin, cache removal and history removal apply to the whole displayed group.
 - A row opens the book. If an uncached book lacks a source binding, offer

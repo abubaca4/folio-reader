@@ -151,12 +151,12 @@ export class CacheManager {
    * Deletes local cached book bytes/parsed content AND removes the book's local reading state
    * and local history entry. Does not touch any remote cloud files.
    */
-  async removeFromHistory(pathHash: string): Promise<number> {
+  async removeFromHistory(pathHash: string, options?: { preserveIndexEntry?: boolean }): Promise<number> {
     // The device-local PDF password goes with the history entry.
     forgetPdfPassword(pathHash);
     const meta = await removeBookPayload(pathHash, this.fileStore);
     await deleteBookState(pathHash);
-    if (meta) {
+    if (meta && !options?.preserveIndexEntry) {
       const canonicalBookId =
         meta.syncBookId ??
         `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
@@ -172,7 +172,9 @@ export class CacheManager {
       await removeLocalProgressIndexEntries({
         bookId: canonicalBookId,
         sourceUri: meta.archiveInnerPath ? undefined : meta.sourceUri,
-        pathSuffix: meta.relativePath && entrySpecificPath ? normalizePathSuffix(meta.relativePath) : undefined,
+        pathSuffix: !meta.sourceUri && !meta.sourceId && meta.relativePath && entrySpecificPath
+          ? normalizePathSuffix(meta.relativePath)
+          : undefined,
       }).catch(() => {});
     } else {
       await deleteCoverThumbnail(pathHash).catch(() => {});
@@ -355,6 +357,7 @@ export class CacheManager {
     operation: () => Promise<T>,
     options?: {
       protectedPathHash?: string;
+      protectedPathHashes?: readonly string[];
       allowPinnedFallback?: boolean;
       onPinnedEvictionWarning?: (evictedTitles: string[]) => void;
     }
@@ -366,48 +369,27 @@ export class CacheManager {
         throw err;
       }
 
-      const books = await listBooks();
-      const unpinned = books
-        .filter((b) => !b.isPinned && b.pathHash !== options?.protectedPathHash)
+      const protectedPaths = new Set(options?.protectedPathHashes);
+      if (options?.protectedPathHash) protectedPaths.add(options.protectedPathHash);
+      const candidates = (await listBooks())
+        .filter(book => !book.isPinned && !protectedPaths.has(book.pathHash))
         .sort((a, b) => a.lastOpenedAt - b.lastOpenedAt);
-
-      if (unpinned.length > 0) {
-        // Evict oldest half (at least 1) of unpinned books, then retry.
-        const countToEvict = Math.max(1, Math.ceil(unpinned.length / 2));
-        for (let i = 0; i < countToEvict; i++) {
-          const target = unpinned[i];
-          if (target) {
-            await this.evictBook(target.pathHash);
-          }
-        }
+      // A single eviction may already make enough room, particularly for a
+      // small metadata transaction. Recheck pins before each eviction.
+      for (const candidate of candidates) {
+        const current = await getBookMetadata(candidate.pathHash);
+        if (!current || current.isPinned || current.opfsKey !== candidate.opfsKey) continue;
+        await this.evictBook(current.pathHash);
         try {
           return await operation();
         } catch (retryErr) {
-          if (!isQuotaExceededError(retryErr)) {
-            throw retryErr;
-          }
-        }
-      }
-
-      // Evict remaining unpinned books if any remain.
-      const remaining = (await listBooks())
-        .filter((b) => !b.isPinned && b.pathHash !== options?.protectedPathHash)
-        .sort((a, b) => a.lastOpenedAt - b.lastOpenedAt);
-      for (const b of remaining) {
-        await this.evictBook(b.pathHash);
-      }
-
-      try {
-        return await operation();
-      } catch (secondRetryErr) {
-        if (!isQuotaExceededError(secondRetryErr)) {
-          throw secondRetryErr;
+          if (!isQuotaExceededError(retryErr)) throw retryErr;
         }
       }
 
       if (options?.allowPinnedFallback) {
         const pinned = (await listBooks())
-          .filter((b) => b.isPinned && b.pathHash !== options?.protectedPathHash)
+          .filter((b) => b.isPinned && !protectedPaths.has(b.pathHash))
           .sort((a, b) => a.lastOpenedAt - b.lastOpenedAt);
         if (pinned.length > 0) {
           const evictedTitles: string[] = [];

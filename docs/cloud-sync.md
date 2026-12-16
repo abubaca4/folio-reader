@@ -135,28 +135,29 @@ retry when connectivity returns.
   and cover extraction without downloading them again.
 - On pull cycles (manual sync, visibility/startup refresh — not dirty-only
   flushes from reading or the opened-book pull), also download new editions
-  of locally cached cloud books. The just-received progress index selects
-  candidates: only cached books whose index entry `contentHash` differs
-  from the cached copy are probed on the server (then re-downloaded only on
-  a live ETag/size/mtime change), isolating per-book failures; unchanged
-  books cost no provider requests. History-only books without a local
+  of locally cached cloud books. Probe changed or unknown hashes from the
+  received index and retry failed updates on the next pull, even if the local
+  reading position won the merge and published the previous hash. Equal
+  hashes skip the probe regardless of size, except for pending retries.
+  Download only on a live ETag/size/mtime change. History-only books without a local
   payload are not downloaded. Pinning only protects a cached copy from
   eviction; it does not gate this update check. Server replacements not
   reflected in the index (external edits) are still caught by the
   open-time probes.
 - Duplicate local records of one cloud book (same `syncBookId` and canonical
   path, e.g. cached under legacy and host-qualified WebDAV identities) are
-  absorbed on pull cycles: when one record already carries the edition whose
-  hash the received index entry has, its payload exists, and the loser's
-  anchor chapter resolves in the winner, merge pin and bookmarks into the
-  winner and delete the loser record/payload/state. The shared index entry
-  is never tombstoned. The cache-location probe likewise finds a single
-  account-compatible `::member` record across cache namespaces so archive
-  members refresh in place instead of duplicating.
-- For an unreadable replacement, surface the parse error and discard invalid
-  content. Never silently open stale content or create history for a failed
-  first open. Keep identity, progress, anchors, bookmarks and deletion records
-  for recovery when a corrected file opens.
+  checked on pull. Start with the edition matching the received hash and
+  prefer a verified newer edition. Check the original text anchor from before
+  the merge, including in renamed chapters. Distinct accounts require identical
+  content or a full text match. Never merge different ZIP members. Commit
+  bookmarks, deletion records, pin and duplicate removal together, then release
+  the unused file and password. The shared index entry is never tombstoned.
+- [Stage cloud replacements](../src/sync/bookReplacement.ts) under separate
+  storage keys. Publish the parsed data only after successful validation.
+  Recalculate positions from the previous edition against the replacement,
+  preserving a received position already expressed in the new edition.
+  Report failed updates and retain the readable cached file. A failed first
+  open must leave no history entry.
 
 ## TXT encoding handoff
 

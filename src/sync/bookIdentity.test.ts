@@ -267,6 +267,18 @@ describe('matchBookIdentity (3-tier matcher + providerHash)', () => {
     expect(crossProviderMismatch).toBeNull();
   });
 
+  it('does not assign the same identity by path across WebDAV hosts or by container hash across ZIP members', () => {
+    const entry = makeIndexEntry({ sourceUri: 'user~one@webdav:/Books/name.fb2',
+      pathSuffix: 'Books/name.fb2', contentHash: 'one', fileName: 'name.fb2' });
+    expect(matchBookIdentity([entry], { pathOrUri: 'user~two@webdav:/Books/name.fb2',
+      fileName: 'name.fb2', contentHash: 'two' })).toBeNull();
+    expect(matchBookIdentity([entry], { pathOrUri: 'user~two@webdav:/Books/name.fb2',
+      contentHash: 'one' })?.tier).toBe('contentHash');
+    expect(matchBookIdentity([{ ...entry, archiveInnerPath: 'a.fb2' }], {
+      archiveInnerPath: 'b.fb2', contentHash: 'one',
+    })).toBeNull();
+  });
+
   it('Tier 2 matches longest pathSuffix (>= 2 segments), strips sourceUri prefix, and handles updated editions', () => {
     const entries: ProgressIndexEntry[] = [
       makeIndexEntry({

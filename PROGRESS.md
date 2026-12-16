@@ -3,9 +3,19 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Grouped duplicate row displays the synced edition copy shipped (`0.52.3`). No pending steps.
+- **Active Task**: Offline edition, history and cache fixes verified (0.52.4). No pending steps.
 
 ## Active Work Plan (File-Level)
+
+- [x] Preserve the previous payload until a replacement parses and retain valid reading state.
+  - [x] `src/sync/cloudBookLoader.ts`, parser and storage helpers — stage downloads and preserve archive selection.
+  - [x] `src/components/LibraryView.tsx` — separate WebDAV hosts and ZIP members, prefer verified editions.
+  - [x] `src/sync/{syncEngine,localHistory}.ts` — retry, distinguish edition progress, resolve text anchors and commit duplicate cleanup atomically.
+  - [x] PDF parser, viewer and `vite.config.ts` — validate passwords before storage, allow retries, ship notices.
+  - [x] `src/storage/cacheManager.ts`, parser worker and download helpers — protect active replacements and retry after each LRU eviction.
+  - [x] Regression tests, guides, version, browser checks, typecheck and production build.
+  - Verified 503 tests in 44 files through the watchdog, typecheck, build:analyze and production build (276.15 kB raw, 78.63 kB gzip startup). Confirmed PDF.js notices in dist.
+  - Firefox at /folio/ with synthetic history showed four distinct rows for two WebDAV hosts and two ZIP members. EN and RU, 1280 × 800 online and 390 × 844 offline after activation, no overflow, console errors or failed assets. Closed preview and browser. Provider, quota and encrypted PDF failures exercised with test doubles. No live cloud changes.
 
 - [x] Grouped duplicate row prefers the synced-edition copy (`0.52.3`): user report — after visual grouping the row still showed the old edition's size (213.7 KB) until opening it refreshed that record to 226.3 KB. Cause: the grouped row's display fields come from the newest-by-`lastReadAt` copy, which may be the old edition record. Fix: carry the matched synced entry's hash on each history item (`syncedContentHash`) and, during dedupe merge, adopt `fileSize`/`localBook` from the copy whose `contentHash` equals that target hash (opening the row then opens the current edition directly, no redundant re-download into the stale record).
   - [x] `src/components/LibraryView.tsx` — `syncedContentHash` + merge preference.

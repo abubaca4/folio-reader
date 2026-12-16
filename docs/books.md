@@ -29,7 +29,10 @@
   and files with an empty user password open silently). A correct password
   is kept in device-local storage only — never in synced metadata or the
   progress index — and is forgotten with the history entry, from book
-  properties, or when the file's password changes. Sync format is unchanged.
+  properties, or after a successful password change. Retry even identical
+  submissions. Prompt immediately for encrypted cloud replacements, including
+  during sync. Cancellation preserves the previous file and its password.
+  Ship the upstream notices alongside the PDF.js data files.
 - [DjVu](../src/parsers/djvuParser.ts) uses a dedicated worker and the scalar
   djvu-rs WebAssembly build. Keep the Vite alias and precache the local WASM.
   The decoder reads ranges of the OPFS blob. The [text source](../src/workers/djvuTextSource.ts)
@@ -61,7 +64,9 @@ chunks available offline. [Book types](../src/types/book.ts) and the
   Report an empty or unsupported archive. Open a single supported book directly
   and report the outer file size in metadata and history. For multiple books,
   return a virtual directory, use the selected member's size and keep each
-  `archive.zip::member` path distinct. Members share the raw archive.
+  `archive.zip::member` path distinct. Members share the raw archive but use
+  separate hashes of the extracted books. Opening the archive still shows
+  the picker after one member has been cached. Recent opens that member directly.
   Ignore common README, license, copyright and changelog TXT sidecars alongside
   FB2/EPUB books. Keep them available in text-only archives.
 - [TXT](../src/parsers/txtParser.ts) decodes a stream with one decoder, normalizes
@@ -116,8 +121,9 @@ the book percentage and a timestamp. A visual page number changes with layout.
    For both scroll and page layout, measure the character at the resolved
    offset. A collapsed caret at a line wrap can belong to the preceding line.
 3. Fall back to the clamped offset in the saved block or the chapter start.
-   For a replacement upload with a missing chapter, preserve the original
-   anchor so a later edition can recover it.
+   During replacement, prefer the full saved text in another chapter over
+   a partial match in a section whose ID was reused. If the chapter and
+   its text are missing, preserve the original anchor for a later edition.
 
 ## Cache ownership and eviction
 
@@ -127,7 +133,9 @@ the book percentage and a timestamp. A visual page number changes with layout.
   records so late writes cannot resurrect an evicted book.
 - [The cache manager](../src/storage/cacheManager.ts) enforces the soft limit
   by evicting least recently opened unpinned books first. Protect the active
-  operation's book. On quota errors, retry after freeing space. Pinned eviction
+  operation's book. On quota errors, evict one eligible book at a time,
+  retrying after each eviction. Protect both records during duplicate cleanup.
+  Keep the existing copy if no eligible eviction can free enough space. Pinned eviction
   requires an explicit last-resort fallback and a warning.
 - Eviction clears derived chapters, notes and assets. Release the raw OPFS file
   only when the last owner is gone, including after a synced history deletion.

@@ -24,7 +24,7 @@ export type WorkerOutboundMessage<K extends keyof ParserJobs = keyof ParserJobs>
   | { id: string; type: 'progress'; progress: ParseProgress }
   | { id: string; type: 'search-progress'; done: number; total: number }
   | { id: string; type: 'result'; result: ParserJobs[K]['result'] }
-  | { id: string; type: 'error'; message: string };
+  | { id: string; type: 'error'; message: string; name?: string };
 
 const workerFileStore = new OPFSFileStore(new IndexedDBFallbackFileStore());
 const searches = new Map<string, AbortController>();
@@ -92,6 +92,6 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
       }
     }
   } catch (err) {
-    send({ id, type: 'error', message: err instanceof Error ? err.message : String(err) });
+    send({ id, type: 'error', name: err instanceof Error || err instanceof DOMException ? err.name : undefined, message: err instanceof Error ? err.message : String(err) });
   }
 };

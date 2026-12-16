@@ -50,6 +50,8 @@ import {
   useCloudConnections,
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
+import { createHistoryAccountResolver, historyArchiveMember } from '@/sync/historySource';
+import { isNewerBookEdition } from '@/sync/localHistory';
 import {
   DownloadInterruptedError,
   getCloudSyncEngine,
@@ -120,6 +122,12 @@ interface UnifiedHistoryItem {
   providerType?: string;
 }
 
+function historyBookId(item: UnifiedHistoryItem): string | undefined {
+  const book = item.localBook;
+  return item.bookId ?? book?.syncBookId
+    ?? (book ? `bk_${(book.contentHash || book.pathHash).slice(0, 24)}` : undefined);
+}
+
 function isLocalOriginItem(
   item: Pick<UnifiedHistoryItem, 'providerType' | 'sourceId' | 'sourceUri'>
 ): boolean {
@@ -130,24 +138,6 @@ function isLocalOriginItem(
     return parsed ? parsed.providerType === 'local' : false;
   }
   return true;
-}
-
-// Canonical identity of a cloud book for grouping duplicate rows: same
-// provider, account-compatible label (legacy WebDAV `user` vs `user~host`
-// collapse to the user), and clean relative path including any `::member`.
-function canonicalHistoryKey(
-  item: Pick<UnifiedHistoryItem, 'providerType' | 'sourceUri' | 'relativePath'>,
-): string | null {
-  const providerType = item.providerType?.trim().toLowerCase();
-  if (!providerType || providerType === 'local') return null;
-  const parsed = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
-  const rawPath = parsed?.relativePath ?? item.relativePath;
-  if (!rawPath) return null;
-  const clean = stripLocalCloudCachePrefix(rawPath);
-  if (!clean) return null;
-  let label = parsed?.accountLabel ?? '';
-  if (providerType === 'webdav') label = label.split('~')[0] ?? label;
-  return `${providerType}:${label}:${clean}`;
 }
 
 function renderSourceIcon(providerType: string | undefined) {
@@ -548,18 +538,47 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       statesList.map((s) => [s.pathHash, s])
     );
 
-    const matchedIndexBookIds = new Set<string>();
+    const resolveAccount = createHistoryAccountResolver([...cachedList, ...idxList],
+      getConnectionStore().getBookSourceProviders());
+    const canonicalHistoryKey = (item: UnifiedHistoryItem): string | undefined => {
+      if (!item.providerType || item.providerType === 'local') return;
+      const account = resolveAccount(item.sourceUri) ?? item.sourceId;
+      const uri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
+      const path = uri?.relativePath ?? item.relativePath;
+      if (!account || !path) return;
+      const outer = stripLocalCloudCachePrefix(path).split('::')[0];
+      return JSON.stringify([item.providerType, account, outer, item.archiveInnerPath]);
+    };
+    const indexByMember = new Map<string | undefined, ProgressIndexEntry[]>();
+    for (const entry of idxList) {
+      const member = historyArchiveMember(entry);
+      const entries = indexByMember.get(member) ?? [];
+      entries.push(entry);
+      indexByMember.set(member, entries);
+    }
+    const matchedIndexEntries = new Set<ProgressIndexEntry>();
     const merged: UnifiedHistoryItem[] = [];
 
     for (const book of cachedList) {
       const localState = stateByHash.get(book.pathHash);
+      const member = historyArchiveMember(book);
+      const bookUri = book.sourceUri ? parseSourceUri(book.sourceUri) : null;
+      const account = resolveAccount(book.sourceUri);
+      const candidateEntries = indexByMember.get(member) ?? [];
+      const bookHash = book.contentHash?.trim().toLowerCase();
       const matched =
-        idxList.length > 0
-          ? matchBookIdentity(idxList, {
+        candidateEntries.length > 0
+          ? matchBookIdentity(bookUri?.providerType === 'webdav' && account
+            ? candidateEntries.filter(entry => {
+              if (bookHash && entry.contentHash.trim().toLowerCase() === bookHash) return true;
+              const otherUri = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
+              return otherUri?.providerType !== 'webdav' || account === resolveAccount(entry.sourceUri);
+            })
+            : candidateEntries, {
               contentHash: book.contentHash,
               providerHash: book.providerHash,
               providerHashKey: book.sourceId,
-              pathOrUri: book.sourceUri ?? book.relativePath,
+              pathOrUri: member ? book.relativePath : book.sourceUri ?? book.relativePath,
               fileName: book.fileName,
               title: book.title,
               author: book.authors[0],
@@ -567,7 +586,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           : null;
       const syncedEntry = matched?.entry;
       if (syncedEntry) {
-        matchedIndexBookIds.add(syncedEntry.bookId);
+        matchedIndexEntries.add(syncedEntry);
       }
 
       const localPct = localState?.percent ?? 0;
@@ -601,6 +620,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         bookId: book.syncBookId ?? syncedEntry?.bookId,
         sourceId: book.sourceId,
         sourceUri: book.sourceUri ?? syncedEntry?.sourceUri,
+        archiveInnerPath: member,
         relativePath: book.relativePath,
         fileName: book.fileName,
         providerType: resolvedProviderType,
@@ -608,18 +628,22 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     }
 
     // Merge cloud-only / uncached history entries directly from progress-index.json.gz
-    const cloudByBookId = new Map<string, UnifiedHistoryItem>();
+    const cloudHistory: UnifiedHistoryItem[] = [];
     for (const idx of idxList) {
-      if (matchedIndexBookIds.has(idx.bookId) || cloudByBookId.has(idx.bookId)) continue;
+      if (matchedIndexEntries.has(idx)) continue;
       const parsedUri = idx.sourceUri ? parseSourceUri(idx.sourceUri) : null;
-      const cleanRelPath = parsedUri
+      const member = historyArchiveMember(idx);
+      const rawRelPath = parsedUri
         ? stripLocalCloudCachePrefix(parsedUri.relativePath)
         : idx.pathSuffix
           ? stripLocalCloudCachePrefix(idx.pathSuffix)
           : undefined;
-      const displayFileName = cleanRelPath?.split('/').pop()?.trim() || idx.fileName;
-      cloudByBookId.set(idx.bookId, {
-        key: `cloud:${idx.bookId}`,
+      const cleanRelPath = member && rawRelPath
+        ? `${rawRelPath.split('::')[0]}::${member}`
+        : rawRelPath;
+      const displayFileName = (member ?? cleanRelPath)?.split('/').pop()?.trim() || idx.fileName;
+      cloudHistory.push({
+        key: `cloud:${idx.bookId}${member ? `::${member}` : ''}`,
         title: idx.title || displayFileName,
         author: idx.author,
         format: inferFormatFromName(displayFileName, idx.format),
@@ -633,7 +657,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         bookId: idx.bookId,
         sourceId: idx.sourceId,
         sourceUri: idx.sourceUri,
-        archiveInnerPath: idx.archiveInnerPath,
+        archiveInnerPath: member,
         relativePath: cleanRelPath,
         fileName: displayFileName,
         providerType:
@@ -645,7 +669,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       });
     }
 
-    const combined = [...merged, ...cloudByBookId.values()].sort(
+    const combined = [...merged, ...cloudHistory].sort(
       (a, b) => b.lastReadAt - a.lastReadAt
     );
     // The same book opened from two sources (e.g. WebDAV + OneDrive), or cached
@@ -668,8 +692,11 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     combined.forEach((item, idx) => {
       const keys: string[] = [];
       const hash = item.contentHash?.trim().toLowerCase();
-      if (hash) keys.push(`h:${hash}`);
-      if (item.bookId) keys.push(`id:${item.bookId}`);
+      // Older FB2/EPUB entries can carry the hash of the entire ZIP and
+      // even the same sync ID. Neither identifies a particular member.
+      if (hash) keys.push(JSON.stringify(['hash', hash, item.archiveInnerPath]));
+      const account = item.providerType === 'webdav' ? resolveAccount(item.sourceUri) : undefined;
+      if (item.bookId) keys.push(JSON.stringify(['id', item.bookId, item.archiveInnerPath, account]));
       const canonical = canonicalHistoryKey(item);
       if (canonical) keys.push(`p:${canonical}`);
       for (const key of keys) {
@@ -683,41 +710,47 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         }
       }
     });
-    const deduped: UnifiedHistoryItem[] = [];
-    const rowByRoot = new Map<number, UnifiedHistoryItem>();
+    const copiesByRoot = new Map<number, UnifiedHistoryItem[]>();
     combined.forEach((item, idx) => {
       const root = findRoot(idx);
-      const existing = rowByRoot.get(root);
-      if (!existing) {
-        rowByRoot.set(root, item);
-        deduped.push(item);
-        return;
-      }
-      // Preserve per-copy paths/IDs before combining the badges and cached fallback.
-      (existing.copies ??= [{ ...existing }]).push(item);
-      existing.isPinned = existing.isPinned || item.isPinned;
-      existing.isCached = existing.isCached || item.isCached;
-      if (!existing.fileSize || (item.localBook?.fileSize && !existing.localBook)) {
-        existing.fileSize = item.fileSize;
-      }
-      if (!existing.localBook && item.localBook) existing.localBook = item.localBook;
-      // Display fields (size, opened copy) should come from the copy whose
-      // edition matches the synced index entry, even when an older-edition
-      // copy was opened more recently and therefore won the row.
-      const targetHash = (existing.syncedContentHash ?? item.syncedContentHash)?.trim().toLowerCase();
-      if (targetHash) {
-        if (!existing.syncedContentHash && item.syncedContentHash) {
-          existing.syncedContentHash = item.syncedContentHash;
-        }
-        const existingHash = existing.contentHash?.trim().toLowerCase();
-        const itemHash = item.contentHash?.trim().toLowerCase();
-        if (existingHash !== targetHash && itemHash === targetHash) {
-          existing.contentHash = item.contentHash;
-          if (item.fileSize) existing.fileSize = item.fileSize;
-          if (item.localBook) existing.localBook = item.localBook;
-        }
-      }
+      const copies = copiesByRoot.get(root);
+      if (copies) copies.push(item);
+      else copiesByRoot.set(root, [item]);
     });
+    const deduped: UnifiedHistoryItem[] = [];
+    for (const copies of copiesByRoot.values()) {
+      const recent = copies[0]!;
+      if (copies.length === 1) {
+        deduped.push(recent);
+        continue;
+      }
+      const targetHash = copies.find(copy => copy.syncedContentHash)?.syncedContentHash?.trim().toLowerCase();
+      const cached = copies.filter(copy => copy.localBook);
+      let edition = cached.find(copy => targetHash && copy.contentHash?.trim().toLowerCase() === targetHash)
+        ?? cached[0] ?? recent;
+      const editionPath = canonicalHistoryKey(edition);
+      // When both editions have their own synced entry, its hash alone says
+      // nothing about which file is newer. Check file metadata and the text
+      // around the saved position only for cached copies of the same path.
+      for (const candidate of cached) {
+        if (!editionPath || canonicalHistoryKey(candidate) !== editionPath || !edition.localBook || !candidate.localBook
+          || edition.contentHash === candidate.contentHash) continue;
+        const state = stateByHash.get(edition.localBook.pathHash);
+        if (await isNewerBookEdition(edition.localBook, candidate.localBook, state).catch(() => false)) {
+          edition = candidate;
+        }
+      }
+      deduped.push({
+        ...recent,
+        copies,
+        isPinned: copies.some(copy => copy.isPinned),
+        isCached: cached.length > 0,
+        contentHash: edition.contentHash,
+        fileSize: edition.fileSize ?? recent.fileSize,
+        localBook: edition.localBook,
+      });
+    }
+    if (seq !== refreshSeqRef.current) return;
     setHistoryItems(deduped);
     void cacheMgr.getStorageBreakdown().then((breakdown) => {
       if (seq === refreshSeqRef.current) setStorageBreakdown(breakdown);
@@ -948,7 +981,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       const res = await engine.syncNow({ forcePull: true, fullPush: true });
       await refreshLibrary();
       if (res.outcome === 'synced') {
-        if (res.syncedBooks > 0 || res.pulledBooks > 0) {
+        if (res.failedBookUpdates) {
+          showToast(t('reader.bookUpdatesPending', { count: res.failedBookUpdates }));
+        } else if (res.syncedBooks > 0 || res.pulledBooks > 0) {
           showToast(
             t('library.syncSummaryToast', {
               uploaded: res.syncedBooks,
@@ -977,7 +1012,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     intent: OpenIntent,
     sourceProvider: BookSourceProvider,
     entry: CloudFileEntry,
-    options?: { cacheOnly?: boolean; pinAfterCache?: boolean }
+    options?: { cacheOnly?: boolean; pinAfterCache?: boolean; preferredMember?: BookMetadata; archiveInnerPath?: string }
   ) => {
     if (!intent.current()) return;
     try {
@@ -987,6 +1022,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
         entry,
         zipCodepage,
         pinAfterCache: options?.pinAfterCache,
+        preferredMember: options?.preferredMember,
+        archiveInnerPath: options?.archiveInnerPath,
         syncEngine: getCloudSyncEngine(),
         signal: intent.signal,
         onDownloadProgress: (dl) => {
@@ -1069,17 +1106,17 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
       const provider = await resolveProviderForCloudItem(item);
       if (!intent.current()) return;
       if (provider) {
-        const path = stripLocalCloudCachePrefix(item.relativePath);
+        const path = stripLocalCloudCachePrefix(item.relativePath).split('::')[0]!;
         const liveMeta = await probeCloudMetadata(provider, path);
         if (!intent.current()) return;
         await openCloudEntry(intent, provider, liveMeta ?? {
           id: item.bookId ?? path,
-          name: item.fileName,
+          name: item.archiveInnerPath ? path.split('/').pop() || item.fileName : item.fileName,
           relativePath: path,
           isFolder: false,
           size: item.fileSize ?? 0,
           mtime: item.lastReadAt,
-        }, { cacheOnly: pinAfterImport, pinAfterCache: pinAfterImport });
+        }, { cacheOnly: pinAfterImport, pinAfterCache: pinAfterImport, archiveInnerPath: item.archiveInnerPath });
         return;
       }
     }
@@ -1111,7 +1148,9 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           const liveMeta = await probeCloudMetadata(provider, outerPath);
           if (!intent.current()) return;
           if (liveMeta && !liveMeta.isFolder && hasRemoteBookVersionChanged(cached, liveMeta)) {
-            await openCloudEntry(intent, provider, liveMeta);
+            await openCloudEntry(intent, provider, liveMeta, {
+              preferredMember: cached.archiveInnerPath ? cached : undefined,
+            });
             return;
           }
         }
@@ -1638,22 +1677,34 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           }}
           onRemoveFromHistory={async () => {
             const copies = contextItem.copies ?? [contextItem];
+            const retainedIds = new Set(historyItems
+              .filter(item => item.key !== contextItem.key)
+              .flatMap(item => (item.copies ?? [item]).map(historyBookId))
+              .filter((id): id is string => id !== undefined));
             for (const copy of copies) {
-              if (copy.localBook) await cache.removeFromHistory(copy.localBook.pathHash);
+              if (copy.localBook) {
+                const id = historyBookId(copy);
+                await cache.removeFromHistory(copy.localBook.pathHash, {
+                  preserveIndexEntry: Boolean(id && retainedIds.has(id)),
+                });
+              }
             }
             const syncEngine = getCloudSyncEngine();
             const removed = new Set<string>();
             for (const copy of copies) {
-              const effectiveBookId = copy.bookId ?? copy.localBook?.syncBookId ?? (copy.localBook
-                ? `bk_${(copy.localBook.contentHash || copy.localBook.pathHash).slice(0, 24)}`
-                : undefined);
+              const effectiveBookId = historyBookId(copy);
+              if (effectiveBookId && retainedIds.has(effectiveBookId)) continue;
               if (effectiveBookId && removed.has(effectiveBookId)) continue;
               if (effectiveBookId) removed.add(effectiveBookId);
+              const sourceUri = copy.archiveInnerPath ? undefined : copy.sourceUri;
+              const pathSuffix = isLocalOriginItem(copy) && !sourceUri && copy.relativePath
+                ? normalizePathSuffix(copy.relativePath)
+                : undefined;
               if (syncEngine) {
                 await syncEngine.removeBookFromHistory({
                   bookId: effectiveBookId,
-                  sourceUri: copy.localBook?.archiveInnerPath ? undefined : copy.sourceUri,
-                  pathSuffix: copy.relativePath,
+                  sourceUri,
+                  pathSuffix,
                   pathHash: copy.localBook?.pathHash,
                 });
               } else {
@@ -1668,10 +1719,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                 }).catch(() => {});
                 await removeLocalProgressIndexEntries({
                   bookId: effectiveBookId,
-                  sourceUri: copy.localBook?.archiveInnerPath ? undefined : copy.sourceUri,
-                  pathSuffix: copy.relativePath
-                    ? normalizePathSuffix(copy.relativePath)
-                    : undefined,
+                  sourceUri,
+                  pathSuffix,
                 });
               }
             }

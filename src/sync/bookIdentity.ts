@@ -1,4 +1,5 @@
-import { stripSourceUriPrefix } from '@/storage/providers';
+import { historyArchiveMember, createHistoryAccountResolver } from './historySource';
+import { parseSourceUri, stripSourceUriPrefix } from '@/storage/providers';
 import type { BookmarkItem, ReadingAnchor } from '@/types/book';
 
 export const FULL_CONTENT_HASH_THRESHOLD_BYTES = 256 * 1024;
@@ -337,6 +338,13 @@ export function matchBookIdentity(
 ): BookIdentityMatchResult | null {
   if (entries.length === 0) return null;
 
+  // Legacy ZIP records can share the container hash across different books.
+  const member = query.archiveInnerPath;
+  if (member) entries = entries.filter(entry => {
+    const other = historyArchiveMember(entry);
+    return other === undefined || other === member;
+  });
+
   // Priority 1: Exact contentHash match
   const normalizedContentHash = query.contentHash?.trim().toLowerCase();
   if (normalizedContentHash) {
@@ -353,15 +361,15 @@ export function matchBookIdentity(
     }
   }
 
-  const archiveInnerPath = query.archiveInnerPath;
-  const candidates = archiveInnerPath
-    ? entries.filter(entry => {
-        if (entry.archiveInnerPath) return entry.archiveInnerPath === archiveInnerPath;
-        const path = entry.sourceUri || entry.pathSuffix || '';
-        const memberAt = path.indexOf('::');
-        return memberAt >= 0 && path.slice(memberAt + 2) === archiveInnerPath;
-      })
-    : entries;
+  const source = query.pathOrUri ? parseSourceUri(query.pathOrUri) : null;
+  let candidates = member ? entries.filter(entry => historyArchiveMember(entry) === member) : entries;
+  if (source?.providerType === 'webdav' && source.accountLabel) {
+    const account = createHistoryAccountResolver([...candidates, source]);
+    candidates = candidates.filter(entry => {
+      const other = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
+      return other?.providerType !== 'webdav' || account(entry.sourceUri) === account(source.sourceUri);
+    });
+  }
 
   // Priority 1b: Provider content hash match (download-free cloud matching, handles renames/moves)
   if (query.providerHash?.trim()) {
