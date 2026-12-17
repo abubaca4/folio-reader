@@ -3,9 +3,16 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Offline edition, history and cache fixes verified (0.52.4). No pending steps.
+- **Active Task**: Prepare the UI redesign proposal for review against 0.52.4. Implementation awaits approval.
 
 ## Active Work Plan (File-Level)
+
+- [x] Plan the library, offline downloads, desktop navigation and settings redesign.
+  - [x] `PROGRESS.md` — check the baseline and preserve completed work.
+  - [x] [UI redesign proposal](docs/ui-redesign.md) — document feasibility, proposed commits, acceptance checks and decisions.
+  - [x] `PROGRESS.md` — record verification and the approval handoff.
+  - Documentation only. Typecheck, 503 tests in 44 files, production build (276.15 kB raw, 78.63 kB gzip startup), proposal links and diff checks passed. No UI changes to exercise in a browser.
+  - Next step is user review of the four proposed choices. Wait for explicit implementation instructions before starting step 1.
 
 - [x] Preserve the previous payload until a replacement parses and retain valid reading state.
   - [x] `src/sync/cloudBookLoader.ts`, parser and storage helpers — stage downloads and preserve archive selection.
