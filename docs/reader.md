@@ -166,7 +166,9 @@ intact and the link still opens correctly.
   results on cancellation, route changes and unmount.
 - In the [cloud browser](../src/components/library/CloudBrowserView.tsx), keep
   the path in hash history. Back ascends one folder and returns to Recent at
-  root. Preserve updated and resumable badges. Show management actions only
+  root. The Library button takes the place of Menu on the bottom bar and
+  returns directly to Recent from any folder. Recent restores the Menu button.
+  Preserve updated and resumable badges. Show management actions only
   for writable connections. Open actions in a separate dialog without resizing
   rows. Confirm deletion and invalidate affected listings and catalog entries.
 - Search filenames by default. Metadata search uses the opt-in [catalog](cloud-sync.md).

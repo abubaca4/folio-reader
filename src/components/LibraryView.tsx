@@ -1,5 +1,5 @@
 import { Fragment, type ComponentChildren } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
   CloudIcon,
@@ -366,10 +366,16 @@ export interface LibraryViewProps {
   openMenuSeq?: number;
   /** True when rendered inside App shell that already renders bottom-bar Menu button */
   hasBottomMenuButton?: boolean;
+  /** Publishes the one-step exit while an active cloud source is shown. */
+  onCloudExitChange?: (exit: (() => void) | null) => void;
   children?: ComponentChildren;
 }
 
-export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: LibraryViewProps) {
+export function LibraryView({
+  openMenuSeq = 0,
+  hasBottomMenuButton = false,
+  onCloudExitChange,
+}: LibraryViewProps) {
   const { t } = useI18n();
   const [connState] = useCloudConnections();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1203,6 +1209,13 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
   const handleLibraryRefresh = useCallback(() => {
     void refreshLibrary();
   }, [refreshLibrary]);
+
+  const canExitCloud = activeCloudProvider !== null;
+  useLayoutEffect(() => {
+    if (!canExitCloud || !onCloudExitChange) return;
+    onCloudExitChange(closeCloudBrowser);
+    return () => onCloudExitChange(null);
+  }, [canExitCloud, closeCloudBrowser, onCloudExitChange]);
 
   const handleOpenActiveCloudBook = useCallback(
     (entry: CloudFileEntry) => {

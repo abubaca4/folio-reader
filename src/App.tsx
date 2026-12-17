@@ -125,6 +125,10 @@ export function App({
   const [hasCachedBook, setHasCachedBook] = useState(false);
   const [customAssetsRev, setCustomAssetsRev] = useState(0);
   const [libraryMenuSeq, setLibraryMenuSeq] = useState(0);
+  const [exitCloud, setExitCloud] = useState<(() => void) | null>(null);
+  const handleCloudExitChange = useCallback((exit: (() => void) | null) => {
+    setExitCloud(() => exit);
+  }, []);
   const [isGlobalDragging, setIsGlobalDragging] = useState(false);
   const [globalDropBusyLabel, setGlobalDropBusyLabel] = useState<string | null>(null);
   const [globalDropError, setGlobalDropError] = useState<string | null>(null);
@@ -650,7 +654,11 @@ export function App({
         )}
 
         {route.name === 'library' && (
-          <LazyLibraryView openMenuSeq={libraryMenuSeq} hasBottomMenuButton />
+          <LazyLibraryView
+            openMenuSeq={libraryMenuSeq}
+            hasBottomMenuButton
+            onCloudExitChange={handleCloudExitChange}
+          />
         )}
 
         {route.name === 'reader' && (
@@ -730,7 +738,7 @@ export function App({
           onTouchEnd={handleTopbarTouchEnd}
         >
           <div class="reader-bottom-bar-left">
-            {route.name === 'library' ? (
+            {route.name === 'library' && !exitCloud ? (
               <button
                 type="button"
                 class="nav-btn bar-icon-btn"
@@ -754,7 +762,8 @@ export function App({
                 title={t('nav.library')}
                 onClick={(e) => {
                   (e.currentTarget as HTMLButtonElement).blur();
-                  navigateTo({ name: 'library' });
+                  if (route.name === 'library' && exitCloud) exitCloud();
+                  else navigateTo({ name: 'library' });
                 }}
               >
                 <LibraryIcon className="bar-icon" />

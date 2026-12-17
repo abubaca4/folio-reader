@@ -18,6 +18,8 @@ import { SettingsView } from '@/components/SettingsView';
 import { ingestFromOpfs } from '@/parsers/ingestService';
 import { clearPdfPasswords, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { getPlatform } from '@/platform';
+import { ConnectionStore, setConnectionStoreForTests } from '@/storage/connectionStore';
+import type { BookSourceProvider } from '@/storage/providers';
 import {
   applyRemoteSyncedSettings,
   clampCharsPerPage,
@@ -2309,6 +2311,78 @@ describe('reader metrics, anchoring, search & settings', () => {
     } finally {
       render(null, host);
       host.remove();
+    }
+  });
+
+  it('replaces Menu with Library in nested cloud folders and restores it on exit', async () => {
+    const originalUrl = window.location.href;
+    const previousStore = getConnectionStore();
+    const entries = new Map<string, string>();
+    const store = new ConnectionStore({
+      storage: {
+        getItem: (key) => entries.get(key) ?? null,
+        setItem: (key, value) => { entries.set(key, value); },
+        removeItem: (key) => { entries.delete(key); },
+      },
+    });
+    const sourceId = 'webdav:cloud-exit';
+    store.upsertWebDavConnection({ sourceId, baseUrl: 'https://dav.test/dav' });
+    const rootEntries = [
+      { id: 'author', name: 'Author', relativePath: 'Author', isFolder: true, size: 0, mtime: 100 },
+    ];
+    let finishNested!: (entries: typeof rootEntries) => void;
+    const pendingNested = new Promise<typeof rootEntries>((resolve) => { finishNested = resolve; });
+    const listDirectory = vi.fn(async (path: string) => path === '' ? rootEntries : pendingNested);
+    const provider: BookSourceProvider = {
+      sourceId,
+      providerType: 'webdav',
+      displayName: 'Test WebDAV',
+      isAuthenticated: async () => true,
+      authenticate: async () => {},
+      logout: async () => {},
+      listDirectory,
+      getFileMeta: async () => null,
+      downloadFileStream: async () => new ReadableStream(),
+    };
+    vi.spyOn(store, 'getBookSourceProvider').mockReturnValue(provider);
+    setConnectionStoreForTests(store);
+    const nestedHash = '#/cloud/webdav%3Acloud-exit?path=Author%2FSeries%2FVolume';
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const find = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+
+    try {
+      window.history.replaceState(null, '', nestedHash);
+      render(h(App, { needRefresh: false }), host);
+      await vi.waitFor(() => {
+        expect(find('cloud-browser-view')).not.toBeNull();
+        expect(find('bottom-nav-library')).not.toBeNull();
+        expect(find('library-menu-btn')).toBeNull();
+        expect(listDirectory).toHaveBeenCalledWith('Author/Series/Volume');
+      });
+      find('bottom-nav-library')!.click();
+      await vi.waitFor(() => {
+        expect(window.location.hash).toBe('#/library');
+        expect(find('cloud-browser-view')).toBeNull();
+        expect(find('library-menu-btn')).not.toBeNull();
+        expect(find('bottom-nav-library')).toBeNull();
+      });
+      expect(listDirectory.mock.calls).toEqual([['Author/Series/Volume']]);
+      finishNested(rootEntries);
+      await pendingNested;
+      expect(find('cloud-browser-view')).toBeNull();
+
+      find(`quick-source-${sourceId}`)!.click();
+      await vi.waitFor(() => expect(find('cloud-folder-Author')).not.toBeNull());
+      expect(find('bottom-nav-library')).not.toBeNull();
+      window.history.replaceState(null, '', '#/library');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      await vi.waitFor(() => expect(find('library-menu-btn')).not.toBeNull());
+    } finally {
+      render(null, host);
+      host.remove();
+      setConnectionStoreForTests(previousStore);
+      window.history.replaceState(null, '', originalUrl);
     }
   });
 

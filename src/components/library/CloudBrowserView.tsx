@@ -517,6 +517,7 @@ export function CloudBrowserView({
 
       try {
         const live = await activeSource.listDirectory(normalized);
+        if (loadSeqRef.current !== seq) return null;
         const filtered = filterSupportedEntries(live);
         await putCachedDirectoryListing(
           activeSourceId,
@@ -555,6 +556,8 @@ export function CloudBrowserView({
     const client = new CloudSearchWorkerClient();
     searchWorkerRef.current = client;
     return () => {
+      loadSeqRef.current += 1;
+      bfsAbortRef.current?.abort();
       client.dispose();
       if (searchWorkerRef.current === client) {
         searchWorkerRef.current = null;

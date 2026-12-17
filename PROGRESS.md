@@ -12,7 +12,8 @@ Each step includes tests, relevant guides, localization, version files and Firef
   - Typecheck, watchdog tests and build passed. Firefox MCP verified two-line titles and menu with pin action, RU/EN mobile and desktop.
 - [x] 2. LibraryView — pinned history
   - Typecheck, watchdog tests and build passed. Firefox MCP verified two pinned books before a newer ordinary book in both layouts and locales.
-- [ ] 3. App, LibraryView — cloud exit
+- [x] 3. App, LibraryView — cloud exit
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified mock WebDAV parent navigation and one-tap library exit, RU/EN mobile and desktop.
 - [ ] 4. LibraryView, SettingsView, reader dialogs — safe deletion
 - [ ] 5. ReaderBars, ReaderView — desktop seek
 - [ ] 6. SettingsView, app.css — mobile sections
