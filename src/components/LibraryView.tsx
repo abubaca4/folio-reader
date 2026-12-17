@@ -1,4 +1,4 @@
-import type { ComponentChildren } from 'preact';
+import { Fragment, type ComponentChildren } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
@@ -1228,7 +1228,18 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
     [activeCloudProvider, refreshLibrary]
   );
 
-  const visibleHistoryItems = historyItems.slice(0, visibleCount);
+  const { pinnedHistoryCount, orderedHistoryItems } = useMemo(() => {
+    const pinned: UnifiedHistoryItem[] = [];
+    const other: UnifiedHistoryItem[] = [];
+    for (const item of historyItems) {
+      (item.isPinned ? pinned : other).push(item);
+    }
+    return {
+      pinnedHistoryCount: pinned.length,
+      orderedHistoryItems: pinned.length > 0 ? [...pinned, ...other] : historyItems,
+    };
+  }, [historyItems]);
+  const visibleHistoryItems = orderedHistoryItems.slice(0, visibleCount);
   const hasMoreHistoryItems = visibleCount < historyItems.length;
 
   useEffect(() => {
@@ -1447,11 +1458,18 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           ) : (
             <>
               <ul class="book-list" data-testid="cached-books-list">
-                {visibleHistoryItems.map((item) => {
+                {visibleHistoryItems.map((item, index) => {
                 const dateText = formatShortDate(item.lastReadAt);
                 return (
+                  <Fragment key={item.key}>
+                  {pinnedHistoryCount > 0 && (index === 0 || index === pinnedHistoryCount) && (
+                    <li role="presentation">
+                      <h2 class="recent-group-heading">
+                        {index === 0 ? t('library.recentPinned') : t('library.recentOther')}
+                      </h2>
+                    </li>
+                  )}
                   <li
-                    key={item.key}
                     class="book-row book-row-clickable recent-book-row"
                     data-testid={
                       item.localBook ? `book-row-${item.localBook.pathHash}` : `book-row-${item.key}`
@@ -1604,6 +1622,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                       </button>
                     </div>
                   </li>
+                  </Fragment>
                 );
               })}
               </ul>

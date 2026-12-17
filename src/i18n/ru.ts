@@ -80,6 +80,8 @@ export const ru: Record<TranslationKey, string> = {
   'library.openSelected': 'Открыть выбранную',
   'library.cancelArchive': 'Отмена',
   'library.recentTitle': 'Недавние книги',
+  'library.recentPinned': 'Закреплённые',
+  'library.recentOther': 'Остальные',
   'library.emptyRecent': 'История чтения пока пуста. Откройте «Меню» для выбора файла или облака, либо перетащите книги сюда.',
   'library.clearShort': 'Очистить',
   'library.openFromFile': 'Открыть с устройства',

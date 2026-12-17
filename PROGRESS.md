@@ -10,7 +10,8 @@
 Each step includes tests, relevant guides, localization, version files and Firefox MCP verification. Resume at the first unchecked item.
 - [x] 1. LibraryView, BookContextMenu, app.css — mobile titles
   - Typecheck, watchdog tests and build passed. Firefox MCP verified two-line titles and menu with pin action, RU/EN mobile and desktop.
-- [ ] 2. LibraryView — pinned history
+- [x] 2. LibraryView — pinned history
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified two pinned books before a newer ordinary book in both layouts and locales.
 - [ ] 3. App, LibraryView — cloud exit
 - [ ] 4. LibraryView, SettingsView, reader dialogs — safe deletion
 - [ ] 5. ReaderBars, ReaderView — desktop seek

@@ -433,6 +433,13 @@
   cursor: pointer;
 }
 
+.recent-group-heading {
+  margin: 2px 0 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
 .recent-book-open .book-row-title {
   display: block;
 }

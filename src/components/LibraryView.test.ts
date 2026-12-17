@@ -234,6 +234,58 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(button('book-info-panel')).toBeNull();
   });
 
+  it('shows pinned books before ordinary history and preserves reading order in each section', async () => {
+    for (let index = 0; index < 41; index += 1) {
+      await putBookMetadata(makeBook({
+        pathHash: `ordinary-${index}`,
+        lastOpenedAt: 100 + index,
+      }));
+    }
+    await putBookMetadata(makeBook({ pathHash: 'pin-older', isPinned: true, lastOpenedAt: 10 }));
+    await putBookMetadata(makeBook({ pathHash: 'pin-newer', isPinned: true, lastOpenedAt: 20 }));
+
+    const rows = () => Array.from(host.querySelectorAll('[data-testid^="book-row-"]'))
+      .map(row => row.getAttribute('data-testid'));
+    const headings = () => Array.from(host.querySelectorAll('.recent-group-heading'))
+      .map(heading => heading.textContent);
+    const renderLibrary = async () => {
+      render(h(LibraryView, {}), host);
+      await vi.waitFor(() => expect(rows()).toHaveLength(40));
+    };
+
+    await renderLibrary();
+    expect(rows().slice(0, 4)).toEqual([
+      'book-row-pin-newer', 'book-row-pin-older', 'book-row-ordinary-40', 'book-row-ordinary-39',
+    ]);
+    expect(headings()).toEqual(['Pinned', 'Other books']);
+
+    // Refresh after reads in both groups. Each moves inside its own section.
+    await putBookState({ pathHash: 'ordinary-0', updatedAt: 200, percent: 5 });
+    await putBookState({ pathHash: 'pin-older', updatedAt: 300, percent: 8 });
+    render(null, host);
+    await renderLibrary();
+    expect(rows().slice(0, 4)).toEqual([
+      'book-row-pin-older', 'book-row-pin-newer', 'book-row-ordinary-0', 'book-row-ordinary-40',
+    ]);
+
+    for (const hash of ['pin-older', 'pin-newer']) {
+      host.querySelector<HTMLButtonElement>(`[data-testid="context-btn-${hash}"]`)!.click();
+      const unpin = await vi.waitFor(() => {
+        const button = host.querySelector<HTMLButtonElement>('[data-testid="ctx-toggle-pin"]');
+        expect(button?.textContent).toContain('Unpin');
+        return button!;
+      });
+      unpin.click();
+      await vi.waitFor(() => {
+        expect(host.querySelector(`[data-testid="book-row-${hash}"] .badge-pinned`)).toBeNull();
+      });
+    }
+    expect(headings()).toEqual([]);
+    expect(rows().slice(0, 3)).toEqual([
+      'book-row-pin-older', 'book-row-ordinary-0', 'book-row-ordinary-40',
+    ]);
+  });
+
   it.each([
     { savedLabel: 'old-account', sourceId: 'webdav:default', configuredUsers: ['new-account'] },
     { savedLabel: 'old-account~old-server.example', sourceId: 'webdav:default', configuredUsers: ['old-account'] },

@@ -78,6 +78,8 @@ export const en = {
   'library.openSelected': 'Open selected',
   'library.cancelArchive': 'Cancel',
   'library.recentTitle': 'Recent Books',
+  'library.recentPinned': 'Pinned',
+  'library.recentOther': 'Other books',
   'library.emptyRecent': 'No books in history yet. Open Menu to choose a local file or cloud folder, or drag & drop files here.',
   'library.clearShort': 'Clear',
   'library.openFromFile': 'Open from file',

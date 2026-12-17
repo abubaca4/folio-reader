@@ -155,6 +155,8 @@ intact and the link still opens correctly.
   an expanded chapter list, or the same chapters with a newer server timestamp.
   Pin one cached copy for offline access.
   Unpin, cache removal and history removal apply to the whole displayed group.
+  Show pinned books first under a separate heading. Use the same last-read
+  order in both sections and hide the headings when no books are pinned.
 - A row opens the book. If an uncached book lacks a source binding, offer
   device or cloud lookup with a target hint, or go straight to the file picker
   when no source is connected. Long-press, right-click, the keyboard and the
