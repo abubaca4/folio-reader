@@ -16,7 +16,8 @@ Each step includes tests, relevant guides, localization, version files and Firef
   - Typecheck, watchdog tests and build passed. Firefox MCP verified mock WebDAV parent navigation and one-tap library exit, RU/EN mobile and desktop.
 - [x] 4. LibraryView, SettingsView, reader dialogs — safe deletion
   - Typecheck, watchdog tests and build passed. Firefox MCP verified cancel focus, Back, actual removal of one synthetic book, bookmark and reset cancellation. Full suite 506 passed.
-- [ ] 5. ReaderBars, ReaderView — desktop seek
+- [x] 5. ReaderBars, ReaderView — desktop seek
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified desktop drag, preview and Esc, narrow screen unchanged, RU/EN.
 - [ ] 6. SettingsView, app.css — mobile sections
 - [ ] 7. SettingsView, settingsStore — draft editors
 - [ ] 8. LibraryView, storage — offline tree

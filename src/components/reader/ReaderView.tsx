@@ -1416,6 +1416,7 @@ export function ReaderView({
               globalPercent={currentPercent}
               showTicks={!noSections && !fixedPages}
               onClick={() => setShowJump(true)}
+              onSeek={isMobileViewport ? undefined : (pct) => jumpToLocation(globalPercentToLocation(metrics, pct))}
             />
           )}
 

@@ -11,6 +11,7 @@ import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
 import { FootnoteOverlay } from '@/components/reader/FootnoteOverlay';
 import { PaginatedView } from '@/components/reader/PaginatedView';
 import { JumpToModal } from '@/components/reader/JumpToModal';
+import { ChapterTickProgressBar } from '@/components/reader/ReaderBars';
 import * as chapterLoader from './chapterLoader';
 import { ReaderView, resolveDesktopExitFullscreenCompact } from '@/components/reader/ReaderView';
 import { TocModal } from '@/components/reader/TocModal';
@@ -2390,6 +2391,79 @@ describe('reader metrics, anchoring, search & settings', () => {
       host.remove();
       setConnectionStoreForTests(previousStore);
       window.history.replaceState(null, '', originalUrl);
+    }
+  });
+
+  it('previews desktop progress and seeks once on release while click and touch still open the dialog', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onSeek = vi.fn();
+    const onClick = vi.fn();
+    const metrics = buildChapterMetrics(makeMeta());
+    const mount = (canSeek: boolean) => render(h(ChapterTickProgressBar, {
+      metrics,
+      globalPercent: 25,
+      onClick,
+      onSeek: canSeek ? onSeek : undefined,
+    }), host);
+    try {
+      mount(true);
+      const bar = host.querySelector<HTMLButtonElement>('[data-testid="chapter-tick-progress-bar"]')!;
+      vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 0, 100, 8));
+      bar.setPointerCapture = vi.fn();
+      bar.hasPointerCapture = () => true;
+      bar.releasePointerCapture = vi.fn();
+      const pointer = (type: string, clientX: number, pointerType = 'mouse') => {
+        bar.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, pointerId: 1, isPrimary: true, pointerType, button: 0, clientX,
+        }));
+      };
+      const click = () => bar.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      const preview = () => bar.querySelector('.reader-progress-preview');
+
+      pointer('pointerdown', 42);
+      pointer('pointermove', 44);
+      expect(preview()).toBeNull();
+      pointer('pointermove', 70);
+      await vi.waitFor(() => expect(preview()?.textContent).toContain('50'));
+      expect(onSeek).not.toHaveBeenCalled();
+      pointer('pointerup', 150);
+      click();
+      expect(onSeek.mock.calls).toEqual([[100]]);
+      expect(onClick).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(preview()).toBeNull());
+
+      pointer('pointerdown', 42);
+      pointer('pointermove', 60);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      pointer('pointerup', 0);
+      click();
+      expect(onSeek).toHaveBeenCalledTimes(1);
+      expect(onClick).not.toHaveBeenCalled();
+
+      pointer('pointerdown', 42);
+      pointer('pointermove', 0);
+      pointer('pointerup', 0);
+      click();
+      expect(onSeek.mock.calls).toEqual([[100], [0]]);
+
+      pointer('pointerdown', 42, 'touch');
+      pointer('pointermove', 70, 'touch');
+      pointer('pointerup', 70, 'touch');
+      click();
+      expect(onSeek).toHaveBeenCalledTimes(2);
+      expect(onClick).toHaveBeenCalledTimes(1);
+
+      mount(false);
+      pointer('pointerdown', 42);
+      pointer('pointermove', 70);
+      pointer('pointerup', 70);
+      click();
+      expect(onSeek).toHaveBeenCalledTimes(2);
+      expect(onClick).toHaveBeenCalledTimes(2);
+    } finally {
+      render(null, host);
+      host.remove();
     }
   });
 

@@ -1512,6 +1512,7 @@
 .reader-progress-bar {
   position: relative;
   height: 8px;
+  padding: 0;
   margin: 0 calc(12px + var(--reader-safe-right, 0px)) 0 calc(12px + var(--reader-safe-left, 0px));
   border-radius: 999px;
   background: var(--color-surface-elevated);
@@ -1520,11 +1521,38 @@
   cursor: pointer;
 }
 
+.reader-progress-seekable::before {
+  content: "";
+  position: absolute;
+  inset: -10px 0 0;
+}
+
+.reader-progress-bar:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.reader-progress-preview {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 0.8rem var(--font-status, sans-serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .reader-progress-bar:only-child {
   margin-bottom: 6px;
 }
 
 .reader-progress-fill {
+  display: block;
   height: 100%;
   border-radius: 999px;
   background: var(--color-accent);
