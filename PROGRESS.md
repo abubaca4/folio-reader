@@ -3,15 +3,21 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Prepare the UI redesign proposal for review against 0.52.4. Implementation awaits approval.
+- **Active Task**: UI redesign plan approved against 0.52.4. Await explicit implementation request.
 
 ## Active Work Plan (File-Level)
+
+- [x] Record approved choices and library navigation additions without shipping UI changes.
+  - [x] `docs/ui-redesign.md` — pinned history ordering and one-tap return from cloud browsing.
+  - [x] `PROGRESS.md` — record checks and handoff.
+  - Documentation only. Typecheck, 503 tests in 44 files, production build (276.15 kB raw, 78.63 kB gzip startup) and diff checks passed.
+  - Proposed cloud navigation reuses the Menu slot for Library. Await explicit implementation request before step 1.
 
 - [x] Revise the UI plan after the first design review. No implementation requested.
   - [x] `docs/ui-redesign.md` — record approved library choices, offline folders, mobile-only settings and gesture research.
   - [x] `PROGRESS.md` — record checks and remaining design choices.
   - Typecheck, 503 tests in 44 files, production build (276.15 kB raw, 78.63 kB gzip startup), relative links and diff checks passed. Gesture behavior still needs device testing during implementation.
-  - Next review covers mixed-source folders, numeric controls and button order. Desktop settings stay as-is. Await implementation request.
+  - Mixed-source folders, numeric controls and button order accepted. Desktop settings stay as-is.
 
 - [x] Plan the library, offline downloads, desktop navigation and settings redesign.
   - [x] `PROGRESS.md` — check the baseline and preserve completed work.
