@@ -7,12 +7,18 @@
 
 ## Active Work Plan (File-Level)
 
+- [x] Revise the UI plan after the first design review. No implementation requested.
+  - [x] `docs/ui-redesign.md` — record approved library choices, offline folders, mobile-only settings and gesture research.
+  - [x] `PROGRESS.md` — record checks and remaining design choices.
+  - Typecheck, 503 tests in 44 files, production build (276.15 kB raw, 78.63 kB gzip startup), relative links and diff checks passed. Gesture behavior still needs device testing during implementation.
+  - Next review covers mixed-source folders, numeric controls and button order. Desktop settings stay as-is. Await implementation request.
+
 - [x] Plan the library, offline downloads, desktop navigation and settings redesign.
   - [x] `PROGRESS.md` — check the baseline and preserve completed work.
   - [x] [UI redesign proposal](docs/ui-redesign.md) — document feasibility, proposed commits, acceptance checks and decisions.
   - [x] `PROGRESS.md` — record verification and the approval handoff.
   - Documentation only. Typecheck, 503 tests in 44 files, production build (276.15 kB raw, 78.63 kB gzip startup), proposal links and diff checks passed. No UI changes to exercise in a browser.
-  - Next step is user review of the four proposed choices. Wait for explicit implementation instructions before starting step 1.
+  - Initial proposal submitted for review. Wait for explicit implementation instructions before starting step 1.
 
 - [x] Preserve the previous payload until a replacement parses and retain valid reading state.
   - [x] `src/sync/cloudBookLoader.ts`, parser and storage helpers — stage downloads and preserve archive selection.
