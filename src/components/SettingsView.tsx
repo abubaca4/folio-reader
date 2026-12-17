@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { mergeSettingsDraft, MobileSettingsPreview, SettingsRange } from '@/components/MobileSettingsEditor';
 import { type MobileSettingsGroup, useMobileSettingsMenu } from '@/components/MobileSettingsMenu';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { type LanguagePreference, useI18n } from '@/i18n';
@@ -43,6 +44,8 @@ import {
 import type {
   CacheLimitPreset,
   CustomAssetRecord,
+  DeviceLocalSettings,
+  ReaderSettings,
   FontStyleSettings,
   ReadingMode,
   TapZoneAction,
@@ -139,6 +142,7 @@ const TAP_ACTIONS: TapZoneAction[] = [
 function FontGroupEditor({
   title,
   testIdPrefix,
+  mobile,
   value,
   minSize,
   maxSize,
@@ -149,6 +153,7 @@ function FontGroupEditor({
 }: {
   title: string;
   testIdPrefix: string;
+  mobile: boolean;
   value: FontStyleSettings;
   minSize: number;
   maxSize: number;
@@ -187,50 +192,53 @@ function FontGroupEditor({
           </select>
         </label>
 
-        <label class="settings-field">
-          <span>{t(sizeLabelKey, { value: value.sizePx })}</span>
-          <input
-            type="range"
+        <div class="settings-field">
+          <span id={`${testIdPrefix}-size-label`}>{t(sizeLabelKey, { value: value.sizePx })}</span>
+          <SettingsRange
+            mobile={mobile}
+            labelId={`${testIdPrefix}-size-label`}
             min={minSize}
             max={maxSize}
             step={1}
             data-testid={`${testIdPrefix}-font-size`}
             value={value.sizePx}
-            onInput={(e) => onSizeChange(Number(e.currentTarget.value))}
+            onValue={(nextValue) => onSizeChange(nextValue)}
           />
-        </label>
+        </div>
 
-        <label class="settings-field">
-          <span>{t('settings.lineHeight', { value: value.lineHeight.toFixed(2) })}</span>
-          <input
-            type="range"
+        <div class="settings-field">
+          <span id={`${testIdPrefix}-line-height-label`}>{t('settings.lineHeight', { value: value.lineHeight.toFixed(2) })}</span>
+          <SettingsRange
+            mobile={mobile}
+            labelId={`${testIdPrefix}-line-height-label`}
             min={1.0}
             max={2.2}
             step={0.05}
             data-testid={`${testIdPrefix}-line-height`}
             value={value.lineHeight}
-            onInput={(e) =>
-              onChange({ ...value, lineHeight: Number((e.target as HTMLInputElement).value) })
+            onValue={(nextValue) =>
+              onChange({ ...value, lineHeight: nextValue })
             }
           />
-        </label>
+        </div>
 
-        <label class="settings-field">
-          <span>{t('settings.letterSpacing', { value: value.letterSpacingEm.toFixed(2) })}</span>
-          <input
-            type="range"
+        <div class="settings-field">
+          <span id={`${testIdPrefix}-letter-spacing-label`}>{t('settings.letterSpacing', { value: value.letterSpacingEm.toFixed(2) })}</span>
+          <SettingsRange
+            mobile={mobile}
+            labelId={`${testIdPrefix}-letter-spacing-label`}
             min={-0.04}
             max={0.2}
             step={0.01}
             value={value.letterSpacingEm}
-            onInput={(e) =>
+            onValue={(nextValue) =>
               onChange({
                 ...value,
-                letterSpacingEm: Number((e.target as HTMLInputElement).value),
+                letterSpacingEm: nextValue,
               })
             }
           />
-        </label>
+        </div>
       </div>
 
       <div class="settings-inline-controls">
@@ -261,11 +269,11 @@ function FontGroupEditor({
 
 export function SettingsView() {
   const { t, preference, setPreference } = useI18n();
-  const [settings, updateSettings] = useReaderSettings();
-  const [deviceSettings, updateDeviceSettings] = useDeviceSettings();
+  const [savedSettings, persistSettings] = useReaderSettings();
+  const [savedDeviceSettings, persistDeviceSettings] = useDeviceSettings();
 
   const [desktopEditingProfile, setEditingProfile] = useState<'light' | 'dark'>(() =>
-    settings.themeMode === 'dark' ? 'dark' : 'light'
+    savedSettings.themeMode === 'dark' ? 'dark' : 'light'
   );
   const [customFonts, setCustomFonts] = useState<CustomAssetRecord[]>([]);
   const [customBgs, setCustomBgs] = useState<CustomAssetRecord[]>([]);
@@ -297,6 +305,65 @@ export function SettingsView() {
   const [pruneHistoryMsg, setPruneHistoryMsg] = useState<string | null>(null);
   const [viewportWidth, setViewportWidth] = useState(getReaderViewportWidth);
   const widthSliderMax = Math.max(480, viewportWidth);
+  const isMobileSettings = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
+  const modeLabels = {
+    paginated: 'reader.modePaginated',
+    'chapter-scroll': 'reader.modeChapterScroll',
+    'continuous-scroll': 'reader.modeContinuousScroll',
+  } as const;
+  const fontSummary = (font: FontStyleSettings, size: number) =>
+    `${font.fontFamily.split(',')[0]?.replaceAll('"', '')} · ${size} px · ${font.lineHeight}`;
+  const savedSizes = resolveReaderFontSizes(savedDeviceSettings, viewportWidth);
+  const { group, menu, closeGroup } = useMobileSettingsMenu(isMobileSettings, {
+    body: fontSummary(savedSettings.typography.body, savedSizes.body.size),
+    heading: fontSummary(savedSettings.typography.heading, savedSizes.heading.size),
+    status: fontSummary(savedSettings.typography.statusAndNotes, savedSizes.status.size),
+    margins: `${savedDeviceSettings.marginHorizontalPx} × ${savedDeviceSettings.marginVerticalPx} px`,
+    themeMode: t(`theme.${savedSettings.themeMode}`),
+    reading: t(modeLabels[savedSettings.readingMode]),
+    cache: formatBytes(storageBreakdown.bookCacheBytes),
+    language: t(`language.${preference}`),
+  }, APP_VERSION);
+  const draftGroup = isMobileSettings && group !== 'typographyReset' && group !== 'assets' && group !== 'service'
+    ? group
+    : null;
+  const [draft, setDraft] = useState<{
+    group: MobileSettingsGroup; baseline: ReaderSettings; current: ReaderSettings;
+  } | null>(null);
+  const [draftLanguage, setDraftLanguage] = useState<LanguagePreference | null>(null);
+  const activeDraft = draftGroup && draft?.group === draftGroup ? draft : null;
+  const settings = activeDraft?.current ?? savedSettings;
+  const deviceSettings = activeDraft?.current ?? savedDeviceSettings;
+  const hasSettingChanges = Boolean(activeDraft &&
+    mergeSettingsDraft(activeDraft.baseline, activeDraft.current, activeDraft.baseline) !== activeDraft.baseline);
+  const hasLanguageChanges = draftGroup === 'language' && draftLanguage !== null && draftLanguage !== preference;
+  useLayoutEffect(() => {
+    setDraft(null);
+    setDraftLanguage(null);
+  }, [draftGroup]);
+  const updateSettings = (updater: (previous: ReaderSettings) => ReaderSettings) => {
+    if (!draftGroup) {
+      persistSettings(updater);
+      return;
+    }
+    setDraft((previous) => {
+      const base = previous?.group === draftGroup ? previous : {
+        group: draftGroup, baseline: savedSettings, current: savedSettings,
+      };
+      return { ...base, current: updater(base.current) };
+    });
+  };
+  const updateDeviceSettings = (updater: (previous: DeviceLocalSettings) => DeviceLocalSettings) => {
+    if (!draftGroup) persistDeviceSettings(updater);
+    else updateSettings((previous) => ({ ...previous, ...updater(previous) }));
+  };
+  const applyDraft = () => {
+    if (activeDraft && hasSettingChanges) {
+      persistSettings((latest) => mergeSettingsDraft(activeDraft.baseline, activeDraft.current, latest));
+    }
+    if (hasLanguageChanges && draftLanguage) setPreference(draftLanguage);
+    closeGroup();
+  };
   const [charsDraft, setCharsDraft] = useState<string>(() => String(settings.charsPerPage));
 
   useEffect(() => {
@@ -460,24 +527,6 @@ export function SettingsView() {
     };
   }, [refreshCustomAssets]);
 
-  const isMobileSettings = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
-  const modeLabels = {
-    paginated: 'reader.modePaginated',
-    'chapter-scroll': 'reader.modeChapterScroll',
-    'continuous-scroll': 'reader.modeContinuousScroll',
-  } as const;
-  const fontSummary = (font: FontStyleSettings, size: number) =>
-    `${font.fontFamily.split(',')[0]?.replaceAll('"', '')} · ${size} px · ${font.lineHeight}`;
-  const { group, menu } = useMobileSettingsMenu(isMobileSettings, {
-    body: fontSummary(settings.typography.body, bodySize),
-    heading: fontSummary(settings.typography.heading, headingSize),
-    status: fontSummary(settings.typography.statusAndNotes, statusSize),
-    margins: `${deviceSettings.marginHorizontalPx} × ${deviceSettings.marginVerticalPx} px`,
-    themeMode: t(`theme.${settings.themeMode}`),
-    reading: t(modeLabels[settings.readingMode]),
-    cache: formatBytes(storageBreakdown.bookCacheBytes),
-    language: t(`language.${preference}`),
-  }, APP_VERSION);
   const showGroup = (...groups: MobileSettingsGroup[]) =>
     !isMobileSettings || (group !== null && groups.includes(group));
   const editingProfile = isMobileSettings && (group === 'light' || group === 'dark')
@@ -645,6 +694,18 @@ export function SettingsView() {
       data-testid="settings-view"
     >
       {menu}
+      {draftGroup && (
+        <MobileSettingsPreview
+          key={draftGroup}
+          group={draftGroup}
+          settings={settings}
+          theme={draftGroup === 'dark' || (draftGroup !== 'light' && (
+            settings.themeMode === 'dark' ||
+            (settings.themeMode === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+          )) ? settings.darkProfile : settings.lightProfile}
+          viewportWidth={viewportWidth}
+        />
+      )}
       {/* Language & Theme Selector */}
       <section
         class="card"
@@ -676,10 +737,12 @@ export function SettingsView() {
                 <select
                   class="select-control"
                   data-testid="settings-lang-select"
-                  value={preference}
-                  onChange={(e) =>
-                    setPreference((e.target as HTMLSelectElement).value as LanguagePreference)
-                  }
+                  value={draftGroup === 'language' ? draftLanguage ?? preference : preference}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value as LanguagePreference;
+                    if (draftGroup === 'language') setDraftLanguage(value);
+                    else setPreference(value);
+                  }}
                 >
                   <option value="auto">{t('language.auto')}</option>
                   <option value="en">{t('language.en')}</option>
@@ -851,6 +914,7 @@ export function SettingsView() {
             <FontGroupEditor
               title={t('settings.fontGroupBody')}
               testIdPrefix="body"
+              mobile={isMobileSettings}
               value={{ ...settings.typography.body, sizePx: bodySize }}
               {...bodySizeControl}
               customFonts={customFonts}
@@ -869,6 +933,7 @@ export function SettingsView() {
             <FontGroupEditor
               title={t('settings.fontGroupHeading')}
               testIdPrefix="heading"
+              mobile={isMobileSettings}
               value={{ ...settings.typography.heading, sizePx: headingSize }}
               {...headingSizeControl}
               customFonts={customFonts}
@@ -887,6 +952,7 @@ export function SettingsView() {
             <FontGroupEditor
               title={t('settings.fontGroupStatus')}
               testIdPrefix="status"
+              mobile={isMobileSettings}
               value={{ ...settings.typography.statusAndNotes, sizePx: statusSize }}
               {...statusSizeControl}
               customFonts={customFonts}
@@ -903,54 +969,56 @@ export function SettingsView() {
         <div class="settings-section-grid" style={{ marginTop: '14px' }}>
           {showGroup('paragraphs') && (
             <>
-              <label class="settings-field">
-                <span>
+              <div class="settings-field">
+                <span id={'settings-paragraph-indent-label'}>
                   {t('settings.paragraphIndent', {
                     value: settings.typography.paragraphIndentEm.toFixed(1),
                   })}
                 </span>
-                <input
-                  type="range"
+                <SettingsRange
+                  mobile={isMobileSettings}
+                  labelId={'settings-paragraph-indent-label'}
                   min={0}
                   max={3.0}
                   step={0.2}
                   value={settings.typography.paragraphIndentEm}
-                  onInput={(e) =>
+                  onValue={(nextValue) =>
                     updateSettings((prev) => ({
                       ...prev,
                       typography: {
                         ...prev.typography,
-                        paragraphIndentEm: Number((e.target as HTMLInputElement).value),
+                        paragraphIndentEm: nextValue,
                       },
                     }))
                   }
                 />
-              </label>
+              </div>
 
-              <label class="settings-field">
-                <span>
+              <div class="settings-field">
+                <span id={'settings-paragraph-spacing-label'}>
                   {t('settings.paragraphSpacing', {
                     value: settings.typography.paragraphSpacing.toFixed(2),
                   })}
                 </span>
-                <input
-                  type="range"
+                <SettingsRange
+                  mobile={isMobileSettings}
+                  labelId={'settings-paragraph-spacing-label'}
                   min={0}
                   max={1.2}
                   step={0.05}
                   data-testid="typography-paragraph-spacing"
                   value={settings.typography.paragraphSpacing}
-                  onInput={(e) =>
+                  onValue={(nextValue) =>
                     updateSettings((prev) => ({
                       ...prev,
                       typography: {
                         ...prev.typography,
-                        paragraphSpacing: Number((e.target as HTMLInputElement).value),
+                        paragraphSpacing: nextValue,
                       },
                     }))
                   }
                 />
-              </label>
+              </div>
             </>
           )}
 
@@ -1139,26 +1207,29 @@ export function SettingsView() {
               </label>
 
               {activeEditedProfile.backgroundAssetId && (
-                <label class="settings-field">
-                  <span>
+                <div class="settings-field">
+                  <span id={'settings-background-opacity-label'}>
                     {t('settings.backgroundTintLabel', {
                       percent: Math.round(activeEditedProfile.backgroundOpacity * 100),
                     })}
                   </span>
-                  <input
-                    type="range"
+                  <SettingsRange
+                    mobile={isMobileSettings}
+                    labelId={'settings-background-opacity-label'}
+                    visual
+                    data-testid="settings-background-opacity"
                     min={0.05}
                     max={0.75}
                     step={0.05}
                     value={activeEditedProfile.backgroundOpacity}
-                    onInput={(e) =>
+                    onValue={(nextValue) =>
                       updateProfile((prev) => ({
                         ...prev,
-                        backgroundOpacity: Number((e.target as HTMLInputElement).value),
+                        backgroundOpacity: nextValue,
                       }))
                     }
                   />
-                </label>
+                </div>
               )}
             </div>
           </>
@@ -1188,7 +1259,7 @@ export function SettingsView() {
             <>
               <div class="settings-field">
                 <div class="settings-inline-controls" style={{ justifyContent: 'space-between' }}>
-                  <span>
+                  <span id={'settings-desktop-width-label'}>
                     {deviceSettings.desktopMaxWidthMode === 'auto'
                       ? `${t('settings.desktopWidthMode')}: ${t('settings.desktopWidthAuto')}`
                       : t('settings.maxWidthPx', {
@@ -1214,20 +1285,21 @@ export function SettingsView() {
                     <span>{t('settings.desktopWidthAutoLabel')}</span>
                   </label>
                 </div>
-                <input
-                  type="range"
+                <SettingsRange
+                  mobile={isMobileSettings}
+                  labelId={'settings-desktop-width-label'}
                   min={400}
                   max={widthSliderMax}
                   step={10}
                   disabled={deviceSettings.desktopMaxWidthMode === 'auto'}
                   data-testid="typography-max-width"
                   value={clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, widthSliderMax)}
-                  onInput={(e) =>
+                  onValue={(nextValue) =>
                     updateDeviceSettings((prev) => ({
                       ...prev,
                       desktopMaxWidthMode: 'custom',
                       desktopMaxWidthPx: clampColumnWidthPx(
-                        Number((e.target as HTMLInputElement).value),
+                        nextValue,
                         widthSliderMax
                       ),
                     }))
@@ -1263,44 +1335,46 @@ export function SettingsView() {
 
           {showGroup('margins') && (
             <>
-              <label class="settings-field">
-                <span>
+              <div class="settings-field">
+                <span id={'settings-margin-horizontal-label'}>
                   {t('settings.marginHorizontal', { value: deviceSettings.marginHorizontalPx })}
                 </span>
-                <input
-                  type="range"
+                <SettingsRange
+                  mobile={isMobileSettings}
+                  labelId={'settings-margin-horizontal-label'}
                   min={4}
                   max={64}
                   step={2}
                   value={deviceSettings.marginHorizontalPx}
-                  onInput={(e) =>
+                  onValue={(nextValue) =>
                     updateDeviceSettings((prev) => ({
                       ...prev,
-                      marginHorizontalPx: Number((e.target as HTMLInputElement).value),
+                      marginHorizontalPx: nextValue,
                     }))
                   }
                 />
-              </label>
+              </div>
 
-              <label class="settings-field">
-                <span>
+              <div class="settings-field">
+                <span id={'settings-margin-vertical-label'}>
                   {t('settings.marginVertical', { value: deviceSettings.marginVerticalPx })}
                 </span>
-                <input
-                  type="range"
+                <SettingsRange
+                  mobile={isMobileSettings}
+                  labelId={'settings-margin-vertical-label'}
                   min={0}
                   max={48}
                   step={2}
                   data-testid="typography-margin-vertical"
                   value={deviceSettings.marginVerticalPx}
-                  onInput={(e) =>
+                  onValue={(nextValue) =>
                     updateDeviceSettings((prev) => ({
                       ...prev,
-                      marginVerticalPx: Number((e.target as HTMLInputElement).value),
+                      marginVerticalPx: nextValue,
                     }))
                   }
                 />
-              </label>
+              </div>
             </>
           )}
 
@@ -1776,6 +1850,22 @@ export function SettingsView() {
         )}
 
       </section>
+      {draftGroup && (
+        <div class="settings-draft-actions">
+          <button type="button" class="nav-btn" data-testid="settings-draft-cancel" onClick={closeGroup}>
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            class="primary-btn"
+            data-testid="settings-draft-apply"
+            disabled={!hasSettingChanges && !hasLanguageChanges}
+            onClick={applyDraft}
+          >
+            {t('settings.mobileApply')}
+          </button>
+        </div>
+      )}
       {pendingDestructiveChange && (
         <ConfirmDialog
           title={pendingDestructiveChange.title}

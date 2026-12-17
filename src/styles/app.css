@@ -2464,6 +2464,119 @@
   display: none;
 }
 
+.app-shell:has(.settings-columns-mobile),
+.settings-columns-mobile {
+  touch-action: pan-y pinch-zoom;
+}
+
+.settings-live-preview {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  isolation: isolate;
+  max-height: 34dvh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid;
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+
+.settings-live-preview p {
+  margin: 0;
+}
+
+.settings-preview-background {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
+}
+
+.settings-number-stepper {
+  display: grid;
+  grid-template-columns: 44px minmax(3ch, 5rem) 44px;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-number-stepper button,
+.settings-number-stepper input {
+  min-height: 44px;
+  touch-action: pan-y pinch-zoom;
+}
+
+.settings-number-stepper input,
+.settings-columns-mobile .spinbox-input {
+  appearance: textfield;
+  width: 100%;
+  text-align: center;
+}
+
+.settings-columns-mobile input[type='number']::-webkit-inner-spin-button,
+.settings-columns-mobile input[type='number']::-webkit-outer-spin-button {
+  appearance: none;
+}
+
+.settings-visual-slider {
+  position: relative;
+  height: 32px;
+  margin-inline: 8px;
+  user-select: none;
+  touch-action: pan-y pinch-zoom;
+}
+
+.settings-visual-slider::before,
+.settings-visual-slider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  pointer-events: none;
+}
+
+.settings-visual-slider::before {
+  inset-inline: 0;
+  height: 4px;
+  border-radius: 9px;
+  background: var(--color-border);
+  transform: translateY(-50%);
+}
+
+.settings-visual-slider::after {
+  left: var(--slider-position);
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  transform: translate(-50%, -50%);
+}
+
+.settings-draft-actions {
+  position: sticky;
+  z-index: 3;
+  bottom: calc(3.6rem + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px;
+  background: var(--color-surface);
+  border-radius: var(--radius-sm);
+}
+
+.settings-draft-actions button {
+  min-height: 44px;
+}
+
+@media (max-height: 480px) {
+  .settings-live-preview {
+    position: relative;
+    max-height: 20dvh;
+  }
+}
+
 @media (min-width: 1024px) {
   .book-list {
     display: grid;

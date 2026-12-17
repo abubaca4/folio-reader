@@ -20,7 +20,8 @@ Each step includes tests, relevant guides, localization, version files and Firef
   - Typecheck, watchdog tests and build passed. Firefox MCP verified desktop drag, preview and Esc, narrow screen unchanged, RU/EN.
 - [x] 6. SettingsView, app.css — mobile sections
   - Typecheck, watchdog tests and build passed. Firefox MCP verified 20 mobile groups, focus restoration, RU/EN and unchanged desktop controls.
-- [ ] 7. SettingsView, settingsStore — draft editors
+- [x] 7. SettingsView, settingsStore — draft editors
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified draft preview, cancel/apply, simulated delayed vertical swipe and horizontal opacity drag, RU/EN and desktop. 509 tests passed.
 - [ ] 8. LibraryView, storage — offline tree
 - [ ] 9. LibraryView, cloudBookLoader, storage — cache-only history
 - [ ] 10. CloudBrowserView, cloudBookLoader — folder queue

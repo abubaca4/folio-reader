@@ -10,7 +10,13 @@ import {
   putPersistedTombstones,
   resetFolioDBForTests,
 } from '@/storage/db';
-import { loadDeviceSettings, resetAllSettingsToDefaults, saveDeviceSettings } from '@/storage/settingsStore';
+import {
+  loadDeviceSettings,
+  loadReaderSettings,
+  resetAllSettingsToDefaults,
+  saveDeviceSettings,
+  updateReaderSettings,
+} from '@/storage/settingsStore';
 import type { ProgressIndexEntry } from '@/sync/bookIdentity';
 import {
   balanceSettingsColumns,
@@ -91,6 +97,8 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     const input = slider(group);
     input.value = String(value);
     await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })); });
+    const apply = host.querySelector<HTMLButtonElement>('[data-testid="settings-draft-apply"]');
+    if (apply) await click(apply);
   };
   try {
     resize(390);
@@ -133,6 +141,109 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     render(null, host);
     resize(width);
     host.remove();
+    resetAllSettingsToDefaults();
+  }
+});
+
+it('previews mobile edits, discards cancelled groups and applies only edited fields', async () => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  const byId = <T extends HTMLElement = HTMLButtonElement>(id: string) =>
+    host.querySelector<T>(`[data-testid="${id}"]`)!;
+  const click = async (element: HTMLElement) => { await act(() => { element.click(); }); };
+  const edit = async (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })); });
+  };
+  try {
+    await act(() => render(h(SettingsView, {}), host));
+    await click(host.querySelector('#settings-section-text')!);
+    await click(host.querySelector('#settings-group-body')!);
+    expect(byId('settings-draft-apply').disabled).toBe(true);
+    await edit(byId<HTMLInputElement>('body-font-size'), '24');
+    expect(loadDeviceSettings().mobileBodySizePx).toBe(18);
+    const preview = byId<HTMLElement>('settings-live-preview');
+    expect(preview.querySelector('div')?.style.fontSize).toBe('24px');
+    await click(byId('settings-draft-cancel'));
+    expect(loadDeviceSettings().mobileBodySizePx).toBe(18);
+
+    await click(host.querySelector('#settings-group-body')!);
+    await edit(byId<HTMLInputElement>('body-font-size'), '25');
+    const lineHeight = byId<HTMLInputElement>('body-line-height');
+    await edit(lineHeight, '1.73');
+    await act(() => { lineHeight.dispatchEvent(new FocusEvent('blur')); });
+    expect(lineHeight.value).toBe('1.75');
+    const step = byId<HTMLInputElement>('body-font-size').parentElement!.querySelector('button:last-child')!;
+    for (const [type, clientY] of [['pointerdown', 20], ['pointermove', 52], ['pointerup', 62]] as const) {
+      step.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', isPrimary: true, clientY }));
+    }
+    expect(byId<HTMLInputElement>('body-font-size').value).toBe('25');
+
+    await act(() => {
+      updateReaderSettings((latest) => ({
+        ...latest,
+        typography: { ...latest.typography, body: { ...latest.typography.body, italic: true } },
+      }));
+    });
+    await click(byId('settings-draft-apply'));
+    const saved = loadReaderSettings();
+    expect(saved.mobileBodySizePx).toBe(25);
+    expect(saved.typography.body).toMatchObject({ lineHeight: 1.75, italic: true });
+  } finally {
+    render(null, host);
+    host.remove();
+    Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+    resetAllSettingsToDefaults();
+  }
+});
+
+it('ignores a vertical swipe on background opacity and cancels a horizontal preview', async () => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  updateReaderSettings((prev) => ({
+    ...prev,
+    lightProfile: { ...prev.lightProfile, backgroundAssetId: 'preview-image', backgroundOpacity: 0.25 },
+  }));
+  const click = async (id: string) => {
+    await act(() => { host.querySelector<HTMLButtonElement>(`#${id}`)!.click(); });
+  };
+  try {
+    await act(() => render(h(SettingsView, {}), host));
+    await click('settings-section-appearance');
+    await click('settings-group-light');
+    const slider = host.querySelector<HTMLElement>('[data-testid="settings-background-slider"]')!;
+    vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 32));
+    slider.setPointerCapture = vi.fn();
+    const pointer = async (type: string, clientX: number, clientY: number) => {
+      await act(() => {
+        slider.dispatchEvent(new PointerEvent(type, {
+          pointerType: 'touch', pointerId: 7, button: 0, isPrimary: true, clientX, clientY,
+        }));
+      });
+    };
+    await pointer('pointerdown', 20, 20);
+    expect(slider.getAttribute('aria-valuenow')).toBe('25');
+    await pointer('pointermove', 22, 45);
+    await pointer('pointermove', 80, 60);
+    await pointer('pointerup', 80, 60);
+    expect(slider.getAttribute('aria-valuenow')).toBe('25');
+
+    await pointer('pointerdown', 20, 20);
+    await pointer('pointermove', 80, 22);
+    expect(slider.getAttribute('aria-valuenow')).toBe('60');
+    expect(loadReaderSettings().lightProfile.backgroundOpacity).toBe(0.25);
+    await pointer('pointercancel', 80, 22);
+    expect(slider.getAttribute('aria-valuenow')).toBe('25');
+  } finally {
+    render(null, host);
+    host.remove();
+    Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
     resetAllSettingsToDefaults();
   }
 });
