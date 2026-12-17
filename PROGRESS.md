@@ -18,7 +18,8 @@ Each step includes tests, relevant guides, localization, version files and Firef
   - Typecheck, watchdog tests and build passed. Firefox MCP verified cancel focus, Back, actual removal of one synthetic book, bookmark and reset cancellation. Full suite 506 passed.
 - [x] 5. ReaderBars, ReaderView — desktop seek
   - Typecheck, watchdog tests and build passed. Firefox MCP verified desktop drag, preview and Esc, narrow screen unchanged, RU/EN.
-- [ ] 6. SettingsView, app.css — mobile sections
+- [x] 6. SettingsView, app.css — mobile sections
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified 20 mobile groups, focus restoration, RU/EN and unchanged desktop controls.
 - [ ] 7. SettingsView, settingsStore — draft editors
 - [ ] 8. LibraryView, storage — offline tree
 - [ ] 9. LibraryView, cloudBookLoader, storage — cache-only history

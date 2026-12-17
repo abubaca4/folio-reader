@@ -2417,6 +2417,53 @@
   touch-action: pan-y;
 }
 
+.settings-columns-mobile > [data-settings-card] {
+  display: contents;
+}
+
+.settings-columns-mobile .settings-section-grid:empty {
+  display: none;
+}
+
+.settings-mobile-menu h1 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.settings-mobile-menu .library-header-row {
+  justify-content: flex-start;
+}
+
+.settings-mobile-menu .library-header-row .badge {
+  margin-left: auto;
+}
+
+.settings-mobile-back {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.settings-menu-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  gap: 8px;
+  text-align: start;
+}
+
+.settings-menu-row small {
+  display: block;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.settings-menu-row small:empty {
+  display: none;
+}
+
 @media (min-width: 1024px) {
   .book-list {
     display: grid;

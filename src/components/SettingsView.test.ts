@@ -62,10 +62,31 @@ it('shows and edits all three font sizes in the active viewport profile', async 
   const groups = ['body', 'heading', 'status'] as const;
   const slider = (group: typeof groups[number]) =>
     host.querySelector<HTMLInputElement>(`[data-testid="${group}-font-size"]`)!;
-  const readSizes = () => groups.map((group) => {
+  const click = async (element: HTMLElement) => {
+    await act(() => { element.click(); });
+  };
+  const selectMobileFont = async (group: typeof groups[number]) => {
+    if (slider(group)) return;
+    if (host.querySelector('[data-testid="settings-mobile-back"]') && !host.querySelector('#settings-group-body')) {
+      await click(host.querySelector<HTMLButtonElement>('[data-testid="settings-mobile-back"]')!);
+    }
+    const text = host.querySelector<HTMLButtonElement>('#settings-section-text');
+    if (text) await click(text);
+    await click(host.querySelector<HTMLButtonElement>(`#settings-group-${group}`)!);
+  };
+  const readSize = (group: typeof groups[number]) => {
     const { min, max, value } = slider(group);
     return [Number(min), Number(max), Number(value)];
-  });
+  };
+  const readDesktopSizes = () => groups.map(readSize);
+  const readMobileSizes = async () => {
+    const sizes: number[][] = [];
+    for (const group of groups) {
+      await selectMobileFont(group);
+      sizes.push(readSize(group));
+    }
+    return sizes;
+  };
   const setSize = async (group: typeof groups[number], value: number) => {
     const input = slider(group);
     input.value = String(value);
@@ -74,20 +95,24 @@ it('shows and edits all three font sizes in the active viewport profile', async 
   try {
     resize(390);
     await act(() => render(h(SettingsView, {}), host));
-    expect(readSizes()).toEqual([[12, 35, 18], [14, 23, 22], [10, 26, 12]]);
+    expect(host.querySelector('input[type=range]')).toBeNull();
+    expect(await readMobileSizes()).toEqual([[12, 35, 18], [14, 23, 22], [10, 26, 12]]);
+    await selectMobileFont('body');
     await setSize('body', 34);
+    await selectMobileFont('heading');
     expect(slider('heading').max).toBe('40');
     await setSize('heading', 39);
+    await selectMobileFont('status');
     await setSize('status', 25);
     const mobileSizes = { mobileBodySizePx: 34, mobileHeadingSizePx: 39, mobileStatusSizePx: 25 };
     expect(loadDeviceSettings()).toMatchObject({ ...mobileSizes, ...desktopSizes });
 
     await act(() => resize(320));
-    await vi.waitFor(() => expect(readSizes()).toEqual([[12, 29, 29], [14, 37, 37], [10, 22, 22]]));
+    expect(await readMobileSizes()).toEqual([[12, 29, 29], [14, 37, 37], [10, 22, 22]]);
     expect(loadDeviceSettings()).toMatchObject(mobileSizes);
 
     await act(() => resize(768));
-    await vi.waitFor(() => expect(readSizes()).toEqual([[12, 56, 42], [14, 64, 47], [10, 32, 28]]));
+    await vi.waitFor(() => expect(readDesktopSizes()).toEqual([[12, 56, 42], [14, 64, 47], [10, 32, 28]]));
     await setSize('body', 53);
     await setSize('heading', 62);
     await setSize('status', 31);
@@ -99,7 +124,11 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     });
 
     await act(() => resize(390));
-    await vi.waitFor(() => expect(readSizes()).toEqual([[12, 35, 34], [14, 40, 39], [10, 26, 25]]));
+    expect(await readMobileSizes()).toEqual([[12, 35, 34], [14, 40, 39], [10, 26, 25]]);
+    await click(host.querySelector<HTMLButtonElement>('[data-testid="settings-mobile-back"]')!);
+    expect(document.activeElement?.id).toBe('settings-group-status');
+    await click(host.querySelector<HTMLButtonElement>('[data-testid="settings-mobile-back"]')!);
+    expect(document.activeElement?.id).toBe('settings-section-text');
   } finally {
     render(null, host);
     resize(width);

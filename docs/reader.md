@@ -189,6 +189,10 @@ intact and the link still opens correctly.
 
 ## Preferences
 
+- On phones, settings open as a list of sections. Select a group to edit
+  related fields. Back returns one level and restores focus and scroll.
+  Desktop settings keep the existing cards and controls.
+
 - Confirm typography and tap-grid resets and removal of custom fonts
   or backgrounds before changing saved data. Confirm bookmark deletion
   from either the reader toggle or the bookmark list. Focus Cancel first

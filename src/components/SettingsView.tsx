@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { type MobileSettingsGroup, useMobileSettingsMenu } from '@/components/MobileSettingsMenu';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { type LanguagePreference, useI18n } from '@/i18n';
 import { getPlatform } from '@/platform';
@@ -43,6 +44,7 @@ import type {
   CacheLimitPreset,
   CustomAssetRecord,
   FontStyleSettings,
+  ReadingMode,
   TapZoneAction,
   TapZoneKey,
   ThemeMode,
@@ -262,7 +264,7 @@ export function SettingsView() {
   const [settings, updateSettings] = useReaderSettings();
   const [deviceSettings, updateDeviceSettings] = useDeviceSettings();
 
-  const [editingProfile, setEditingProfile] = useState<'light' | 'dark'>(() =>
+  const [desktopEditingProfile, setEditingProfile] = useState<'light' | 'dark'>(() =>
     settings.themeMode === 'dark' ? 'dark' : 'light'
   );
   const [customFonts, setCustomFonts] = useState<CustomAssetRecord[]>([]);
@@ -458,6 +460,30 @@ export function SettingsView() {
     };
   }, [refreshCustomAssets]);
 
+  const isMobileSettings = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
+  const modeLabels = {
+    paginated: 'reader.modePaginated',
+    'chapter-scroll': 'reader.modeChapterScroll',
+    'continuous-scroll': 'reader.modeContinuousScroll',
+  } as const;
+  const fontSummary = (font: FontStyleSettings, size: number) =>
+    `${font.fontFamily.split(',')[0]?.replaceAll('"', '')} · ${size} px · ${font.lineHeight}`;
+  const { group, menu } = useMobileSettingsMenu(isMobileSettings, {
+    body: fontSummary(settings.typography.body, bodySize),
+    heading: fontSummary(settings.typography.heading, headingSize),
+    status: fontSummary(settings.typography.statusAndNotes, statusSize),
+    margins: `${deviceSettings.marginHorizontalPx} × ${deviceSettings.marginVerticalPx} px`,
+    themeMode: t(`theme.${settings.themeMode}`),
+    reading: t(modeLabels[settings.readingMode]),
+    cache: formatBytes(storageBreakdown.bookCacheBytes),
+    language: t(`language.${preference}`),
+  }, APP_VERSION);
+  const showGroup = (...groups: MobileSettingsGroup[]) =>
+    !isMobileSettings || (group !== null && groups.includes(group));
+  const editingProfile = isMobileSettings && (group === 'light' || group === 'dark')
+    ? group
+    : desktopEditingProfile;
+
   const activeEditedProfile: ThemeProfile =
     editingProfile === 'dark' ? settings.darkProfile : settings.lightProfile;
 
@@ -608,7 +634,7 @@ export function SettingsView() {
   return (
     <div
       ref={columnsContainerRef}
-      class={isBalancedDesktopActive ? 'settings-columns settings-columns-balanced' : 'settings-columns'}
+      class={`settings-columns${isBalancedDesktopActive ? ' settings-columns-balanced' : ''}${isMobileSettings ? ' settings-columns-mobile' : ''}`}
       style={
         isBalancedDesktopActive && balancedLayout
           ? {
@@ -618,6 +644,7 @@ export function SettingsView() {
       }
       data-testid="settings-view"
     >
+      {menu}
       {/* Language & Theme Selector */}
       <section
         class="card"
@@ -626,122 +653,144 @@ export function SettingsView() {
         data-settings-col={generalCard.col}
         style={generalCard.style}
       >
-        <div class="library-header-row" style={{ marginBottom: '12px' }}>
-          <h1 style={{ margin: 0 }}>{t('nav.settings')}</h1>
-          <span
-            class="badge"
-            data-testid="settings-app-version"
-            style={{ fontSize: '0.8rem', opacity: 0.85 }}
-          >
-            {`${t('app.name')} v${APP_VERSION}`}
-          </span>
-        </div>
+        {!isMobileSettings && (
+          <>
+            <div class="library-header-row" style={{ marginBottom: '12px' }}>
+              <h1 style={{ margin: 0 }}>{t('nav.settings')}</h1>
+              <span
+                class="badge"
+                data-testid="settings-app-version"
+                style={{ fontSize: '0.8rem', opacity: 0.85 }}
+              >
+                {`${t('app.name')} v${APP_VERSION}`}
+              </span>
+            </div>
+          </>
+        )}
 
         <div class="settings-section-grid">
-          <label class="settings-field">
-            <span>{t('language.label')}</span>
-            <select
-              class="select-control"
-              data-testid="settings-lang-select"
-              value={preference}
-              onChange={(e) =>
-                setPreference((e.target as HTMLSelectElement).value as LanguagePreference)
-              }
-            >
-              <option value="auto">{t('language.auto')}</option>
-              <option value="en">{t('language.en')}</option>
-              <option value="ru">{t('language.ru')}</option>
-            </select>
-          </label>
-
-          <div class="settings-field">
-            <span>{t('theme.label')}</span>
-            <div class="settings-preset-bar">
-              {(['light', 'dark', 'auto'] as ThemeMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  class={`nav-btn ${settings.themeMode === mode ? 'nav-btn-active' : ''}`}
-                  data-testid={`settings-theme-${mode}`}
-                  onClick={() => updateSettings((prev) => ({ ...prev, themeMode: mode }))}
+          {showGroup('language') && (
+            <>
+              <label class="settings-field">
+                <span>{t('language.label')}</span>
+                <select
+                  class="select-control"
+                  data-testid="settings-lang-select"
+                  value={preference}
+                  onChange={(e) =>
+                    setPreference((e.target as HTMLSelectElement).value as LanguagePreference)
+                  }
                 >
-                  {t(`theme.${mode}`)}
-                </button>
-              ))}
-            </div>
-          </div>
+                  <option value="auto">{t('language.auto')}</option>
+                  <option value="en">{t('language.en')}</option>
+                  <option value="ru">{t('language.ru')}</option>
+                </select>
+              </label>
+            </>
+          )}
 
-          <div class="settings-field">
-            <label for="settings-chars-per-page">
-              {t('settings.charsPerPage', { value: settings.charsPerPage })}
-            </label>
-            <div class="spinbox-row" data-testid="settings-chars-per-page-spinbox">
-              <button
-                type="button"
-                class="nav-btn spinbox-btn"
-                data-testid="settings-chars-per-page-dec"
-                aria-label="-"
-                disabled={settings.charsPerPage <= MIN_CHARS_PER_PAGE}
-                onClick={() => stepCharsPerPage(-CHARS_PER_PAGE_STEP)}
-              >
-                −
-              </button>
-              <input
-                id="settings-chars-per-page"
-                type="number"
-                inputMode="numeric"
-                class="text-input spinbox-input"
-                min={MIN_CHARS_PER_PAGE}
-                max={MAX_CHARS_PER_PAGE}
-                step={CHARS_PER_PAGE_STEP}
-                data-testid="settings-chars-per-page"
-                value={charsDraft}
-                onInput={(e) => {
-                  const val = (e.currentTarget as HTMLInputElement).value;
-                  setCharsDraft(val);
-                  const trimmed = val.trim();
-                  if (!trimmed) return;
-                  const n = Number(trimmed);
-                  if (Number.isInteger(n) && n >= MIN_CHARS_PER_PAGE && n <= MAX_CHARS_PER_PAGE) {
-                    updateSettings((prev) => ({ ...prev, charsPerPage: n }));
-                  }
-                }}
-                onChange={(e) => commitCharsDraft((e.currentTarget as HTMLInputElement).value)}
-                onBlur={(e) => commitCharsDraft((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    commitCharsDraft((e.currentTarget as HTMLInputElement).value);
-                  }
-                }}
-              />
-              <button
-                type="button"
-                class="nav-btn spinbox-btn"
-                data-testid="settings-chars-per-page-inc"
-                aria-label="+"
-                disabled={settings.charsPerPage >= MAX_CHARS_PER_PAGE}
-                onClick={() => stepCharsPerPage(CHARS_PER_PAGE_STEP)}
-              >
-                +
-              </button>
-            </div>
-          </div>
+          {showGroup('themeMode') && (
+            <>
+              <div class="settings-field">
+                <span>{t('theme.label')}</span>
+                <div class="settings-preset-bar">
+                  {(['light', 'dark', 'auto'] as ThemeMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      class={`nav-btn ${settings.themeMode === mode ? 'nav-btn-active' : ''}`}
+                      data-testid={`settings-theme-${mode}`}
+                      onClick={() => updateSettings((prev) => ({ ...prev, themeMode: mode }))}
+                    >
+                      {t(`theme.${mode}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {showGroup('pageCount') && (
+            <>
+              <div class="settings-field">
+                <label for="settings-chars-per-page">
+                  {t('settings.charsPerPage', { value: settings.charsPerPage })}
+                </label>
+                <div class="spinbox-row" data-testid="settings-chars-per-page-spinbox">
+                  <button
+                    type="button"
+                    class="nav-btn spinbox-btn"
+                    data-testid="settings-chars-per-page-dec"
+                    aria-label="-"
+                    disabled={settings.charsPerPage <= MIN_CHARS_PER_PAGE}
+                    onClick={() => stepCharsPerPage(-CHARS_PER_PAGE_STEP)}
+                  >
+                    −
+                  </button>
+                  <input
+                    id="settings-chars-per-page"
+                    type="number"
+                    inputMode="numeric"
+                    class="text-input spinbox-input"
+                    min={MIN_CHARS_PER_PAGE}
+                    max={MAX_CHARS_PER_PAGE}
+                    step={CHARS_PER_PAGE_STEP}
+                    data-testid="settings-chars-per-page"
+                    value={charsDraft}
+                    onInput={(e) => {
+                      const val = (e.currentTarget as HTMLInputElement).value;
+                      setCharsDraft(val);
+                      const trimmed = val.trim();
+                      if (!trimmed) return;
+                      const n = Number(trimmed);
+                      if (Number.isInteger(n) && n >= MIN_CHARS_PER_PAGE && n <= MAX_CHARS_PER_PAGE) {
+                        updateSettings((prev) => ({ ...prev, charsPerPage: n }));
+                      }
+                    }}
+                    onChange={(e) => commitCharsDraft((e.currentTarget as HTMLInputElement).value)}
+                    onBlur={(e) => commitCharsDraft((e.currentTarget as HTMLInputElement).value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        commitCharsDraft((e.currentTarget as HTMLInputElement).value);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    class="nav-btn spinbox-btn"
+                    data-testid="settings-chars-per-page-inc"
+                    aria-label="+"
+                    disabled={settings.charsPerPage >= MAX_CHARS_PER_PAGE}
+                    onClick={() => stepCharsPerPage(CHARS_PER_PAGE_STEP)}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
         </div>
 
-        <label class="checkbox-row" style={{ marginTop: '10px' }}>
-          <input
-            type="checkbox"
-            data-testid="settings-show-cloud-app-keys"
-            checked={settings.showCloudAppKeys}
-            onChange={(e) =>
-              updateSettings((p) => ({
-                ...p,
-                showCloudAppKeys: (e.target as HTMLInputElement).checked,
-              }))
-            }
-          />
-          <span>{t('settings.showCloudAppKeys')}</span>
-        </label>
+        {showGroup('advanced') && (
+          <>
+            <label class="checkbox-row" style={{ marginTop: '10px' }}>
+              <input
+                type="checkbox"
+                data-testid="settings-show-cloud-app-keys"
+                checked={settings.showCloudAppKeys}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    showCloudAppKeys: (e.target as HTMLInputElement).checked,
+                  }))
+                }
+              />
+              <span>{t('settings.showCloudAppKeys')}</span>
+            </label>
+          </>
+        )}
+
       </section>
 
       {/* Typography & Layout Controls */}
@@ -752,180 +801,210 @@ export function SettingsView() {
         data-settings-col={typographyCard.col}
         style={typographyCard.style}
       >
-        <div class="library-header-row">
-          <h2 style={{ margin: 0 }}>{t('settings.typographySection')}</h2>
-          <button
-            type="button"
-            class="nav-btn"
-            data-testid="reset-all-typography"
-            onClick={() => setPendingDestructiveChange({
-              title: t('settings.resetAllTypography'),
-              message: t('settings.resetTypographyConfirm'),
-              label: t('common.confirm'),
-              apply: () => {
+        {showGroup('typographyReset') && (
+          <>
+            <div class="library-header-row">
+              <h2 style={{ margin: 0 }}>{t('settings.typographySection')}</h2>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="reset-all-typography"
+                onClick={() => setPendingDestructiveChange({
+                  title: t('settings.resetAllTypography'),
+                  message: t('settings.resetTypographyConfirm'),
+                  label: t('common.confirm'),
+                  apply: () => {
+                    updateSettings((prev) => ({
+                      ...prev,
+                      fontSize: DEFAULT_BODY_FONT.sizePx,
+                      typography: {
+                        ...DEFAULT_TYPOGRAPHY,
+                        body: { ...DEFAULT_BODY_FONT },
+                        heading: { ...DEFAULT_HEADING_FONT },
+                        statusAndNotes: { ...DEFAULT_STATUS_FONT },
+                      },
+                    }));
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      mobileBodySizePx: DEFAULT_DEVICE_SETTINGS.mobileBodySizePx,
+                      desktopBodySizePx: DEFAULT_DEVICE_SETTINGS.desktopBodySizePx,
+                      mobileStatusSizePx: DEFAULT_DEVICE_SETTINGS.mobileStatusSizePx,
+                      desktopStatusSizePx: DEFAULT_DEVICE_SETTINGS.desktopStatusSizePx,
+                      mobileHeadingSizePx: DEFAULT_DEVICE_SETTINGS.mobileHeadingSizePx,
+                      desktopHeadingSizePx: DEFAULT_DEVICE_SETTINGS.desktopHeadingSizePx,
+                      desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
+                      desktopMaxWidthPx: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx,
+                      marginHorizontalPx: DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
+                      marginVerticalPx: DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
+                    }));
+                  },
+                })}
+              >
+                {t('settings.resetAllTypography')}
+              </button>
+            </div>
+          </>
+        )}
+
+        {showGroup('body') && (
+          <>
+            <FontGroupEditor
+              title={t('settings.fontGroupBody')}
+              testIdPrefix="body"
+              value={{ ...settings.typography.body, sizePx: bodySize }}
+              {...bodySizeControl}
+              customFonts={customFonts}
+              onChange={(body) =>
                 updateSettings((prev) => ({
                   ...prev,
-                  fontSize: DEFAULT_BODY_FONT.sizePx,
-                  typography: {
-                    ...DEFAULT_TYPOGRAPHY,
-                    body: { ...DEFAULT_BODY_FONT },
-                    heading: { ...DEFAULT_HEADING_FONT },
-                    statusAndNotes: { ...DEFAULT_STATUS_FONT },
-                  },
-                }));
-                updateDeviceSettings((prev) => ({
+                  typography: { ...prev.typography, body: { ...body, sizePx: prev.desktopBodySizePx } },
+                }))
+              }
+            />
+          </>
+        )}
+
+        {showGroup('heading') && (
+          <>
+            <FontGroupEditor
+              title={t('settings.fontGroupHeading')}
+              testIdPrefix="heading"
+              value={{ ...settings.typography.heading, sizePx: headingSize }}
+              {...headingSizeControl}
+              customFonts={customFonts}
+              onChange={(heading) =>
+                updateSettings((prev) => ({
                   ...prev,
-                  mobileBodySizePx: DEFAULT_DEVICE_SETTINGS.mobileBodySizePx,
-                  desktopBodySizePx: DEFAULT_DEVICE_SETTINGS.desktopBodySizePx,
-                  mobileStatusSizePx: DEFAULT_DEVICE_SETTINGS.mobileStatusSizePx,
-                  desktopStatusSizePx: DEFAULT_DEVICE_SETTINGS.desktopStatusSizePx,
-                  mobileHeadingSizePx: DEFAULT_DEVICE_SETTINGS.mobileHeadingSizePx,
-                  desktopHeadingSizePx: DEFAULT_DEVICE_SETTINGS.desktopHeadingSizePx,
-                  desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
-                  desktopMaxWidthPx: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx,
-                  marginHorizontalPx: DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
-                  marginVerticalPx: DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
-                }));
-              },
-            })}
-          >
-            {t('settings.resetAllTypography')}
-          </button>
-        </div>
+                  typography: { ...prev.typography, heading: { ...heading, sizePx: prev.desktopHeadingSizePx } },
+                }))
+              }
+            />
+          </>
+        )}
 
-        <FontGroupEditor
-          title={t('settings.fontGroupBody')}
-          testIdPrefix="body"
-          value={{ ...settings.typography.body, sizePx: bodySize }}
-          {...bodySizeControl}
-          customFonts={customFonts}
-          onChange={(body) =>
-            updateSettings((prev) => ({
-              ...prev,
-              typography: { ...prev.typography, body: { ...body, sizePx: prev.desktopBodySizePx } },
-            }))
-          }
-        />
-
-        <FontGroupEditor
-          title={t('settings.fontGroupHeading')}
-          testIdPrefix="heading"
-          value={{ ...settings.typography.heading, sizePx: headingSize }}
-          {...headingSizeControl}
-          customFonts={customFonts}
-          onChange={(heading) =>
-            updateSettings((prev) => ({
-              ...prev,
-              typography: { ...prev.typography, heading: { ...heading, sizePx: prev.desktopHeadingSizePx } },
-            }))
-          }
-        />
-
-        <FontGroupEditor
-          title={t('settings.fontGroupStatus')}
-          testIdPrefix="status"
-          value={{ ...settings.typography.statusAndNotes, sizePx: statusSize }}
-          {...statusSizeControl}
-          customFonts={customFonts}
-          onChange={(statusAndNotes) =>
-            updateSettings((prev) => ({
-              ...prev,
-              typography: { ...prev.typography, statusAndNotes: { ...statusAndNotes, sizePx: prev.desktopStatusSizePx } },
-            }))
-          }
-        />
+        {showGroup('status') && (
+          <>
+            <FontGroupEditor
+              title={t('settings.fontGroupStatus')}
+              testIdPrefix="status"
+              value={{ ...settings.typography.statusAndNotes, sizePx: statusSize }}
+              {...statusSizeControl}
+              customFonts={customFonts}
+              onChange={(statusAndNotes) =>
+                updateSettings((prev) => ({
+                  ...prev,
+                  typography: { ...prev.typography, statusAndNotes: { ...statusAndNotes, sizePx: prev.desktopStatusSizePx } },
+                }))
+              }
+            />
+          </>
+        )}
 
         <div class="settings-section-grid" style={{ marginTop: '14px' }}>
-          <label class="settings-field">
-            <span>
-              {t('settings.paragraphIndent', {
-                value: settings.typography.paragraphIndentEm.toFixed(1),
-              })}
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={3.0}
-              step={0.2}
-              value={settings.typography.paragraphIndentEm}
-              onInput={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  typography: {
-                    ...prev.typography,
-                    paragraphIndentEm: Number((e.target as HTMLInputElement).value),
-                  },
-                }))
-              }
-            />
-          </label>
+          {showGroup('paragraphs') && (
+            <>
+              <label class="settings-field">
+                <span>
+                  {t('settings.paragraphIndent', {
+                    value: settings.typography.paragraphIndentEm.toFixed(1),
+                  })}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={3.0}
+                  step={0.2}
+                  value={settings.typography.paragraphIndentEm}
+                  onInput={(e) =>
+                    updateSettings((prev) => ({
+                      ...prev,
+                      typography: {
+                        ...prev.typography,
+                        paragraphIndentEm: Number((e.target as HTMLInputElement).value),
+                      },
+                    }))
+                  }
+                />
+              </label>
 
-          <label class="settings-field">
-            <span>
-              {t('settings.paragraphSpacing', {
-                value: settings.typography.paragraphSpacing.toFixed(2),
-              })}
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={1.2}
-              step={0.05}
-              data-testid="typography-paragraph-spacing"
-              value={settings.typography.paragraphSpacing}
-              onInput={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  typography: {
-                    ...prev.typography,
-                    paragraphSpacing: Number((e.target as HTMLInputElement).value),
-                  },
-                }))
-              }
-            />
-          </label>
+              <label class="settings-field">
+                <span>
+                  {t('settings.paragraphSpacing', {
+                    value: settings.typography.paragraphSpacing.toFixed(2),
+                  })}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  data-testid="typography-paragraph-spacing"
+                  value={settings.typography.paragraphSpacing}
+                  onInput={(e) =>
+                    updateSettings((prev) => ({
+                      ...prev,
+                      typography: {
+                        ...prev.typography,
+                        paragraphSpacing: Number((e.target as HTMLInputElement).value),
+                      },
+                    }))
+                  }
+                />
+              </label>
+            </>
+          )}
 
-          <label class="settings-field">
-            <span>{t('settings.textAlign')}</span>
-            <select
-              class="select-control"
-              data-testid="typography-text-align"
-              value={settings.typography.textAlign}
-              onChange={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  typography: {
-                    ...prev.typography,
-                    textAlign: (e.target as HTMLSelectElement).value as 'left' | 'justify',
-                  },
-                }))
-              }
-            >
-              <option value="left">{t('settings.alignLeft')}</option>
-              <option value="justify">{t('settings.alignJustify')}</option>
-            </select>
-          </label>
+          {showGroup('alignment') && (
+            <>
+              <label class="settings-field">
+                <span>{t('settings.textAlign')}</span>
+                <select
+                  class="select-control"
+                  data-testid="typography-text-align"
+                  value={settings.typography.textAlign}
+                  onChange={(e) =>
+                    updateSettings((prev) => ({
+                      ...prev,
+                      typography: {
+                        ...prev.typography,
+                        textAlign: (e.target as HTMLSelectElement).value as 'left' | 'justify',
+                      },
+                    }))
+                  }
+                >
+                  <option value="left">{t('settings.alignLeft')}</option>
+                  <option value="justify">{t('settings.alignJustify')}</option>
+                </select>
+              </label>
+            </>
+          )}
+
         </div>
 
-        <div class="settings-toggles" style={{ marginTop: '12px' }}>
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              data-testid="typography-hyphenation"
-              checked={settings.typography.hyphenation}
-              onChange={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  typography: {
-                    ...prev.typography,
-                    hyphenation: (e.target as HTMLInputElement).checked,
-                  },
-                }))
-              }
-            />
-            <span>{t('settings.hyphenation')}</span>
-          </label>
-        </div>
+        {showGroup('alignment') && (
+          <>
+            <div class="settings-toggles" style={{ marginTop: '12px' }}>
+              <label class="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="typography-hyphenation"
+                  checked={settings.typography.hyphenation}
+                  onChange={(e) =>
+                    updateSettings((prev) => ({
+                      ...prev,
+                      typography: {
+                        ...prev.typography,
+                        hyphenation: (e.target as HTMLInputElement).checked,
+                      },
+                    }))
+                  }
+                />
+                <span>{t('settings.hyphenation')}</span>
+              </label>
+            </div>
+          </>
+        )}
+
       </section>
       {/* Independent Light & Dark Theme Profiles */}
       <section
@@ -935,147 +1014,156 @@ export function SettingsView() {
         data-settings-col={themeProfilesCard.col}
         style={themeProfilesCard.style}
       >
-        <div class="library-header-row">
-          <h2 style={{ margin: 0 }}>{t('settings.themeSection')}</h2>
-          <div class="settings-preset-bar" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={editingProfile === 'light'}
-              class={`nav-btn ${editingProfile === 'light' ? 'nav-btn-active' : ''}`}
-              data-testid="profile-tab-light"
-              onClick={() => setEditingProfile('light')}
-            >
-              {t('settings.profileLight')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={editingProfile === 'dark'}
-              class={`nav-btn ${editingProfile === 'dark' ? 'nav-btn-active' : ''}`}
-              data-testid="profile-tab-dark"
-              onClick={() => setEditingProfile('dark')}
-            >
-              {t('settings.profileDark')}
-            </button>
-          </div>
-        </div>
-
-        <div style={{ marginTop: '12px' }}>
-          <span class="muted" style={{ fontSize: '0.85rem', display: 'block', marginBottom: '6px' }}>
-            {t('settings.presetsLabel')}
-          </span>
-          <div class="settings-preset-bar">
-            {editingProfile === 'light' ? (
-              <>
+        {!isMobileSettings && (
+          <>
+            <div class="library-header-row">
+              <h2 style={{ margin: 0 }}>{t('settings.themeSection')}</h2>
+              <div class="settings-preset-bar" role="tablist">
                 <button
                   type="button"
-                  class={`nav-btn ${activeEditedProfile.presetId === 'day' ? 'nav-btn-active' : ''}`}
-                  data-testid="preset-day-btn"
-                  onClick={() => applyPreset('light', 'day')}
+                  role="tab"
+                  aria-selected={editingProfile === 'light'}
+                  class={`nav-btn ${editingProfile === 'light' ? 'nav-btn-active' : ''}`}
+                  data-testid="profile-tab-light"
+                  onClick={() => setEditingProfile('light')}
                 >
-                  {t('settings.presetDay')}
+                  {t('settings.profileLight')}
                 </button>
                 <button
                   type="button"
-                  class={`nav-btn ${activeEditedProfile.presetId === 'sepia' ? 'nav-btn-active' : ''}`}
-                  data-testid="preset-sepia-btn"
-                  onClick={() => applyPreset('light', 'sepia')}
+                  role="tab"
+                  aria-selected={editingProfile === 'dark'}
+                  class={`nav-btn ${editingProfile === 'dark' ? 'nav-btn-active' : ''}`}
+                  data-testid="profile-tab-dark"
+                  onClick={() => setEditingProfile('dark')}
                 >
-                  {t('settings.presetSepia')}
+                  {t('settings.profileDark')}
                 </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  class={`nav-btn ${activeEditedProfile.presetId === 'night' ? 'nav-btn-active' : ''}`}
-                  data-testid="preset-night-btn"
-                  onClick={() => applyPreset('dark', 'night')}
-                >
-                  {t('settings.presetNight')}
-                </button>
-                <button
-                  type="button"
-                  class={`nav-btn ${activeEditedProfile.presetId === 'amoled' ? 'nav-btn-active' : ''}`}
-                  data-testid="preset-amoled-btn"
-                  onClick={() => applyPreset('dark', 'amoled')}
-                >
-                  {t('settings.presetAmoled')}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+              </div>
+            </div>
+          </>
+        )}
 
-        <div class="settings-section-grid" style={{ marginTop: '12px' }}>
-          {colorEntries.map((entry) => (
-            <label key={entry.key} class="settings-color-row">
-              <span>{entry.label}</span>
-              <input
-                type="color"
-                data-testid={`profile-color-${entry.key}`}
-                value={activeEditedProfile[entry.key]}
-                onInput={(e) => {
-                  const val = (e.target as HTMLInputElement).value;
-                  updateProfile((prev) => ({
-                    ...prev,
-                    presetId: 'custom',
-                    [entry.key]: val,
-                  }));
-                }}
-              />
-            </label>
-          ))}
-        </div>
-
-        <div class="settings-section-grid" style={{ marginTop: '10px' }}>
-          <label class="settings-field">
-            <span>{t('settings.backgroundImageLabel')}</span>
-            <select
-              class="select-control"
-              data-testid="profile-bg-select"
-              value={activeEditedProfile.backgroundAssetId ?? ''}
-              onChange={(e) => {
-                const val = (e.target as HTMLSelectElement).value;
-                updateProfile((prev) => ({
-                  ...prev,
-                  backgroundAssetId: val || undefined,
-                }));
-              }}
-            >
-              <option value="">{t('settings.backgroundNone')}</option>
-              {customBgs.map((bg) => (
-                <option key={bg.id} value={bg.id}>
-                  {bg.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {activeEditedProfile.backgroundAssetId && (
-            <label class="settings-field">
-              <span>
-                {t('settings.backgroundTintLabel', {
-                  percent: Math.round(activeEditedProfile.backgroundOpacity * 100),
-                })}
+        {showGroup('light', 'dark') && (
+          <>
+            <div style={{ marginTop: '12px' }}>
+              <span class="muted" style={{ fontSize: '0.85rem', display: 'block', marginBottom: '6px' }}>
+                {t('settings.presetsLabel')}
               </span>
-              <input
-                type="range"
-                min={0.05}
-                max={0.75}
-                step={0.05}
-                value={activeEditedProfile.backgroundOpacity}
-                onInput={(e) =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    backgroundOpacity: Number((e.target as HTMLInputElement).value),
-                  }))
-                }
-              />
-            </label>
-          )}
-        </div>
+              <div class="settings-preset-bar">
+                {editingProfile === 'light' ? (
+                  <>
+                    <button
+                      type="button"
+                      class={`nav-btn ${activeEditedProfile.presetId === 'day' ? 'nav-btn-active' : ''}`}
+                      data-testid="preset-day-btn"
+                      onClick={() => applyPreset('light', 'day')}
+                    >
+                      {t('settings.presetDay')}
+                    </button>
+                    <button
+                      type="button"
+                      class={`nav-btn ${activeEditedProfile.presetId === 'sepia' ? 'nav-btn-active' : ''}`}
+                      data-testid="preset-sepia-btn"
+                      onClick={() => applyPreset('light', 'sepia')}
+                    >
+                      {t('settings.presetSepia')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      class={`nav-btn ${activeEditedProfile.presetId === 'night' ? 'nav-btn-active' : ''}`}
+                      data-testid="preset-night-btn"
+                      onClick={() => applyPreset('dark', 'night')}
+                    >
+                      {t('settings.presetNight')}
+                    </button>
+                    <button
+                      type="button"
+                      class={`nav-btn ${activeEditedProfile.presetId === 'amoled' ? 'nav-btn-active' : ''}`}
+                      data-testid="preset-amoled-btn"
+                      onClick={() => applyPreset('dark', 'amoled')}
+                    >
+                      {t('settings.presetAmoled')}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div class="settings-section-grid" style={{ marginTop: '12px' }}>
+              {colorEntries.map((entry) => (
+                <label key={entry.key} class="settings-color-row">
+                  <span>{entry.label}</span>
+                  <input
+                    type="color"
+                    data-testid={`profile-color-${entry.key}`}
+                    value={activeEditedProfile[entry.key]}
+                    onInput={(e) => {
+                      const val = (e.target as HTMLInputElement).value;
+                      updateProfile((prev) => ({
+                        ...prev,
+                        presetId: 'custom',
+                        [entry.key]: val,
+                      }));
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div class="settings-section-grid" style={{ marginTop: '10px' }}>
+              <label class="settings-field">
+                <span>{t('settings.backgroundImageLabel')}</span>
+                <select
+                  class="select-control"
+                  data-testid="profile-bg-select"
+                  value={activeEditedProfile.backgroundAssetId ?? ''}
+                  onChange={(e) => {
+                    const val = (e.target as HTMLSelectElement).value;
+                    updateProfile((prev) => ({
+                      ...prev,
+                      backgroundAssetId: val || undefined,
+                    }));
+                  }}
+                >
+                  <option value="">{t('settings.backgroundNone')}</option>
+                  {customBgs.map((bg) => (
+                    <option key={bg.id} value={bg.id}>
+                      {bg.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {activeEditedProfile.backgroundAssetId && (
+                <label class="settings-field">
+                  <span>
+                    {t('settings.backgroundTintLabel', {
+                      percent: Math.round(activeEditedProfile.backgroundOpacity * 100),
+                    })}
+                  </span>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={0.75}
+                    step={0.05}
+                    value={activeEditedProfile.backgroundOpacity}
+                    onInput={(e) =>
+                      updateProfile((prev) => ({
+                        ...prev,
+                        backgroundOpacity: Number((e.target as HTMLInputElement).value),
+                      }))
+                    }
+                  />
+                </label>
+              )}
+            </div>
+          </>
+        )}
+
       </section>
 
       {/* Device-Local Settings (never overwritten by cloud sync) */}
@@ -1086,466 +1174,495 @@ export function SettingsView() {
         data-settings-col={deviceCard.col}
         style={deviceCard.style}
       >
-        <h2 style={{ marginTop: 0, marginBottom: '4px' }}>{t('settings.deviceSection')}</h2>
-        <p class="muted" style={{ marginTop: 0, marginBottom: '12px', fontSize: '0.88rem' }}>
-          {t('settings.deviceSectionHint')}
-        </p>
+        {!isMobileSettings && (
+          <>
+            <h2 style={{ marginTop: 0, marginBottom: '4px' }}>{t('settings.deviceSection')}</h2>
+            <p class="muted" style={{ marginTop: 0, marginBottom: '12px', fontSize: '0.88rem' }}>
+              {t('settings.deviceSectionHint')}
+            </p>
+          </>
+        )}
 
         <div class="settings-section-grid">
-          <div class="settings-field">
-            <div class="settings-inline-controls" style={{ justifyContent: 'space-between' }}>
-              <span>
-                {deviceSettings.desktopMaxWidthMode === 'auto'
-                  ? `${t('settings.desktopWidthMode')}: ${t('settings.desktopWidthAuto')}`
-                  : t('settings.maxWidthPx', {
-                      value: clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, widthSliderMax),
-                    })}
-              </span>
+          {showGroup('desktopWidth') && (
+            <>
+              <div class="settings-field">
+                <div class="settings-inline-controls" style={{ justifyContent: 'space-between' }}>
+                  <span>
+                    {deviceSettings.desktopMaxWidthMode === 'auto'
+                      ? `${t('settings.desktopWidthMode')}: ${t('settings.desktopWidthAuto')}`
+                      : t('settings.maxWidthPx', {
+                          value: clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, widthSliderMax),
+                        })}
+                  </span>
+                  <label class="checkbox-row">
+                    <input
+                      type="checkbox"
+                      data-testid="desktop-width-auto-checkbox"
+                      checked={deviceSettings.desktopMaxWidthMode === 'auto'}
+                      onChange={(e) => {
+                        const isAuto = (e.target as HTMLInputElement).checked;
+                        updateDeviceSettings((prev) => ({
+                          ...prev,
+                          desktopMaxWidthMode: isAuto ? 'auto' : 'custom',
+                          desktopMaxWidthPx: isAuto
+                            ? prev.desktopMaxWidthPx
+                            : clampColumnWidthPx(prev.desktopMaxWidthPx, widthSliderMax),
+                        }));
+                      }}
+                    />
+                    <span>{t('settings.desktopWidthAutoLabel')}</span>
+                  </label>
+                </div>
+                <input
+                  type="range"
+                  min={400}
+                  max={widthSliderMax}
+                  step={10}
+                  disabled={deviceSettings.desktopMaxWidthMode === 'auto'}
+                  data-testid="typography-max-width"
+                  value={clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, widthSliderMax)}
+                  onInput={(e) =>
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      desktopMaxWidthMode: 'custom',
+                      desktopMaxWidthPx: clampColumnWidthPx(
+                        Number((e.target as HTMLInputElement).value),
+                        widthSliderMax
+                      ),
+                    }))
+                  }
+                />
+              </div>
+            </>
+          )}
+
+          {showGroup('cache') && (
+            <>
+              <label class="settings-field">
+                <span>{t('settings.cacheQuotaLimit')}</span>
+                <select
+                  class="select-control"
+                  data-testid="device-cache-limit"
+                  value={deviceSettings.cacheLimitPreset}
+                  onChange={(e) =>
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      cacheLimitPreset: (e.target as HTMLSelectElement).value as CacheLimitPreset,
+                    }))
+                  }
+                >
+                  <option value="auto">{t('settings.cacheQuotaAuto')}</option>
+                  <option value="500mb">{t('settings.cacheQuota500mb')}</option>
+                  <option value="1gb">{t('settings.cacheQuota1gb')}</option>
+                  <option value="2gb">{t('settings.cacheQuota2gb')}</option>
+                </select>
+              </label>
+            </>
+          )}
+
+          {showGroup('margins') && (
+            <>
+              <label class="settings-field">
+                <span>
+                  {t('settings.marginHorizontal', { value: deviceSettings.marginHorizontalPx })}
+                </span>
+                <input
+                  type="range"
+                  min={4}
+                  max={64}
+                  step={2}
+                  value={deviceSettings.marginHorizontalPx}
+                  onInput={(e) =>
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      marginHorizontalPx: Number((e.target as HTMLInputElement).value),
+                    }))
+                  }
+                />
+              </label>
+
+              <label class="settings-field">
+                <span>
+                  {t('settings.marginVertical', { value: deviceSettings.marginVerticalPx })}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={48}
+                  step={2}
+                  data-testid="typography-margin-vertical"
+                  value={deviceSettings.marginVerticalPx}
+                  onInput={(e) =>
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      marginVerticalPx: Number((e.target as HTMLInputElement).value),
+                    }))
+                  }
+                />
+              </label>
+            </>
+          )}
+
+        </div>
+
+        {showGroup('controls') && (
+          <>
+            <div class="settings-toggles" style={{ marginTop: '12px' }}>
               <label class="checkbox-row">
                 <input
                   type="checkbox"
-                  data-testid="desktop-width-auto-checkbox"
-                  checked={deviceSettings.desktopMaxWidthMode === 'auto'}
-                  onChange={(e) => {
-                    const isAuto = (e.target as HTMLInputElement).checked;
+                  data-testid="typography-wakelock"
+                  checked={deviceSettings.wakeLock}
+                  onChange={(e) =>
                     updateDeviceSettings((prev) => ({
                       ...prev,
-                      desktopMaxWidthMode: isAuto ? 'auto' : 'custom',
-                      desktopMaxWidthPx: isAuto
-                        ? prev.desktopMaxWidthPx
-                        : clampColumnWidthPx(prev.desktopMaxWidthPx, widthSliderMax),
-                    }));
-                  }}
+                      wakeLock: (e.target as HTMLInputElement).checked,
+                    }))
+                  }
                 />
-                <span>{t('settings.desktopWidthAutoLabel')}</span>
+                <span>{t('settings.wakeLock')}</span>
               </label>
+              {!wakeSupported && (
+                <span class="muted" style={{ fontSize: '0.8rem' }}>
+                  {t('settings.wakeLockUnsupported')}
+                </span>
+              )}
+
+              <label class="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={deviceSettings.enableTapZones}
+                  onChange={(e) =>
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      enableTapZones: (e.target as HTMLInputElement).checked,
+                    }))
+                  }
+                />
+                <span>{t('settings.enableTapZones')}</span>
+              </label>
+
+              <label class="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={deviceSettings.enableSwipe}
+                  onChange={(e) =>
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      enableSwipe: (e.target as HTMLInputElement).checked,
+                    }))
+                  }
+                />
+                <span>{t('settings.enableSwipe')}</span>
+              </label>
+
+              <label class="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="device-extended-reading-area"
+                  checked={deviceSettings.extendedReadingArea}
+                  onChange={(e) =>
+                    updateDeviceSettings((prev) => ({
+                      ...prev,
+                      extendedReadingArea: (e.target as HTMLInputElement).checked,
+                    }))
+                  }
+                />
+                <span>{t('settings.extendedReadingArea')}</span>
+              </label>
+
+              {isTauri() && (
+                <label class="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={deviceSettings.enablePinchZoom}
+                    onChange={(e) =>
+                      updateDeviceSettings((prev) => ({
+                        ...prev,
+                        enablePinchZoom: (e.target as HTMLInputElement).checked,
+                      }))
+                    }
+                  />
+                  <span>{t('settings.enablePinchZoom')}</span>
+                </label>
+              )}
             </div>
-            <input
-              type="range"
-              min={400}
-              max={widthSliderMax}
-              step={10}
-              disabled={deviceSettings.desktopMaxWidthMode === 'auto'}
-              data-testid="typography-max-width"
-              value={clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, widthSliderMax)}
-              onInput={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  desktopMaxWidthMode: 'custom',
-                  desktopMaxWidthPx: clampColumnWidthPx(
-                    Number((e.target as HTMLInputElement).value),
-                    widthSliderMax
-                  ),
-                }))
-              }
-            />
-          </div>
+          </>
+        )}
 
-          <label class="settings-field">
-            <span>{t('settings.cacheQuotaLimit')}</span>
-            <select
-              class="select-control"
-              data-testid="device-cache-limit"
-              value={deviceSettings.cacheLimitPreset}
-              onChange={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  cacheLimitPreset: (e.target as HTMLSelectElement).value as CacheLimitPreset,
-                }))
-              }
-            >
-              <option value="auto">{t('settings.cacheQuotaAuto')}</option>
-              <option value="500mb">{t('settings.cacheQuota500mb')}</option>
-              <option value="1gb">{t('settings.cacheQuota1gb')}</option>
-              <option value="2gb">{t('settings.cacheQuota2gb')}</option>
-            </select>
-          </label>
+        {showGroup('service') && (
+          <>
+            <div class="service-data-box" data-testid="app-service-data-section">
+              <strong>{t('settings.serviceDataTitle')}</strong>
+              <p class="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+                {t('settings.serviceDataHint')}
+              </p>
+              <ul class="service-data-list">
+                <li data-testid="service-data-progress">
+                  {t('settings.serviceDataProgress', {
+                    count: storageBreakdown.readingStatesCount,
+                    size: formatBytes(storageBreakdown.readingStatesBytes),
+                  })}
+                </li>
+                <li data-testid="service-data-assets">
+                  {t('settings.serviceDataAssets', {
+                    count: storageBreakdown.customAssetsCount,
+                    size: formatBytes(storageBreakdown.customAssetsBytes),
+                  })}
+                </li>
+                <li data-testid="service-data-thumbnails">
+                  {t('settings.serviceDataThumbnails', {
+                    count: storageBreakdown.coverThumbnailsCount,
+                    size: formatBytes(storageBreakdown.coverThumbnailsBytes),
+                  })}
+                </li>
+                <li data-testid="service-data-shell">
+                  {t('settings.serviceDataShell', {
+                    size: formatBytes(storageBreakdown.appShellBytes),
+                    total: formatBytes(storageBreakdown.totalBrowserUsageBytes),
+                    quota: formatBytes(storageBreakdown.quotaBytes),
+                  })}
+                </li>
+              </ul>
+              <div class="settings-inline-controls">
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="prune-old-history-btn"
+                  onClick={() => setShowPruneHistoryConfirm(true)}
+                >
+                  {t('settings.pruneHistoryBtn')}
+                </button>
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="clear-service-data-btn"
+                  onClick={() => setShowResetServiceConfirm(true)}
+                >
+                  {t('settings.clearServiceDataBtn')}
+                </button>
+              </div>
+              {pruneHistoryMsg && (
+                <div class="muted" data-testid="prune-history-status" style={{ marginTop: '8px' }}>
+                  {pruneHistoryMsg}
+                </div>
+              )}
+            </div>
 
-          <label class="settings-field">
-            <span>
-              {t('settings.marginHorizontal', { value: deviceSettings.marginHorizontalPx })}
-            </span>
-            <input
-              type="range"
-              min={4}
-              max={64}
-              step={2}
-              value={deviceSettings.marginHorizontalPx}
-              onInput={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  marginHorizontalPx: Number((e.target as HTMLInputElement).value),
-                }))
-              }
-            />
-          </label>
-
-          <label class="settings-field">
-            <span>
-              {t('settings.marginVertical', { value: deviceSettings.marginVerticalPx })}
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={48}
-              step={2}
-              data-testid="typography-margin-vertical"
-              value={deviceSettings.marginVerticalPx}
-              onInput={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  marginVerticalPx: Number((e.target as HTMLInputElement).value),
-                }))
-              }
-            />
-          </label>
-        </div>
-
-        <div class="settings-toggles" style={{ marginTop: '12px' }}>
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              data-testid="typography-wakelock"
-              checked={deviceSettings.wakeLock}
-              onChange={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  wakeLock: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.wakeLock')}</span>
-          </label>
-          {!wakeSupported && (
-            <span class="muted" style={{ fontSize: '0.8rem' }}>
-              {t('settings.wakeLockUnsupported')}
-            </span>
-          )}
-
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              checked={deviceSettings.enableTapZones}
-              onChange={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  enableTapZones: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.enableTapZones')}</span>
-          </label>
-
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              checked={deviceSettings.enableSwipe}
-              onChange={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  enableSwipe: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.enableSwipe')}</span>
-          </label>
-
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              data-testid="device-extended-reading-area"
-              checked={deviceSettings.extendedReadingArea}
-              onChange={(e) =>
-                updateDeviceSettings((prev) => ({
-                  ...prev,
-                  extendedReadingArea: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.extendedReadingArea')}</span>
-          </label>
-
-          {isTauri() && (
-            <label class="checkbox-row">
-              <input
-                type="checkbox"
-                checked={deviceSettings.enablePinchZoom}
-                onChange={(e) =>
-                  updateDeviceSettings((prev) => ({
-                    ...prev,
-                    enablePinchZoom: (e.target as HTMLInputElement).checked,
-                  }))
-                }
+            {showPruneHistoryConfirm && (
+              <ConfirmDialog
+                title={t('settings.pruneHistoryConfirmTitle')}
+                message={t('settings.pruneHistoryConfirmBody')}
+                confirmLabel={t('common.confirm')}
+                cancelLabel={t('common.cancel')}
+                confirmDanger
+                onCancel={() => setShowPruneHistoryConfirm(false)}
+                onConfirm={async () => {
+                  setShowPruneHistoryConfirm(false);
+                  const engine =
+                    getCloudSyncEngine() ??
+                    new CloudSyncEngine({
+                      getSyncProvider: () => null,
+                      fileStore: getPlatform().fileStore,
+                    });
+                  const res = await engine.pruneOldHistoryEntries();
+                  setPruneHistoryMsg(
+                    res.removedCount > 0
+                      ? t('settings.pruneHistoryResult', { count: res.removedCount })
+                      : t('settings.pruneHistoryNone')
+                  );
+                  await refreshCustomAssets();
+                }}
               />
-              <span>{t('settings.enablePinchZoom')}</span>
-            </label>
-          )}
-        </div>
+            )}
 
-        <div class="service-data-box" data-testid="app-service-data-section">
-          <strong>{t('settings.serviceDataTitle')}</strong>
-          <p class="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
-            {t('settings.serviceDataHint')}
-          </p>
-          <ul class="service-data-list">
-            <li data-testid="service-data-progress">
-              {t('settings.serviceDataProgress', {
-                count: storageBreakdown.readingStatesCount,
-                size: formatBytes(storageBreakdown.readingStatesBytes),
-              })}
-            </li>
-            <li data-testid="service-data-assets">
-              {t('settings.serviceDataAssets', {
-                count: storageBreakdown.customAssetsCount,
-                size: formatBytes(storageBreakdown.customAssetsBytes),
-              })}
-            </li>
-            <li data-testid="service-data-thumbnails">
-              {t('settings.serviceDataThumbnails', {
-                count: storageBreakdown.coverThumbnailsCount,
-                size: formatBytes(storageBreakdown.coverThumbnailsBytes),
-              })}
-            </li>
-            <li data-testid="service-data-shell">
-              {t('settings.serviceDataShell', {
-                size: formatBytes(storageBreakdown.appShellBytes),
-                total: formatBytes(storageBreakdown.totalBrowserUsageBytes),
-                quota: formatBytes(storageBreakdown.quotaBytes),
-              })}
-            </li>
-          </ul>
-          <div class="settings-inline-controls">
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="prune-old-history-btn"
-              onClick={() => setShowPruneHistoryConfirm(true)}
-            >
-              {t('settings.pruneHistoryBtn')}
-            </button>
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="clear-service-data-btn"
-              onClick={() => setShowResetServiceConfirm(true)}
-            >
-              {t('settings.clearServiceDataBtn')}
-            </button>
-          </div>
-          {pruneHistoryMsg && (
-            <div class="muted" data-testid="prune-history-status" style={{ marginTop: '8px' }}>
-              {pruneHistoryMsg}
-            </div>
-          )}
-        </div>
-
-        {showPruneHistoryConfirm && (
-          <ConfirmDialog
-            title={t('settings.pruneHistoryConfirmTitle')}
-            message={t('settings.pruneHistoryConfirmBody')}
-            confirmLabel={t('common.confirm')}
-            cancelLabel={t('common.cancel')}
-            confirmDanger
-            onCancel={() => setShowPruneHistoryConfirm(false)}
-            onConfirm={async () => {
-              setShowPruneHistoryConfirm(false);
-              const engine =
-                getCloudSyncEngine() ??
-                new CloudSyncEngine({
-                  getSyncProvider: () => null,
-                  fileStore: getPlatform().fileStore,
-                });
-              const res = await engine.pruneOldHistoryEntries();
-              setPruneHistoryMsg(
-                res.removedCount > 0
-                  ? t('settings.pruneHistoryResult', { count: res.removedCount })
-                  : t('settings.pruneHistoryNone')
-              );
-              await refreshCustomAssets();
-            }}
-          />
+            {showResetServiceConfirm && (
+              <ConfirmDialog
+                title={t('settings.clearServiceDataConfirmTitle')}
+                message={t('settings.clearServiceDataConfirmBody', {
+                  size: formatBytes(
+                    storageBreakdown.readingStatesBytes +
+                      storageBreakdown.customAssetsBytes +
+                      storageBreakdown.coverThumbnailsBytes
+                  ),
+                })}
+                confirmLabel={t('common.confirm')}
+                cancelLabel={t('common.cancel')}
+                confirmDanger
+                onCancel={() => setShowResetServiceConfirm(false)}
+                onConfirm={async () => {
+                  setShowResetServiceConfirm(false);
+                  await new CacheManager().clearAppAndServiceData();
+                  await refreshCustomAssets();
+                }}
+              />
+            )}
+          </>
         )}
 
-        {showResetServiceConfirm && (
-          <ConfirmDialog
-            title={t('settings.clearServiceDataConfirmTitle')}
-            message={t('settings.clearServiceDataConfirmBody', {
-              size: formatBytes(
-                storageBreakdown.readingStatesBytes +
-                  storageBreakdown.customAssetsBytes +
-                  storageBreakdown.coverThumbnailsBytes
-              ),
-            })}
-            confirmLabel={t('common.confirm')}
-            cancelLabel={t('common.cancel')}
-            confirmDanger
-            onCancel={() => setShowResetServiceConfirm(false)}
-            onConfirm={async () => {
-              setShowResetServiceConfirm(false);
-              await new CacheManager().clearAppAndServiceData();
-              await refreshCustomAssets();
-            }}
-          />
-        )}
       </section>
 
       {/* Custom Fonts & Background Textures */}
-      <section
-        class="card"
-        data-testid="custom-assets-section"
-        data-settings-card="customAssets"
-        data-settings-col={customAssetsCard.col}
-        style={customAssetsCard.style}
-      >
-        <div class="library-header-row">
-          <h2 style={{ margin: 0 }}>{t('settings.customAssetsSection')}</h2>
-          <div class="settings-preset-bar">
-            <input
-              ref={fontInputRef}
-              type="file"
-              accept=".ttf,.otf,.woff2,.woff,.zip"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                void handleImportFont((e.target as HTMLInputElement).files);
-                (e.target as HTMLInputElement).value = '';
-              }}
-            />
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="import-font-btn"
-              onClick={() => fontInputRef.current?.click()}
-            >
-              {t('settings.importFontBtn')}
-            </button>
+      {showGroup('assets') && (
+        <section
+          class="card"
+          data-testid="custom-assets-section"
+          data-settings-card="customAssets"
+          data-settings-col={customAssetsCard.col}
+          style={customAssetsCard.style}
+        >
+          <div class="library-header-row">
+            <h2 style={{ margin: 0 }}>{t('settings.customAssetsSection')}</h2>
+            <div class="settings-preset-bar">
+              <input
+                ref={fontInputRef}
+                type="file"
+                accept=".ttf,.otf,.woff2,.woff,.zip"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  void handleImportFont((e.target as HTMLInputElement).files);
+                  (e.target as HTMLInputElement).value = '';
+                }}
+              />
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="import-font-btn"
+                onClick={() => fontInputRef.current?.click()}
+              >
+                {t('settings.importFontBtn')}
+              </button>
 
-            <input
-              ref={bgInputRef}
-              type="file"
-              accept=".jpg,.jpeg,.png,.webp"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                void handleImportBg((e.target as HTMLInputElement).files);
-                (e.target as HTMLInputElement).value = '';
-              }}
-            />
-            <button
-              type="button"
-              class="nav-btn"
-              data-testid="import-bg-btn"
-              onClick={() => bgInputRef.current?.click()}
-            >
-              {t('settings.importBgBtn')}
-            </button>
-          </div>
-        </div>
-
-        {assetError && <div class="error-banner">{assetError}</div>}
-        {assetSyncNotice && (
-          <div class="status-banner" role="status" data-testid="asset-sync-notice">
-            {assetSyncNotice}
-          </div>
-        )}
-        {getCloudSyncEngine()?.getStatus().lastAssetWarning && (
-          <div class="status-banner" role="status" data-testid="asset-sync-warning">
-            {t('settings.assetSyncWarning', {
-              message: getCloudSyncEngine()?.getStatus().lastAssetWarning ?? '',
-            })}
-          </div>
-        )}
-
-        <div class="settings-section-grid" style={{ marginTop: '12px' }}>
-          <div>
-            <strong>{t('settings.fontFamily')}</strong>
-            {customFonts.length === 0 ? (
-              <p class="muted" style={{ fontSize: '0.85rem' }}>{t('settings.noCustomFonts')}</p>
-            ) : (
-              <ul class="custom-asset-list">
-                {customFonts.map((cf) => (
-                  <li key={cf.id} class="custom-asset-row">
-                    <span>
-                      {cf.name}
-                      {(cf.size ?? cf.blob?.size ?? 0) > CUSTOM_ASSET_SYNC_MAX_BYTES && (
-                        <>
-                          {' '}
-                          <span class="badge" data-testid={`asset-local-only-${cf.id}`}>
-                            {t('settings.assetLocalOnlyBadge')}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      class="nav-btn"
-                      onClick={() => requestDeleteAsset(cf)}
-                    >
-                      {t('common.delete')}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+              <input
+                ref={bgInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  void handleImportBg((e.target as HTMLInputElement).files);
+                  (e.target as HTMLInputElement).value = '';
+                }}
+              />
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="import-bg-btn"
+                onClick={() => bgInputRef.current?.click()}
+              >
+                {t('settings.importBgBtn')}
+              </button>
+            </div>
           </div>
 
-          <div>
-            <strong>{t('settings.backgroundImageLabel')}</strong>
-            {customBgs.length === 0 ? (
-              <p class="muted" style={{ fontSize: '0.85rem' }}>{t('settings.noCustomBackgrounds')}</p>
-            ) : (
-              <ul class="custom-asset-list">
-                {customBgs.map((bg) => (
-                  <li key={bg.id} class="custom-asset-row">
-                    <span>
-                      {bg.name}
-                      {(bg.size ?? bg.blob?.size ?? 0) > CUSTOM_ASSET_SYNC_MAX_BYTES && (
-                        <>
-                          {' '}
-                          <span class="badge" data-testid={`asset-local-only-${bg.id}`}>
-                            {t('settings.assetLocalOnlyBadge')}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                    <div class="search-nav-btns">
+          {assetError && <div class="error-banner">{assetError}</div>}
+          {assetSyncNotice && (
+            <div class="status-banner" role="status" data-testid="asset-sync-notice">
+              {assetSyncNotice}
+            </div>
+          )}
+          {getCloudSyncEngine()?.getStatus().lastAssetWarning && (
+            <div class="status-banner" role="status" data-testid="asset-sync-warning">
+              {t('settings.assetSyncWarning', {
+                message: getCloudSyncEngine()?.getStatus().lastAssetWarning ?? '',
+              })}
+            </div>
+          )}
+
+          <div class="settings-section-grid" style={{ marginTop: '12px' }}>
+            <div>
+              <strong>{t('settings.fontFamily')}</strong>
+              {customFonts.length === 0 ? (
+                <p class="muted" style={{ fontSize: '0.85rem' }}>{t('settings.noCustomFonts')}</p>
+              ) : (
+                <ul class="custom-asset-list">
+                  {customFonts.map((cf) => (
+                    <li key={cf.id} class="custom-asset-row">
+                      <span>
+                        {cf.name}
+                        {(cf.size ?? cf.blob?.size ?? 0) > CUSTOM_ASSET_SYNC_MAX_BYTES && (
+                          <>
+                            {' '}
+                            <span class="badge" data-testid={`asset-local-only-${cf.id}`}>
+                              {t('settings.assetLocalOnlyBadge')}
+                            </span>
+                          </>
+                        )}
+                      </span>
                       <button
                         type="button"
                         class="nav-btn"
-                        onClick={() =>
-                          updateSettings((prev) => ({
-                            ...prev,
-                            lightProfile: { ...prev.lightProfile, backgroundAssetId: bg.id },
-                          }))
-                        }
-                      >
-                        {t('settings.applyLight')}
-                      </button>
-                      <button
-                        type="button"
-                        class="nav-btn"
-                        onClick={() =>
-                          updateSettings((prev) => ({
-                            ...prev,
-                            darkProfile: { ...prev.darkProfile, backgroundAssetId: bg.id },
-                          }))
-                        }
-                      >
-                        {t('settings.applyDark')}
-                      </button>
-                      <button
-                        type="button"
-                        class="nav-btn"
-                        onClick={() => requestDeleteAsset(bg)}
+                        onClick={() => requestDeleteAsset(cf)}
                       >
                         {t('common.delete')}
                       </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div>
+              <strong>{t('settings.backgroundImageLabel')}</strong>
+              {customBgs.length === 0 ? (
+                <p class="muted" style={{ fontSize: '0.85rem' }}>{t('settings.noCustomBackgrounds')}</p>
+              ) : (
+                <ul class="custom-asset-list">
+                  {customBgs.map((bg) => (
+                    <li key={bg.id} class="custom-asset-row">
+                      <span>
+                        {bg.name}
+                        {(bg.size ?? bg.blob?.size ?? 0) > CUSTOM_ASSET_SYNC_MAX_BYTES && (
+                          <>
+                            {' '}
+                            <span class="badge" data-testid={`asset-local-only-${bg.id}`}>
+                              {t('settings.assetLocalOnlyBadge')}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                      <div class="search-nav-btns">
+                        <button
+                          type="button"
+                          class="nav-btn"
+                          onClick={() =>
+                            updateSettings((prev) => ({
+                              ...prev,
+                              lightProfile: { ...prev.lightProfile, backgroundAssetId: bg.id },
+                            }))
+                          }
+                        >
+                          {t('settings.applyLight')}
+                        </button>
+                        <button
+                          type="button"
+                          class="nav-btn"
+                          onClick={() =>
+                            updateSettings((prev) => ({
+                              ...prev,
+                              darkProfile: { ...prev.darkProfile, backgroundAssetId: bg.id },
+                            }))
+                          }
+                        >
+                          {t('settings.applyDark')}
+                        </button>
+                        <button
+                          type="button"
+                          class="nav-btn"
+                          onClick={() => requestDeleteAsset(bg)}
+                        >
+                          {t('common.delete')}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+
+      )}
 
       {/* Reader Interactions & 9-Zone Tap Grid */}
       <section
@@ -1555,79 +1672,109 @@ export function SettingsView() {
         data-settings-col={readerCard.col}
         style={readerCard.style}
       >
-        <h2 style={{ marginTop: 0 }}>{t('settings.readerSection')}</h2>
+        {!isMobileSettings && (
+          <>
+            <h2 style={{ marginTop: 0 }}>{t('settings.readerSection')}</h2>
+          </>
+        )}
 
-        <div class="settings-toggles">
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              checked={settings.showProgressBarInFullscreen}
-              onChange={(e) =>
-                updateSettings((p) => ({
-                  ...p,
-                  showProgressBarInFullscreen: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.showProgressFullscreen')}</span>
+        {isMobileSettings && group === 'reading' && (
+          <label class="settings-field">
+            <span>{t('reader.modeLabel')}</span>
+            <select
+              class="select-control"
+              value={settings.readingMode}
+              onChange={(event) => {
+                const readingMode = event.currentTarget.value as ReadingMode;
+                updateSettings((prev) => ({ ...prev, readingMode }));
+              }}
+            >
+              {Object.entries(modeLabels).map(([id, label]) => (
+                <option key={id} value={id}>{t(label)}</option>
+              ))}
+            </select>
           </label>
-          <label class="checkbox-row">
-            <input
-              type="checkbox"
-              data-testid="settings-show-header-fullscreen"
-              checked={settings.showHeaderInFullscreen}
-              onChange={(e) =>
-                updateSettings((p) => ({
-                  ...p,
-                  showHeaderInFullscreen: (e.target as HTMLInputElement).checked,
-                }))
-              }
-            />
-            <span>{t('settings.showHeaderFullscreen')}</span>
-          </label>
-        </div>
+        )}
+        {showGroup('reading') && (
+          <>
+            <div class="settings-toggles">
+              <label class="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={settings.showProgressBarInFullscreen}
+                  onChange={(e) =>
+                    updateSettings((p) => ({
+                      ...p,
+                      showProgressBarInFullscreen: (e.target as HTMLInputElement).checked,
+                    }))
+                  }
+                />
+                <span>{t('settings.showProgressFullscreen')}</span>
+              </label>
+              <label class="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="settings-show-header-fullscreen"
+                  checked={settings.showHeaderInFullscreen}
+                  onChange={(e) =>
+                    updateSettings((p) => ({
+                      ...p,
+                      showHeaderInFullscreen: (e.target as HTMLInputElement).checked,
+                    }))
+                  }
+                />
+                <span>{t('settings.showHeaderFullscreen')}</span>
+              </label>
+            </div>
+          </>
+        )}
 
-        <div class="library-header-row" style={{ marginTop: '16px' }}>
-          <h3 style={{ margin: 0 }}>{t('settings.tapZonesTitle')}</h3>
-          <button
-            type="button"
-            class="nav-btn"
-            data-testid="reset-tap-zones"
-            onClick={() => setPendingDestructiveChange({
-              title: t('settings.resetTapZones'),
-              message: t('settings.resetTapZonesConfirm'),
-              label: t('common.confirm'),
-              apply: () => updateSettings((p) => ({ ...p, tapZones: { ...DEFAULT_TAP_ZONES } })),
-            })}
-          >
-            {t('settings.resetTapZones')}
-          </button>
-        </div>
-
-        <div class="tap-grid-config" data-testid="tap-grid-config">
-          {TAP_ZONE_KEYS.map((zoneKey) => (
-            <label key={zoneKey} class="tap-zone-cell">
-              <span class="tap-zone-label">{t(`settings.tapZone.${zoneKey}`)}</span>
-              <select
-                class="select-control"
-                value={settings.tapZones[zoneKey]}
-                onChange={(e) => {
-                  const val = (e.target as HTMLSelectElement).value as TapZoneAction;
-                  updateSettings((p) => ({
-                    ...p,
-                    tapZones: { ...p.tapZones, [zoneKey]: val },
-                  }));
-                }}
+        {showGroup('tapZones') && (
+          <>
+            <div class="library-header-row" style={{ marginTop: '16px' }}>
+              <h3 style={{ margin: 0 }}>{t('settings.tapZonesTitle')}</h3>
+              <button
+                type="button"
+                class="nav-btn"
+                data-testid="reset-tap-zones"
+                onClick={() => setPendingDestructiveChange({
+                  title: t('settings.resetTapZones'),
+                  message: t('settings.resetTapZonesConfirm'),
+                  label: t('common.confirm'),
+                  apply: () => updateSettings((p) => ({ ...p, tapZones: { ...DEFAULT_TAP_ZONES } })),
+                })}
               >
-                {TAP_ACTIONS.map((act) => (
-                  <option key={act} value={act}>
-                    {t(`settings.tapAction.${act}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-        </div>
+                {t('settings.resetTapZones')}
+              </button>
+            </div>
+
+            <div class="tap-grid-config" data-testid="tap-grid-config">
+              {TAP_ZONE_KEYS.map((zoneKey) => (
+                <label key={zoneKey} class="tap-zone-cell">
+                  <span class="tap-zone-label">{t(`settings.tapZone.${zoneKey}`)}</span>
+                  <select
+                    class="select-control"
+                    value={settings.tapZones[zoneKey]}
+                    onChange={(e) => {
+                      const val = (e.target as HTMLSelectElement).value as TapZoneAction;
+                      updateSettings((p) => ({
+                        ...p,
+                        tapZones: { ...p.tapZones, [zoneKey]: val },
+                      }));
+                    }}
+                  >
+                    {TAP_ACTIONS.map((act) => (
+                      <option key={act} value={act}>
+                        {t(`settings.tapAction.${act}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+
       </section>
       {pendingDestructiveChange && (
         <ConfirmDialog
