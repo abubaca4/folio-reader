@@ -1,13 +1,38 @@
 # PROGRESS.md — Folio Reader Implementation Progress
 
-## Current Phase & Active Task
+## Current Phase & Field Checks
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: [UI redesign](docs/ui-redesign.md) complete in 0.60.0. Next field check is touch behavior on physical Android and a live provider with an authorized test account.
+- **Follow-up**: [UI redesign](docs/ui-redesign.md) complete in 0.60.0. Next field check is touch behavior on physical Android and a live provider with an authorized test account.
 
-## Active Work Plan (File-Level)
+## Active Work Plan
 
-Each step includes tests, relevant guides, localization, version files and Firefox MCP verification. Resume at the first unchecked item.
+No open cards. The field checks above remain separate follow-up work.
+
+## Completed Work
+
+### Repository instructions and persistent planning
+
+Goal: shorten the English repository instructions and make plans resumable, dependency-aware and independently reviewed. Scope: `AGENTS.md` and `PROGRESS.md`. The lead records findings here. Only R1 and R2 run in parallel.
+
+| ID | Depends on | State | Scope and acceptance |
+| --- | --- | --- | --- |
+| P | — | done | `PROGRESS.md` records the goal, bounded cards, dependencies, checks and next action. |
+| R1 | P | done | Read `PROGRESS.md` in a fresh context and report missing requirements. |
+| R2 | P | done | Independently read `PROGRESS.md` in a fresh context and report conflicts or unsafe sequencing. |
+| W | R1, R2 | done | Shorten `AGENTS.md` in English. Define card fields, eligibility, blocking, rework, safe parallel scopes, fresh reviews, evidence and resumption. Resolve conflicting rules and link to guides. |
+| F | W | done | Review both files' diff in a fresh context and report omissions and contradictions. |
+| V | F | done | Verify both files after corrections. Record size, link and diff checks, typecheck, watchdog tests and build. |
+
+Baseline: clean tree at `26f9bf6`. Read all 7,704 bytes of `AGENTS.md` and checked the documentation index and npm scripts.
+R1 requested explicit state and review rules, now in W. R2 confirmed safe parallel reviews and requested a current handoff, final review and named checks, now in F and V.
+W replaced module descriptions with the README index and added the planning workflow.
+F prompted protection of active readers' inputs, clearer review scopes and separation of field checks from current work. The commit follows the plan as a repository checkpoint.
+V verified 3,983 bytes, both relative links including the README anchor, card dependencies and `git diff --check`. Typecheck, full watchdog tests and production build passed (287.36 kB raw, 82.05 kB gzip startup). Documentation only. No blockers or remaining planning work.
+
+### UI redesign and earlier milestones
+
+Each step included tests, relevant guides, localization, version files and Firefox MCP verification.
 - [x] 1. LibraryView, BookContextMenu, app.css — mobile titles
   - Typecheck, watchdog tests and build passed. Firefox MCP verified two-line titles and menu with pin action, RU/EN mobile and desktop.
 - [x] 2. LibraryView — pinned history
