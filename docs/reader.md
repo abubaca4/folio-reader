@@ -172,6 +172,11 @@ intact and the link still opens correctly.
   Explain when the action affects several copies.
 - Only the latest open, refresh or lookup may update its view. Invalidate late
   results on cancellation, route changes and unmount.
+- Switch between Recent and Cached books on the library page. The cached
+  view uses local files and metadata, including disconnected sources.
+  Merge folders by their full relative path and label files in mixed
+  folders with their source. Open or evict the selected copy independently
+  and keep its reading history after eviction.
 - In the [cloud browser](../src/components/library/CloudBrowserView.tsx), keep
   the path in hash history. Back ascends one folder and returns to Recent at
   root. The Library button takes the place of Menu on the bottom bar and

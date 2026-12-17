@@ -30,6 +30,12 @@ describe('hashRouter', () => {
     expect(formatHashRoute({ name: 'reader', pathHash: 'deadbeef' })).toBe('#/reader/deadbeef');
   });
 
+  it('round-trips a folder in the cached library', () => {
+    expect(parseHashRoute('#/library/cache')).toEqual({ name: 'library', cachedPath: '' });
+    const route = { name: 'library', cachedPath: 'Фантастика/Series & more' } as const;
+    expect(parseHashRoute(formatHashRoute(route))).toEqual(route);
+  });
+
   it('assigns manual restoration to reader entries and preserves native restoration on other routes', () => {
     const original = Object.getOwnPropertyDescriptor(window.history, 'scrollRestoration');
     let restoration: ScrollRestoration = 'auto';

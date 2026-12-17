@@ -8,7 +8,7 @@ import * as cloudLoader from '@/sync/cloudBookLoader';
 import * as parserClient from '@/parsers/parserClient';
 import type { IngestResult } from '@/parsers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setPlatformFileStore } from '@/platform';
+import { getPlatform, setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
   CacheManager,
@@ -170,6 +170,53 @@ function makeBook(overrides: Partial<BookMetadata> = {}): BookMetadata {
 
 describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser', () => {
   let host: HTMLDivElement;
+  it('opens and removes exact copies from a shared offline folder', async () => {
+    const originalStore = getPlatform().fileStore;
+    const store = createMemoryFileStore();
+    setPlatformFileStore(store);
+    try {
+      for (const hash of ['one', 'two']) {
+        await store.writeBytes(hash, new Uint8Array([1]));
+        await putBookMetadata(makeBook({
+          pathHash: hash, opfsKey: hash, sourceId: 'webdav:' + hash,
+          sourceUri: 'user~server.example@webdav:/Series/Dune.fb2',
+          relativePath: 'cloud/webdav:' + hash + '/Series/Dune.fb2',
+        }));
+      }
+      await putBookMetadata(makeBook({ pathHash: 'missing', opfsKey: 'missing', title: 'Missing' }));
+      render(h(LibraryView, {}), host);
+      const click = async (selector: string) => {
+        const button = await vi.waitFor(() => {
+          const element = host.querySelector<HTMLButtonElement>(selector);
+          expect(element).not.toBeNull();
+          return element!;
+        });
+        button.click();
+      };
+      await click('[data-testid="cached-view-toggle"]');
+      expect(host.querySelector('[data-testid="cached-file-missing"]')).toBeNull();
+      await click('[data-testid="cached-folder"]');
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="cached-file-one"]')?.textContent).toContain('WebDAV (1)');
+        expect(host.querySelector('[data-testid="cached-file-two"]')?.textContent).toContain('WebDAV (2)');
+      });
+      expect(host.textContent).not.toContain('server.example');
+      expect(host.querySelector('[data-testid="cached-file-one"]')?.textContent).toContain('Dune.fb2');
+      await click('[data-testid="cached-file-one"] .recent-book-open');
+      expect(window.location.hash).toBe('#/reader/one');
+      window.location.hash = '#/library/cache?path=Series';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      await click('[data-testid="cached-file-one"] [aria-haspopup="dialog"]');
+      await click('[data-testid="ctx-remove-cache"]');
+      await confirmAction();
+      await vi.waitFor(() => expect(host.querySelector('[data-testid="cached-file-one"]')).toBeNull());
+      expect(host.querySelector('[data-testid="cached-file-two"]')).not.toBeNull();
+      expect(await store.exists('one')).toBe(false);
+      expect(await store.exists('two')).toBe(true);
+    } finally {
+      setPlatformFileStore(originalStore);
+    }
+  });
   const confirmAction = async () => {
     const confirm = await vi.waitFor(() => {
       const button = host.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-confirm"]');

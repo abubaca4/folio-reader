@@ -11,6 +11,7 @@ import {
 } from '@/components/icons';
 import { lazyView } from '@/components/lazyView';
 import { BookContextMenu } from '@/components/library/BookContextMenu';
+import { CachedBooksView } from '@/components/library/CachedBooksView';
 import {
   type DevTestBookItem,
   LibrarySideDrawer,
@@ -25,7 +26,7 @@ import {
 } from '@/parsers/localImportHelper';
 import { BookParseError } from '@/parsers/bookParseError';
 import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/parserClient';
-import { formatCloudHashRoute, navigateTo, parseCloudHashRoute } from '@/router/hashRouter';
+import { formatCloudHashRoute, navigateTo, parseCloudHashRoute, parseHashRoute } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
@@ -97,6 +98,19 @@ function isSupportedReaderFormat(format: string): boolean {
 }
 
 export { formatShortDate };
+
+function readCachedPath(): string | null {
+  if (typeof window === 'undefined' || !window.location.hash.startsWith('#/library/cache')) return null;
+  const route = parseHashRoute(window.location.hash);
+  return route.name === 'library' ? route.cachedPath ?? null : null;
+}
+
+const libraryScrollPositions = new Map<string | null, number>();
+function rememberLibraryScroll(path: string | null) {
+  libraryScrollPositions.delete(path);
+  libraryScrollPositions.set(path, window.scrollY);
+  if (libraryScrollPositions.size > 32) libraryScrollPositions.delete(libraryScrollPositions.keys().next().value!);
+}
 
 interface UnifiedHistoryItem {
   copies?: UnifiedHistoryItem[];
@@ -386,6 +400,20 @@ export function LibraryView({
   const refreshSeqRef = useRef(0);
 
   const [books, setBooks] = useState<BookMetadata[]>([]);
+  const [booksLoaded, setBooksLoaded] = useState(false);
+  const [cachedPath, setCachedPath] = useState(readCachedPath);
+  const [cachedPropertiesHash, setCachedPropertiesHash] = useState<string | null>(null);
+  const lastRestoredPath = useRef<string | null | undefined>(undefined);
+  const cachedProperties = books.find(book => book.pathHash === cachedPropertiesHash);
+  const restoreLibraryScroll = useCallback(() => {
+    if (lastRestoredPath.current === cachedPath) return;
+    lastRestoredPath.current = cachedPath;
+    const offset = libraryScrollPositions.get(cachedPath);
+    if (offset !== undefined) window.scrollTo(0, offset);
+  }, [cachedPath]);
+  useEffect(() => {
+    if (cachedPath === null && booksLoaded) restoreLibraryScroll();
+  }, [cachedPath, booksLoaded, restoreLibraryScroll]);
   const [historyItems, setHistoryItems] = useState<UnifiedHistoryItem[]>([]);
   const [visibleCount, setVisibleCount] = useState(RECENT_RENDER_BATCH_SIZE);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
@@ -469,6 +497,7 @@ export function LibraryView({
     if (typeof window === 'undefined') return;
     const syncCloudFromHash = () => {
       if (activeOpen.current && activeOpen.current.hash !== window.location.hash) cancelOpen();
+      setCachedPath(readCachedPath());
       const parsed = parseCloudHashRoute(window.location.hash);
       if (parsed) {
         setActiveCloudSourceId(parsed.sourceId);
@@ -507,6 +536,7 @@ export function LibraryView({
   const closeCloudBrowser = useCallback(() => {
     cancelOpen();
     setActiveCloudSourceId(null);
+    setCachedPath(null);
     setCloudLookupHint(null);
     if (typeof window !== 'undefined' && typeof window.history?.pushState === 'function') {
       if (parseCloudHashRoute(window.location.hash)) {
@@ -518,6 +548,14 @@ export function LibraryView({
       }
     }
   }, [cancelOpen]);
+
+  const navigateCachedLibrary = (path: string | null) => {
+    if (path === cachedPath) return;
+    rememberLibraryScroll(cachedPath);
+    cancelOpen();
+    navigateTo({ name: 'library', cachedPath: path ?? undefined });
+    setCachedPath(path);
+  };
 
   useEffect(() => {
     if (openMenuSeq !== prevMenuSeqRef.current) {
@@ -539,6 +577,7 @@ export function LibraryView({
     if (seq !== refreshSeqRef.current) return;
 
     setBooks(cachedList);
+    setBooksLoaded(true);
     setProgressIndex(idxList);
 
     const stateByHash = new Map<string, BookStateRecord>(
@@ -1142,6 +1181,7 @@ export function LibraryView({
   };
 
   const handleOpenHistoryItem = async (item: UnifiedHistoryItem) => {
+    rememberLibraryScroll(null);
     const intent = beginOpen();
     if (item.localBook) {
       const cached = item.localBook;
@@ -1403,6 +1443,16 @@ export function LibraryView({
         >
           {t('library.clearShort')}
         </button>
+        {!activeCloudSourceId && (
+          <div class="cached-view-switch" role="group" aria-label={t('library.cachedBookFolders')}>
+            <button type="button" class="nav-btn" aria-pressed={cachedPath === null}
+              onClick={() => navigateCachedLibrary(null)}
+            >{t('library.recentView')}</button>
+            <button type="button" class="nav-btn" aria-pressed={cachedPath !== null}
+              data-testid="cached-view-toggle" onClick={() => navigateCachedLibrary('')}
+            >{t('library.cachedBooksView')}</button>
+          </div>
+        )}
       </div>
 
       {busyLabel && (
@@ -1483,6 +1533,32 @@ export function LibraryView({
           onOpenCloudBook={handleOpenActiveCloudBook}
           onCacheOrPinCloudBook={handleCacheOrPinActiveCloudBook}
         />
+      ) : cachedPath !== null ? (
+        booksLoaded ? (
+          <CachedBooksView
+            books={books}
+            connections={connState.connections}
+            path={cachedPath}
+            onNavigate={navigateCachedLibrary}
+            onReady={restoreLibraryScroll}
+            onOpen={(book) => {
+              rememberLibraryScroll(cachedPath);
+              navigateTo({ name: 'reader', pathHash: book.pathHash });
+            }}
+            onActions={book => setContextItem({
+              key: book.pathHash,
+              title: book.title,
+              author: book.authors[0],
+              format: book.format,
+              percent: 0,
+              lastReadAt: book.lastOpenedAt,
+              isCached: true,
+              isPinned: book.isPinned,
+              localBook: book,
+              fileName: book.fileName,
+            })}
+          />
+        ) : <p role="status">{t('common.loading')}</p>
       ) : (
         <>
           <div
@@ -1753,9 +1829,10 @@ export function LibraryView({
           isCached={contextItem.isCached}
           isPinned={contextItem.isPinned}
           onTogglePin={() => void handleTogglePinHistoryItem(contextItem)}
-          onBookProperties={() => setPropertiesKey(contextItem.key)}
+          onBookProperties={() => cachedPath === null
+            ? setPropertiesKey(contextItem.key) : setCachedPropertiesHash(contextItem.key)}
           onRemoveFromCache={() => setBookRemoval({ item: contextItem, action: "cache" })}
-          onRemoveFromHistory={() => setBookRemoval({ item: contextItem, action: "history" })}
+          onRemoveFromHistory={cachedPath === null ? () => setBookRemoval({ item: contextItem, action: "history" }) : undefined}
           onClose={() => setContextItem(null)}
         />
       )}
@@ -1807,6 +1884,15 @@ export function LibraryView({
             void handleTogglePinHistoryItem(propertiesItem);
           }}
           onClose={() => setPropertiesKey(null)}
+        />
+      )}
+
+      {cachedProperties && (
+        <BookPropertiesModal
+          book={cachedProperties}
+          onEncodingChange={() => void refreshLibrary()}
+          onTogglePin={() => void cache.setPinned(cachedProperties.pathHash, !cachedProperties.isPinned).then(refreshLibrary)}
+          onClose={() => setCachedPropertiesHash(null)}
         />
       )}
 

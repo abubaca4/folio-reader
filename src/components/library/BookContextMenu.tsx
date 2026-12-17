@@ -10,7 +10,7 @@ export interface BookContextMenuProps {
   onTogglePin: () => void;
   onBookProperties: () => void;
   onRemoveFromCache: () => void;
-  onRemoveFromHistory: () => void;
+  onRemoveFromHistory?: () => void;
   onClose: () => void;
 }
 
@@ -107,7 +107,7 @@ export function BookContextMenu({
             {isPinned ? t('library.unpin') : t('library.pin')}
           </button>
 
-          <button
+          {onRemoveFromHistory && <button
             type="button"
             class="nav-btn drawer-action-btn book-context-danger"
             data-testid="ctx-remove-history"
@@ -117,7 +117,7 @@ export function BookContextMenu({
             }}
           >
             {t('library.removeFromHistory')}
-          </button>
+          </button>}
         </div>
       </div>
     </div>
