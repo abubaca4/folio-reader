@@ -309,7 +309,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(probe).not.toHaveBeenCalled();
   });
 
-  it('renders recent-first rows (cached green badge + cloud source icon), tap-to-open, pin icon, and context menu actions', async () => {
+  it('renders compact recent rows, tap-to-open, and pinning from the keyboard-accessible menu', async () => {
     const syncFiles = new Map<string, Uint8Array>();
     const progressEntries: ProgressIndexEntry[] = [
       {
@@ -394,10 +394,18 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(rowButtons).not.toContain('Open');
     expect(rowButtons).not.toContain('Delete');
 
-    // Pin icon button toggles pinned state cleanly without navigating
-    const pinBtn = host.querySelector(
-      '[data-testid="book-row-local-dune"] [data-testid="pin-btn-local-dune"]'
-    ) as HTMLButtonElement;
+    const row = host.querySelector('[data-testid="book-row-local-dune"]')!;
+    expect(row.querySelector('.book-row-status-meta')?.textContent).not.toContain('FB2');
+    expect(row.querySelector('.recent-book-open')?.textContent).toBe('Dune');
+    expect(row.querySelectorAll('button')).toHaveLength(2);
+    row.querySelector('.recent-book-open')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true })
+    );
+    const pinBtn = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('[data-testid="ctx-toggle-pin"]');
+      expect(button?.textContent).toContain('Pin offline');
+      return button!;
+    });
     pinBtn.click();
     await vi.waitFor(async () => {
       expect((await getBookMetadata('local-dune'))?.isPinned).toBe(true);
@@ -482,10 +490,14 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(host.querySelector('[data-testid="book-row-same-webdav"]')).toBeNull();
     expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
     expect(host.textContent).toContain('90.1%');
-    const pin = host.querySelector<HTMLButtonElement>('[data-testid="pin-btn-same-onedrive"]')!;
-    expect(pin.getAttribute('aria-pressed')).toBe('true');
+    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-same-onedrive"]')!.click();
+    const pin = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('[data-testid="ctx-toggle-pin"]');
+      expect(button?.textContent).toContain('Unpin');
+      return button!;
+    });
     pin.click();
-    await vi.waitFor(() => expect(pin.getAttribute('aria-pressed')).toBe('false'));
+    await vi.waitFor(() => expect(host.querySelector('.badge-pinned')).toBeNull());
     expect((await getBookMetadata('same-webdav'))?.isPinned).toBe(false);
     expect((await getBookMetadata('same-onedrive'))?.isPinned).toBe(false);
     host.querySelector<HTMLButtonElement>('[data-testid="context-btn-same-onedrive"]')!.click();
@@ -540,7 +552,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
     expect(host.textContent).toContain('90.1%');
     // Pinned flag is kept from any copy in the group.
-    expect(host.querySelector('[data-testid="pin-btn-dup-host"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('[data-testid="book-row-dup-host"] .badge-pinned')?.textContent).toBe('Pinned');
   });
 
   it('keeps different WebDAV hosts separate even with an ambiguous legacy login', async () => {
@@ -1985,7 +1997,11 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       await vi.waitFor(() => expect(host.querySelector('[data-testid="book-row-book-hash-1"]')).not.toBeNull());
       expect(stats).toHaveBeenCalledTimes(1);
       expect(host.querySelector('[data-testid="book-cache-size"]')?.textContent).toBe('—');
-      host.querySelector<HTMLButtonElement>('[data-testid="pin-btn-book-hash-1"]')!.click();
+      host.querySelector<HTMLButtonElement>('[data-testid="context-btn-book-hash-1"]')!.click();
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="ctx-toggle-pin"]')).not.toBeNull();
+      });
+      host.querySelector<HTMLButtonElement>('[data-testid="ctx-toggle-pin"]')!.click();
       const cacheSize = () => host.querySelector('[data-testid="book-cache-size"]')?.textContent;
       await vi.waitFor(() => expect(cacheSize()).toContain('123'));
       await act(async () => { slow.resolve({ ...breakdown, bookCacheBytes: 456 }); });

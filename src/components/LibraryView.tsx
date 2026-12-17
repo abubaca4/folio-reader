@@ -7,7 +7,6 @@ import {
   LocalFileIcon,
   MenuIcon,
   MoreVerticalIcon,
-  PinIcon,
   WebDavServerIcon,
 } from '@/components/icons';
 import { lazyView } from '@/components/lazyView';
@@ -1453,12 +1452,12 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                 return (
                   <li
                     key={item.key}
-                    class="book-row book-row-clickable"
+                    class="book-row book-row-clickable recent-book-row"
                     data-testid={
                       item.localBook ? `book-row-${item.localBook.pathHash}` : `book-row-${item.key}`
                     }
-                    onClick={() => {
-                      if (suppressNextClickRef.current) {
+                    onClick={(e) => {
+                      if (e.detail !== 0 && suppressNextClickRef.current) {
                         suppressNextClickRef.current = false;
                         return;
                       }
@@ -1469,6 +1468,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                       setContextItem(item);
                     }}
                     onTouchStart={(e) => {
+                      suppressNextClickRef.current = false;
                       if (e.touches.length !== 1) {
                         clearLongPressTimer();
                         return;
@@ -1507,27 +1507,28 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                     />
 
                     <div class="book-row-info">
-                      <div class="book-row-title">{item.title}</div>
-                      <div class="book-row-meta">
+                      <button
+                        type="button"
+                        class="recent-book-open"
+                        title={item.title}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                            e.preventDefault();
+                            setContextItem(item);
+                          }
+                        }}
+                      >
+                        <span class="book-row-title">{item.title}</span>
+                      </button>
+                      <div class="book-row-meta recent-book-author">
                         {item.author || t('reader.authorUnknown')}
                       </div>
                       <div class="book-row-meta book-row-status-meta">
-                        <span>{item.format.toUpperCase()}</span>
-                        {item.fileSize ? (
-                          <>
-                            {' • '}
-                            <span>{formatBytes(item.fileSize)}</span>
-                          </>
-                        ) : null}
-                        {dateText && (
-                          <>
-                            {' • '}
-                            <span>{t('library.lastReadAt', { date: dateText })}</span>
-                          </>
-                        )}
-                        {' • '}
                         <strong>{t('library.percentComplete', { percent: item.percent })}</strong>
-                        {' • '}
+                        {dateText && <span>{t('library.lastReadAt', { date: dateText })}</span>}
+                        {item.fileSize ? (
+                          <span class="recent-book-size">{formatBytes(item.fileSize)}</span>
+                        ) : null}
                         {item.isCached ? (
                           <>
                             <span
@@ -1588,20 +1589,6 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                     >
                       <button
                         type="button"
-                        class={`nav-btn icon-only-btn ${item.isPinned ? 'pin-icon-btn-active' : ''}`}
-                        data-testid={
-                          item.localBook ? `pin-btn-${item.localBook.pathHash}` : `pin-btn-${item.key}`
-                        }
-                        aria-label={item.isPinned ? t('library.unpin') : t('library.pin')}
-                        title={item.isPinned ? t('library.unpin') : t('library.pin')}
-                        aria-pressed={item.isPinned}
-                        onClick={() => void handleTogglePinHistoryItem(item)}
-                      >
-                        <PinIcon pinned={item.isPinned} className="ui-icon" />
-                      </button>
-
-                      <button
-                        type="button"
                         class="nav-btn icon-only-btn"
                         data-testid={
                           item.localBook
@@ -1609,6 +1596,7 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
                             : `context-btn-${item.key}`
                         }
                         aria-label={t('library.bookActionsMenu')}
+                        aria-haspopup="dialog"
                         title={t('library.bookActionsMenu')}
                         onClick={() => setContextItem(item)}
                       >
@@ -1665,6 +1653,8 @@ export function LibraryView({ openMenuSeq = 0, hasBottomMenuButton = false }: Li
           title={contextItem.title}
           author={contextItem.author}
           isCached={contextItem.isCached}
+          isPinned={contextItem.isPinned}
+          onTogglePin={() => void handleTogglePinHistoryItem(contextItem)}
           onBookProperties={() => setPropertiesKey(contextItem.key)}
           onRemoveFromCache={async () => {
             if (contextItem.localBook) {

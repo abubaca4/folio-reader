@@ -140,8 +140,10 @@ intact and the link still opens correctly.
 
 - Show [Recent](../src/components/LibraryView.tsx) in batches of 40 without
   waiting for quota scans. Keep the source strip, device picker and desktop
-  drop support. Clear unpinned payloads only after confirmation. Show cover
-  or format, progress, last read, cache or provider status and pin action.
+  drop support. Clear unpinned payloads only after confirmation. Show cover,
+  progress, last read and cache or provider status. Show the format on cover
+  placeholders and in properties. On narrow screens the title spans up to
+  two lines, with the actions button in the lower corner.
   Group copies by content hash, `bookId`, or canonical cloud path
   (provider + account-compatible label + relative path including any
   `::member`) — different editions of one book collapse into one row,
@@ -155,8 +157,9 @@ intact and the link still opens correctly.
   Unpin, cache removal and history removal apply to the whole displayed group.
 - A row opens the book. If an uncached book lacks a source binding, offer
   device or cloud lookup with a target hint, or go straight to the file picker
-  when no source is connected. Long-press, right-click and the menu expose
-  properties, cache removal and history removal as distinct actions.
+  when no source is connected. Long-press, right-click, the keyboard and the
+  actions button open a menu for properties, pinning, cache removal and history
+  removal.
 - Only the latest open, refresh or lookup may update its view. Invalidate late
   results on cancellation, route changes and unmount.
 - In the [cloud browser](../src/components/library/CloudBrowserView.tsx), keep

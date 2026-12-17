@@ -3,9 +3,22 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: UI redesign plan approved against 0.52.4. Await explicit implementation request.
+- **Active Task**: Implement the [UI redesign](docs/ui-redesign.md) in ten verified commits.
 
 ## Active Work Plan (File-Level)
+
+Each step includes tests, relevant guides, localization, version files and Firefox MCP verification. Resume at the first unchecked item.
+- [x] 1. LibraryView, BookContextMenu, app.css — mobile titles
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified two-line titles and menu with pin action, RU/EN mobile and desktop.
+- [ ] 2. LibraryView — pinned history
+- [ ] 3. App, LibraryView — cloud exit
+- [ ] 4. LibraryView, SettingsView, reader dialogs — safe deletion
+- [ ] 5. ReaderBars, ReaderView — desktop seek
+- [ ] 6. SettingsView, app.css — mobile sections
+- [ ] 7. SettingsView, settingsStore — draft editors
+- [ ] 8. LibraryView, storage — offline tree
+- [ ] 9. LibraryView, cloudBookLoader, storage — cache-only history
+- [ ] 10. CloudBrowserView, cloudBookLoader — folder queue
 
 - [x] Record approved choices and library navigation additions without shipping UI changes.
   - [x] `docs/ui-redesign.md` — pinned history ordering and one-tap return from cloud browsing.
