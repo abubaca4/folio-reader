@@ -8,6 +8,7 @@ export interface BookContextMenuProps {
   isCached: boolean;
   isPinned: boolean;
   onTogglePin: () => void;
+  onDownloadCache?: () => void;
   onBookProperties: () => void;
   onRemoveFromCache: () => void;
   onRemoveFromHistory?: () => void;
@@ -20,6 +21,7 @@ export function BookContextMenu({
   isCached,
   isPinned,
   onTogglePin,
+  onDownloadCache,
   onBookProperties,
   onRemoveFromCache,
   onRemoveFromHistory,
@@ -106,6 +108,15 @@ export function BookContextMenu({
           >
             {isPinned ? t('library.unpin') : t('library.pin')}
           </button>
+
+          {onDownloadCache && (
+            <button type="button" class="nav-btn drawer-action-btn" onClick={() => {
+              onClose();
+              onDownloadCache();
+            }}>
+              {t('library.cacheOffline')}
+            </button>
+          )}
 
           {onRemoveFromHistory && <button
             type="button"

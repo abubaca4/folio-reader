@@ -118,7 +118,7 @@ export class CacheManager {
   }
 
   async touchBookOpened(pathHash: string): Promise<void> {
-    await updateCachedBookFields(pathHash, { lastOpenedAt: Date.now() });
+    await updateCachedBookFields(pathHash, { lastOpenedAt: Date.now(), cachedWithoutReading: undefined });
   }
 
   async setPinned(pathHash: string, isPinned: boolean): Promise<BookMetadata | undefined> {
@@ -333,7 +333,7 @@ export class CacheManager {
 
     const candidates = books
       .filter((b) => !b.isPinned && b.pathHash !== protectedPathHash)
-      .sort((a, b) => a.lastOpenedAt - b.lastOpenedAt);
+      .sort((a, b) => (a.lastOpenedAt || a.addedAt) - (b.lastOpenedAt || b.addedAt));
 
     let currentBytes = totalBookBytes;
     const evictedPathHashes: string[] = [];
@@ -373,7 +373,7 @@ export class CacheManager {
       if (options?.protectedPathHash) protectedPaths.add(options.protectedPathHash);
       const candidates = (await listBooks())
         .filter(book => !book.isPinned && !protectedPaths.has(book.pathHash))
-        .sort((a, b) => a.lastOpenedAt - b.lastOpenedAt);
+        .sort((a, b) => (a.lastOpenedAt || a.addedAt) - (b.lastOpenedAt || b.addedAt));
       // A single eviction may already make enough room, particularly for a
       // small metadata transaction. Recheck pins before each eviction.
       for (const candidate of candidates) {
@@ -390,7 +390,7 @@ export class CacheManager {
       if (options?.allowPinnedFallback) {
         const pinned = (await listBooks())
           .filter((b) => b.isPinned && !protectedPaths.has(b.pathHash))
-          .sort((a, b) => a.lastOpenedAt - b.lastOpenedAt);
+          .sort((a, b) => (a.lastOpenedAt || a.addedAt) - (b.lastOpenedAt || b.addedAt));
         if (pinned.length > 0) {
           const evictedTitles: string[] = [];
           const victim = pinned[0];

@@ -24,7 +24,8 @@ Each step includes tests, relevant guides, localization, version files and Firef
   - Typecheck, watchdog tests and build passed. Firefox MCP verified draft preview, cancel/apply, simulated delayed vertical swipe and horizontal opacity drag, RU/EN and desktop. 509 tests passed.
 - [x] 8. LibraryView, storage — offline tree
   - Typecheck, watchdog tests and build passed. Firefox MCP verified mixed folders, distinct copies from two simulated WebDAV endpoints, RU/EN mobile and desktop. Cold offline reload pending production check.
-- [ ] 9. LibraryView, cloudBookLoader, storage — cache-only history
+- [x] 9. LibraryView, cloudBookLoader, storage — cache-only history
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified mock FB2 download, cache visibility before first read and Recent after first read, RU/EN mobile and desktop. Full suite 512 passed.
 - [ ] 10. CloudBrowserView, cloudBookLoader — folder queue
 
 - [x] Record approved choices and library navigation additions without shipping UI changes.

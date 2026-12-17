@@ -247,7 +247,7 @@ export async function getBookMetadata(pathHash: string): Promise<BookMetadata | 
 
 export async function updateCachedBookFields(
   pathHash: string,
-  fields: Partial<Pick<BookMetadata, 'isPinned' | 'lastOpenedAt'>>
+  fields: Partial<Pick<BookMetadata, 'isPinned' | 'lastOpenedAt' | 'cachedWithoutReading'>>
 ): Promise<BookMetadata | undefined> {
   const db = await getFolioDB();
   const tx = db.transaction('books', 'readwrite');
@@ -303,6 +303,7 @@ export async function commitBookReplacement(
       relativePath: original.relativePath,
       opfsKey: parsed.opfsKey,
       lastOpenedAt: current.lastOpenedAt,
+      cachedWithoutReading: current.cachedWithoutReading,
       addedAt: current.addedAt,
       isPinned: current.isPinned,
     };

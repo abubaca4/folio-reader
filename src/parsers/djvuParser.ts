@@ -169,7 +169,8 @@ export class DjvuParser implements BookFormatParser {
         fileSize: ctx.fileSize, opfsKey: ctx.opfsKey, format: 'djvu', parserVersion: PARSER_VERSION,
         title: ctx.fileName.replace(/\.djvu?$/i, ''), authors: [], genres: [],
         chapterCount: numPages, totalChars: 0, toc: toc ?? [], djvuOutlineChecked: toc !== undefined,
-        isPinned: false, addedAt: now, lastOpenedAt: now,
+        isPinned: false, addedAt: now, lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
+      cachedWithoutReading: ctx.cachedWithoutReading,
       };
       await putBookMetadata(book);
       ctx.onProgress?.({ stage: 'saving', percent: 100 });

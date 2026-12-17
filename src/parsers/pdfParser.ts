@@ -115,7 +115,8 @@ export class PdfParser implements BookFormatParser {
         title: info?.Title?.trim() || ctx.fileName.replace(/\.pdf$/i, ''),
         authors: info?.Author?.trim() ? [info.Author.trim()] : [], genres: [],
         chapterCount: doc.numPages, totalChars: 0, toc,
-        isPinned: false, addedAt: now, lastOpenedAt: now,
+        isPinned: false, addedAt: now, lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
+      cachedWithoutReading: ctx.cachedWithoutReading,
       };
       await putBookMetadata(book);
       if (password !== undefined) rememberPdfPassword(ctx.pathHash, password);

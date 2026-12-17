@@ -258,6 +258,7 @@ export async function importBookStream(options: {
  * directly in the Parser Web Worker and applies LRU cache limits.
  */
 export async function importBookFromOpfsFile(options: {
+  cachedWithoutReading?: boolean;
   interactive?: boolean;
   signal?: AbortSignal;
   opfsKey: string;
@@ -277,6 +278,7 @@ export async function importBookFromOpfsFile(options: {
     runWorkerIngest(
       {
         opfsKey: options.opfsKey,
+        cachedWithoutReading: options.cachedWithoutReading,
         relativePath: options.relativePath,
         fileName: options.fileName,
         zipCodepage: options.zipCodepage,
@@ -302,6 +304,7 @@ export async function importBookFromOpfsFile(options: {
  * Imports a specific book from an already-cached multi-book archive in OPFS.
  */
 export async function importArchiveEntryFromOpfs(options: {
+  cachedWithoutReading?: boolean;
   signal?: AbortSignal;
   opfsKey: string;
   relativePath: string;
@@ -315,6 +318,7 @@ export async function importArchiveEntryFromOpfs(options: {
     runWorkerIngest(
       {
         opfsKey: options.opfsKey,
+        cachedWithoutReading: options.cachedWithoutReading,
         relativePath: options.relativePath,
         fileName: options.fileName,
         zipCodepage: options.zipCodepage,

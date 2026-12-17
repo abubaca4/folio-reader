@@ -15,6 +15,7 @@ import { upsertLocalProgressIndexForBook } from './localHistory';
 import { getPlatform, setPlatformFileStore } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import {
+  CacheManager,
   clearFolioDBDataForTests,
   getAllCoverThumbnails,
   getBookChapters,
@@ -145,6 +146,30 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     return { provider, entry, replace(text: BlobPart) { revision++; return file = new File([text], name); },
       open: () => openOrCacheCloudBook({ sourceProvider: provider, entry: entry() }) };
   }
+
+  it('downloads a book without pinning or generating reading history until opening it', async () => {
+    const remote = remoteFixture();
+    const download = () => openOrCacheCloudBook({ sourceProvider: remote.provider, entry: remote.entry(), cacheOnly: true });
+    const result = await download();
+    if (result.kind !== 'book') throw new Error('Expected one book');
+    const { pathHash } = result.metadata;
+    expect(result.metadata).toMatchObject({ isPinned: false, lastOpenedAt: 0, cachedWithoutReading: true });
+    expect(await getPersistedProgressIndex()).toEqual([]);
+    expect(await download()).toMatchObject({ fromCache: true });
+    const cache = new CacheManager();
+    await cache.evictBook(pathHash);
+    expect(await getPersistedProgressIndex()).toEqual([]);
+
+    await download();
+    await cache.touchBookOpened(pathHash);
+    await upsertLocalProgressIndexForBook(pathHash);
+    expect((await getBookMetadata(pathHash))?.cachedWithoutReading).toBeUndefined();
+    expect(await getPersistedProgressIndex()).toHaveLength(1);
+    const [history] = await getPersistedProgressIndex();
+    await cache.evictBook(pathHash);
+    await download();
+    expect((await getPersistedProgressIndex())[0]?.t).toBe(history?.t);
+  });
 
   it('previews changed TXT encoding, keeps the old file on cancel and releases it after confirmation', async () => {
     const remote = remoteFixture('Novel.txt');

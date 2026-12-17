@@ -34,6 +34,8 @@ export interface BookMetadata {
   parserVersion?: number;
   isPinned: boolean;
   lastOpenedAt: number;
+  /** Downloaded for offline use and never opened locally. */
+  cachedWithoutReading?: boolean;
   addedAt: number;
   sourceId?: string;
   sourceUri?: string;

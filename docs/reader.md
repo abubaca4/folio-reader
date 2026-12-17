@@ -177,6 +177,9 @@ intact and the link still opens correctly.
   Merge folders by their full relative path and label files in mixed
   folders with their source. Open or evict the selected copy independently
   and keep its reading history after eviction.
+  Downloaded books without reading history appear only in Cached books
+  until opened. Cache downloads leave pinning unchanged. Use the actions
+  menu to protect a copy from ordinary eviction.
 - In the [cloud browser](../src/components/library/CloudBrowserView.tsx), keep
   the path in hash history. Back ascends one folder and returns to Recent at
   root. The Library button takes the place of Menu on the bottom bar and

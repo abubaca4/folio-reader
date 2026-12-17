@@ -119,6 +119,11 @@ retry when connectivity returns.
 
 ## Downloads and replacement
 
+- An explicit download to cache leaves the file unpinned unless selected
+  separately. Keep a new download out of reading history and sync until
+  it is opened. Keep existing history, progress, bookmarks and pinning
+  when downloading a copy of a book that already has a reading record.
+
 - [Resumable downloads](../src/sync/resumableDownload.ts) use sequential ranges
   for known sizes over 256 KiB. Start at 64 KiB and [adapt](../src/sync/adaptiveDownloadRange.ts)
   for four seconds of body transfer, growing at most fourfold up to 16 MiB.

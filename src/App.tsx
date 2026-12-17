@@ -197,7 +197,7 @@ export function App({
     let active = true;
     void listBooks()
       .then((books) => {
-        if (active) setHasCachedBook(books.length > 0);
+        if (active) setHasCachedBook(books.some(book => !book.cachedWithoutReading));
       })
       .catch(() => {
         if (active) setHasCachedBook(false);
@@ -441,7 +441,7 @@ export function App({
 
       const startupRoute = await resolveStartupRoute(initialHash, async () => {
         const books = await listBooks();
-        return books[0]?.pathHash;
+        return books.find(book => !book.cachedWithoutReading)?.pathHash;
       });
       if (!active) return;
       if (window.location.hash.replace(/^#\/?/, '').trim()) return;

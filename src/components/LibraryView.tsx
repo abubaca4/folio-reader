@@ -462,6 +462,8 @@ export function LibraryView({
     archivePath: string;
     archiveName: string;
     entries: ZipBookEntry[];
+    cacheOnly?: boolean;
+    pinAfterCache?: boolean;
     linkSource?: (member: BookMetadata) => Promise<BookMetadata>;
   } | null>(null);
 
@@ -631,6 +633,7 @@ export function LibraryView({
             })
           : null;
       const syncedEntry = matched?.entry;
+      if (book.cachedWithoutReading && !syncedEntry && !localState) continue;
       if (syncedEntry) {
         matchedIndexEntries.add(syncedEntry);
       }
@@ -967,6 +970,7 @@ export function LibraryView({
         fileName: archiveChoice.archiveName,
         zipCodepage,
         archiveEntryIndex: entry.entryIndex,
+        cachedWithoutReading: archiveChoice.cacheOnly,
         signal: intent.signal,
         onProgress,
       });
@@ -975,7 +979,12 @@ export function LibraryView({
       if (result.kind === 'book' && archiveChoice.linkSource) {
         result.metadata = await archiveChoice.linkSource(result.metadata);
       }
-      await handleIngestResult(intent, result, true);
+      if (archiveChoice.cacheOnly && result.kind === 'book') {
+        if (archiveChoice.pinAfterCache) await new CacheManager().setPinned(result.metadata.pathHash, true);
+        await refreshLibrary();
+      } else {
+        await handleIngestResult(intent, result, true);
+      }
     } catch (err) {
       if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError')) setErrorMsg(parseError(err));
     } finally {
@@ -1062,12 +1071,13 @@ export function LibraryView({
   ) => {
     if (!intent.current()) return;
     try {
-      setBusyLabel(t('library.downloadAndOpen', { name: entry.name }));
+      setBusyLabel(t(options?.cacheOnly ? 'library.downloadingBook' : 'library.downloadAndOpen', { name: entry.name }));
       const res = await openOrCacheCloudBook({
         sourceProvider,
         entry,
         zipCodepage,
         pinAfterCache: options?.pinAfterCache,
+        cacheOnly: options?.cacheOnly,
         preferredMember: options?.preferredMember,
         archiveInnerPath: options?.archiveInnerPath,
         syncEngine: getCloudSyncEngine(),
@@ -1097,6 +1107,8 @@ export function LibraryView({
           archiveName: res.archiveName,
           entries: res.entries,
           linkSource: res.linkSource,
+          cacheOnly: options?.cacheOnly,
+          pinAfterCache: options?.pinAfterCache,
         });
         return;
       }
@@ -1141,7 +1153,8 @@ export function LibraryView({
   const openUncachedHistoryItem = async (
     intent: OpenIntent,
     item: UnifiedHistoryItem,
-    pinAfterImport: boolean
+    pinAfterImport: boolean,
+    cacheOnly = pinAfterImport,
   ) => {
     if (!isSupportedReaderFormat(item.format)) {
       showToast(t('library.unsupportedFormatToast', { format: `.${item.format.toLowerCase()}` }));
@@ -1162,9 +1175,14 @@ export function LibraryView({
           isFolder: false,
           size: item.fileSize ?? 0,
           mtime: item.lastReadAt,
-        }, { cacheOnly: pinAfterImport, pinAfterCache: pinAfterImport, archiveInnerPath: item.archiveInnerPath });
+        }, { cacheOnly, pinAfterCache: pinAfterImport, archiveInnerPath: item.archiveInnerPath });
         return;
       }
+    }
+    if (cacheOnly && !pinAfterImport) {
+      setBusyLabel(null);
+      showToast(t('library.cacheSourceUnavailable'));
+      return;
     }
     const connectedSources = await getConnectedCloudBookSources();
     if (!intent.current()) return;
@@ -1276,7 +1294,7 @@ export function LibraryView({
       } else if (activeCloudProvider) {
         void openCloudEntry(intent, activeCloudProvider, entry, {
           cacheOnly: true,
-          pinAfterCache: true,
+          pinAfterCache: false,
         });
       }
     },
@@ -1829,6 +1847,8 @@ export function LibraryView({
           isCached={contextItem.isCached}
           isPinned={contextItem.isPinned}
           onTogglePin={() => void handleTogglePinHistoryItem(contextItem)}
+          onDownloadCache={!contextItem.isCached && !isLocalOriginItem(contextItem) && !!contextItem.relativePath
+            ? () => void openUncachedHistoryItem(beginOpen(), contextItem, false, true) : undefined}
           onBookProperties={() => cachedPath === null
             ? setPropertiesKey(contextItem.key) : setCachedPropertiesHash(contextItem.key)}
           onRemoveFromCache={() => setBookRemoval({ item: contextItem, action: "cache" })}

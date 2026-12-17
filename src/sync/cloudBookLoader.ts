@@ -64,6 +64,7 @@ export interface OpenCloudBookOptions {
   entry: CloudFileEntry;
   zipCodepage?: ZipCodepage;
   pinAfterCache?: boolean;
+  cacheOnly?: boolean;
   /** When true (e.g. opening cached book from LibraryView while online), probe `getFileMeta`. */
   checkRemoteUpdate?: boolean;
   /** An already selected member being reopened from Recent. */
@@ -461,6 +462,7 @@ export async function openOrCacheCloudBook(
     entry,
     zipCodepage = 'auto',
     pinAfterCache,
+    cacheOnly,
     syncEngine,
     onProgress,
     onDownloadProgress,
@@ -606,6 +608,7 @@ export async function openOrCacheCloudBook(
   const ingestRes = await parseDownloadedBook({
     opfsKey: downloadRes.opfsKey,
     interactive: true,
+    cachedWithoutReading: cacheOnly,
     signal,
     relativePath: localRelPath,
     fileName: entry.name,
@@ -672,7 +675,7 @@ export async function openOrCacheCloudBook(
   }
   await putBookMetadata(meta);
 
-  if (syncEngine && matchedBookId) {
+  if (syncEngine && matchedBookId && !cacheOnly) {
     try {
       const pullRes = await syncEngine.pullOpenedBookState(meta, 0);
       if (pullRes.outcome === 'remote-adopted') {
@@ -711,8 +714,8 @@ export async function openOrCacheCloudBook(
     };
     await putBookState(restoredState);
   }
-  await upsertLocalProgressIndexForBook(meta, restoredState).catch(() => {});
-  if (meta.textEncodingUpdatedAt) await syncEngine?.markProgressIndexDirty().catch(() => {});
+  if (!cacheOnly) await upsertLocalProgressIndexForBook(meta, restoredState).catch(() => {});
+  if (!cacheOnly && meta.textEncodingUpdatedAt) await syncEngine?.markProgressIndexDirty().catch(() => {});
 
   return {
     kind: 'book',

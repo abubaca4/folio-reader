@@ -1359,40 +1359,20 @@ export function CloudBrowserView({
     return entry.isFolder ? <FolderIcon className={cls} /> : <LocalFileIcon className={cls} />;
   };
 
-  const renderPinOrDownloadButton = (entry: CloudFileEntry, cachedMeta?: BookMetadata) => {
-    if (entry.isFolder) return null;
-    return (
-      <button
-        type="button"
-        class={`nav-btn icon-only-btn ${cachedMeta?.isPinned ? 'pin-icon-btn-active' : ''}`}
-        data-testid={`cloud-cache-pin-${entry.name}`}
-        title={
-          cachedMeta
-            ? cachedMeta.isPinned
-              ? t('library.unpin')
-              : t('library.pin')
-            : t('library.cacheOffline')
-        }
-        aria-label={
-          cachedMeta
-            ? cachedMeta.isPinned
-              ? t('library.unpin')
-              : t('library.pin')
-            : t('library.cacheOffline')
-        }
-        onClick={(e) => {
-          e.stopPropagation();
-          onCacheOrPinCloudBook(entry, cachedMeta);
-        }}
-      >
-        {cachedMeta ? (
-          <PinIcon pinned={cachedMeta.isPinned} className="ui-icon" />
-        ) : (
-          <DownloadIcon className="ui-icon" />
-        )}
-      </button>
-    );
-  };
+  const renderDownloadButton = (entry: CloudFileEntry) => (
+    <button type="button" class="nav-btn icon-only-btn"
+      data-testid={"cloud-cache-" + entry.name}
+      title={t('library.cacheOffline')}
+      aria-label={t('library.cacheOffline')}
+      disabled={busy}
+      onClick={(event) => {
+        event.stopPropagation();
+        onCacheOrPinCloudBook(entry);
+      }}
+    >
+      <DownloadIcon className="ui-icon" />
+    </button>
+  );
 
   const handleUploadFiles = async (fileList: FileList | File[]) => {
     if (!canWrite || typeof sourceProvider.uploadFile !== 'function') return;
@@ -1621,10 +1601,13 @@ export function CloudBrowserView({
     }
   };
 
+  const menuCachedBook = menuEntry && !menuEntry.isFolder
+    ? cachedByRelativePath.get(menuEntry.relativePath.toLowerCase()) : undefined;
+
   const renderEntryActions = (entry: CloudFileEntry, cachedMeta?: BookMetadata) => (
     <span class="cloud-entry-actions-wrap">
-      {!entry.isFolder && renderPinOrDownloadButton(entry, cachedMeta)}
-      {canWrite && (
+      {!entry.isFolder && !cachedMeta && renderDownloadButton(entry)}
+      {(canWrite || cachedMeta) && (
         <button
           type="button"
           class="nav-btn icon-only-btn"
@@ -2320,7 +2303,7 @@ export function CloudBrowserView({
         </div>
       )}
 
-      {canWrite && menuEntry && (
+      {menuEntry && (
         <div
           class="modal-backdrop"
           role="dialog"
@@ -2337,6 +2320,18 @@ export function CloudBrowserView({
               <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={() => setMenuEntry(null)}>×</button>
             </div>
             <div class="book-context-actions">
+              {menuCachedBook && (
+                <button type="button" class="nav-btn drawer-action-btn"
+                  onClick={() => {
+                    onCacheOrPinCloudBook(menuEntry, menuCachedBook);
+                    setMenuEntry(null);
+                  }}
+                >
+                  <PinIcon pinned={menuCachedBook.isPinned} className="ui-icon" />
+                  {menuCachedBook.isPinned ? t('library.unpin') : t('library.pin')}
+                </button>
+              )}
+              {canWrite && <>
               <button
                 type="button"
                 class="nav-btn drawer-action-btn"
@@ -2356,6 +2351,7 @@ export function CloudBrowserView({
               >
                 {t('common.delete')}
               </button>
+              </>}
             </div>
           </div>
         </div>

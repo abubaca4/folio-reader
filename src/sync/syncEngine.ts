@@ -731,7 +731,7 @@ export class CloudSyncEngine {
     const lookup = books.some(b => !b.syncBookId) ? await this.readRemoteProgressIndex(provider) : [];
     for (const book of books) {
       const state = stateByPath.get(book.pathHash);
-      if (!state && !book.lastOpenedAt) {
+      if (book.cachedWithoutReading || (!state && !book.lastOpenedAt)) {
         // A never-opened offline pin is not history, but can still own a deleted payload.
         paths.set(book.pathHash, { id: book.syncBookId ?? `bk_${(book.contentHash || book.pathHash).slice(0, 24)}`, meta: book });
         continue;
@@ -1598,7 +1598,7 @@ export class CloudSyncEngine {
 
       for (const meta of localBooks) {
         const st = stateByHash.get(meta.pathHash);
-        if (!st && !(meta.lastOpenedAt > 0)) continue;
+        if (meta.cachedWithoutReading || (!st && !(meta.lastOpenedAt > 0))) continue;
         const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(
           meta,
           Array.from(indexMap.values())

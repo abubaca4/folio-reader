@@ -518,7 +518,7 @@ export async function upsertLocalProgressIndexForBook(
     tx.objectStore('books').get(meta.pathHash), tx.objectStore('states').get(meta.pathHash),
     tx.objectStore('syncCache').get('progressIndex'), tx.objectStore('syncCache').get('tombstones'),
   ]);
-  if (!latest) return null;
+  if (!latest || latest.cachedWithoutReading) return null;
   meta = latest;
   contentHash = latest.contentHash || contentHash;
   const state = storedState ?? explicitState;

@@ -543,7 +543,7 @@ export function ReaderView({
           meta = await getBookMetadata(pathHash);
         } else {
           const all = await listBooks();
-          meta = all[0];
+          meta = all.find(book => !book.cachedWithoutReading);
         }
         if (!active) return;
         if (!meta) {

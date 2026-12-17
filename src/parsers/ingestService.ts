@@ -14,6 +14,7 @@ export interface IngestRequest {
   fileName: string;
   zipCodepage?: ZipCodepage;
   archiveEntryIndex?: number;
+  cachedWithoutReading?: boolean;
   archiveInnerPath?: string;
   encodingPort?: MessagePort;
   pdfPassword?: string;
@@ -43,6 +44,8 @@ async function preserveExistingMetadataAndCleanChapters(
     ...metadata,
     isPinned: existing.isPinned,
     addedAt: existing.addedAt,
+    cachedWithoutReading: existing.cachedWithoutReading,
+    ...(existing.cachedWithoutReading && { lastOpenedAt: existing.lastOpenedAt }),
     sourceId: existing.sourceId,
     sourceUri: existing.sourceUri,
     contentHash: metadata.contentHash ?? existing.contentHash,
@@ -75,6 +78,7 @@ async function preserveExistingMetadataAndCleanChapters(
     if (remapped) await tx.objectStore('states').put(remapped);
     merged.isPinned = current.isPinned;
     merged.lastOpenedAt = current.lastOpenedAt;
+    merged.cachedWithoutReading = current.cachedWithoutReading;
     const chapters = tx.objectStore('chapters');
     await chapters.delete(IDBKeyRange.bound([merged.pathHash, 0], [merged.pathHash, Infinity]));
     let cursor = await chapters.index('by-pathHash').openCursor(stagedTextKey);
@@ -211,6 +215,7 @@ async function ingest(
     const isSingleBookArchive = entries.length === 1;
     let metadata = await parser.ingest({
       blob: extractedBlob,
+      cachedWithoutReading: req.cachedWithoutReading,
       stagedTextKey,
       pdfPassword: req.pdfPassword,
       requestPdfPassword,
@@ -245,6 +250,7 @@ async function ingest(
   const stagedTextKey = stageText(existing);
   const metadata = await parser.ingest({
     blob: rawBlob,
+    cachedWithoutReading: req.cachedWithoutReading,
     stagedTextKey,
     pdfPassword: req.pdfPassword,
     requestPdfPassword,

@@ -14,6 +14,7 @@ export interface ParseProgress {
 
 export interface ParseContext {
   blob: Blob;
+  cachedWithoutReading?: boolean;
   pathHash: string;
   relativePath: string;
   fileName: string;
