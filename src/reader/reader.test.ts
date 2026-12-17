@@ -2304,6 +2304,13 @@ describe('reader metrics, anchoring, search & settings', () => {
       const saved = (await getBookState(meta.pathHash))!;
       const id = saved.bookmarks![0]!.id;
       toggle.click();
+      const confirm = await vi.waitFor(() => {
+        const button = host.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-confirm"]');
+        expect(button).not.toBeNull();
+        return button!;
+      });
+      expect((await getBookState(meta.pathHash))?.bookmarkTombstones?.[id]).toBeUndefined();
+      confirm.click();
       await vi.waitFor(async () => expect((await getBookState(meta.pathHash))?.bookmarkTombstones?.[id]).toBeDefined());
       renderWithRemote({ ...saved, updatedAt: saved.updatedAt + 1 });
       await vi.waitFor(async () => expect((await getBookState(meta.pathHash))?.bookmarks).toEqual([]));

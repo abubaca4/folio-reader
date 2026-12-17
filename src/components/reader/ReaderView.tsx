@@ -1,4 +1,5 @@
 import { isFixedPageFormat } from '@/types/book';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   AnimationIcon,
@@ -207,6 +208,7 @@ export function ReaderView({
 
   const [showDrawer, setShowDrawer] = useState(false);
   const [showNavigation, setShowNavigation] = useState(false);
+  const [bookmarkRemoval, setBookmarkRemoval] = useState<{ id: string; label: string; pathHash: string } | null>(null);
   const isPlainText = book?.format === 'txt';
   const fixedPages = !!book && isFixedPageFormat(book.format);
   const noSections = isPlainText || (!!book && !book.toc.length && ['doc', 'docx', 'rtf'].includes(book.format));
@@ -945,29 +947,27 @@ export function ReaderView({
 
   const handleToggleBookmark = useCallback(() => {
     const loc = locationRef.current;
-    if (!loc) return;
+    if (!loc || !book) return;
     const existingIdx = bookmarks.findIndex(
       (b) =>
         b.anchor.chapterIndex === loc.chapterIndex &&
         Math.abs(b.anchor.globalPercent - loc.globalPercent) < 0.25
     );
-    let next: BookmarkItem[];
     if (existingIdx >= 0) {
-      bookmarkTombstonesRef.current = { ...bookmarkTombstonesRef.current, [bookmarks[existingIdx]!.id]: Date.now() };
-      next = bookmarks.filter((_, i) => i !== existingIdx);
-      showToast(t('reader.bookmarkRemoved'));
-    } else {
-      const bm: BookmarkItem = {
-        id: crypto.randomUUID(),
-        label: isPlainText
-          ? book.title
-          : loc.chapterTitle || t('reader.chapterOf', { current: loc.chapterIndex + 1, total: book?.chapterCount ?? 1 }),
-        anchor: loc.anchor,
-        createdAt: Date.now(),
-      };
-      next = [bm, ...bookmarks];
-      showToast(t('reader.bookmarkAdded'));
+      const existing = bookmarks[existingIdx]!;
+      setBookmarkRemoval({ id: existing.id, label: existing.label, pathHash: book.pathHash });
+      return;
     }
+    const bm: BookmarkItem = {
+      id: crypto.randomUUID(),
+      label: isPlainText
+        ? book.title
+        : loc.chapterTitle || t('reader.chapterOf', { current: loc.chapterIndex + 1, total: book.chapterCount }),
+      anchor: loc.anchor,
+      createdAt: Date.now(),
+    };
+    const next = [bm, ...bookmarks];
+    showToast(t('reader.bookmarkAdded'));
     bookmarksRef.current = next;
     setBookmarks(next);
     const now = Date.now();
@@ -977,6 +977,7 @@ export function ReaderView({
 
   const handleDeleteBookmark = useCallback(
     (bmId: string) => {
+      if (!bookmarksRef.current.some(bookmark => bookmark.id === bmId)) return;
       bookmarkTombstonesRef.current = { ...bookmarkTombstonesRef.current, [bmId]: Date.now() };
       const next = bookmarksRef.current.filter((b) => b.id !== bmId);
       bookmarksRef.current = next;
@@ -1782,8 +1783,28 @@ export function ReaderView({
             const idx = resolveChapterIndexForAnchor(book, bm.anchor);
             navigateToTarget(idx, { kind: 'anchor', anchor: bm.anchor });
           }}
-          onDeleteBookmark={handleDeleteBookmark}
+          hasConfirmation={bookmarkRemoval !== null}
+          onDeleteBookmark={(id) => {
+            const bookmark = bookmarks.find(item => item.id === id);
+            if (bookmark) setBookmarkRemoval({ id, label: bookmark.label, pathHash: book.pathHash });
+          }}
           onClose={() => setShowNavigation(false)}
+        />
+      )}
+
+      {book && bookmarkRemoval?.pathHash === book.pathHash && (
+        <ConfirmDialog
+          title={t('reader.deleteBookmark')}
+          message={t('reader.deleteBookmarkConfirm', { label: bookmarkRemoval.label })}
+          confirmLabel={t('common.delete')}
+          cancelLabel={t('common.cancel')}
+          confirmDanger
+          onCancel={() => setBookmarkRemoval(null)}
+          onConfirm={() => {
+            setBookmarkRemoval(null);
+            handleDeleteBookmark(bookmarkRemoval.id);
+            showToast(t('reader.bookmarkRemoved'));
+          }}
         />
       )}
 

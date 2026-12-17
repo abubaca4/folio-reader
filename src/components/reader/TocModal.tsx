@@ -9,6 +9,7 @@ export interface TocModalProps {
   currentChapterIndex: number;
   bookmarks: BookmarkItem[];
   bookmarksOnly?: boolean;
+  hasConfirmation?: boolean;
   onSelectChapter: (chapterIndex: number, anchorId?: string) => void;
   onSelectBookmark: (bookmark: BookmarkItem) => void;
   onDeleteBookmark: (bookmarkId: string) => void;
@@ -160,6 +161,7 @@ export function TocModal({
   onSelectChapter,
   onSelectBookmark,
   onDeleteBookmark,
+  hasConfirmation = false,
   onClose,
 }: TocModalProps) {
   const { t } = useI18n();
@@ -211,14 +213,14 @@ export function TocModal({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !hasConfirmation) {
         e.stopPropagation();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose]);
+  }, [onClose, hasConfirmation]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {

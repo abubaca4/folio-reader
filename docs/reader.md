@@ -161,7 +161,11 @@ intact and the link still opens correctly.
   device or cloud lookup with a target hint, or go straight to the file picker
   when no source is connected. Long-press, right-click, the keyboard and the
   actions button open a menu for properties, pinning, cache removal and history
-  removal.
+  removal. Confirm cache removal and history removal separately. Cache
+  removal preserves the reading record and requires the file again for
+  offline reading. History removal clears progress and bookmarks locally
+  and propagates through sync. It leaves the original file in place.
+  Explain when the action affects several copies.
 - Only the latest open, refresh or lookup may update its view. Invalidate late
   results on cancellation, route changes and unmount.
 - In the [cloud browser](../src/components/library/CloudBrowserView.tsx), keep
@@ -171,6 +175,8 @@ intact and the link still opens correctly.
   Preserve updated and resumable badges. Show management actions only
   for writable connections. Open actions in a separate dialog without resizing
   rows. Confirm deletion and invalidate affected listings and catalog entries.
+  Check for existing files before uploading and confirm their replacement.
+  That check cannot prevent concurrent writes by other cloud clients.
 - Search filenames by default. Metadata search uses the opt-in [catalog](cloud-sync.md).
   Dispatch local filtering and sorting to the worker immediately. Debounce
   network searches and ignore obsolete request IDs. Render in batches of 60.
@@ -178,6 +184,11 @@ intact and the link still opens correctly.
   Default to list on narrow screens and details on desktop.
 
 ## Preferences
+
+- Confirm typography and tap-grid resets and removal of custom fonts
+  or backgrounds before changing saved data. Confirm bookmark deletion
+  from either the reader toggle or the bookmark list. Focus Cancel first
+  in confirmation dialogs. Escape and browser Back cancel the action.
 
 - Keep independent light and dark profiles. Auto follows the system. Preserve
   Day, Sepia, Night and AMOLED presets. Apply custom assets live. Register

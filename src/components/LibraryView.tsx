@@ -409,6 +409,8 @@ export function LibraryView({
   const [cloudLookupHint, setCloudLookupHint] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [contextItem, setContextItem] = useState<UnifiedHistoryItem | null>(null);
+  const [bookRemoval, setBookRemoval] = useState<{ item: UnifiedHistoryItem; action: "cache" | "history" } | null>(null);
+  const bookRemovalInProgress = useRef(false);
   const [propertiesKey, setPropertiesKey] = useState<string | null>(null);
   const propertiesItem = propertiesKey ? historyItems.find(item => item.key === propertiesKey) : undefined;
   const [uncachedPromptState, setUncachedPromptState] = useState<{
@@ -1252,6 +1254,70 @@ export function LibraryView({
       orderedHistoryItems: pinned.length > 0 ? [...pinned, ...other] : historyItems,
     };
   }, [historyItems]);
+
+  const removeBook = async (item: UnifiedHistoryItem, action: "cache" | "history") => {
+    const cache = new CacheManager();
+    if (action === "cache") {
+      if (item.localBook) {
+        // Retain progress from the most recently read copy last.
+        for (const copy of [...(item.copies ?? [item])].reverse()) {
+          if (copy.localBook) await cache.evictBook(copy.localBook.pathHash);
+        }
+        await refreshLibrary();
+      }
+      return;
+    }
+    const copies = item.copies ?? [item];
+    const retainedIds = new Set(historyItems
+      .filter(other => other.key !== item.key)
+      .flatMap(item => (item.copies ?? [item]).map(historyBookId))
+      .filter((id): id is string => id !== undefined));
+    for (const copy of copies) {
+      if (copy.localBook) {
+        const id = historyBookId(copy);
+        await cache.removeFromHistory(copy.localBook.pathHash, {
+          preserveIndexEntry: Boolean(id && retainedIds.has(id)),
+        });
+      }
+    }
+    const syncEngine = getCloudSyncEngine();
+    const removed = new Set<string>();
+    for (const copy of copies) {
+      const effectiveBookId = historyBookId(copy);
+      if (effectiveBookId && retainedIds.has(effectiveBookId)) continue;
+      if (effectiveBookId && removed.has(effectiveBookId)) continue;
+      if (effectiveBookId) removed.add(effectiveBookId);
+      const sourceUri = copy.archiveInnerPath ? undefined : copy.sourceUri;
+      const pathSuffix = isLocalOriginItem(copy) && !sourceUri && copy.relativePath
+        ? normalizePathSuffix(copy.relativePath)
+        : undefined;
+      if (syncEngine) {
+        await syncEngine.removeBookFromHistory({
+          bookId: effectiveBookId,
+          sourceUri,
+          pathSuffix,
+          pathHash: copy.localBook?.pathHash,
+        });
+      } else {
+        await deleteCoverThumbnailForBook({
+          bookId: effectiveBookId,
+          pathHash: copy.localBook?.pathHash,
+          sourcePathKey: resolveCloudSourcePathKey({
+            sourceId: copy.sourceId ?? copy.localBook?.sourceId,
+            relativePath: copy.relativePath ?? copy.localBook?.relativePath,
+            sourceUri: copy.sourceUri ?? copy.localBook?.sourceUri,
+          }),
+        }).catch(() => {});
+        await removeLocalProgressIndexEntries({
+          bookId: effectiveBookId,
+          sourceUri,
+          pathSuffix,
+        });
+      }
+    }
+    await refreshLibrary();
+  };
+
   const visibleHistoryItems = orderedHistoryItems.slice(0, visibleCount);
   const hasMoreHistoryItems = visibleCount < historyItems.length;
 
@@ -1688,67 +1754,37 @@ export function LibraryView({
           isPinned={contextItem.isPinned}
           onTogglePin={() => void handleTogglePinHistoryItem(contextItem)}
           onBookProperties={() => setPropertiesKey(contextItem.key)}
-          onRemoveFromCache={async () => {
-            if (contextItem.localBook) {
-              // Retain progress from the most recently read copy last.
-              for (const copy of [...(contextItem.copies ?? [contextItem])].reverse()) {
-                if (copy.localBook) await cache.evictBook(copy.localBook.pathHash);
-              }
-              await refreshLibrary();
-            }
-          }}
-          onRemoveFromHistory={async () => {
-            const copies = contextItem.copies ?? [contextItem];
-            const retainedIds = new Set(historyItems
-              .filter(item => item.key !== contextItem.key)
-              .flatMap(item => (item.copies ?? [item]).map(historyBookId))
-              .filter((id): id is string => id !== undefined));
-            for (const copy of copies) {
-              if (copy.localBook) {
-                const id = historyBookId(copy);
-                await cache.removeFromHistory(copy.localBook.pathHash, {
-                  preserveIndexEntry: Boolean(id && retainedIds.has(id)),
-                });
-              }
-            }
-            const syncEngine = getCloudSyncEngine();
-            const removed = new Set<string>();
-            for (const copy of copies) {
-              const effectiveBookId = historyBookId(copy);
-              if (effectiveBookId && retainedIds.has(effectiveBookId)) continue;
-              if (effectiveBookId && removed.has(effectiveBookId)) continue;
-              if (effectiveBookId) removed.add(effectiveBookId);
-              const sourceUri = copy.archiveInnerPath ? undefined : copy.sourceUri;
-              const pathSuffix = isLocalOriginItem(copy) && !sourceUri && copy.relativePath
-                ? normalizePathSuffix(copy.relativePath)
-                : undefined;
-              if (syncEngine) {
-                await syncEngine.removeBookFromHistory({
-                  bookId: effectiveBookId,
-                  sourceUri,
-                  pathSuffix,
-                  pathHash: copy.localBook?.pathHash,
-                });
-              } else {
-                await deleteCoverThumbnailForBook({
-                  bookId: effectiveBookId,
-                  pathHash: copy.localBook?.pathHash,
-                  sourcePathKey: resolveCloudSourcePathKey({
-                    sourceId: copy.sourceId ?? copy.localBook?.sourceId,
-                    relativePath: copy.relativePath ?? copy.localBook?.relativePath,
-                    sourceUri: copy.sourceUri ?? copy.localBook?.sourceUri,
-                  }),
-                }).catch(() => {});
-                await removeLocalProgressIndexEntries({
-                  bookId: effectiveBookId,
-                  sourceUri,
-                  pathSuffix,
-                });
-              }
-            }
-            await refreshLibrary();
-          }}
+          onRemoveFromCache={() => setBookRemoval({ item: contextItem, action: "cache" })}
+          onRemoveFromHistory={() => setBookRemoval({ item: contextItem, action: "history" })}
           onClose={() => setContextItem(null)}
+        />
+      )}
+
+      {bookRemoval && (
+        <ConfirmDialog
+          title={t(bookRemoval.action === "cache" ? "library.removeFromCache" : "library.removeFromHistory")}
+          message={[
+            t(bookRemoval.action === "cache" ? "library.removeCacheBody" : "library.removeHistoryBody", { title: bookRemoval.item.title }),
+            (bookRemoval.item.copies?.length ?? 1) > 1
+              ? t("library.removeGroupedCopies", { count: bookRemoval.item.copies!.length }) : "",
+          ].filter(Boolean).join(" ")}
+          confirmLabel={t(bookRemoval.action === "cache" ? "library.removeFromCache" : "library.removeFromHistory")}
+          cancelLabel={t("common.cancel")}
+          confirmDanger
+          onCancel={() => setBookRemoval(null)}
+          onConfirm={async () => {
+            if (bookRemovalInProgress.current) return;
+            bookRemovalInProgress.current = true;
+            setBookRemoval(null);
+            try {
+              await removeBook(bookRemoval.item, bookRemoval.action);
+            } catch (error) {
+              setErrorMsg(formatCloudError(error, t));
+              await refreshLibrary();
+            } finally {
+              bookRemovalInProgress.current = false;
+            }
+          }}
         />
       )}
 

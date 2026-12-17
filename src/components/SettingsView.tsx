@@ -288,6 +288,9 @@ export function SettingsView() {
     persisted: false,
   });
   const [showResetServiceConfirm, setShowResetServiceConfirm] = useState(false);
+  const [pendingDestructiveChange, setPendingDestructiveChange] = useState<{
+    title: string; message: string; label: string; apply: () => void;
+  } | null>(null);
   const [showPruneHistoryConfirm, setShowPruneHistoryConfirm] = useState(false);
   const [pruneHistoryMsg, setPruneHistoryMsg] = useState<string | null>(null);
   const [viewportWidth, setViewportWidth] = useState(getReaderViewportWidth);
@@ -571,6 +574,17 @@ export function SettingsView() {
     await refreshCustomAssets();
   };
 
+  const requestDeleteAsset = (asset: CustomAssetRecord) => {
+    setPendingDestructiveChange({
+      title: t('common.delete'),
+      message: t('settings.deleteAssetConfirm', { name: asset.name }),
+      label: t('common.delete'),
+      apply: () => void handleDeleteAsset(asset).catch((err: unknown) => {
+        setAssetError(t('settings.assetError', { message: err instanceof Error ? err.message : String(err) }));
+      }),
+    });
+  };
+
   const colorEntries: Array<{
     key: 'bgColor' | 'appBgColor' | 'textColor' | 'linkColor' | 'statusBgColor' | 'statusTextColor';
     label: string;
@@ -743,31 +757,37 @@ export function SettingsView() {
           <button
             type="button"
             class="nav-btn"
-            onClick={() => {
-              updateSettings((prev) => ({
-                ...prev,
-                fontSize: DEFAULT_BODY_FONT.sizePx,
-                typography: {
-                  ...DEFAULT_TYPOGRAPHY,
-                  body: { ...DEFAULT_BODY_FONT },
-                  heading: { ...DEFAULT_HEADING_FONT },
-                  statusAndNotes: { ...DEFAULT_STATUS_FONT },
-                },
-              }));
-              updateDeviceSettings((prev) => ({
-                ...prev,
-                mobileBodySizePx: DEFAULT_DEVICE_SETTINGS.mobileBodySizePx,
-                desktopBodySizePx: DEFAULT_DEVICE_SETTINGS.desktopBodySizePx,
-                mobileStatusSizePx: DEFAULT_DEVICE_SETTINGS.mobileStatusSizePx,
-                desktopStatusSizePx: DEFAULT_DEVICE_SETTINGS.desktopStatusSizePx,
-                mobileHeadingSizePx: DEFAULT_DEVICE_SETTINGS.mobileHeadingSizePx,
-                desktopHeadingSizePx: DEFAULT_DEVICE_SETTINGS.desktopHeadingSizePx,
-                desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
-                desktopMaxWidthPx: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx,
-                marginHorizontalPx: DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
-                marginVerticalPx: DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
-              }));
-            }}
+            data-testid="reset-all-typography"
+            onClick={() => setPendingDestructiveChange({
+              title: t('settings.resetAllTypography'),
+              message: t('settings.resetTypographyConfirm'),
+              label: t('common.confirm'),
+              apply: () => {
+                updateSettings((prev) => ({
+                  ...prev,
+                  fontSize: DEFAULT_BODY_FONT.sizePx,
+                  typography: {
+                    ...DEFAULT_TYPOGRAPHY,
+                    body: { ...DEFAULT_BODY_FONT },
+                    heading: { ...DEFAULT_HEADING_FONT },
+                    statusAndNotes: { ...DEFAULT_STATUS_FONT },
+                  },
+                }));
+                updateDeviceSettings((prev) => ({
+                  ...prev,
+                  mobileBodySizePx: DEFAULT_DEVICE_SETTINGS.mobileBodySizePx,
+                  desktopBodySizePx: DEFAULT_DEVICE_SETTINGS.desktopBodySizePx,
+                  mobileStatusSizePx: DEFAULT_DEVICE_SETTINGS.mobileStatusSizePx,
+                  desktopStatusSizePx: DEFAULT_DEVICE_SETTINGS.desktopStatusSizePx,
+                  mobileHeadingSizePx: DEFAULT_DEVICE_SETTINGS.mobileHeadingSizePx,
+                  desktopHeadingSizePx: DEFAULT_DEVICE_SETTINGS.desktopHeadingSizePx,
+                  desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
+                  desktopMaxWidthPx: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx,
+                  marginHorizontalPx: DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
+                  marginVerticalPx: DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
+                }));
+              },
+            })}
           >
             {t('settings.resetAllTypography')}
           </button>
@@ -1457,7 +1477,7 @@ export function SettingsView() {
                     <button
                       type="button"
                       class="nav-btn"
-                      onClick={() => void handleDeleteAsset(cf)}
+                      onClick={() => requestDeleteAsset(cf)}
                     >
                       {t('common.delete')}
                     </button>
@@ -1514,7 +1534,7 @@ export function SettingsView() {
                       <button
                         type="button"
                         class="nav-btn"
-                        onClick={() => void handleDeleteAsset(bg)}
+                        onClick={() => requestDeleteAsset(bg)}
                       >
                         {t('common.delete')}
                       </button>
@@ -1572,9 +1592,13 @@ export function SettingsView() {
           <button
             type="button"
             class="nav-btn"
-            onClick={() =>
-              updateSettings((p) => ({ ...p, tapZones: { ...DEFAULT_TAP_ZONES } }))
-            }
+            data-testid="reset-tap-zones"
+            onClick={() => setPendingDestructiveChange({
+              title: t('settings.resetTapZones'),
+              message: t('settings.resetTapZonesConfirm'),
+              label: t('common.confirm'),
+              apply: () => updateSettings((p) => ({ ...p, tapZones: { ...DEFAULT_TAP_ZONES } })),
+            })}
           >
             {t('settings.resetTapZones')}
           </button>
@@ -1605,6 +1629,20 @@ export function SettingsView() {
           ))}
         </div>
       </section>
+      {pendingDestructiveChange && (
+        <ConfirmDialog
+          title={pendingDestructiveChange.title}
+          message={pendingDestructiveChange.message}
+          confirmLabel={pendingDestructiveChange.label}
+          cancelLabel={t('common.cancel')}
+          confirmDanger
+          onCancel={() => setPendingDestructiveChange(null)}
+          onConfirm={() => {
+            setPendingDestructiveChange(null);
+            pendingDestructiveChange.apply();
+          }}
+        />
+      )}
     </div>
   );
 }

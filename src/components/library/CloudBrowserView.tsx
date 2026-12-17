@@ -341,6 +341,8 @@ export function CloudBrowserView({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CloudFileEntry | null>(null);
 
+  const [uploadConfirmation, setUploadConfirmation] = useState<{ files: File[]; names: string[] } | null>(null);
+  const uploadCheckRef = useRef(false);
   const uploadFileInputRef = useRef<HTMLInputElement>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const cloudDropDepthRef = useRef(0);
@@ -1500,6 +1502,35 @@ export function CloudBrowserView({
     }
   };
 
+  const requestUploadFiles = async (fileList: FileList | File[]) => {
+    if (!canWrite || !sourceProvider.uploadFile || uploadCheckRef.current || uploadAbortRef.current || uploadConfirmation) return;
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    const sequence = loadSeqRef.current;
+    const isCurrent = () => sequence === loadSeqRef.current && sourceProvider === sourceProviderRef.current;
+    uploadCheckRef.current = true;
+    try {
+      const seen = new Set<string>();
+      const conflicts = new Set<string>();
+      for (const file of files) {
+        const name = validateCloudEntryName(file.name);
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key) || await sourceProvider.getFileMeta(joinRelativePosixPath(currentPath, name))) {
+          conflicts.add(name);
+        }
+        if (!isCurrent()) return;
+        seen.add(key);
+      }
+      if (conflicts.size > 0) setUploadConfirmation({ files, names: [...conflicts] });
+      else void handleUploadFiles(files);
+    } catch (error) {
+      if (isCurrent()) setErrorMsg(formatCloudError(error, t));
+    } finally {
+      uploadCheckRef.current = false;
+    }
+  };
+
   const handleConfirmNewFolder = async () => {
     if (!canWrite || typeof sourceProvider.createFolder !== 'function') return;
     const valid = validateCloudEntryName(newFolderDraft);
@@ -1694,7 +1725,7 @@ export function CloudBrowserView({
               cloudDropDepthRef.current = 0;
               setIsCloudDragging(false);
               if (e.dataTransfer?.files?.length) {
-                void handleUploadFiles(e.dataTransfer.files);
+                void requestUploadFiles(e.dataTransfer.files);
               }
             }
           : undefined
@@ -1711,7 +1742,7 @@ export function CloudBrowserView({
           onChange={(e) => {
             const input = e.currentTarget as HTMLInputElement;
             if (input.files?.length) {
-              void handleUploadFiles(input.files);
+              void requestUploadFiles(input.files);
             }
             input.value = '';
           }}
@@ -2472,6 +2503,22 @@ export function CloudBrowserView({
             </div>
           </div>
         </div>
+      )}
+
+      {uploadConfirmation && (
+        <ConfirmDialog
+          title={t('library.replaceCloudFiles')}
+          message={t('library.replaceCloudFilesBody', { names: uploadConfirmation.names.join(', ') })}
+          confirmLabel={t('library.replaceCloudFiles')}
+          cancelLabel={t('common.cancel')}
+          confirmDanger
+          onCancel={() => setUploadConfirmation(null)}
+          onConfirm={() => {
+            if (uploadAbortRef.current) return;
+            setUploadConfirmation(null);
+            void handleUploadFiles(uploadConfirmation.files);
+          }}
+        />
       )}
 
       {deleteTarget && (

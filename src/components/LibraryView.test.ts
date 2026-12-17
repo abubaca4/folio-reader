@@ -170,6 +170,14 @@ function makeBook(overrides: Partial<BookMetadata> = {}): BookMetadata {
 
 describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser', () => {
   let host: HTMLDivElement;
+  const confirmAction = async () => {
+    const confirm = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-confirm"]');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    confirm.click();
+  };
 
   beforeEach(async () => {
     await clearFolioDBDataForTests();
@@ -471,6 +479,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
 
     (host.querySelector('[data-testid="ctx-remove-cache"]') as HTMLButtonElement).click();
+    await confirmAction();
     await vi.waitFor(async () => {
       expect(await getBookMetadata('local-dune')).toBeUndefined();
       expect(await getBookState('local-dune')).toBeDefined();
@@ -501,6 +510,24 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull();
     });
     (host.querySelector('[data-testid="ctx-remove-history"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-testid')).toBe('confirm-dialog-cancel'));
+    expect(host.querySelector('.confirm-dialog-message')?.textContent).toContain('Solaris');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="confirm-dialog"]')).toBeNull());
+    expect((await getBookState('tap-open-book'))?.percent).toBe(15);
+    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-tap-open-book"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull());
+    host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull());
+    window.dispatchEvent(new PopStateEvent('popstate', {
+      state: { folioOverlayDepth: Math.max(0, (window.history.state?.folioOverlayDepth ?? 1) - 1) },
+    }));
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="confirm-dialog"]')).toBeNull());
+    expect((await getBookState('tap-open-book'))?.percent).toBe(15);
+    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-tap-open-book"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull());
+    host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]')!.click();
+    await confirmAction();
     await vi.waitFor(async () => {
       expect(await getBookMetadata('tap-open-book')).toBeUndefined();
       expect(await getBookState('tap-open-book')).toBeUndefined();
@@ -559,6 +586,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       return button!;
     });
     remove.click();
+    await confirmAction();
     await vi.waitFor(async () => {
       for (const key of ['same-onedrive', 'same-webdav']) {
         expect(await getBookMetadata(key)).toBeUndefined();
@@ -637,6 +665,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       expect(button).not.toBeNull();
       return button!;
     })).click();
+    await confirmAction();
     await vi.waitFor(async () => {
       expect(await getBookMetadata('first-host')).toBeUndefined();
       expect(await getBookMetadata('legacy')).toBeDefined();
@@ -673,6 +702,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       expect(button).not.toBeNull();
       return button!;
     })).click();
+    await confirmAction();
     await vi.waitFor(async () => {
       expect(await getBookMetadata('first')).toBeUndefined();
       expect(await getBookMetadata('second')).toBeDefined();
@@ -1561,6 +1591,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull();
       });
       (host.querySelector('[data-testid="ctx-remove-history"]') as HTMLButtonElement).click();
+      await confirmAction();
       await vi.waitFor(async () => {
         expect(await getCoverThumbnail(evictedBookId)).toBeUndefined();
       });
@@ -2635,6 +2666,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
 
     (host.querySelector('[data-testid="remove-conn-webdav:nas"]') as HTMLButtonElement).click();
+    await confirmAction();
     await vi.waitFor(() => {
       expect(store.getActiveSyncSourceId()).toBeNull();
     });
@@ -3511,6 +3543,12 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const v2File = new File([v2Bytes], 'Serial.fb2', { type: 'text/xml', lastModified: 12_000 });
     Object.defineProperty(uploadInput, 'files', { value: [v2File], configurable: true });
     uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelector('.confirm-dialog-message')?.textContent).toContain('Serial.fb2'));
+    host.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-cancel"]')!.click();
+    expect((await getBookMetadata(v1Hash))?.remoteEtag).not.toBe('etag-uploaded-v2');
+    Object.defineProperty(uploadInput, 'files', { value: [v2File], configurable: true });
+    uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await confirmAction();
     await vi.waitFor(async () => {
       expect(libRefreshes).toBeGreaterThanOrEqual(1);
       const refreshedMeta = await getBookMetadata(v1Hash);

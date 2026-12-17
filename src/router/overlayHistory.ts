@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { parseHashRoute, setScrollRestorationForRoute } from './hashRouter';
 
 interface OverlayEntry {
@@ -191,7 +191,7 @@ export function useOverlayBackHandler(isOpen: boolean, onClose: () => void): voi
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return;
     const id = pushOverlayHistoryEntry(() => onCloseRef.current());
     return () => {

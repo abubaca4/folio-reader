@@ -1,4 +1,4 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useId, useRef } from 'preact/hooks';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 
 export interface ConfirmDialogProps {
@@ -23,7 +23,17 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const messageId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
   useOverlayBackHandler(true, onCancel);
+
+  useEffect(() => {
+    const previous = document.activeElement;
+    cancelRef.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -43,6 +53,7 @@ export function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      aria-describedby={messageId}
       data-testid="confirm-dialog"
       onClick={(e) => {
         if (e.target === e.currentTarget) onCancel();
@@ -60,12 +71,13 @@ export function ConfirmDialog({
             ×
           </button>
         </div>
-        <p class="confirm-dialog-message">{message}</p>
+        <p id={messageId} class="confirm-dialog-message">{message}</p>
         <div class="jump-actions">
           <button
             type="button"
             class="nav-btn"
             data-testid="confirm-dialog-cancel"
+            ref={cancelRef}
             onClick={onCancel}
           >
             {cancelLabel}

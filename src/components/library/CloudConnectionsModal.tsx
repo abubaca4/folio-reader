@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { BackHistoryIcon, CloudIcon, DropboxIcon, WebDavServerIcon } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
@@ -73,6 +74,8 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
   const [selectedProviderType, setSelectedProviderType] =
     useState<AddableProviderType>('dropbox');
 
+  const [disconnectTarget, setDisconnectTarget] = useState<{ sourceId: string; name: string } | null>(null);
+  const disconnecting = useRef(false);
   const syncSelectRef = useRef<HTMLSelectElement>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitchDialogState | null>(null);
   const [syncActionBusy, setSyncActionBusy] = useState(false);
@@ -162,6 +165,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
       setEditingWebDavId(null);
       setEditingDropboxId(null);
       setPendingSwitch(null);
+      setDisconnectTarget(null);
       setSyncActionBusy(false);
       setConnectError(null);
       setWdError(null);
@@ -169,7 +173,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !disconnectTarget) {
         e.preventDefault();
         e.stopPropagation();
         if (syncActionBusy || oneDriveAuthBusy) return;
@@ -186,7 +190,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose, viewMode, pendingSwitch, syncActionBusy, oneDriveAuthBusy]);
+  }, [open, onClose, viewMode, pendingSwitch, syncActionBusy, oneDriveAuthBusy, disconnectTarget]);
 
   useEffect(() => {
     if (!open) return;
@@ -823,7 +827,7 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                             class="nav-btn"
                             data-testid={`remove-conn-${conn.sourceId}`}
                             style={{ fontSize: '0.8rem', padding: '4px 10px' }}
-                            onClick={() => void handleRemoveConnection(conn.sourceId)}
+                            onClick={() => setDisconnectTarget({ sourceId: conn.sourceId, name: conn.displayName })}
                           >
                             {t('library.disconnect')}
                           </button>
@@ -1541,6 +1545,29 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
             )}
           </div>
         </div>
+      )}
+
+      {disconnectTarget && (
+        <ConfirmDialog
+          title={t('library.disconnect')}
+          message={t(connState.activeSyncSourceId === disconnectTarget.sourceId ? 'library.disconnectSyncConfirm' : 'library.disconnectConfirm', { name: disconnectTarget.name })}
+          confirmLabel={t('library.disconnect')}
+          cancelLabel={t('common.cancel')}
+          confirmDanger
+          onCancel={() => setDisconnectTarget(null)}
+          onConfirm={async () => {
+            if (disconnecting.current || syncActionBusy) return;
+            disconnecting.current = true;
+            setDisconnectTarget(null);
+            try {
+              await handleRemoveConnection(disconnectTarget.sourceId);
+            } catch (error) {
+              emitToast(formatCloudError(error, t));
+            } finally {
+              disconnecting.current = false;
+            }
+          }}
+        />
       )}
 
       {!onNotify && localToast && (

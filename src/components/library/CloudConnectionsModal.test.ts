@@ -327,6 +327,8 @@ it('selects OneDrive as a sync backend and removes it through the shared connect
   mocks.state.activeSyncSourceId = sourceId;
   await openModal();
   await act(() => byTestId(`remove-conn-${sourceId}`).click());
+  expect(mocks.store.removeConnection).not.toHaveBeenCalled();
+  await act(() => byTestId('confirm-dialog-confirm').click());
   expect(mocks.store.removeConnection).toHaveBeenCalledWith(sourceId);
   await vi.waitFor(() => expect(mocks.engine.notifySyncBackendChanged).toHaveBeenCalledWith(null));
 });

@@ -23,6 +23,31 @@ afterEach(async () => {
   await resetFolioDBForTests();
 });
 
+it('keeps typography changes on cancellation and resets only after confirmation', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  const before = loadDeviceSettings().desktopBodySizePx;
+  saveDeviceSettings({ ...loadDeviceSettings(), desktopBodySizePx: 34 });
+  const click = (id: string) => act(() => {
+    host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click();
+  });
+  try {
+    await act(() => render(h(SettingsView, {}), host));
+    await click('reset-all-typography');
+    expect(loadDeviceSettings().desktopBodySizePx).toBe(34);
+    await click('confirm-dialog-cancel');
+    expect(loadDeviceSettings().desktopBodySizePx).toBe(34);
+    await click('reset-all-typography');
+    await click('confirm-dialog-confirm');
+    expect(loadDeviceSettings().desktopBodySizePx).toBe(before);
+  } finally {
+    render(null, host);
+    host.remove();
+    resetAllSettingsToDefaults();
+  }
+});
+
 it('shows and edits all three font sizes in the active viewport profile', async () => {
   const width = window.innerWidth;
   const resize = (next: number) => {
