@@ -119,6 +119,15 @@ retry when connectivity returns.
 
 ## Downloads and replacement
 
+- Folder downloads enumerate supported books before transfer. The user chooses
+  whether to include subfolders. The queue runs one book at a time, skips
+  current cached copies and leaves successful items available offline after
+  cancellation or failure. Cancel or retry from the report. Open ambiguous ZIP
+  archives, password-protected PDFs without a saved password, and TXT files
+  without a saved encoding manually. The queue stops when it runs out of cache
+  space without evicting any books. Replacements remain staged until parsing
+  succeeds, and the queue adds no new reading history.
+
 - An explicit download to cache leaves the file unpinned unless selected
   separately. Keep a new download out of reading history and sync until
   it is opened. Keep existing history, progress, bookmarks and pinning

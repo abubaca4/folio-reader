@@ -3,7 +3,7 @@
 ## Current Phase & Active Task
 
 - **Current Phase**: Phase 4.3a+ - reliable device handoff and low-end reading
-- **Active Task**: Implement the [UI redesign](docs/ui-redesign.md) in ten verified commits.
+- **Active Task**: [UI redesign](docs/ui-redesign.md) complete in 0.60.0. Next field check is touch behavior on physical Android and a live provider with an authorized test account.
 
 ## Active Work Plan (File-Level)
 
@@ -23,10 +23,11 @@ Each step includes tests, relevant guides, localization, version files and Firef
 - [x] 7. SettingsView, settingsStore — draft editors
   - Typecheck, watchdog tests and build passed. Firefox MCP verified draft preview, cancel/apply, simulated delayed vertical swipe and horizontal opacity drag, RU/EN and desktop. 509 tests passed.
 - [x] 8. LibraryView, storage — offline tree
-  - Typecheck, watchdog tests and build passed. Firefox MCP verified mixed folders, distinct copies from two simulated WebDAV endpoints, RU/EN mobile and desktop. Cold offline reload pending production check.
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified mixed folders, distinct copies from two simulated WebDAV endpoints, RU/EN mobile and desktop. Production offline reload verified in step 10.
 - [x] 9. LibraryView, cloudBookLoader, storage — cache-only history
   - Typecheck, watchdog tests and build passed. Firefox MCP verified mock FB2 download, cache visibility before first read and Recent after first read, RU/EN mobile and desktop. Full suite 512 passed.
-- [ ] 10. CloudBrowserView, cloudBookLoader — folder queue
+- [x] 10. CloudBrowserView, cloudBookLoader — folder queue
+  - Typecheck, watchdog tests and build passed. Firefox MCP verified RU/EN mobile and desktop, simulated WebDAV (6 FB2, nested scope, repeat and no new history). After removing mock request interception, production /folio/ reloaded offline with preview server stopped and opened first and last books. 516 tests in 45 files, build:analyze and build passed, startup 287.36 kB raw / 82.05 kB gzip. Browser and servers closed.
 
 - [x] Record approved choices and library navigation additions without shipping UI changes.
   - [x] `docs/ui-redesign.md` — pinned history ordering and one-tap return from cloud browsing.

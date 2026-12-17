@@ -30,6 +30,7 @@ export async function chooseEncoding(req: IngestRequest, blob: Blob, fileName: s
   const saved = local && local.textEncodingUpdatedAt > (synced?.textEncodingUpdatedAt ?? 0) ? local : synced ?? local;
   const editing = req.encodingAction === 'edit';
   if (!editing && saved) return { ...identity, ...saved };
+  if (req.requireSavedTextEncoding && !same) throw new Error('ManualBookOpenRequired');
   const port = req.encodingPort;
   if (!port) {
     // Older cached books have a decoder but no confirmation timestamp.

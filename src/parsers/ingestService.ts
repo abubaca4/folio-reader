@@ -20,6 +20,7 @@ export interface IngestRequest {
   pdfPassword?: string;
   pdfPasswordPort?: MessagePort;
   encodingAction?: 'edit' | 'refresh';
+  requireSavedTextEncoding?: boolean;
   onProgress?: (progress: ParseProgress) => void;
 }
 

@@ -1,8 +1,8 @@
 import type { LocalFileStore } from '@/platform/types';
 import { BookParseError } from '@/parsers/bookParseError';
-import { forgetPdfPassword, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
+import { forgetPdfPassword, pdfPasswordErrorCode, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import type { ParseProgress } from '@/parsers/registry';
-import { CacheManager } from '@/storage/cacheManager';
+import { CacheManager, isQuotaExceededError } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
 import { commitBookReplacement, deleteBookContentData } from '@/storage/db';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
@@ -10,7 +10,7 @@ import { computePathHash } from '@/utils/pathHash';
 import { computeSampledContentHash } from './bookIdentity';
 
 export async function stageBookReplacement({
-  book, fileStore, write, signal, reparse, fileName, zipCodepage, interactiveText, onProgress, createIfMissing,
+  book, fileStore, write, signal, reparse, fileName, zipCodepage, interactiveText, onProgress, createIfMissing, batch,
 }: {
   book: BookMetadata;
   fileStore: LocalFileStore;
@@ -22,10 +22,11 @@ export async function stageBookReplacement({
   interactiveText?: boolean;
   onProgress?: (progress: ParseProgress) => void;
   createIfMissing?: boolean;
+  batch?: boolean;
 }) {
   const cache = new CacheManager(fileStore);
   const recover = <T>(operation: () => Promise<T>) =>
-    cache.runWithQuotaRecovery(operation, { protectedPathHash: book.pathHash });
+    batch ? operation() : cache.runWithQuotaRecovery(operation, { protectedPathHash: book.pathHash });
   const id = crypto.randomUUID();
   const originalOuterPath = book.relativePath.split('::')[0]!;
   const outerName = fileName ?? (book.archiveInnerPath ? originalOuterPath.split('/').pop()! : book.fileName);
@@ -52,14 +53,20 @@ export async function stageBookReplacement({
         const result = await recover(() => importBookFromOpfsFile({
           opfsKey, relativePath, fileName: outerName, signal, onProgress,
           staged: true, archiveInnerPath: book.archiveInnerPath, zipCodepage: zipCodepage ?? book.zipCodepage,
-          interactive: /\.pdf$/i.test(outerName) || interactiveText,
+          interactive: !batch && (/\.pdf$/i.test(outerName) || interactiveText),
+          requireSavedTextEncoding: batch,
           pdfPassword: recallPdfPassword(book.pathHash),
         }));
-        if (result.kind !== 'book') throw new Error('Expected one book in replacement');
+        if (result.kind !== 'book') {
+          if (batch) throw new Error('ManualBookOpenRequired');
+          throw new Error('Expected one book in replacement');
+        }
         metadata = result.metadata;
       }
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      if (batch && pdfPasswordErrorCode(error)) throw new Error('ManualBookOpenRequired');
+      if ((error instanceof DOMException && error.name === 'AbortError') ||
+          (batch && isQuotaExceededError(error))) throw error;
       throw new BookParseError(outerName, error);
     }
     stageHash = metadata.pathHash;
@@ -83,7 +90,7 @@ export async function stageBookReplacement({
         if (password !== undefined) rememberPdfPassword(target.pathHash, password);
         forgetPdfPassword(stageHash);
         if (result.releasedKey) await fileStore.deleteFile(result.releasedKey).catch(() => {});
-        await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, target.pathHash).catch(() => {});
+        if (!batch) await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, target.pathHash).catch(() => {});
         return result.metadata;
       },
     };

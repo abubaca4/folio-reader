@@ -270,6 +270,7 @@ export async function importBookFromOpfsFile(options: {
   onProgress?: (progress: ParseProgress) => void;
   staged?: boolean;
   pdfPassword?: string;
+  requireSavedTextEncoding?: boolean;
 }): Promise<IngestResult> {
   const cache = new CacheManager(getPlatform().fileStore);
   void cache.ensurePersistentStorage();
@@ -285,6 +286,7 @@ export async function importBookFromOpfsFile(options: {
         archiveEntryIndex: options.archiveEntryIndex,
         archiveInnerPath: options.archiveInnerPath,
         pdfPassword: options.pdfPassword,
+        requireSavedTextEncoding: options.requireSavedTextEncoding,
       },
       (prog) => {
         const scaled = 20 + Math.round(prog.percent * 0.8);

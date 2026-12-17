@@ -62,6 +62,7 @@ import type { BookMetadata } from '@/types/book';
 import { formatBytes, formatShortDate } from '@/utils/formatBytes';
 import { CloudSearchWorkerClient } from './cloudSearchClient';
 import { MetadataCatalogScanControl } from './MetadataCatalogScanControl';
+import { CloudFolderDownloadDialog } from './CloudFolderDownloadDialog';
 
 export type CloudViewMode =
   | 'xlarge'
@@ -332,6 +333,7 @@ export function CloudBrowserView({
   } | null>(null);
   const [isCloudDragging, setIsCloudDragging] = useState(false);
   const [writeOpBusy, setWriteOpBusy] = useState(false);
+  const [downloadFolder, setDownloadFolder] = useState<CloudFileEntry | null>(null);
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [newFolderDraft, setNewFolderDraft] = useState('');
   const [newFolderError, setNewFolderError] = useState<string | null>(null);
@@ -1606,7 +1608,17 @@ export function CloudBrowserView({
 
   const renderEntryActions = (entry: CloudFileEntry, cachedMeta?: BookMetadata) => (
     <span class="cloud-entry-actions-wrap">
-      {!entry.isFolder && !cachedMeta && renderDownloadButton(entry)}
+      {entry.isFolder ? (
+        <button type="button" class="nav-btn icon-only-btn"
+          data-testid={`cloud-download-folder-${entry.name}`}
+          aria-label={t('library.folderDownload', { name: entry.name })}
+          title={t('library.folderDownload', { name: entry.name })}
+          disabled={busy || writeOpBusy}
+          onClick={event => { event.stopPropagation(); setDownloadFolder(entry); }}
+        >
+          <DownloadIcon className="ui-icon" />
+        </button>
+      ) : !cachedMeta && renderDownloadButton(entry)}
       {(canWrite || cachedMeta) && (
         <button
           type="button"
@@ -2283,11 +2295,9 @@ export function CloudBrowserView({
                   </div>
                 </div>
 
-                {(!entry.isFolder || canWrite) && (
-                  <div class="cloud-entry-pin-slot" onClick={(e) => e.stopPropagation()}>
-                    {renderEntryActions(entry, cachedMeta)}
-                  </div>
-                )}
+                <div class="cloud-entry-pin-slot" onClick={(e) => e.stopPropagation()}>
+                  {renderEntryActions(entry, cachedMeta)}
+                </div>
               </li>
             );
           })}
@@ -2501,6 +2511,14 @@ export function CloudBrowserView({
         </div>
       )}
 
+      {downloadFolder && (
+        <CloudFolderDownloadDialog
+          folder={downloadFolder}
+          provider={sourceProvider}
+          onClose={() => setDownloadFolder(null)}
+          onRefresh={onLibraryRefresh}
+        />
+      )}
       {uploadConfirmation && (
         <ConfirmDialog
           title={t('library.replaceCloudFiles')}

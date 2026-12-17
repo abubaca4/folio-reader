@@ -34,6 +34,7 @@ import { formatSourceUri, webDavAccountLabel, type BookSourceProvider, type Clou
 import { computePathHash } from '@/utils/pathHash';
 import {
   buildCloudSourcePathKey,
+  cacheCloudFolderBook,
   handleUploadedCloudBookFile,
   hasRemoteBookVersionChanged,
   openOrCacheCloudBook,
@@ -146,6 +147,24 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     return { provider, entry, replace(text: BlobPart) { revision++; return file = new File([text], name); },
       open: () => openOrCacheCloudBook({ sourceProvider: provider, entry: entry() }) };
   }
+
+  it('keeps the previous edition and removes staging data when a folder download exceeds capacity', async () => {
+    const remote = remoteFixture();
+    const signal = new AbortController().signal;
+    await expect(cacheCloudFolderBook(remote.provider, remote.entry(), 'auto', signal, 100_000))
+      .resolves.toBe('downloaded');
+    const [first] = await listBooks();
+    expect(first).toMatchObject({ lastOpenedAt: 0, cachedWithoutReading: true, isPinned: false });
+    expect(await getPersistedProgressIndex()).toEqual([]);
+    await expect(cacheCloudFolderBook(remote.provider, remote.entry(), 'auto', signal, 0))
+      .resolves.toBe('cached');
+    // An unknown size gets checked while the payload streams into staging.
+    remote.replace(makeFb2Doc([{ title: 'New edition', body: 'Changed text' }]));
+    await expect(cacheCloudFolderBook(remote.provider, { ...remote.entry(), size: 0 }, 'auto', signal, 10))
+      .rejects.toMatchObject({ name: 'QuotaExceededError' });
+    expect(await listBooks()).toEqual([first]);
+    expect(await getPlatform().fileStore.listKeys()).toEqual([first!.opfsKey]);
+  });
 
   it('downloads a book without pinning or generating reading history until opening it', async () => {
     const remote = remoteFixture();
