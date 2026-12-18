@@ -1,3 +1,4 @@
+import { checkParserVersions } from './parserVersions.mjs';
 import { limits, sourceFiles } from './config.mjs';
 import { parse } from './syntax.mjs';
 import { structure } from './structure.mjs';
@@ -89,6 +90,7 @@ function options() {
 
 async function main() {
   options();
+  checkParserVersions();
   const { items, stats } = await scan();
   const result = assess(items, prune);
   const findings = result.findings.filter(matches);

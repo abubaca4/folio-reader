@@ -81,6 +81,18 @@ JSON version 1 includes `group`, `limits`, `stats`, `summary`, rule `counts`,
 `action`. Clones and edges include `related` locations. Tool failures return
 `version`, `failed` and `error`. Compare IDs across reports, not line numbers.
 
+## Parser output compatibility
+
+Each quality command also checks the [parser counters](../src/parsers/core/versions.json)
+before scanning or pruning. It uses the same Git base as the debt check.
+The [checker](../scripts/quality/parserVersions.mjs) reads the BookFormat union
+and graph from each revision and runs the current resolver on both. Removing
+a counter or format, lowering any counter, or reducing a total by changing
+dependencies fails the command even if other counters rise. A base from before
+the graph must provide its legacy numeric PARSER_VERSION. Missing data and
+invalid references fail closed. No baseline allowance can bypass this check.
+See the [version rules](books.md#planned-parser-version-cutover).
+
 ## Requests for staged work
 
 Give the agent one stage, a scope and a stopping point. Replace the examples
