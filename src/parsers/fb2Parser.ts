@@ -1,3 +1,5 @@
+import { feedXml } from './fb2/stream';
+import { PendingWrites } from './fb2/pendingWrites';
 import { decodeBase64Chunk } from './fb2/binary';
 import { putAssetsBatch, putBookMetadata, putChaptersBatch, putFootnotesBatch } from '@/storage/db';
 import type {
@@ -104,20 +106,20 @@ export class Fb2Parser implements BookFormatParser {
     let footnotesBatch: FootnoteRecord[] = [];
     let assetsBatch: AssetRecord[] = [];
     let pendingAssetsBytes = 0;
-    const pendingWrites: Promise<void>[] = [];
+    const pendingWrites = new PendingWrites();
 
     const flushChapters = () => {
       if (chaptersBatch.length === 0) return;
       const batch = chaptersBatch;
       chaptersBatch = [];
-      pendingWrites.push(putChaptersBatch(batch));
+      pendingWrites.add(putChaptersBatch(batch));
     };
 
     const flushFootnotes = () => {
       if (footnotesBatch.length === 0) return;
       const batch = footnotesBatch;
       footnotesBatch = [];
-      pendingWrites.push(putFootnotesBatch(batch));
+      pendingWrites.add(putFootnotesBatch(batch));
     };
 
     const flushAssets = () => {
@@ -125,7 +127,7 @@ export class Fb2Parser implements BookFormatParser {
       const batch = assetsBatch;
       assetsBatch = [];
       pendingAssetsBytes = 0;
-      pendingWrites.push(putAssetsBatch(batch));
+      pendingWrites.add(putAssetsBatch(batch));
     };
 
     const emitSectionChapter = (frame: SectionFrame) => {
@@ -1010,48 +1012,16 @@ export class Fb2Parser implements BookFormatParser {
       { voidTags: FB2_VOID_TAGS }
     );
 
-    // Stream Blob through ReadableStream -> TextDecoder -> TolerantXmlStreamParser
-    const stream = blob.stream();
-    const reader = stream.getReader();
-    let bytesRead = 0;
-    const progressTotalBytes = blob.size || fileSize;
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength > 0) {
-          bytesRead += value.byteLength;
-          const textChunk = decoder.decode(value, { stream: true });
-          if (textChunk) {
-            xmlStream.write(textChunk);
-          }
-          if (progressTotalBytes > 0) {
-            ctx.onProgress?.({
-              stage: 'parsing',
-              percent: Math.min(95, Math.round((bytesRead / progressTotalBytes) * 95)),
-            });
-          }
-        }
-      }
-      const tail = decoder.decode();
-      if (tail) {
-        xmlStream.write(tail);
-      }
-      xmlStream.close();
-    } finally {
-      reader.releaseLock();
-    }
+    await feedXml(ctx, decoder, xmlStream, pendingWrites);
 
     if (rootName !== 'fictionbook' || !seenMainBody || !readableBody || chapterIndexCounter === 0) {
-      await Promise.all(pendingWrites);
       throw new Error('Expected a FictionBook document with readable body content');
     }
 
     flushChapters();
     flushFootnotes();
     flushAssets();
-    await Promise.all(pendingWrites);
+    await pendingWrites.drain();
 
     const now = Date.now();
     const metadata: BookMetadata = {

@@ -17,6 +17,7 @@ import { chooseEncoding } from './textEncodingChoice';
 
 export interface IngestRequest {
   stageHash?: string;
+  signal?: AbortSignal;
   opfsKey: string;
   relativePath: string;
   fileName: string;
@@ -127,10 +128,19 @@ export async function ingestFromOpfs(
   req: IngestRequest,
   fileStore: LocalFileStore = getPlatform().fileStore
 ): Promise<IngestResult> {
+  req.signal?.throwIfAborted();
+  const progress = req.onProgress;
+  req = {
+    ...req,
+    onProgress: (event) => {
+      req.signal?.throwIfAborted();
+      progress?.(event);
+    },
+  };
   let parsedPath = req.relativePath;
   let stagedTextKey: string | undefined;
   try {
-    return await ingest(
+    const result = await ingest(
       req,
       fileStore,
       (path) => {
@@ -152,6 +162,8 @@ export async function ingestFromOpfs(
         return stagedTextKey;
       }
     );
+    req.signal?.throwIfAborted();
+    return result;
   } catch (error) {
     if (req.stageHash) throw error;
     if (req.encodingAction) {

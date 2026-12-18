@@ -22,7 +22,7 @@ export interface ParserJobs {
     payload: { info: HeaderInfo } & ({ port: MessagePort } | { blob: Blob });
     result: ExtractedCloudBookMetadata;
   };
-  ingest: { payload: Omit<IngestRequest, 'onProgress'>; result: IngestResult };
+  ingest: { payload: Omit<IngestRequest, 'onProgress' | 'signal'>; result: IngestResult };
   chapter: { payload: EpubChapterRequest; result: ChapterRecord };
   search: { payload: Omit<SearchBookOptions, 'signal' | 'onProgress'>; result: SearchMatch[] };
 }
@@ -33,7 +33,7 @@ export type ParserRequest<K extends keyof ParserJobs> = {
 };
 export type WorkerInboundMessage =
   | { [K in keyof ParserJobs]: ParserRequest<K> }[keyof ParserJobs]
-  | { id: string; type: 'cancel-search' };
+  | { id: string; type: 'cancel-search' | 'cancel-ingest' };
 export type WorkerOutboundMessage<K extends keyof ParserJobs = keyof ParserJobs> =
   | { id: string; type: 'progress'; progress: ParseProgress }
   | { id: string; type: 'search-progress'; done: number; total: number }
@@ -41,7 +41,7 @@ export type WorkerOutboundMessage<K extends keyof ParserJobs = keyof ParserJobs>
   | { id: string; type: 'error'; message: string; name?: string };
 
 const workerFileStore = new OPFSFileStore(new IndexedDBFallbackFileStore());
-const searches = new Map<string, AbortController>();
+const controllers = new Map<string, AbortController>();
 const send = (msg: WorkerOutboundMessage) => self.postMessage(msg);
 
 self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
@@ -59,8 +59,9 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
         });
         return;
       }
+      case 'cancel-ingest':
       case 'cancel-search':
-        searches.get(id)?.abort();
+        controllers.get(id)?.abort();
         return;
       case 'cover': {
         const { extractCoverBlob } = await import('@/parsers/coverExtractionCore');
@@ -87,7 +88,7 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
       }
       case 'search': {
         const controller = new AbortController();
-        searches.set(id, controller);
+        controllers.set(id, controller);
         try {
           const { scanBook } = await import('@/reader/bookSearchScan');
           const result = await scanBook(
@@ -100,28 +101,40 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
           );
           send({ id, type: 'result', result });
         } finally {
-          searches.delete(id);
+          controllers.delete(id);
         }
         return;
       }
       case 'ingest': {
-        const { ingestFromOpfs } = await import('@/parsers/ingestService');
-        const result = await ingestFromOpfs(
-          {
-            ...job.payload,
-            onProgress: (progress) => send({ id, type: 'progress', progress }),
-          },
-          workerFileStore
-        );
-        send({ id, type: 'result', result });
+        const controller = new AbortController();
+        controllers.set(id, controller);
+        try {
+          const { ingestFromOpfs } = await import('@/parsers/ingestService');
+          const result = await ingestFromOpfs(
+            {
+              ...job.payload,
+              signal: controller.signal,
+              onProgress: (progress) => send({ id, type: 'progress', progress }),
+            },
+            workerFileStore
+          );
+          send({ id, type: 'result', result });
+        } finally {
+          controllers.delete(id);
+        }
       }
     }
   } catch (err) {
-    send({
-      id,
-      type: 'error',
-      name: err instanceof Error || err instanceof DOMException ? err.name : undefined,
-      message: err instanceof Error ? err.message : String(err),
-    });
+    reportFailure(id, err);
   }
 };
+
+function reportFailure(id: string, error: unknown) {
+  const known = error instanceof Error || error instanceof DOMException;
+  send({
+    id,
+    type: 'error',
+    name: known ? error.name : undefined,
+    message: known ? error.message : String(error),
+  });
+}

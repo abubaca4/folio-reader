@@ -83,7 +83,8 @@ export async function stageBookReplacement({
             relativePath,
             fileName: outerName,
             signal,
-            onProgress,
+            onProgress: (progress) =>
+              onProgress?.({ ...progress, percent: Math.min(99, progress.percent) }),
             staged: true,
             stageHash,
             archiveInnerPath: book.archiveInnerPath,
@@ -123,9 +124,7 @@ export async function stageBookReplacement({
         );
         committed = true;
         stage.release();
-        const password = recallPdfPassword(stageHash);
-        if (password !== undefined) rememberPdfPassword(target.pathHash, password);
-        forgetPdfPassword(stageHash);
+        finishStage(stageHash, target.pathHash, onProgress);
         if (result.releasedKey) await fileStore.deleteFile(result.releasedKey).catch(() => {});
         if (!batch)
           await cache
@@ -138,4 +137,19 @@ export async function stageBookReplacement({
     await discard();
     throw error;
   }
+}
+
+function finishStage(
+  stageHash: string,
+  targetHash: string,
+  onProgress?: (progress: ParseProgress) => void
+) {
+  try {
+    onProgress?.({ stage: 'saving', percent: 100 });
+  } catch {
+    /* Publication has completed. */
+  }
+  const password = recallPdfPassword(stageHash);
+  if (password !== undefined) rememberPdfPassword(targetHash, password);
+  forgetPdfPassword(stageHash);
 }

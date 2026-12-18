@@ -54,12 +54,14 @@ function dispatch<K extends keyof ParserJobs>(
   } = {}
 ): Promise<ParserJobs[K]['result']> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const id = `job-${++msgCounter}`;
-    const cancel = () => worker.postMessage({ id, type: 'cancel-search' });
+    const cancel = () =>
+      worker.postMessage({ id, type: type === 'ingest' ? 'cancel-ingest' : 'cancel-search' });
     const handleMessage = (event: MessageEvent<WorkerOutboundMessage<K>>) => {
       if (event.data.id !== id) return;
       if (event.data.type === 'progress') {
-        onProgress?.(event.data.progress);
+        if (!signal?.aborted) onProgress?.(event.data.progress);
       } else if (event.data.type === 'search-progress') {
         if (!signal?.aborted) onSearchProgress?.(event.data.done, event.data.total);
       } else if (event.data.type === 'result') {
@@ -69,7 +71,9 @@ function dispatch<K extends keyof ParserJobs>(
         cleanup();
         const { message, name } = event.data;
         reject(
-          name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED'
+          name === 'AbortError' ||
+            name === 'QuotaExceededError' ||
+            name === 'NS_ERROR_DOM_QUOTA_REACHED'
             ? new DOMException(message, name)
             : new Error(message)
         );
@@ -122,8 +126,7 @@ async function runWorkerIngest(
   const channel =
     interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
   // Encrypted PDFs prompt from inside ingest only when PDF.js requires a password.
-  const passwordChannel =
-    interactive && /\.pdf$/i.test(payload.fileName) ? new MessageChannel() : null;
+  const passwordChannel = createPasswordChannel(payload.fileName, interactive);
   if (payload.pdfPassword === undefined && /\.pdf$/i.test(payload.fileName)) {
     payload.pdfPassword = recallPdfPassword(await computePathHash(payload.relativePath));
   }
@@ -159,9 +162,15 @@ async function runWorkerIngest(
   }
   try {
     const transfer = channel ? [channel.port2] : [];
-    if (worker) return await dispatch(worker, 'ingest', payload, { onProgress, transfer });
+    const cancellation = payload.stageHash ? signal : undefined;
+    if (worker)
+      return await dispatch(worker, 'ingest', payload, {
+        onProgress,
+        transfer,
+        signal: cancellation,
+      });
     const { ingestFromOpfs } = await import('./ingestService');
-    return await ingestFromOpfs({ ...payload, onProgress });
+    return await ingestFromOpfs({ ...payload, onProgress, signal: cancellation });
   } catch (error) {
     if (promptError && ownsPromptSource(payload)) {
       await getPlatform()
@@ -462,4 +471,8 @@ async function reparseCachedBook(
   );
 
   return result.kind === 'book' ? result.metadata : meta;
+}
+
+function createPasswordChannel(fileName: string, interactive: boolean) {
+  return interactive && /\.pdf$/i.test(fileName) ? new MessageChannel() : null;
 }

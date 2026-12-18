@@ -165,6 +165,11 @@ owners of the previous file during quota recovery. Web Locks allow a later job
 to recover interrupted attempts while skipping active tabs. Without Web Locks
 normal disposal still works, but a crashed tab may leave hidden data behind.
 
+Cancel staged ingestion by worker job ID. Keep the stage until the worker
+reports completion or stops. Direct parsing observes the same abort signal.
+FB2 waits for the current chunk's writes before advancing or reporting an
+error. Only successful publication reports 100 percent to the caller.
+
 ## Replacement transaction
 
 [Publication](../src/storage/replacement/commit.ts) checks the live edition
