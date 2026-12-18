@@ -161,6 +161,25 @@ S07 active → done. Tiny EPUB requests and prefetch keys carry generation. Guar
 
 ## Completed Work
 
+### Delegation rules
+
+Goal: make the lead coordinate substantial work, keep model selection in personal Codex settings and preserve the interrupted parser handoff. Only D1 and D2 run in parallel. The lead owns this log.
+
+| ID | Needs | State | Scope and acceptance |
+| --- | --- | --- | --- |
+| D1 | — | done | Read this plan in a fresh reviewer context and report missing requirements. |
+| D2 | — | done | Independently review this plan for conflicts and sequencing. |
+| D3 | D1, D2 | done | Check role routing in personal Codex settings and the parser session's delegation metadata. Explain confirmed causes and limits. |
+| D4 | D3 | done | Clarify plan and code review in the personal reviewer profile. Verify role models, efforts and fallback without unrelated changes. |
+| D5 | D4 | done | Update `AGENTS.md` with provider-neutral, explicit delegation, concise handoffs, independent reviews and a small-edit exception. |
+| D6 | D5 | done | Check the diff, links, role configuration and parser handoff. Commit only the delegation documentation and advise how to resume. |
+
+D1/D2 pending → active → done. Baseline `d7fb9e7` with existing uncommitted S08 activation. D1 requested explicit lead, explorer, worker, reviewer and default routing, verified against requested settings. D2 confirmed ordering and requested separate checks of on-disk settings and live roles, and selective staging to preserve both S08 hunks. S08 remains paused.
+D3 pending → active → done. Four plan review calls selected explorer without model overrides. No worker or reviewer calls found. Personal role settings matched the request.
+D4 pending → active → done. Verified personal TOML settings and extended reviewer guidance without changing models or effort.
+D5 pending → active → done. Explicit delegation now applies to serial cards too. Reviewers get fresh context.
+D6 pending → active → done. Fresh CLI prompt loaded the new rules. Independent diff review, TOML checks, three links, size (4,945 bytes) and diff checks passed. No open delegation tasks. Resume parser S08 in a fresh session with the existing working tree.
+
 ### Architecture checks and incremental cleanup
 
 Goal: implement the proposed checks and a workflow for raising standards, diagnosing debt, planning and executing fixes later. Baseline a88e853 clean. Development tooling only, no reader refactor. Only A1/A2 run in parallel.

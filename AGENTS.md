@@ -10,8 +10,25 @@ Check its relative links and keep it below 32,768 bytes on disk.
   diff. Preserve unrelated work. Undo only your own changes.
 - Read the relevant [guides](README.md#project-documentation), source and
   tests before changing behavior. Update the owning guide in the same change.
-- Use the workflow below for requested plans, multi-step changes and
-  coordinated work. Handle other small tasks directly.
+- Use the planning workflow for requested plans, multi-step changes and
+  coordinated work.
+
+## Delegation
+
+- The lead owns planning, delegation, progress, verification and commits.
+  Limit direct edits to small, self-contained changes. Delegate substantial
+  work even on sequential cards. Subagents stay within their assigned scope.
+- Choose roles explicitly. Use `explorer` for file discovery and tracing
+  behavior, `worker` for implementation, refactoring and tests, `reviewer`
+  for independent plan and code reviews, and `default` for other execution
+  tasks. Use each role's configured model and effort without overrides.
+- Use at most two concurrent subagents. Start with fresh context and send
+  only the goal, constraints, relevant paths and acceptance checks. Request
+  concise results with evidence and risks. Avoid repeating investigations
+  or copying full logs into the lead's context.
+- Before accepting substantial code changes, have a separate `reviewer`
+  inspect the diff. Send fixes back to the worker and verify the result.
+  If a required role is unavailable, report the gap.
 
 ## Planning workflow
 
@@ -20,14 +37,12 @@ Check its relative links and keep it below 32,768 bytes on disk.
 2. Each card has one outcome, ID, file scope, prerequisite IDs, state and
    testable acceptance criteria. Keep dependencies acyclic. Mark parallel
    groups explicitly. Never modify another active card's inputs or outputs.
-3. Have two independent read-only subagents review every plan and material
-   revision, one for completeness and one for consistency. Start each without
-   inherited history. Provide only the request, constraints and plan location.
+3. Assign two independent read-only `reviewer` agents to every plan and
+   material revision, one for completeness and one for consistency. Give
+   each only the request, constraints and plan location, with no prior chat.
    Record and resolve findings before implementation. If subagents are
    unavailable, flag the review as outstanding. A self-check cannot close it.
-4. Move `pending → active` only after all prerequisites are `done`. Use at
-   most two concurrent subagents with configured defaults. When delegating,
-   use explorers for investigation and workers for implementation.
+4. Move `pending → active` only after all prerequisites are `done`.
 5. Move `active → done` only after verifying acceptance. Return failed cards
    to `pending`. For `blocked` cards record the cause and remedy, then return
    to `pending` when cleared. Reopen dependents affected by changed inputs.
