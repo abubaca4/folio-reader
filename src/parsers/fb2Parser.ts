@@ -1,3 +1,4 @@
+import { decodeBase64Chunk } from './fb2/binary';
 import { putAssetsBatch, putBookMetadata, putChaptersBatch, putFootnotesBatch } from '@/storage/db';
 import type {
   AssetRecord,
@@ -8,7 +9,8 @@ import type {
 } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { detectXmlEncoding, escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import { type BookFormatParser, PARSER_VERSION, type ParseContext } from './registry';
+import { PARSER_VERSION } from './core/version';
+import type { BookFormatParser, ParseContext } from './core/contracts';
 import { TolerantXmlStreamParser } from './tolerantXmlStream';
 
 interface SectionFrame {
@@ -48,35 +50,6 @@ function getAttr(attrs: Record<string, string>, ...names: string[]): string | un
 function stripHashPrefix(ref: string | undefined): string {
   if (!ref) return '';
   return ref.startsWith('#') ? ref.slice(1) : ref;
-}
-
-function decodeBase64Chunk(
-  input: string,
-  carry: string,
-  flush: boolean
-): { bytes: Uint8Array | null; nextCarry: string } {
-  const cleaned = (carry + input).replace(/\s+/g, '');
-  if (!cleaned) {
-    return { bytes: null, nextCarry: '' };
-  }
-  let usableLen: number;
-  let nextCarry = '';
-  if (flush) {
-    usableLen = cleaned.length;
-  } else {
-    usableLen = cleaned.length - (cleaned.length % 4);
-    nextCarry = cleaned.slice(usableLen);
-  }
-  if (usableLen === 0) {
-    return { bytes: null, nextCarry };
-  }
-  const slice = cleaned.slice(0, usableLen);
-  const bin = atob(slice);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return { bytes, nextCarry };
 }
 
 export class Fb2Parser implements BookFormatParser {

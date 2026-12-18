@@ -14,7 +14,8 @@ import {
   resolveDocxPart,
 } from './docxPackage';
 import { readDocxStyles } from './docxStyles';
-import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
+import { PARSER_VERSION } from './core/version';
+import type { BookFormatParser, ParseContext } from './core/contracts';
 
 const CHAPTER_BATCH_SIZE = 8;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;

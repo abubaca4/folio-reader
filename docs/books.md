@@ -50,7 +50,10 @@
 Follow a book from [the parser client](../src/parsers/parserClient.ts) through
 [the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/ingestService.ts).
 Keep the worker dispatcher small. Load format handlers through the
-[registry](../src/parsers/registry.ts) and archive code on demand. Keep those
+[registry](../src/parsers/registry.ts) and archive code on demand. Implementations
+import [contracts](../src/parsers/core/contracts.ts) and the
+[output version](../src/parsers/core/version.ts) directly. Keep the registry
+out of their dependency graph and concrete parsers out of the public index. Keep those
 chunks available offline. [Book types](../src/types/book.ts) and the
 [IndexedDB schema](../src/storage/db.ts) define the stored records.
 

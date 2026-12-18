@@ -1,62 +1,7 @@
-import type { BookFormat, BookMetadata, ZipCodepage } from '@/types/book';
-import type { ZipBookEntry } from './zipArchive';
-
-/**
- * Incremented whenever parser output schema/TOC/HTML generation changes so
- * previously cached books with an OPFS raw copy re-parse automatically on open.
- */
-export const PARSER_VERSION = 5;
-
-export interface ParseProgress {
-  stage: 'reading' | 'parsing' | 'saving';
-  percent: number;
-}
-
-export interface ParseContext {
-  blob: Blob;
-  cachedWithoutReading?: boolean;
-  pathHash: string;
-  relativePath: string;
-  fileName: string;
-  fileSize: number;
-  opfsKey?: string;
-  archiveInnerPath?: string;
-  zipCodepage?: ZipCodepage;
-  pdfPassword?: string;
-  /** Interactive encrypted-PDF prompt; resolves null when the user cancels. */
-  requestPdfPassword?: (
-    incorrect: boolean,
-    fileName: string,
-    pathHash: string
-  ) => Promise<string | null>;
-  textEncoding?: string;
-  textEncodingUpdatedAt?: number;
-  textEncodingFingerprint?: string;
-  contentHash?: string;
-  /** When replacing a TXT, keep its old rows readable until the new stream completes. */
-  stagedTextKey?: string;
-  onProgress?: (progress: ParseProgress) => void;
-}
-
-export type IngestResult =
-  | {
-      kind: 'book';
-      metadata: BookMetadata;
-    }
-  | {
-      kind: 'archive-directory';
-      opfsKey: string;
-      archivePath: string;
-      archiveName: string;
-      entries: ZipBookEntry[];
-    };
-
-export interface BookFormatParser {
-  readonly format: BookFormat;
-  readonly extensions: readonly string[];
-  canParse(fileName: string): boolean;
-  ingest(ctx: ParseContext): Promise<BookMetadata>;
-}
+import type { BookFormat } from '@/types/book';
+import type { BookFormatParser } from './core/contracts';
+export type * from './core/contracts';
+export { PARSER_VERSION } from './core/version';
 
 export function inferBookFormatFromFileName(fileName: string): BookFormat | undefined {
   const lower = fileName.toLowerCase();

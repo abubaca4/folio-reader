@@ -3,7 +3,8 @@ import pdfModuleUrl from 'pdfjs-dist/legacy/build/pdf.min.mjs?url';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { putBookMetadata } from '@/storage/db';
 import type { BookMetadata, TocItem } from '@/types/book';
-import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
+import { PARSER_VERSION } from './core/version';
+import type { BookFormatParser, ParseContext } from './core/contracts';
 import { pdfPasswordErrorCode, recallPdfPassword, rememberPdfPassword } from './pdfPassword';
 
 export function loadPdfModule(): Promise<typeof import('pdfjs-dist')> {

@@ -8,7 +8,7 @@ import {
   type WordImage,
   type WordRun,
 } from './legacyWordBook';
-import type { BookFormatParser, ParseContext } from './registry';
+import type { BookFormatParser, ParseContext } from './core/contracts';
 
 interface TextPiece {
   offset: number;

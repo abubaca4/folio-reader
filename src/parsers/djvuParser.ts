@@ -11,7 +11,8 @@ import type {
   DjvuText,
   DjvuWorkerData,
 } from '@/workers/djvuProtocol';
-import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
+import { PARSER_VERSION } from './core/version';
+import type { BookFormatParser, ParseContext } from './core/contracts';
 
 export interface DjvuPage {
   width: number;

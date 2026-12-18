@@ -1,3 +1,4 @@
+import { guessMimeFromPath } from './epub/mime';
 import {
   BlobReader,
   BlobWriter,
@@ -20,7 +21,8 @@ import type { BookMetadata, ChapterRecord, FootnoteRecord, TocItem } from '@/typ
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { escapeAttr, escapeHtml, resolvePosixPath } from '@/utils/xmlSanitize';
 import { epubChapterRequest, type EpubChapterRequest } from './epubChapterRequest';
-import { type BookFormatParser, PARSER_VERSION, type ParseContext } from './registry';
+import { PARSER_VERSION } from './core/version';
+import type { BookFormatParser, ParseContext } from './core/contracts';
 import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
 
 let zipConfigured = false;
@@ -78,17 +80,6 @@ async function readEntryBlob(entry: Entry, mimeType: string): Promise<Blob> {
     throw new Error(`Cannot read ZIP entry: ${entry.filename}`);
   }
   return entry.getData(new BlobWriter(mimeType));
-}
-
-function guessMimeFromPath(filePath: string): string {
-  const lower = filePath.toLowerCase();
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.gif')) return 'image/gif';
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.xhtml') || lower.endsWith('.html')) return 'application/xhtml+xml';
-  return 'application/octet-stream';
 }
 
 function parseContainerOpfPath(xml: string): string {

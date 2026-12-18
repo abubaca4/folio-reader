@@ -1,7 +1,8 @@
 import { putBookMetadata, putChaptersBatch } from '@/storage/db';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import { escapeHtml } from '@/utils/xmlSanitize';
-import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
+import { PARSER_VERSION } from './core/version';
+import type { BookFormatParser, ParseContext } from './core/contracts';
 
 const SEGMENT_CHARS = 40 * 1024;
 const CHAPTER_BATCH_SIZE = 8;

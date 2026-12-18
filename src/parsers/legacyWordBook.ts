@@ -1,7 +1,8 @@
 import { putAssetsBatch, putBookMetadata, putChaptersBatch } from '@/storage/db';
 import type { AssetRecord, BookMetadata, ChapterRecord, TocItem } from '@/types/book';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import { PARSER_VERSION, type ParseContext } from './registry';
+import { PARSER_VERSION } from './core/version';
+import type { ParseContext } from './core/contracts';
 
 export const WORD_CHAPTER_CHARS = 40 * 1024;
 const CHAPTER_BLOCK_LIMIT = 512;
