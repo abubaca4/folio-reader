@@ -11,10 +11,20 @@ import type { ParseProgress } from '@/parsers/registry';
 import { CacheManager, isQuotaExceededError } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
 import { commitBookReplacement } from '@/storage/replacement/commit';
-import { deleteBookContentData } from '@/storage/db';
+import { beginStage, protectedOwners } from '@/storage/replacement/stage';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { computeSampledContentHash } from './bookIdentity';
+
+function parseFailure(error: unknown, outerName: string, batch?: boolean) {
+  if (batch && pdfPasswordErrorCode(error)) return new Error('ManualBookOpenRequired');
+  if (
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (batch && isQuotaExceededError(error))
+  )
+    return error;
+  return new BookParseError(outerName, error);
+}
 
 export async function stageBookReplacement({
   book,
@@ -42,23 +52,19 @@ export async function stageBookReplacement({
   batch?: boolean;
 }) {
   const cache = new CacheManager(fileStore);
+  const protectedPathHashes = await protectedOwners(book);
   const recover = <T>(operation: () => Promise<T>) =>
-    batch
-      ? operation()
-      : cache.runWithQuotaRecovery(operation, { protectedPathHash: book.pathHash });
-  const id = crypto.randomUUID();
+    batch ? operation() : cache.runWithQuotaRecovery(operation, { protectedPathHashes });
   const originalOuterPath = book.relativePath.split('::')[0]!;
   const outerName =
     fileName ?? (book.archiveInnerPath ? originalOuterPath.split('/').pop()! : book.fileName);
-  const relativePath = `staged-book/${id}/${outerName}`;
-  const opfsKey = `raw_replacement_${id}_${outerName}`;
-  let stageHash = await computePathHash(relativePath);
+  const stage = await recover(() => beginStage(fileStore, book, { fileName: outerName }));
+  const { relativePath, opfsKey, pathHash: stageHash } = stage;
   let committed = false;
   const discard = async () => {
     if (committed) return;
     forgetPdfPassword(stageHash);
-    await deleteBookContentData(stageHash).catch(() => {});
-    await fileStore.deleteFile(opfsKey).catch(() => {});
+    await stage.discard().catch(() => {});
   };
   try {
     // A resumable writer owns its own incomplete download and may throw.
@@ -79,6 +85,7 @@ export async function stageBookReplacement({
             signal,
             onProgress,
             staged: true,
+            stageHash,
             archiveInnerPath: book.archiveInnerPath,
             zipCodepage: zipCodepage ?? book.zipCodepage,
             interactive: !batch && (/\.pdf$/i.test(outerName) || interactiveText),
@@ -93,15 +100,9 @@ export async function stageBookReplacement({
         metadata = result.metadata;
       }
     } catch (error) {
-      if (batch && pdfPasswordErrorCode(error)) throw new Error('ManualBookOpenRequired');
-      if (
-        (error instanceof DOMException && error.name === 'AbortError') ||
-        (batch && isQuotaExceededError(error))
-      )
-        throw error;
-      throw new BookParseError(outerName, error);
+      throw parseFailure(error, outerName, batch);
     }
-    stageHash = metadata.pathHash;
+    if (metadata.pathHash !== stageHash) throw Error('Unexpected stage identity');
     signal?.throwIfAborted();
     const parsedHash = reparse ? undefined : metadata.contentHash;
     const blob = parsedHash ? null : await fileStore.getFile(opfsKey);
@@ -121,6 +122,7 @@ export async function stageBookReplacement({
           commitBookReplacement(target, metadata, update, signal, createIfMissing)
         );
         committed = true;
+        stage.release();
         const password = recallPdfPassword(stageHash);
         if (password !== undefined) rememberPdfPassword(target.pathHash, password);
         forgetPdfPassword(stageHash);

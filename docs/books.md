@@ -156,6 +156,15 @@ the book percentage and a timestamp. A visual page number changes with layout.
    a partial match in a section whose ID was reused. If the chapter and
    its text are missing, preserve the original anchor for a later edition.
 
+## Temporary editions
+
+[Staging](../src/storage/replacement/stage.ts) starts with a private key before
+the first write. Archive member selection keeps that key. The owner can discard
+the attempt without removing a borrowed source. Cloud replacements protect all
+owners of the previous file during quota recovery. Web Locks allow a later job
+to recover interrupted attempts while skipping active tabs. Without Web Locks
+normal disposal still works, but a crashed tab may leave hidden data behind.
+
 ## Replacement transaction
 
 [Publication](../src/storage/replacement/commit.ts) checks the live edition

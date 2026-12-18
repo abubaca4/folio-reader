@@ -16,6 +16,7 @@ import { type IngestResult, type ParseProgress, parserRegistry } from './registr
 import { chooseEncoding } from './textEncodingChoice';
 
 export interface IngestRequest {
+  stageHash?: string;
   opfsKey: string;
   relativePath: string;
   fileName: string;
@@ -152,6 +153,7 @@ export async function ingestFromOpfs(
       }
     );
   } catch (error) {
+    if (req.stageHash) throw error;
     if (req.encodingAction) {
       if (stagedTextKey) await deleteChaptersFrom(stagedTextKey, 0);
       throw error;
@@ -186,6 +188,12 @@ function pdfPasswordRequester(
       port.onmessage = (event) => resolve(typeof event.data === 'string' ? event.data : null);
       port.postMessage({ incorrect, fileName, pathHash });
     });
+}
+
+async function resolveDestination(req: IngestRequest, relativePath: string) {
+  if (req.stageHash) return { pathHash: req.stageHash, existing: undefined };
+  const pathHash = await computePathHash(relativePath);
+  return { pathHash, existing: await getBookMetadata(pathHash) };
 }
 
 async function ingest(
@@ -242,8 +250,7 @@ async function ingest(
 
     const virtualPath = `${baseArchivePath}::${chosen.decodedPath}`;
     selectPath(virtualPath);
-    const pathHash = await computePathHash(virtualPath);
-    const existing = await getBookMetadata(pathHash);
+    const { pathHash, existing } = await resolveDestination(req, virtualPath);
     const stagedTextKey = stageText(existing);
     const parser = await parserRegistry.getOrLoadByFormat(chosen.format);
     if (!parser) {
@@ -291,8 +298,7 @@ async function ingest(
     throw new Error(`Unsupported book format: ${req.fileName}`);
   }
 
-  const pathHash = await computePathHash(req.relativePath);
-  const existing = await getBookMetadata(pathHash);
+  const { pathHash, existing } = await resolveDestination(req, req.relativePath);
   const stagedTextKey = stageText(existing);
   const metadata = await parser.ingest({
     blob: rawBlob,

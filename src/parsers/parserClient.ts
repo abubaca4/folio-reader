@@ -102,6 +102,15 @@ function dispatch<K extends keyof ParserJobs>(
   });
 }
 
+function ownsPromptSource(payload: ParserJobs['ingest']['payload']) {
+  return (
+    !payload.stageHash &&
+    !payload.encodingAction &&
+    payload.archiveEntryIndex === undefined &&
+    !payload.archiveInnerPath
+  );
+}
+
 async function runWorkerIngest(
   payload: ParserJobs['ingest']['payload'],
   onProgress?: (progress: ParseProgress) => void,
@@ -154,12 +163,7 @@ async function runWorkerIngest(
     const { ingestFromOpfs } = await import('./ingestService');
     return await ingestFromOpfs({ ...payload, onProgress });
   } catch (error) {
-    if (
-      promptError &&
-      !payload.encodingAction &&
-      payload.archiveEntryIndex === undefined &&
-      !payload.archiveInnerPath
-    ) {
+    if (promptError && ownsPromptSource(payload)) {
       await getPlatform()
         .fileStore.deleteFile(payload.opfsKey)
         .catch(() => {});
@@ -305,6 +309,7 @@ export async function importBookFromOpfsFile(options: {
   archiveEntryIndex?: number;
   onProgress?: (progress: ParseProgress) => void;
   staged?: boolean;
+  stageHash?: string;
   pdfPassword?: string;
   requireSavedTextEncoding?: boolean;
 }): Promise<IngestResult> {
@@ -323,6 +328,7 @@ export async function importBookFromOpfsFile(options: {
         archiveInnerPath: options.archiveInnerPath,
         pdfPassword: options.pdfPassword,
         requireSavedTextEncoding: options.requireSavedTextEncoding,
+        stageHash: options.stageHash,
       },
       (prog) => {
         const scaled = 20 + Math.round(prog.percent * 0.8);
