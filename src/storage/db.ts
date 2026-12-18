@@ -944,7 +944,7 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
   }
 }
 
-const SYNC_CACHE_INDEX_IDB_KEY = 'progressIndex';
+export const SYNC_CACHE_INDEX_IDB_KEY = 'progressIndex';
 const SYNC_CACHE_TOMBSTONES_IDB_KEY = 'tombstones';
 const SYNC_CACHE_BASELINE_PREFIX = 'baseline:';
 const LAST_SYNC_AT_STORAGE_KEY = 'folio-reader-last-sync-at-v1';

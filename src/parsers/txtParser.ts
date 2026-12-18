@@ -60,7 +60,7 @@ export class TxtParser implements BookFormatParser {
       const chapterIndex = chapterIds.length;
       const chapterId = `txt-${chapterIndex}`;
       batch.push({
-        pathHash: ctx.stagedTextKey ?? pathHash,
+        pathHash,
         chapterIndex,
         chapterId,
         title: '',
@@ -139,7 +139,7 @@ export class TxtParser implements BookFormatParser {
       chapterIds,
       toc: [],
     };
-    if (!ctx.stagedTextKey) await putBookMetadata(metadata);
+    await putBookMetadata(metadata);
     ctx.onProgress?.({ stage: 'saving', percent: 100 });
     return metadata;
   }

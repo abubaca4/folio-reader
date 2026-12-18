@@ -103,7 +103,9 @@ ignores results delivered after the page is disposed.
   segments. [Map anchors](../src/parsers/textEncodingAnchors.ts) by decoding
   the same byte prefixes with both decoders. Swap segments, metadata and
   position together. If progress changes while staging, preserve the newer
-  state and leave the old book intact.
+  state and leave the old book intact. The [TXT replacement](../src/parsers/import/textReplacement.ts)
+  also checks the matching synchronized decoder inside the publication
+  transaction. Parser upgrades alone preserve the confirmation timestamp.
 - [FB2](../src/parsers/fb2Parser.ts) uses a tolerant SAX stream. Never build a
   whole-book DOM. Preserve title information, section hierarchy, notes and cover
   references. Batch sanitized chapters, footnotes and assets into IndexedDB.

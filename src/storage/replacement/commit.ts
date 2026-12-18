@@ -1,7 +1,9 @@
 import type { BookMetadata, BookStateRecord } from '@/types/book';
-import { getFolioDB } from '../db';
+import type { ProgressIndexEntry } from '@/sync/bookIdentity';
+import { getFolioDB, SYNC_CACHE_INDEX_IDB_KEY } from '../db';
 
 interface StateChange {
+  validateIndex?: (entries: ProgressIndexEntry[]) => boolean;
   expected: BookStateRecord | undefined;
   next: BookStateRecord | undefined;
 }
@@ -64,7 +66,10 @@ export async function commitBookReplacement(
   const pathHash = original.pathHash;
   if (pathHash === parsed.pathHash) throw Error('Replacement requires a separate staging key');
   signal?.throwIfAborted();
-  const tx = db.transaction(['books', 'chapters', 'footnotes', 'assets', 'states'], 'readwrite');
+  const tx = db.transaction(
+    ['books', 'chapters', 'footnotes', 'assets', 'states', 'syncCache'],
+    'readwrite'
+  );
   const books = tx.objectStore('books');
   const range = IDBKeyRange.bound([pathHash], [pathHash, []], false, true);
   async function moveRecords(storeName: 'chapters' | 'footnotes' | 'assets') {
@@ -81,7 +86,12 @@ export async function commitBookReplacement(
   async function applyState(change: StateChange) {
     const states = tx.objectStore('states');
     const current = await states.get(pathHash);
-    if (JSON.stringify(current) !== JSON.stringify(change.expected)) conflict();
+    if (JSON.stringify(current) !== JSON.stringify(change.expected))
+      throw new DOMException('Reading position changed during replacement', 'AbortError');
+    if (change.validateIndex) {
+      const row = await tx.objectStore('syncCache').get(SYNC_CACHE_INDEX_IDB_KEY);
+      if (!change.validateIndex(Array.isArray(row?.value) ? row.value : [])) conflict();
+    }
     if (change.next) await states.put({ ...change.next, pathHash });
   }
 

@@ -5,7 +5,6 @@ import {
   deleteBookContentData,
   deleteChaptersFrom,
   getBookMetadata,
-  getBookState,
   getFolioDB,
   putBookMetadata,
 } from '@/storage/db';
@@ -13,6 +12,7 @@ import { computeSampledContentHash } from '@/sync/bookIdentity';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { type IngestResult, type ParseProgress, parserRegistry } from './registry';
+import { beginTextReplacement, preserveSource } from './import/textReplacement';
 import { chooseEncoding } from './textEncodingChoice';
 
 export interface IngestRequest {
@@ -38,83 +38,27 @@ async function preserveExistingMetadataAndCleanChapters(
   existing: BookMetadata | undefined,
   fileStore: LocalFileStore,
   source: Blob,
-  stagedTextKey?: string
+  replacement?: Awaited<ReturnType<typeof beginTextReplacement>>
 ): Promise<BookMetadata> {
+  if (replacement) return replacement.publish(metadata, source);
   if (!existing) {
     return metadata;
   }
 
   if (existing.format === 'epub') {
     await deleteChaptersFrom(metadata.pathHash, 0);
-  } else if (!stagedTextKey && existing.chapterCount > metadata.chapterCount) {
+  } else if (existing.chapterCount > metadata.chapterCount) {
     await deleteChaptersFrom(metadata.pathHash, metadata.chapterCount);
   }
 
-  const merged: BookMetadata = {
-    ...metadata,
+  const merged = {
+    ...preserveSource(metadata, existing),
     isPinned: existing.isPinned,
     addedAt: existing.addedAt,
     cachedWithoutReading: existing.cachedWithoutReading,
     ...(existing.cachedWithoutReading && { lastOpenedAt: existing.lastOpenedAt }),
-    sourceId: existing.sourceId,
-    sourceUri: existing.sourceUri,
-    contentHash: metadata.contentHash ?? existing.contentHash,
-    providerHash: existing.providerHash,
-    syncBookId: existing.syncBookId,
-    remoteEtag: existing.remoteEtag,
-    remoteRev: existing.remoteRev,
-    remoteSize: existing.remoteSize,
-    remoteMtime: existing.remoteMtime,
-    remoteLastModified: existing.remoteLastModified,
   };
-  if (stagedTextKey) {
-    const sameSource =
-      existing.opfsKey === metadata.opfsKey ||
-      (existing.contentHash === metadata.contentHash &&
-        existing.textEncodingFingerprint === metadata.textEncodingFingerprint);
-    const changingDecoder = sameSource && existing.textEncoding !== merged.textEncoding;
-    const state = changingDecoder ? await getBookState(merged.pathHash) : undefined;
-    const originalState = JSON.stringify(state);
-    const remapped =
-      state &&
-      (await (
-        await import('./textEncodingAnchors')
-      ).remapTextAnchors(source, existing, merged, state));
-    const db = await getFolioDB();
-    const tx = db.transaction(['chapters', 'books', 'states'], 'readwrite');
-    const current = await tx.objectStore('books').get(merged.pathHash);
-    if (
-      !current ||
-      current.opfsKey !== existing.opfsKey ||
-      current.textEncodingUpdatedAt !== existing.textEncodingUpdatedAt
-    ) {
-      await tx.done;
-      throw new DOMException('Cached book changed', 'AbortError');
-    }
-    if (
-      changingDecoder &&
-      JSON.stringify(await tx.objectStore('states').get(merged.pathHash)) !== originalState
-    ) {
-      await tx.done;
-      throw new Error('Reading position changed during encoding conversion');
-    }
-    if (remapped) await tx.objectStore('states').put(remapped);
-    merged.isPinned = current.isPinned;
-    merged.lastOpenedAt = current.lastOpenedAt;
-    merged.cachedWithoutReading = current.cachedWithoutReading;
-    const chapters = tx.objectStore('chapters');
-    await chapters.delete(IDBKeyRange.bound([merged.pathHash, 0], [merged.pathHash, Infinity]));
-    let cursor = await chapters.index('by-pathHash').openCursor(stagedTextKey);
-    while (cursor) {
-      await chapters.put({ ...cursor.value, pathHash: merged.pathHash });
-      await cursor.delete();
-      cursor = await cursor.continue();
-    }
-    await tx.objectStore('books').put(merged);
-    await tx.done;
-  } else {
-    await putBookMetadata(merged);
-  }
+  await putBookMetadata(merged);
   if (existing.opfsKey && existing.opfsKey !== merged.opfsKey) {
     const db = await getFolioDB();
     if (!(await db.countFromIndex('books', 'by-opfsKey', existing.opfsKey))) {
@@ -138,7 +82,8 @@ export async function ingestFromOpfs(
     },
   };
   let parsedPath = req.relativePath;
-  let stagedTextKey: string | undefined;
+  let replacement: Awaited<ReturnType<typeof beginTextReplacement>> | undefined;
+  let replacingText = false;
   try {
     const result = await ingest(
       req,
@@ -146,36 +91,30 @@ export async function ingestFromOpfs(
       (path) => {
         parsedPath = path;
       },
-      (existing) => {
+      async (existing) => {
         if (
           req.encodingAction &&
           (!existing || existing.opfsKey !== req.opfsKey || existing.format !== 'txt')
         ) {
           throw new DOMException('Cached book changed', 'AbortError');
         }
-        if (
-          existing?.format === 'txt' &&
-          (req.encodingAction || existing.opfsKey !== req.opfsKey)
-        ) {
-          stagedTextKey = `staged:${existing.pathHash}:${crypto.randomUUID()}`;
+        if (existing?.format === 'txt') {
+          replacingText = true;
+          replacement = await beginTextReplacement(req, fileStore, existing);
         }
-        return stagedTextKey;
+        return replacement;
       }
     );
-    req.signal?.throwIfAborted();
+    if (!replacement) req.signal?.throwIfAborted();
     return result;
   } catch (error) {
-    if (req.stageHash) throw error;
-    if (req.encodingAction) {
-      if (stagedTextKey) await deleteChaptersFrom(stagedTextKey, 0);
-      throw error;
-    }
+    await replacement?.discard();
+    if (req.stageHash || req.encodingAction || replacingText) throw error;
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     // The source has already been written. Never serve old metadata or partial chapters
     // against those bytes. Leave states, progressIndex and coverThumbnails alone.
     const pathHash = await computePathHash(parsedPath);
-    if (stagedTextKey) await deleteChaptersFrom(stagedTextKey, 0);
-    else await deleteBookContentData(pathHash);
+    await deleteBookContentData(pathHash);
     if (req.archiveEntryIndex === undefined && !req.archiveInnerPath) {
       const db = await getFolioDB();
       const owners = await db.getAllKeysFromIndex('books', 'by-opfsKey', req.opfsKey);
@@ -208,11 +147,24 @@ async function resolveDestination(req: IngestRequest, relativePath: string) {
   return { pathHash, existing: await getBookMetadata(pathHash) };
 }
 
+function destination(
+  pathHash: string,
+  relativePath: string,
+  replacement?: { pathHash: string; relativePath: string }
+) {
+  return {
+    pathHash: replacement?.pathHash ?? pathHash,
+    relativePath: replacement?.relativePath ?? relativePath,
+  };
+}
+
 async function ingest(
   req: IngestRequest,
   fileStore: LocalFileStore,
   selectPath: (path: string) => void,
-  stageText: (existing?: BookMetadata) => string | undefined
+  stageText: (
+    existing?: BookMetadata
+  ) => Promise<Awaited<ReturnType<typeof beginTextReplacement>> | undefined>
 ): Promise<IngestResult> {
   const requestPdfPassword = pdfPasswordRequester(req);
   const rawBlob = await fileStore.getFile(req.opfsKey);
@@ -263,7 +215,7 @@ async function ingest(
     const virtualPath = `${baseArchivePath}::${chosen.decodedPath}`;
     selectPath(virtualPath);
     const { pathHash, existing } = await resolveDestination(req, virtualPath);
-    const stagedTextKey = stageText(existing);
+    const replacement = await stageText(existing);
     const parser = await parserRegistry.getOrLoadByFormat(chosen.format);
     if (!parser) {
       throw new Error(`No parser registered for format: ${chosen.format}`);
@@ -274,13 +226,11 @@ async function ingest(
     let metadata = await parser.ingest({
       blob: extractedBlob,
       cachedWithoutReading: req.cachedWithoutReading,
-      stagedTextKey,
       pdfPassword: req.pdfPassword,
       requestPdfPassword,
       ...(chosen.format === 'txt' &&
         (await chooseEncoding(req, extractedBlob, chosen.fileName, existing))),
-      pathHash,
-      relativePath: virtualPath,
+      ...destination(pathHash, virtualPath, replacement),
       fileName: chosen.fileName,
       // Single-book archives display/match the outer archive container size (`file.size`), matching OS & cloud listings.
       fileSize: isSingleBookArchive ? rawBlob.size : extractedBlob.size,
@@ -300,7 +250,7 @@ async function ingest(
         existing,
         fileStore,
         extractedBlob,
-        stagedTextKey
+        replacement
       ),
     };
   }
@@ -311,16 +261,14 @@ async function ingest(
   }
 
   const { pathHash, existing } = await resolveDestination(req, req.relativePath);
-  const stagedTextKey = stageText(existing);
+  const replacement = await stageText(existing);
   const metadata = await parser.ingest({
     blob: rawBlob,
     cachedWithoutReading: req.cachedWithoutReading,
-    stagedTextKey,
     pdfPassword: req.pdfPassword,
     requestPdfPassword,
     ...(parser.format === 'txt' && (await chooseEncoding(req, rawBlob, req.fileName, existing))),
-    pathHash,
-    relativePath: req.relativePath,
+    ...destination(pathHash, req.relativePath, replacement),
     fileName: req.fileName,
     fileSize: rawBlob.size,
     opfsKey: req.opfsKey,
@@ -335,7 +283,7 @@ async function ingest(
       existing,
       fileStore,
       rawBlob,
-      stagedTextKey
+      replacement
     ),
   };
 }

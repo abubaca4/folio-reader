@@ -27,8 +27,6 @@ export interface ParseContext {
   textEncodingUpdatedAt?: number;
   textEncodingFingerprint?: string;
   contentHash?: string;
-  /** When replacing a TXT, keep its old rows readable until the new stream completes. */
-  stagedTextKey?: string;
   onProgress?: (progress: ParseProgress) => void;
 }
 
