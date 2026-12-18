@@ -4,9 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   clearFolioDBDataForTests,
   getAsset,
+  deleteBookContentData,
+  getFootnote,
   getChapter,
   IndexedDBFallbackFileStore,
   putChaptersBatch,
+  putBookMetadata,
 } from '@/storage/db';
 import type { BookMetadata } from '@/types/book';
 import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parser.worker';
@@ -77,6 +80,7 @@ beforeEach(async () => {
   vi.stubGlobal('Worker', WorkerPort);
   await import('@/workers/parser.worker');
   await clearFolioDBDataForTests();
+  await putBookMetadata(book);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -103,6 +107,7 @@ it('isolates editions and clears rejected chapter requests so an OPFS retry can 
   expect(failed.map((x) => x.status)).toEqual(['rejected', 'rejected']);
   expect(requests.map((job) => job.type)).toEqual(['chapter', 'chapter']);
   await installArchive();
+  await putBookMetadata({ ...book, contentHash: 'new' });
   expect(await loadBookChapter({ ...book, contentHash: 'new' }, 0)).toBeDefined();
   expect(requests).toHaveLength(3);
 });
@@ -179,3 +184,41 @@ it('loads and caches only the requested chapter and searches without Worker supp
   expect(await getAsset(book.pathHash, '1.png')).toBeUndefined();
   expect(requests).toEqual([]);
 });
+
+it.each(['upgrade', 'repair', 'eviction'])(
+  'rejects delayed EPUB images and chapters after %s',
+  async (change) => {
+    await installArchive();
+    const { loadEpubChapter } = await import('@/parsers/epubParser');
+    const read = store.getFile.bind(store);
+    const late = vi.spyOn(store, 'getFile').mockImplementationOnce(async (key) => {
+      const blob = await read(key);
+      if (change === 'eviction') await deleteBookContentData(book.pathHash);
+      else
+        await putBookMetadata(
+          change === 'upgrade'
+            ? { ...book, parserVersion: 6 }
+            : { ...book, cacheGeneration: 'repair' }
+        );
+      return blob;
+    });
+    try {
+      await expect(loadEpubChapter(book, 0, store)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(await getAsset(book.pathHash, '0.png')).toBeUndefined();
+      expect(await getChapter(book.pathHash, 0)).toBeUndefined();
+      const { publishDeferred } = await import('@/storage/replacement/deferred');
+      await expect(
+        publishDeferred(book, {
+          chapter: {
+            pathHash: book.pathHash,
+            chapterIndex: 0,
+          } as import('@/types/book').ChapterRecord,
+          notes: [{ pathHash: book.pathHash, noteId: 'late', html: 'stale' }],
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(await getFootnote(book.pathHash, 'late')).toBeUndefined();
+    } finally {
+      late.mockRestore();
+    }
+  }
+);

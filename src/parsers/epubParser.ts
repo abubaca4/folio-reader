@@ -1,3 +1,4 @@
+import { publishDeferred } from '@/storage/replacement/deferred';
 import { guessMimeFromPath } from './epub/mime';
 import {
   BlobReader,
@@ -9,14 +10,7 @@ import {
 } from '@zip.js/zip.js';
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
-import {
-  getAsset,
-  getChapter,
-  putAssetsBatch,
-  putBookMetadata,
-  putChaptersBatch,
-  putFootnotesBatch,
-} from '@/storage/db';
+import { getAsset, getChapter, putAssetsBatch, putBookMetadata } from '@/storage/db';
 import type { BookMetadata, ChapterRecord, FootnoteRecord, TocItem } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { escapeAttr, escapeHtml, resolvePosixPath } from '@/utils/xmlSanitize';
@@ -942,18 +936,10 @@ export async function readEpubChapter(
         const mime = guessMimeFromPath(assetPath);
         const blob = await readEntryBlob(assetEntry, mime);
         // Persist each image before inflating the next (some spines contain entire comics).
-        await putAssetsBatch([
-          {
-            pathHash: book.pathHash,
-            assetId: assetPath,
-            mimeType: mime,
-            blob,
-          },
-        ]);
+        await publishDeferred(book, {
+          asset: { pathHash: book.pathHash, assetId: assetPath, mimeType: mime, blob },
+        });
       }
-    }
-    if (parsed.footnotes.length > 0) {
-      await putFootnotesBatch(parsed.footnotes);
     }
 
     const record: ChapterRecord = {
@@ -967,7 +953,7 @@ export async function readEpubChapter(
       blockCount: parsed.blockCount,
     };
 
-    await putChaptersBatch([record]);
+    await publishDeferred(book, { chapter: record, notes: parsed.footnotes });
     return record;
   } finally {
     await reader.close();

@@ -7,6 +7,8 @@ const inFlight = new Map<string, Promise<ChapterRecord | undefined>>();
 function chapterKey(book: BookMetadata, index: number): string {
   return JSON.stringify([
     book.pathHash,
+    book.cacheGeneration,
+    book.addedAt,
     book.opfsKey,
     book.archiveInnerPath,
     book.parserVersion,

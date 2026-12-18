@@ -116,7 +116,10 @@ ignores results delivered after the page is disposed.
   miss, extract and sanitize that chapter and its referenced images in the
   worker. [The chapter loader](../src/reader/chapterLoader.ts) shares in-flight
   work per edition and chapter. Prefetch one neighbor at a time and replace the
-  queued target on rapid navigation.
+  queued target on rapid navigation. Each [deferred write](../src/storage/replacement/deferred.ts)
+  verifies the edition in its transaction. Store images individually and commit
+  notes with their chapter. A new generation invalidates requests even when a
+  repair leaves the parser version and raw file unchanged.
 - Increment `PARSER_VERSION` when changing cached output, including generated
   HTML or TOC structure. On version mismatch, reparse from the raw file when
   available and restore the saved position. Remove obsolete chapter records.

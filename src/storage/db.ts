@@ -330,17 +330,15 @@ function supportsBlobStructuredClone(): boolean {
   return cachedBlobStructuredCloneSupport;
 }
 
+export async function prepareAsset(asset: AssetRecord) {
+  return supportsBlobStructuredClone()
+    ? asset
+    : { ...asset, data: asset.data ?? (await asset.blob.arrayBuffer()) };
+}
+
 export async function putAssetsBatch(assets: AssetRecord[]): Promise<void> {
   if (assets.length === 0) return;
-  const needsArrayBuffer = !supportsBlobStructuredClone();
-  const prepared: AssetRecord[] = needsArrayBuffer
-    ? await Promise.all(
-        assets.map(async (asset) => ({
-          ...asset,
-          data: asset.data ?? (await asset.blob.arrayBuffer()),
-        }))
-      )
-    : assets;
+  const prepared = await Promise.all(assets.map(prepareAsset));
   const db = await getFolioDB();
   const tx = db.transaction('assets', 'readwrite');
   for (const asset of prepared) {
