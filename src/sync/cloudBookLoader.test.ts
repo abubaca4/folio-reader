@@ -1,3 +1,4 @@
+import '@/components/parserPrompts';
 import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { createHash } from 'node:crypto';
@@ -6,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BookParseError } from '@/parsers/bookParseError';
 import { importSingleLocalFile, linkImportedLocalBook } from '@/parsers/localImportHelper';
 import * as parserClient from '@/parsers/parserClient';
-import { importBookFromOpfsFile } from '@/parsers/parserClient';
 import { forgetPdfPassword, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { promptPdfPassword } from '@/components/PdfPasswordDialog';
 import { computeSampledContentHash } from './bookIdentity';
@@ -349,7 +349,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     remote.replace(await writer.close());
     const archive = await remote.open();
     if (archive.kind !== 'archive-directory') throw new Error('Expected archive');
-    const selected = await importBookFromOpfsFile({
+    const selected = await parserClient.importBookFromOpfsFile({
       opfsKey: archive.opfsKey,
       relativePath: archive.archivePath,
       fileName: archive.archiveName,
@@ -414,7 +414,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     const archive = await writer.close();
     await getPlatform().fileStore.writeFromStream('archive', archive.stream());
     for (const archiveInnerPath of ['first/story.txt', 'second/story.txt']) {
-      const result = await importBookFromOpfsFile({
+      const result = await parserClient.importBookFromOpfsFile({
         opfsKey: 'archive',
         relativePath: 'local/stories.zip',
         fileName: 'stories.zip',

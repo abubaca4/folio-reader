@@ -1,3 +1,4 @@
+import { parserPrompts } from './core/prompts';
 import { usesDedicatedWorker } from './core/formats';
 import { getPlatform } from '@/platform';
 import { CacheManager } from '@/storage/cacheManager';
@@ -128,8 +129,7 @@ async function runWorkerIngest(
     payload.encodingPort = channel.port2;
     channel.port1.onmessage = async ({ data }) => {
       try {
-        const { promptTextEncoding } = await import('@/components/TextEncodingDialog');
-        channel.port1.postMessage(await promptTextEncoding(data, signal));
+        channel.port1.postMessage(await parserPrompts().text(data, signal));
       } catch (error) {
         promptError = error;
         channel.port1.postMessage(null);
@@ -140,8 +140,7 @@ async function runWorkerIngest(
     payload.pdfPasswordPort = passwordChannel.port2;
     passwordChannel.port1.onmessage = async ({ data }) => {
       try {
-        const { promptPdfPassword } = await import('@/components/PdfPasswordDialog');
-        const password = await promptPdfPassword(data, signal);
+        const password = await parserPrompts().pdf(data, signal);
         passwordChannel.port1.postMessage(password);
       } catch (error) {
         promptError = error;

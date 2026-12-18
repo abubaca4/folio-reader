@@ -1,3 +1,4 @@
+import '@/components/parserPrompts';
 import 'fake-indexeddb/auto';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { setPlatformFileStore } from '@/platform';

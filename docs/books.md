@@ -63,6 +63,11 @@ filters separate for .7z and .rar. Add each implementation to the exhaustive
 [lazy loader map](../src/parsers/registry/loaders.ts). Concurrent callers share
 a load and can retry after failure.
 
+The [application prompt adapter](../src/components/parserPrompts.ts) installs
+lazy TXT and PDF dialogs on startup. Noninteractive jobs do not need the adapter.
+The DjVu page exposes asynchronous OCR data. The reader owns the text layer and
+ignores results delivered after the page is disposed.
+
 ## Opening a book
 
 - Stream the source to OPFS through `LocalFileStore`. Keep large files as

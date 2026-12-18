@@ -1,7 +1,6 @@
 import { getPlatform } from '@/platform';
 import { getBookMetadata, getFolioDB, putBookMetadata } from '@/storage/db';
 import type { BookMetadata, TocItem } from '@/types/book';
-import { renderDjvuTextLayer } from '@/components/reader/djvuTextLayer';
 import type {
   DjvuAction,
   DjvuBitmap,
@@ -18,7 +17,7 @@ export interface DjvuPage {
   width: number;
   height: number;
   render(canvas: HTMLCanvasElement): Promise<void>;
-  renderText(wrapper: HTMLElement): () => void;
+  getText(): Promise<DjvuText | undefined>;
   cleanup(): void;
 }
 
@@ -115,26 +114,8 @@ export async function openDjvu(blob: Blob): Promise<DjvuDocument> {
             const pixels = new Uint8ClampedArray(bitmap.pixels);
             context.putImageData(new ImageData(pixels, bitmap.width, bitmap.height), 0, 0);
           },
-          renderText(wrapper) {
-            let active = true;
-            let dispose: (() => void) | undefined;
-            const clear = () => {
-              active = false;
-              controller.signal.removeEventListener('abort', clear);
-              dispose?.();
-            };
-            controller.signal.addEventListener('abort', clear, { once: true });
-            void client
-              .request<DjvuText | undefined>({ type: 'text', index }, controller.signal)
-              .then((text) => {
-                if (active && text && !controller.signal.aborted)
-                  dispose = renderDjvuTextLayer(wrapper, info, text);
-              })
-              .catch(() => {
-                // OCR is optional. A corrupt text chunk must leave the scan readable.
-              });
-            return clear;
-          },
+          getText: () =>
+            client.request<DjvuText | undefined>({ type: 'text', index }, controller.signal),
           cleanup: () => controller.abort(),
         };
       },

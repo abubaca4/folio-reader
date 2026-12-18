@@ -1,3 +1,4 @@
+import { mountDjvuText } from './djvuTextLayer';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type {
   PDFDocumentProxy,
@@ -277,7 +278,7 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
         if (detailed) disposeDetail = sharpenPdf(el, wrapper, page, scale, width, height, density);
         disposeText = renderPdfTextLayer(wrapper, page, scale);
       } else {
-        disposeText = page.renderText(wrapper);
+        disposeText = mountDjvuText(wrapper, page);
       }
       const globalPercent = (100 * index) / Math.max(1, doc.numPages - 1);
       onLocationChange({

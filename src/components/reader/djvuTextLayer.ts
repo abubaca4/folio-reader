@@ -1,8 +1,9 @@
+import type { DjvuPage } from '@/parsers/djvuParser';
 import type { DjvuPageInfo, DjvuText } from '@/workers/djvuProtocol';
 
 export function renderDjvuTextLayer(
   wrapper: HTMLElement,
-  page: DjvuPageInfo,
+  page: Pick<DjvuPageInfo, 'width' | 'height'>,
   text: DjvuText
 ): () => void {
   const document = wrapper.ownerDocument;
@@ -63,5 +64,22 @@ export function renderDjvuTextLayer(
   return () => {
     document.removeEventListener('copy', copy);
     layer.remove();
+  };
+}
+
+export function mountDjvuText(wrapper: HTMLElement, page: DjvuPage) {
+  let active = true;
+  let dispose: (() => void) | undefined;
+  void page
+    .getText()
+    .then((text) => {
+      if (active && text) dispose = renderDjvuTextLayer(wrapper, page, text);
+    })
+    .catch(() => {
+      // Missing OCR must leave the scan readable.
+    });
+  return () => {
+    active = false;
+    dispose?.();
   };
 }

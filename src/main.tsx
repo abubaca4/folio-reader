@@ -1,3 +1,4 @@
+import '@/components/parserPrompts';
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { registerSW } from 'virtual:pwa-register';

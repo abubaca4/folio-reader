@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { renderDjvuTextLayer } from './djvuTextLayer';
+import { mountDjvuText, renderDjvuTextLayer } from './djvuTextLayer';
 
 it('positions DjVu OCR at the scan coordinates and copies the original separators', () => {
   const canvasContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
@@ -7,7 +7,7 @@ it('positions DjVu OCR at the scan coordinates and copies the original separator
   document.body.append(wrapper);
   const dispose = renderDjvuTextLayer(
     wrapper,
-    { width: 100, height: 200, dpi: 300 },
+    { width: 100, height: 200 },
     {
       plain: 'Hello  world\nNext line',
       zones: [
@@ -39,5 +39,26 @@ it('positions DjVu OCR at the scan coordinates and copies the original separator
     dispose();
     wrapper.remove();
     canvasContext.mockRestore();
+  }
+});
+
+it('ignores OCR delivered after leaving a page', async () => {
+  const wrapper = document.createElement('div');
+  const text = Promise.resolve({ plain: 'Hi', zones: [{ t: 'Hi', x: 1, y: 1, w: 20, h: 20 }] });
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  try {
+    const dispose = mountDjvuText(wrapper, {
+      width: 100,
+      height: 100,
+      getText: () => text,
+      render: vi.fn(),
+      cleanup: vi.fn(),
+    });
+    dispose();
+    await text;
+    expect(context).not.toHaveBeenCalled();
+    expect(wrapper.childElementCount).toBe(0);
+  } finally {
+    context.mockRestore();
   }
 });

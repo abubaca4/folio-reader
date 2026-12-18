@@ -1,12 +1,8 @@
+import type { PdfPasswordRequest } from '@/parsers/core/prompts';
 import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '@/i18n';
 import './PdfPasswordDialog.css';
-
-export interface PdfPasswordRequest {
-  fileName: string;
-  incorrect?: boolean;
-}
 
 // Shown only when PDF.js rejects a document as password protected; an empty
 // submission is a real attempt (owner-restricted files may expect it).

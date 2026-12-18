@@ -1,14 +1,8 @@
+import type { EncodingSample } from '@/parsers/core/prompts';
 import { render } from 'preact';
 import { useState } from 'preact/hooks';
 import { t } from '@/i18n';
 import './TextEncodingDialog.css';
-
-interface EncodingSample {
-  fileName: string;
-  sample: Uint8Array;
-  detected: string;
-  editing?: boolean;
-}
 
 const labels = [
   'utf-8',
