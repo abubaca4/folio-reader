@@ -198,8 +198,11 @@ export default defineConfig(({ mode }) => {
     },
     ...(devTestBooksEnabled ? [devTestBooksPlugin()] : []),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
-      includeAssets: ['icons/icon-192.svg', 'icons/icon-512.svg', 'icons/icon-192.png', 'icons/icon-512.png'],
+      includeManifestIcons: false, // Already covered by the precache globs.
       manifest: {
         name: 'Folio Reader',
         short_name: 'Folio',
@@ -230,10 +233,9 @@ export default defineConfig(({ mode }) => {
           },
         ],
       },
-      workbox: {
+      injectManifest: {
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,wasm,bcmap,pfb,ttf,icc}'],
         globIgnores: ['stats.html'],
-        navigateFallback: null,
       },
     }),
   ];

@@ -161,6 +161,12 @@ location /webdav/ {
 
 ## Deploying to GitHub Pages
 
+The production build injects the full offline manifest into [src/sw.ts](src/sw.ts).
+During an update the old shell stays available while four Workbox installers
+share the precache. Unchanged files are reused. All four must finish before
+activation and automatic reload. Only the full manifest controls cleanup and
+routing. Keep the worker URL at `sw.js` relative to the deployment directory.
+
 This repository includes [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml), which runs `npm run typecheck`, `npm test`, and `npm run build` on pull requests (checks only, no deploy) and on pushes to `main`/`master` that modify app files (publishing `dist/`), or when triggered manually via **workflow_dispatch**. Docs-only and script-only changes (`*.md`, `docs/**`, `scripts/**`) do not trigger push deployments.
 
 1. In your GitHub repository, open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**.

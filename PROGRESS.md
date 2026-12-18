@@ -11,6 +11,26 @@ No open cards. The field checks above remain separate follow-up work.
 
 ## Completed Work
 
+### Local PWA update latency
+
+Goal: isolate the reported 15 s reload-to-update after the UI series from network effects, and fix a demonstrated code bottleneck. Clean baseline `265ed76`. Only U1 and U2 run in parallel. Lead records all transitions here.
+
+| ID | Depends on | State | Scope and acceptance |
+| --- | --- | --- | --- |
+| U0 | — | done | `PROGRESS.md` records baseline, plan, checks and dependencies. |
+| U1 | U0 | done | Read this plan independently for completeness, report gaps. |
+| U2 | U0 | done | Read this plan independently for consistency, report conflicts. |
+| U3 | U1, U2 | done | Ignored `test-results/` harness and builds. Compare repeated updates 0.52.3 → 0.52.4 and 0.52.4 → 0.60.0 under the same localhost subpath, Firefox and Chromium, desktop and mobile viewports. Measure normal reload to automatic new shell, SW phases, requests, bytes and caching without WAN, then vary local response delay to separate causes. |
+| U4 | U3 | done | If code contributes measurably, address identified update overhead in PWA build/worker or registration, with focused regression tests, README and patch version files. Preserve offline completeness, bounded resources, safe failed updates and subpaths. Otherwise record no change. |
+| U5 | U4 | done | Recheck matched timings, failures and offline reload after activation under a subpath, browser errors, cleanup. For code run typecheck, watchdog suite, build/budget and analysis for changed chunks. Check links and diff. Record evidence, limits and handoff here, commit verified milestone. |
+
+U0 done. U1/U2 active → done. Both reviews requested pinned builds (49026e6 / ba8454c / 26f9bf6), clean prewarmed profiles per run, normal browser caching, entry hash + library render, phase timings and changed vs reused assets. U1 also requested warm control, transfer shaping, stale tab and offline lazy loading. U2 confirmed DAG and requested explicit failure checks and limits. Adopted in U3/U5, with README owning deployment. U3 active. Next measure localhost at 390 × 844 and 1280 × 800. Physical devices and the original network remain unmeasured.
+U3 active → done. Local gzip server, 600 s cache and ETags, fresh contexts prewarmed with a controlled reload. 45 vs 46 changed keys, 330 vs 359 kB including sw.js in Firefox. No 15 s delay on loopback. At +300 ms per reply Firefox took 15.53 vs 15.64 s, one asset in flight. At +60 ms and 5 Mbit/s the latter took 4.78 s Firefox / 6.09 s Chromium. Workbox 7.4.1 PrecacheController.install awaits each file. U4 active to cap parallel installation at four, retaining Workbox revision and activation handling.
+U4 active → done. Injected src/sw.ts keeps the same relative sw.js URL, Workbox cache, full-shell routing and cleanup, with four install-only controllers. Globs cover all icons once. Focused watchdog test and typecheck passed. With identical 0.60.0 asset names and +300 ms, Firefox reached the new library in 5.67 s with four requests in flight and the same 217 reused keys. U5 active for full checks and failure recovery.
+U5 active → done. 24 unshaped historical runs (3 per engine, size and upgrade) yielded ~1.3 s Firefox and ~2.65 s Chromium across both upgrades. Same 263 distinct URL/revision pairs with only the worker changed on 0.60.0. Local desktop +300 ms took 15.64 → 5.67 s Firefox and 16.84 → 8.02 s Chromium. Mobile viewport +60 ms at 5 Mbit/s took 4.73 → 2.40 and 6.10 → 4.04 s respectively after waiting for warm-up imports to complete to avoid a cancelled request. No errors in final runs. No specific WAN or hosting fault established.
+
+Both engines updated two tabs from 0.60.0 to 0.60.1 at /folio/ and reopened the library and lazy Settings offline at both sizes. A forced 503 on Settings kept 0.60.0 usable offline. Servers and browsers closed, process cleanup verified. Typecheck, 517 watchdog tests, analysis and production builds passed (287.36 kB / 82.03 kB gzip startup). Links and diff checked. Ready for normal deployment.
+
 ### Repository instructions and persistent planning
 
 Goal: shorten the English repository instructions and make plans resumable, dependency-aware and independently reviewed. Scope: `AGENTS.md` and `PROGRESS.md`. The lead records findings here. Only R1 and R2 run in parallel.
