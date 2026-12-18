@@ -39,8 +39,8 @@
 
   --reader-margin-x: 12px;
   --reader-margin-y: 12px;
-  --reader-indent: 1.0em;
-  --reader-paragraph-spacing: 0.20em;
+  --reader-indent: 1em;
+  --reader-paragraph-spacing: 0.2em;
   --reader-text-align: justify;
   --reader-hyphens: none;
   --reader-column-width: min(760px, 65vw);

@@ -50,7 +50,9 @@ async function generateLargeFb2() {
   const paragraphsPerChapter = 320; // ~8.8 MB total pure text
 
   for (let c = 1; c <= chapters; c++) {
-    await write(`    <section id="sec-${c}">\n      <title><p>Chapter ${c}: Horizon Segment ${c}</p></title>\n`);
+    await write(
+      `    <section id="sec-${c}">\n      <title><p>Chapter ${c}: Horizon Segment ${c}</p></title>\n`
+    );
     for (let p = 1; p <= paragraphsPerChapter; p++) {
       const noteRef = p === 5 ? `<a l:href="#fn-${c}" type="note">[${c}]</a>` : '';
       await write(`      <p>[${c}.${p}] ${PARAGRAPH_TEXT}${noteRef}</p>\n`);
@@ -60,7 +62,9 @@ async function generateLargeFb2() {
 
   await write(`  </body>\n  <body name="notes">\n`);
   for (let c = 1; c <= chapters; c++) {
-    await write(`    <section id="fn-${c}"><title><p>${c}</p></title><p>Synthetic footnote for chapter ${c}.</p></section>\n`);
+    await write(
+      `    <section id="fn-${c}"><title><p>${c}</p></title><p>Synthetic footnote for chapter ${c}.</p></section>\n`
+    );
   }
   await write(`  </body>\n</FictionBook>\n`);
 
@@ -97,7 +101,9 @@ async function generateLargeEpub() {
   const navItems = [];
 
   for (let i = 1; i <= chapterCount; i++) {
-    manifestItems.push(`<item id="ch${i}" href="text/ch${i}.xhtml" media-type="application/xhtml+xml"/>`);
+    manifestItems.push(
+      `<item id="ch${i}" href="text/ch${i}.xhtml" media-type="application/xhtml+xml"/>`
+    );
     spineItems.push(`<itemref idref="ch${i}"/>`);
     navItems.push(`<li><a href="text/ch${i}.xhtml">Chapter ${i}</a></li>`);
   }
@@ -125,7 +131,10 @@ async function generateLargeEpub() {
   );
 
   for (let i = 1; i <= chapterCount; i++) {
-    const paragraphs = Array.from({ length: 60 }, (_, idx) => `<p>[${i}.${idx + 1}] ${PARAGRAPH_TEXT}</p>`).join('\n');
+    const paragraphs = Array.from(
+      { length: 60 },
+      (_, idx) => `<p>[${i}.${idx + 1}] ${PARAGRAPH_TEXT}</p>`
+    ).join('\n');
     await writer.add(
       `OEBPS/text/ch${i}.xhtml`,
       new TextReader(`<?xml version="1.0" encoding="utf-8"?>

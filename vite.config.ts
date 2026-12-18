@@ -190,9 +190,11 @@ export default defineConfig(({ mode }) => {
       name: 'djvu-notices',
       apply: 'build',
       generateBundle() {
-        const source = ['LICENSE', 'THIRD_PARTY_NOTICES'].map(name =>
-          readFileSync(path.resolve(__dirname, 'node_modules/djvu-rs', name), 'utf8')
-        ).join('\n');
+        const source = ['LICENSE', 'THIRD_PARTY_NOTICES']
+          .map((name) =>
+            readFileSync(path.resolve(__dirname, 'node_modules/djvu-rs', name), 'utf8')
+          )
+          .join('\n');
         this.emitFile({ type: 'asset', fileName: 'licenses/djvu-rs.txt', source });
       },
     },

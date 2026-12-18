@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
-import {
-  buildAnchorFromBlock,
-  captureVerticalAnchor,
-} from '@/reader/anchor';
+import { buildAnchorFromBlock, captureVerticalAnchor } from '@/reader/anchor';
 import {
   hydrateChapterImages,
   loadBookChapter,
   prefetchAdjacentChapters,
 } from '@/reader/chapterLoader';
-import { type BookChapterMetrics, computeGlobalPercent, getChapterVirtualPage } from '@/reader/chapterMetrics';
+import {
+  type BookChapterMetrics,
+  computeGlobalPercent,
+  getChapterVirtualPage,
+} from '@/reader/chapterMetrics';
 import {
   getDocumentScrollY,
   getDocumentViewportHeight,
@@ -143,7 +144,9 @@ function MountedChapterSection({
   if (!chapter) {
     return (
       <section ref={setSectionRef} class="continuous-chapter continuous-chapter-loading">
-        <p class="muted">{t(book.format === 'txt' ? 'reader.loadingText' : 'reader.loadingChapter')}</p>
+        <p class="muted">
+          {t(book.format === 'txt' ? 'reader.loadingText' : 'reader.loadingChapter')}
+        </p>
       </section>
     );
   }
@@ -151,12 +154,18 @@ function MountedChapterSection({
   return (
     <section
       ref={setSectionRef}
-      class={book.format === 'txt' ? 'continuous-chapter continuous-text-section' : 'continuous-chapter'}
+      class={
+        book.format === 'txt' ? 'continuous-chapter continuous-text-section' : 'continuous-chapter'
+      }
       data-continuous-chapter={chapter.chapterIndex}
     >
       <div
         class="reader-prose"
-        data-testid={chapter.chapterIndex !== undefined ? `continuous-prose-${chapter.chapterIndex}` : undefined}
+        data-testid={
+          chapter.chapterIndex !== undefined
+            ? `continuous-prose-${chapter.chapterIndex}`
+            : undefined
+        }
         dangerouslySetInnerHTML={{
           __html: chapter.html || `<p data-block="0">${t('reader.emptyChapter')}</p>`,
         }}
@@ -366,10 +375,16 @@ export function ContinuousScrollView({
       }
 
       const globalPercent = computeGlobalPercent(metrics, targetIdx, fraction);
-      const retained = retainedScrollAnchor(scrollTargetRef.current, lastScrollTopRef.current, book.format === 'txt');
-      const anchor: ReadingAnchor = retained ?? (sectionEl
-        ? captureVerticalAnchor(sectionEl, visibleTop, chapter, globalPercent)
-        : buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent));
+      const retained = retainedScrollAnchor(
+        scrollTargetRef.current,
+        lastScrollTopRef.current,
+        book.format === 'txt'
+      );
+      const anchor: ReadingAnchor =
+        retained ??
+        (sectionEl
+          ? captureVerticalAnchor(sectionEl, visibleTop, chapter, globalPercent)
+          : buildAnchorFromBlock(chapter, document.createElement('div'), 0, globalPercent));
       const virtualPage = getChapterVirtualPage(metrics, targetIdx, fraction);
 
       onLocationChange({
@@ -388,7 +403,11 @@ export function ContinuousScrollView({
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const pending = pendingScrollTargetRef.current;
     if (pending?.anchor) return pending.anchor;
-    const retained = retainedScrollAnchor(scrollTargetRef.current, lastScrollTopRef.current, book.format === 'txt');
+    const retained = retainedScrollAnchor(
+      scrollTargetRef.current,
+      lastScrollTopRef.current,
+      book.format === 'txt'
+    );
     if (retained) return retained;
     const scroller = scrollerRef.current;
     if (!scroller) return null;
@@ -474,7 +493,8 @@ export function ContinuousScrollView({
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleAlignment);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleAlignment);
     observer?.observe(scroller, { box: 'border-box' });
     window.addEventListener('resize', scheduleAlignment);
     window.visualViewport?.addEventListener('resize', scheduleAlignment);
@@ -514,7 +534,12 @@ export function ContinuousScrollView({
       measuredHeightsRef.current.set(idx, height);
       if (scrollTargetRef.current) {
         scheduleAlignment();
-      } else if (resized && idx < activeChapterIndex && prev !== undefined && !anchorStabilizeRef.current) {
+      } else if (
+        resized &&
+        idx < activeChapterIndex &&
+        prev !== undefined &&
+        !anchorStabilizeRef.current
+      ) {
         // The resized section is already in the document. The old viewport
         // position moved by this height delta before the observer ran.
         setDocumentScrollY(getDocumentScrollY() + height - prev);
@@ -544,7 +569,8 @@ export function ContinuousScrollView({
       rafPendingRef.current = null;
       // A navigation may have started after this probe was queued; never
       // let a stale probe revert the active chapter the target is landing on.
-      if (pendingScrollTargetRef.current !== null || appliedRevisionRef.current !== revision) return;
+      if (pendingScrollTargetRef.current !== null || appliedRevisionRef.current !== revision)
+        return;
       const scroller = scrollerRef.current;
       if (!scroller) return;
 

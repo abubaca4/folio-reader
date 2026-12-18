@@ -2,8 +2,20 @@ import type { SaxesTagNS } from 'saxes';
 import type { ChapterRecord, TocItem } from '@/types/book';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
 import type { DocxNumbering } from './docxNumbering';
-import { createDocxXmlParser, isDrawingName, isWordName, relationshipAttribute, wordAttribute } from './docxPackage';
-import { type ParagraphFormat, type RunFormat, readParagraphProperty, readRunProperty, resolveDocxStyle } from './docxStyles';
+import {
+  createDocxXmlParser,
+  isDrawingName,
+  isWordName,
+  relationshipAttribute,
+  wordAttribute,
+} from './docxPackage';
+import {
+  type ParagraphFormat,
+  type RunFormat,
+  readParagraphProperty,
+  readRunProperty,
+  resolveDocxStyle,
+} from './docxStyles';
 
 const CHAPTER_CHARS = 40 * 1024;
 const CHAPTER_HTML = 256 * 1024;
@@ -63,7 +75,8 @@ function buildToc(entries: TocEntry[]): TocItem[] {
 }
 
 function formatText(html: string, format: RunFormat): string {
-  if (format.vertical === 'sub' || format.vertical === 'sup') html = `<${format.vertical}>${html}</${format.vertical}>`;
+  if (format.vertical === 'sub' || format.vertical === 'sup')
+    html = `<${format.vertical}>${html}</${format.vertical}>`;
   if (format.bold) html = `<strong>${html}</strong>`;
   if (format.italic) html = `<em>${html}</em>`;
   if (format.underline) html = `<u>${html}</u>`;
@@ -115,11 +128,11 @@ export class DocxDocument {
     private readonly numbering: DocxNumbering,
     private readonly imagePaths: Map<string, string>,
     private readonly urls: Map<string, string>,
-    private readonly emit: (chapter: ChapterRecord) => void,
+    private readonly emit: (chapter: ChapterRecord) => void
   ) {
-    this.parser.on('opentag', tag => this.open(tag));
-    this.parser.on('text', text => this.text(text));
-    this.parser.on('cdata', text => this.text(text));
+    this.parser.on('opentag', (tag) => this.open(tag));
+    this.parser.on('text', (text) => this.text(text));
+    this.parser.on('cdata', (text) => this.text(text));
     this.parser.on('closetag', () => this.close());
   }
 
@@ -159,13 +172,27 @@ export class DocxDocument {
     }
 
     if (name === 'p') {
-      const id = Object.values(tag.attributes).find(attribute => attribute.uri === WORD_2010_NS && attribute.local === 'paraId')?.value;
+      const id = Object.values(tag.attributes).find(
+        (attribute) => attribute.uri === WORD_2010_NS && attribute.local === 'paraId'
+      )?.value;
       this.paragraph = {
-        id, parts: [], bookmarks: this.pendingBookmarks.splice(0), title: '', tocTitle: '',
-        charCount: 0, htmlLength: 0, continuation: false, tocTitleEnded: false,
+        id,
+        parts: [],
+        bookmarks: this.pendingBookmarks.splice(0),
+        title: '',
+        tocTitle: '',
+        charCount: 0,
+        htmlLength: 0,
+        continuation: false,
+        tocTitleEnded: false,
       };
-    } else if (name === 'tbl' || name === 'tr' || name === 'tc' || (parent === 'tcPr' && name === 'gridSpan') ||
-      (parent === 'trPr' && name === 'tblHeader')) {
+    } else if (
+      name === 'tbl' ||
+      name === 'tr' ||
+      name === 'tc' ||
+      (parent === 'tcPr' && name === 'gridSpan') ||
+      (parent === 'trPr' && name === 'tblHeader')
+    ) {
       this.openTable(name, tag);
     }
     if (name === 'bookmarkStart') {
@@ -216,13 +243,18 @@ export class DocxDocument {
       this.imageAlt = '';
     } else if (tag.local === 'docPr' && (tag.uri === DRAWING_NS || tag.uri === STRICT_DRAWING_NS)) {
       this.imageAlt = tag.attributes.descr?.value || tag.attributes.title?.value || '';
-    } else if ((tag.local === 'blip' && isDrawingName(tag.uri)) ||
-      (tag.local === 'imagedata' && tag.uri === 'urn:schemas-microsoft-com:vml')) {
+    } else if (
+      (tag.local === 'blip' && isDrawingName(tag.uri)) ||
+      (tag.local === 'imagedata' && tag.uri === 'urn:schemas-microsoft-com:vml')
+    ) {
       const id = relationshipAttribute(tag, tag.local === 'blip' ? 'embed' : 'id');
       const asset = id && this.imagePaths.get(id);
       if (asset) {
         this.referencedAssets.add(asset);
-        this.addInline(`<img data-asset="${escapeAttr(asset)}" alt="${escapeAttr(this.imageAlt)}" class="folio-book-image" />`, '');
+        this.addInline(
+          `<img data-asset="${escapeAttr(asset)}" alt="${escapeAttr(this.imageAlt)}" class="folio-book-image" />`,
+          ''
+        );
       }
     }
   }
@@ -233,11 +265,12 @@ export class DocxDocument {
     const name = this.stack.at(-1);
     if (name === 'instrText') {
       const field = this.fields.at(-1);
-      if (field && field.instruction.length < TITLE_CHARS) field.instruction += text.slice(0, TITLE_CHARS);
+      if (field && field.instruction.length < TITLE_CHARS)
+        field.instruction += text.slice(0, TITLE_CHARS);
       return;
     }
     if (name !== 't') return;
-    const visible = this.fields.every(field => field.result);
+    const visible = this.fields.every((field) => field.result);
     if (!visible) return;
     this.runFormatting ??= {
       ...this.style(paragraph.styleId)?.run,
@@ -262,8 +295,12 @@ export class DocxDocument {
     } else if (this.link?.url) {
       linkMarkup = `<a href="${escapeAttr(this.link.url)}" target="_blank" rel="noopener noreferrer">`;
     }
-    if (paragraph.parts.length && (paragraph.charCount + text.length > PARAGRAPH_CHARS ||
-      paragraph.htmlLength + html.length + (linkMarkup?.length ?? 0) > CHAPTER_HTML / 2)) this.endParagraph(true);
+    if (
+      paragraph.parts.length &&
+      (paragraph.charCount + text.length > PARAGRAPH_CHARS ||
+        paragraph.htmlLength + html.length + (linkMarkup?.length ?? 0) > CHAPTER_HTML / 2)
+    )
+      this.endParagraph(true);
     if (linkMarkup !== paragraph.linkMarkup) {
       this.closeInlineLink(paragraph);
       if (linkMarkup) {
@@ -275,9 +312,15 @@ export class DocxDocument {
     paragraph.parts.push(html);
     paragraph.charCount += text.length;
     paragraph.htmlLength += html.length;
-    if (paragraph.title.length < TITLE_CHARS) paragraph.title += text.slice(0, TITLE_CHARS - paragraph.title.length);
-    if (this.link?.bookmark === paragraph.tocAnchor && this.link?.bookmark && !paragraph.tocTitleEnded &&
-      paragraph.tocTitle.length < TITLE_CHARS && !this.fields.some(field => /^\s*PAGEREF\b/i.test(field.instruction))) {
+    if (paragraph.title.length < TITLE_CHARS)
+      paragraph.title += text.slice(0, TITLE_CHARS - paragraph.title.length);
+    if (
+      this.link?.bookmark === paragraph.tocAnchor &&
+      this.link?.bookmark &&
+      !paragraph.tocTitleEnded &&
+      paragraph.tocTitle.length < TITLE_CHARS &&
+      !this.fields.some((field) => /^\s*PAGEREF\b/i.test(field.instruction))
+    ) {
       paragraph.tocTitle += text.slice(0, TITLE_CHARS - paragraph.tocTitle.length);
     }
   }
@@ -300,7 +343,9 @@ export class DocxDocument {
       this.openTableFrame('<tr>', '</tr>');
     } else if (name === 'tblHeader') {
       const value = wordAttribute(tag, 'val');
-      if (this.rowHeaders.length) this.rowHeaders[this.rowHeaders.length - 1] = value !== '0' && value !== 'false' && value !== 'off';
+      if (this.rowHeaders.length)
+        this.rowHeaders[this.rowHeaders.length - 1] =
+          value !== '0' && value !== 'false' && value !== 'off';
     } else if (name === 'tc') {
       const cellTag = this.rowHeaders.at(-1) ? 'th' : 'td';
       this.cells.push({ tag: cellTag, openingIndex: this.tableParts.length });
@@ -352,7 +397,10 @@ export class DocxDocument {
     } else if (name === 'tr' && this.tableDepth) {
       this.rowHeaders.pop();
       this.closeTableFrame();
-      if (this.tableDepth === 1 && (this.tableLength >= CHAPTER_HTML / 2 || this.tableChars >= PARAGRAPH_CHARS)) {
+      if (
+        this.tableDepth === 1 &&
+        (this.tableLength >= CHAPTER_HTML / 2 || this.tableChars >= PARAGRAPH_CHARS)
+      ) {
         this.emitTableBlock();
       }
     } else if (name === 'tbl') {
@@ -364,9 +412,15 @@ export class DocxDocument {
 
   private emitTableBlock(): void {
     if (!this.tableParts.length) return;
-    const closing = this.tableFrames.map(frame => frame.closing).reverse().join('');
-    this.addBlock({ html: `<table><tbody>${this.tableParts.join('')}${closing}</tbody></table>`,
-      charCount: this.tableChars, bookmarks: this.tableBookmarks });
+    const closing = this.tableFrames
+      .map((frame) => frame.closing)
+      .reverse()
+      .join('');
+    this.addBlock({
+      html: `<table><tbody>${this.tableParts.join('')}${closing}</tbody></table>`,
+      charCount: this.tableChars,
+      bookmarks: this.tableBookmarks,
+    });
     this.tableParts = [];
     this.tableBookmarks = [];
     this.tableLength = 0;
@@ -381,30 +435,51 @@ export class DocxDocument {
     const tocLevel = style?.tocLevel;
     const outline = paragraph.outline ?? style?.outline;
     const title = paragraph.title.trim();
-    const heading = !paragraph.continuation && !this.tableDepth && tocLevel === undefined &&
-      outline !== undefined && outline < 9 && title;
+    const heading =
+      !paragraph.continuation &&
+      !this.tableDepth &&
+      tocLevel === undefined &&
+      outline !== undefined &&
+      outline < 9 &&
+      title;
 
     if (!continuing && tocLevel !== undefined && paragraph.tocAnchor && paragraph.tocTitle.trim()) {
-      this.fieldTocEntries.push({ bookmark: paragraph.tocAnchor, level: tocLevel, title: paragraph.tocTitle.trim() });
+      this.fieldTocEntries.push({
+        bookmark: paragraph.tocAnchor,
+        level: tocLevel,
+        title: paragraph.tocTitle.trim(),
+      });
     }
     if (heading) {
       this.emitChapter();
       this.chapterTitle = title;
       const chapterIndex = this.chapterIds.length;
       this.chapterId = `docx-${paragraph.id && /^[\da-f]{1,16}$/i.test(paragraph.id) ? paragraph.id : chapterIndex}`;
-      this.headingEntries.push({ level: outline, item: { id: `docx-heading-${chapterIndex}`, title, chapterIndex, children: [] } });
+      this.headingEntries.push({
+        level: outline,
+        item: { id: `docx-heading-${chapterIndex}`, title, chapterIndex, children: [] },
+      });
     }
     if (paragraph.parts.length || paragraph.bookmarks.length) {
       const alignment = paragraph.alignment ?? style?.alignment;
       const tag = heading ? `h${Math.min(outline + 1, 6)}` : 'p';
-      const bookmarkHtml = paragraph.bookmarks.map(bookmark => `<span id="${bookmarkId(bookmark)}"></span>`).join('');
+      const bookmarkHtml = paragraph.bookmarks
+        .map((bookmark) => `<span id="${bookmarkId(bookmark)}"></span>`)
+        .join('');
       const content = bookmarkHtml + paragraph.parts.join('');
       const numId = paragraph.numId ?? style?.numId;
-      const listHtml = !heading && !paragraph.continuation && numId && numId !== '0'
-        ? this.numbering.wrap(numId, paragraph.numLevel ?? style?.numLevel ?? 0, content) : undefined;
-      const html = listHtml ?? `<${tag}${alignment ? ` style="text-align:${alignment}"` : ''}>${content}</${tag}>`;
+      const listHtml =
+        !heading && !paragraph.continuation && numId && numId !== '0'
+          ? this.numbering.wrap(numId, paragraph.numLevel ?? style?.numLevel ?? 0, content)
+          : undefined;
+      const html =
+        listHtml ??
+        `<${tag}${alignment ? ` style="text-align:${alignment}"` : ''}>${content}</${tag}>`;
       if (this.tableDepth) {
-        if (this.tableLength + html.length > CHAPTER_HTML / 2 || this.tableChars + paragraph.charCount > PARAGRAPH_CHARS) {
+        if (
+          this.tableLength + html.length > CHAPTER_HTML / 2 ||
+          this.tableChars + paragraph.charCount > PARAGRAPH_CHARS
+        ) {
           this.emitTableBlock();
         }
         this.pushTableHtml(html);
@@ -425,11 +500,18 @@ export class DocxDocument {
   }
 
   private addBlock({ html, charCount, bookmarks }: Block): void {
-    if (this.chapterParts.length && (this.chapterChars + charCount > CHAPTER_CHARS ||
-      this.chapterHtmlLength + html.length > CHAPTER_HTML || this.chapterParts.length >= CHAPTER_BLOCKS)) this.emitChapter();
+    if (
+      this.chapterParts.length &&
+      (this.chapterChars + charCount > CHAPTER_CHARS ||
+        this.chapterHtmlLength + html.length > CHAPTER_HTML ||
+        this.chapterParts.length >= CHAPTER_BLOCKS)
+    )
+      this.emitChapter();
     for (const bookmark of bookmarks) bookmark.chapterIndex ??= this.chapterIds.length;
     const endOfTagName = html.search(/[ >]/);
-    this.chapterParts.push(`${html.slice(0, endOfTagName)} data-block="${this.chapterParts.length}"${html.slice(endOfTagName)}`);
+    this.chapterParts.push(
+      `${html.slice(0, endOfTagName)} data-block="${this.chapterParts.length}"${html.slice(endOfTagName)}`
+    );
     this.chapterChars += charCount;
     this.chapterHtmlLength += html.length;
   }
@@ -442,8 +524,16 @@ export class DocxDocument {
     this.usedChapterIds.add(chapterId);
     const html = this.chapterParts.join('');
     if (html.includes(' data-docx-target="')) this.linkedChapters.push(chapterIndex);
-    this.emit({ pathHash: this.pathHash, chapterIndex, chapterId, title: this.chapterTitle, html,
-      charCount: this.chapterChars, cumulativeCharOffset: this.totalChars, blockCount: this.chapterParts.length });
+    this.emit({
+      pathHash: this.pathHash,
+      chapterIndex,
+      chapterId,
+      title: this.chapterTitle,
+      html,
+      charCount: this.chapterChars,
+      cumulativeCharOffset: this.totalChars,
+      blockCount: this.chapterParts.length,
+    });
     this.chapterIds.push(chapterId);
     this.chapterWeights.push(Math.max(1, this.chapterChars));
     this.totalChars += this.chapterChars;
@@ -456,7 +546,8 @@ export class DocxDocument {
 
   finish(): TocItem[] {
     if (!this.foundBody) throw new Error('DOCX document body is missing');
-    if (!this.chapterIds.length && !this.chapterParts.length) this.addBlock({ html: '<p></p>', charCount: 0, bookmarks: [] });
+    if (!this.chapterIds.length && !this.chapterParts.length)
+      this.addBlock({ html: '<p></p>', charCount: 0, bookmarks: [] });
     this.emitChapter();
     const entries: TocEntry[] = [];
     const seen = new Set<number>();
@@ -464,7 +555,10 @@ export class DocxDocument {
       if (bookmark.chapterIndex === undefined || seen.has(bookmark.index)) continue;
       seen.add(bookmark.index);
       const id = bookmarkId(bookmark);
-      entries.push({ level, item: { id, title, chapterIndex: bookmark.chapterIndex, anchorId: id, children: [] } });
+      entries.push({
+        level,
+        item: { id, title, chapterIndex: bookmark.chapterIndex, anchorId: id, children: [] },
+      });
     }
     return buildToc(entries.length ? entries : this.headingEntries);
   }
@@ -472,8 +566,9 @@ export class DocxDocument {
   resolveLinks(html: string): string {
     return html.replace(/ data-docx-target="(\d+)"/g, (_, index: string) => {
       const bookmark = this.bookmarkLookup[Number(index)];
-      return bookmark?.chapterIndex === undefined ? '' :
-        ` href="#${bookmarkId(bookmark)}" data-docx-chapter="${bookmark.chapterIndex}"`;
+      return bookmark?.chapterIndex === undefined
+        ? ''
+        : ` href="#${bookmarkId(bookmark)}" data-docx-chapter="${bookmark.chapterIndex}"`;
     });
   }
 }

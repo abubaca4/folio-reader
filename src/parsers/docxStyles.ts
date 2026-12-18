@@ -40,11 +40,22 @@ export function readRunProperty(format: RunFormat, tag: SaxesTagNS): void {
   const value = wordAttribute(tag, 'val');
   const enabled = value !== '0' && value !== 'false' && value !== 'off';
   switch (tag.local) {
-    case 'rStyle': format.style = value; break;
-    case 'b': format.bold = enabled; break;
-    case 'i': format.italic = enabled; break;
-    case 'u': format.underline = enabled && value !== 'none'; break;
-    case 'strike': case 'dstrike': format.strike = enabled; break;
+    case 'rStyle':
+      format.style = value;
+      break;
+    case 'b':
+      format.bold = enabled;
+      break;
+    case 'i':
+      format.italic = enabled;
+      break;
+    case 'u':
+      format.underline = enabled && value !== 'none';
+      break;
+    case 'strike':
+    case 'dstrike':
+      format.strike = enabled;
+      break;
     case 'vertAlign':
       if (value === 'superscript') format.vertical = 'sup';
       else if (value === 'subscript') format.vertical = 'sub';
@@ -63,14 +74,16 @@ function tocLevelFromName(name: string): number | undefined {
   return level ? Number(level) - 1 : undefined;
 }
 
-export async function readDocxStyles(entry: FileEntry | undefined): Promise<Map<string, DocxStyle>> {
+export async function readDocxStyles(
+  entry: FileEntry | undefined
+): Promise<Map<string, DocxStyle>> {
   const styles = new Map<string, DocxStyle>();
   if (!entry) return styles;
   const parser = createDocxXmlParser();
   const stack: string[] = [];
   let style: DocxStyle | undefined;
   let styleId: string | undefined;
-  parser.on('opentag', tag => {
+  parser.on('opentag', (tag) => {
     const parent = stack.at(-1);
     const name = isWordName(tag.uri) ? tag.local : '';
     stack.push(name);

@@ -108,7 +108,10 @@ export interface BookSourceProvider {
   listDirectory(relativePath: string): Promise<CloudFileEntry[]>;
   searchFiles?(query: string, basePath?: string): Promise<CloudFileEntry[]>;
   getFileMeta(relativePath: string): Promise<CloudFileEntry | null>;
-  downloadFileStream(relativePath: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
+  downloadFileStream(
+    relativePath: string,
+    signal?: AbortSignal
+  ): Promise<ReadableStream<Uint8Array>>;
   downloadFileRange?(
     relativePath: string,
     options?: RangeDownloadOptions
@@ -145,9 +148,16 @@ export interface SyncProvider {
 
   readSyncFile(relativePath: string): Promise<Uint8Array | null>;
   /** Read bytes and their opaque version together; both are null only when absent. */
-  readVersionedSyncFile?(path: string): Promise<{ data: Uint8Array | null; version: string | null }>;
+  readVersionedSyncFile?(
+    path: string
+  ): Promise<{ data: Uint8Array | null; version: string | null }>;
   /** Create only when absent (null), otherwise replace only the observed version. */
-  writeVersionedSyncFile?(path: string, data: Uint8Array, expectedVersion: string | null, contentType?: string): Promise<void>;
+  writeVersionedSyncFile?(
+    path: string,
+    data: Uint8Array,
+    expectedVersion: string | null,
+    contentType?: string
+  ): Promise<void>;
   /** Create only when absent. Reject a name conflict without replacing the existing file. */
   createSyncFile?(relativePath: string, data: Uint8Array, contentType?: string): Promise<void>;
   getSyncFileMeta?(relativePath: string): Promise<SyncFileMeta | null>;
@@ -308,20 +318,30 @@ export function displaySourcePath(path: string): string {
   return `WebDAV · ${authority} · /${uri.relativePath}`;
 }
 
-export function matchesCloudAccount(provider: BookSourceProvider, savedUri: string | undefined): boolean {
+export function matchesCloudAccount(
+  provider: BookSourceProvider,
+  savedUri: string | undefined
+): boolean {
   return matchesParsedAccount(provider, savedUri ? parseSourceUri(savedUri) : null);
 }
 
-export function cloudThumbnailSourceId(sourceId: string, providerType?: string, accountLabel?: string): string {
+export function cloudThumbnailSourceId(
+  sourceId: string,
+  providerType?: string,
+  accountLabel?: string
+): string {
   if (!providerType || !usesProviderAccountId(providerType) || !accountLabel) return sourceId;
   // Older thumbnail storage lowercases lookup keys. Escape uppercase letters to keep IDs distinct.
-  const label = encodeURIComponent(accountLabel).replace(/%[\da-fA-F]{2}|[A-Z]/g, token =>
-    token.startsWith('%') ? token.toLowerCase() : `%${token.charCodeAt(0).toString(16)}`,
+  const label = encodeURIComponent(accountLabel).replace(/%[\da-fA-F]{2}|[A-Z]/g, (token) =>
+    token.startsWith('%') ? token.toLowerCase() : `%${token.charCodeAt(0).toString(16)}`
   );
   return `${providerType}@${label}`;
 }
 
-function matchesParsedAccount(provider: BookSourceProvider, saved: ParsedSourceUri | null): boolean {
+function matchesParsedAccount(
+  provider: BookSourceProvider,
+  saved: ParsedSourceUri | null
+): boolean {
   if (!saved?.accountLabel || saved.providerType !== provider.providerType) return false;
   const current = provider.getAccountLabel?.();
   if (!current) return false;
@@ -339,13 +359,13 @@ function matchesParsedAccount(provider: BookSourceProvider, saved: ParsedSourceU
 export function resolveCloudHistorySource(
   providers: BookSourceProvider[],
   sourceId: string | undefined,
-  uri: ParsedSourceUri | null,
+  uri: ParsedSourceUri | null
 ): BookSourceProvider | undefined {
   if (!uri?.accountLabel || uri.providerType === 'local') return undefined;
-  const matches = providers.filter(provider => matchesParsedAccount(provider, uri));
+  const matches = providers.filter((provider) => matchesParsedAccount(provider, uri));
   if (matches.length !== 1) return undefined;
   if (uri.providerType === 'webdav' && !uri.accountLabel.includes('~')) {
-    const current = providers.find(provider => provider.sourceId === sourceId);
+    const current = providers.find((provider) => provider.sourceId === sourceId);
     if (current && current !== matches[0]) return undefined;
   }
   return matches[0];

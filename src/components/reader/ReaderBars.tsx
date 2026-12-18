@@ -32,7 +32,10 @@ export function ChapterTickProgressBar({
   const gesture = useRef<{ id: number; startX: number; dragging: boolean } | null>(null);
   const suppressPointerClick = useRef(false);
   const [previewPercent, setPreviewPercent] = useState<number | null>(null);
-  const ticks = useMemo(() => showTicks ? getChapterTickPercents(metrics, 120) : [], [metrics, showTicks]);
+  const ticks = useMemo(
+    () => (showTicks ? getChapterTickPercents(metrics, 120) : []),
+    [metrics, showTicks]
+  );
   const percentFormat = useMemo(
     () => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }),
     [locale]
@@ -98,7 +101,9 @@ export function ChapterTickProgressBar({
       onPointerUp={(event) => {
         const active = gesture.current;
         if (!active || active.id !== event.pointerId || event.button !== 0) return;
-        const target = active.dragging ? progressAtPointer(event.currentTarget, event.clientX) : null;
+        const target = active.dragging
+          ? progressAtPointer(event.currentTarget, event.clientX)
+          : null;
         endGesture();
         if (target !== null) onSeek?.(target);
       }}
@@ -118,14 +123,13 @@ export function ChapterTickProgressBar({
     >
       <span class="reader-progress-fill" style={{ width: `${clamped}%` }} aria-hidden="true" />
       {ticks.map((pct, i) => (
-        <span
-          key={i}
-          class="reader-progress-tick"
-          style={{ left: `${pct}%` }}
-          aria-hidden="true"
-        />
+        <span key={i} class="reader-progress-tick" style={{ left: `${pct}%` }} aria-hidden="true" />
       ))}
-      <span class="reader-progress-dot" style={{ left: `${previewPercent ?? clamped}%` }} aria-hidden="true" />
+      <span
+        class="reader-progress-dot"
+        style={{ left: `${previewPercent ?? clamped}%` }}
+        aria-hidden="true"
+      />
       {previewPercent !== null && (
         <span
           class="reader-progress-preview"
@@ -151,7 +155,11 @@ function formatSyncTime(
   isSyncing: boolean,
   syncError: string | undefined,
   t: (
-    k: 'reader.syncLocalOnly' | 'reader.syncPending' | 'reader.syncInProgress' | 'reader.syncErrorShort'
+    k:
+      | 'reader.syncLocalOnly'
+      | 'reader.syncPending'
+      | 'reader.syncInProgress'
+      | 'reader.syncErrorShort'
   ) => string
 ): string {
   if (!hasCloudSync) return t('reader.syncLocalOnly');

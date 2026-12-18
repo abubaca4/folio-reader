@@ -17,7 +17,10 @@ function stubScreen(width: number, height: number, scale = 1) {
 
 afterEach(() => {
   Object.defineProperty(window, 'screen', { value: originalScreen, configurable: true });
-  Object.defineProperty(window, 'visualViewport', { value: originalVisualViewport, configurable: true });
+  Object.defineProperty(window, 'visualViewport', {
+    value: originalVisualViewport,
+    configurable: true,
+  });
 });
 
 describe('clampToScreenSize', () => {

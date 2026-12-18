@@ -8,13 +8,21 @@ const MAX_SIDE = 8192;
 let decoder: ReturnType<typeof init> | undefined;
 
 export function djvuRenderDpi(info: DjvuPageInfo, width: number, height: number) {
-  const scale = Math.min(1, width / info.width, height / info.height,
-    Math.sqrt(MAX_PIXELS / (info.width * info.height)), MAX_SIDE / Math.max(info.width, info.height));
+  const scale = Math.min(
+    1,
+    width / info.width,
+    height / info.height,
+    Math.sqrt(MAX_PIXELS / (info.width * info.height)),
+    MAX_SIDE / Math.max(info.width, info.height)
+  );
   let dpi = Math.max(1, Math.floor(info.dpi * scale));
   // The decoder rounds each output side independently.
-  const side = (length: number) => Math.max(1, Math.round(length * dpi / info.dpi));
+  const side = (length: number) => Math.max(1, Math.round((length * dpi) / info.dpi));
   while (dpi > 1 && side(info.width) * side(info.height) > MAX_PIXELS) dpi--;
-  if (side(info.width) * side(info.height) > MAX_PIXELS || Math.max(side(info.width), side(info.height)) > MAX_SIDE) {
+  if (
+    side(info.width) * side(info.height) > MAX_PIXELS ||
+    Math.max(side(info.width), side(info.height)) > MAX_SIDE
+  ) {
     throw new Error('DjVu page exceeds the render limit');
   }
   return dpi;
@@ -23,14 +31,20 @@ export function djvuRenderDpi(info: DjvuPageInfo, width: number, height: number)
 export class DjvuSource {
   private readonly textSource: DjvuTextSource;
 
-  private constructor(private readonly document: WasmLazyDocument, blob: Blob) {
+  private constructor(
+    private readonly document: WasmLazyDocument,
+    blob: Blob
+  ) {
     this.textSource = new DjvuTextSource(blob);
   }
 
   static async open(blob: Blob) {
     await (decoder ??= init({ module_or_path: wasmUrl }));
-    const document = await WasmLazyDocument.open(blob.size, async (offset: number, length: number) =>
-      new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer()));
+    const document = await WasmLazyDocument.open(
+      blob.size,
+      async (offset: number, length: number) =>
+        new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer())
+    );
     if (!document.page_count()) {
       document.free();
       throw new Error('DjVu document has no pages');
@@ -38,7 +52,9 @@ export class DjvuSource {
     return new DjvuSource(document, blob);
   }
 
-  get numPages() { return this.document.page_count(); }
+  get numPages() {
+    return this.document.page_count();
+  }
 
   async getPage(index: number): Promise<DjvuPageInfo> {
     const [[width, height, dpi], rotated] = await Promise.all([
@@ -51,7 +67,12 @@ export class DjvuSource {
     return rotated ? { width: height, height: width, dpi } : { width, height, dpi };
   }
 
-  async render(index: number, info: DjvuPageInfo, width: number, height: number): Promise<DjvuBitmap> {
+  async render(
+    index: number,
+    info: DjvuPageInfo,
+    width: number,
+    height: number
+  ): Promise<DjvuBitmap> {
     const bitmap = await this.document.render_page(index, djvuRenderDpi(info, width, height));
     try {
       const width = bitmap.width();

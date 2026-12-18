@@ -13,26 +13,44 @@ export function mergeBookmarks(a: Marks, b: Marks): Marks {
   const live = new Map<string, BookmarkItem>();
   for (const mark of [...(a.bookmarks ?? []), ...(b.bookmarks ?? [])]) {
     const prev = live.get(mark.id);
-    if (!deleted.has(mark.id) && (!prev || mark.createdAt > prev.createdAt ||
-      (mark.createdAt === prev.createdAt && (mark.anchor.updatedAt > prev.anchor.updatedAt ||
-        (mark.anchor.updatedAt === prev.anchor.updatedAt && JSON.stringify(mark) > JSON.stringify(prev)))))) {
+    if (
+      !deleted.has(mark.id) &&
+      (!prev ||
+        mark.createdAt > prev.createdAt ||
+        (mark.createdAt === prev.createdAt &&
+          (mark.anchor.updatedAt > prev.anchor.updatedAt ||
+            (mark.anchor.updatedAt === prev.anchor.updatedAt &&
+              JSON.stringify(mark) > JSON.stringify(prev)))))
+    ) {
       live.set(mark.id, mark);
     }
   }
   return {
-    ...(a.bookmarks || b.bookmarks || deleted.size ? { bookmarks: [...live.values()].sort((x, y) =>
-      y.createdAt - x.createdAt || (x.id < y.id ? -1 : 1)) } : {}),
+    ...(a.bookmarks || b.bookmarks || deleted.size
+      ? {
+          bookmarks: [...live.values()].sort(
+            (x, y) => y.createdAt - x.createdAt || (x.id < y.id ? -1 : 1)
+          ),
+        }
+      : {}),
     ...(deleted.size ? { bookmarkTombstones: Object.fromEntries(deleted) } : {}),
   };
 }
 
 export function samePosition(a: BookStateRecord, b: BookStateRecord): boolean {
-  return Math.round(a.percent * 100) === Math.round(b.percent * 100) &&
-    a.anchor?.chapterId === b.anchor?.chapterId && a.anchor?.chapterIndex === b.anchor?.chapterIndex &&
-    a.anchor?.blockIndex === b.anchor?.blockIndex && a.anchor?.charOffset === b.anchor?.charOffset;
+  return (
+    Math.round(a.percent * 100) === Math.round(b.percent * 100) &&
+    a.anchor?.chapterId === b.anchor?.chapterId &&
+    a.anchor?.chapterIndex === b.anchor?.chapterIndex &&
+    a.anchor?.blockIndex === b.anchor?.blockIndex &&
+    a.anchor?.charOffset === b.anchor?.charOffset
+  );
 }
 
-export type SyncConflictResolution = { outcome: 'local-silent' | 'remote-silent'; winner: BookStateRecord };
+export type SyncConflictResolution = {
+  outcome: 'local-silent' | 'remote-silent';
+  winner: BookStateRecord;
+};
 
 export function resolveStateConflict(
   base: number | BookStateRecord | undefined,
@@ -40,12 +58,16 @@ export function resolveStateConflict(
   remote: BookStateRecord,
   sameEdition = true
 ): SyncConflictResolution {
-  const moved = (s: BookStateRecord) => base !== undefined && (typeof base === 'number' ? s.updatedAt > base : !samePosition(s, base));
+  const moved = (s: BookStateRecord) =>
+    base !== undefined && (typeof base === 'number' ? s.updatedAt > base : !samePosition(s, base));
   const localMoved = moved(local);
   const remoteMoved = moved(remote);
-  const takeRemote = localMoved !== remoteMoved ? remoteMoved :
-    sameEdition && localMoved && local.percent !== remote.percent ? remote.percent > local.percent :
-      remote.updatedAt > local.updatedAt;
+  const takeRemote =
+    localMoved !== remoteMoved
+      ? remoteMoved
+      : sameEdition && localMoved && local.percent !== remote.percent
+        ? remote.percent > local.percent
+        : remote.updatedAt > local.updatedAt;
   return {
     outcome: takeRemote ? 'remote-silent' : 'local-silent',
     winner: { ...(takeRemote ? remote : local), ...mergeBookmarks(local, remote) },

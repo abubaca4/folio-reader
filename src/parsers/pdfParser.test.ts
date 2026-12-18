@@ -3,8 +3,11 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { BookMetadata } from '@/types/book';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import {
-  buildChapterMetrics, computeGlobalPercent, getChapterTocStats,
-  getVirtualPageNumber, virtualPageToLocation,
+  buildChapterMetrics,
+  computeGlobalPercent,
+  getChapterTocStats,
+  getVirtualPageNumber,
+  virtualPageToLocation,
 } from '@/reader/chapterMetrics';
 import { inferBookFormatFromFileName } from './registry';
 import { pdfAssetUrls, pdfOutline } from './pdfParser';
@@ -17,8 +20,9 @@ describe('document import and PDF navigation', () => {
       wasmUrl: 'https://example.github.io/reader/pdfjs/wasm/',
       iccUrl: 'https://example.github.io/reader/pdfjs/iccs/',
     });
-    expect(pdfAssetUrls('http://localhost:5173/#/library').cMapUrl)
-      .toBe('http://localhost:5173/pdfjs/cmaps/');
+    expect(pdfAssetUrls('http://localhost:5173/#/library').cMapUrl).toBe(
+      'http://localhost:5173/pdfjs/cmaps/'
+    );
   });
 
   it('recognizes standalone documents case-insensitively', () => {
@@ -35,8 +39,8 @@ describe('document import and PDF navigation', () => {
         { title: 'Broken', dest: [115], items: [] },
         { title: 'Group', dest: null, items: [{ title: 'End', dest: [114], items: [] }] },
       ],
-      getDestination: async (name: string) => name === 'part' ? [{ num: 83 }] : null,
-      getPageIndex: async (ref: { num: number }) => ref.num === 83 ? 33 : -1,
+      getDestination: async (name: string) => (name === 'part' ? [{ num: 83 }] : null),
+      getPageIndex: async (ref: { num: number }) => (ref.num === 83 ? 33 : -1),
     } as unknown as PDFDocumentProxy;
     expect(await pdfOutline(doc)).toMatchObject([
       { title: 'Part', chapterIndex: 33, children: [{ title: 'Section', chapterIndex: 34 }] },
@@ -53,18 +57,28 @@ describe('document import and PDF navigation', () => {
 
   it('maps a saved page beyond the end of a shorter replacement to its last page', () => {
     const replacement = { format: 'pdf', chapterCount: 4 } as BookMetadata;
-    const index = resolveChapterIndexForAnchor(replacement, { chapterId: 'pdf-9', chapterIndex: 9 });
+    const index = resolveChapterIndexForAnchor(replacement, {
+      chapterId: 'pdf-9',
+      chapterIndex: 9,
+    });
     expect(index).toBe(3);
     expect(computeGlobalPercent(buildChapterMetrics(replacement), index, 0)).toBe(100);
   });
 
-  it.each([1, 115])('round-trips all physical pages of a %i-page PDF regardless of text settings', chapterCount => {
-    const metrics = buildChapterMetrics({ format: 'pdf', chapterCount } as BookMetadata, [], 8192);
-    expect(metrics.totalVirtualPages).toBe(chapterCount);
-    for (let i = 0; i < chapterCount; i++) {
-      expect(getVirtualPageNumber(metrics, computeGlobalPercent(metrics, i, 0))).toBe(i + 1);
-      expect(virtualPageToLocation(metrics, i + 1).chapterIndex).toBe(i);
-      expect(getChapterTocStats(metrics, i).startPage).toBe(i + 1);
+  it.each([1, 115])(
+    'round-trips all physical pages of a %i-page PDF regardless of text settings',
+    (chapterCount) => {
+      const metrics = buildChapterMetrics(
+        { format: 'pdf', chapterCount } as BookMetadata,
+        [],
+        8192
+      );
+      expect(metrics.totalVirtualPages).toBe(chapterCount);
+      for (let i = 0; i < chapterCount; i++) {
+        expect(getVirtualPageNumber(metrics, computeGlobalPercent(metrics, i, 0))).toBe(i + 1);
+        expect(virtualPageToLocation(metrics, i + 1).chapterIndex).toBe(i);
+        expect(getChapterTocStats(metrics, i).startPage).toBe(i + 1);
+      }
     }
-  });
+  );
 });

@@ -25,7 +25,9 @@ export function measureAnchorRect({ range, blockEl }: AnchorResolutionResult): D
     if (offset === start.length && blockEl) {
       const walker = blockEl.ownerDocument.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
       walker.currentNode = start;
-      do { node = walker.nextNode() as Text | null; } while (node && !node.length);
+      do {
+        node = walker.nextNode() as Text | null;
+      } while (node && !node.length);
       offset = 0;
     }
     if (node && offset < node.length) {
@@ -96,7 +98,11 @@ export function createRangeAtCharOffset(element: Element, charOffset: number): R
   return range;
 }
 
-function getCharOffsetWithinBlock(blockEl: Element, targetNode: Node, targetOffset: number): number {
+function getCharOffsetWithinBlock(
+  blockEl: Element,
+  targetNode: Node,
+  targetOffset: number
+): number {
   if (!blockEl.contains(targetNode)) return 0;
   const doc = blockEl.ownerDocument;
   const walker = doc.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
@@ -118,7 +124,10 @@ function caretOffsetFromPoint(
   y: number
 ): { node: Node; offset: number } | null {
   const docWithFirefoxCaret = doc as Document & {
-    caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node; offset: number } | null;
+    caretPositionFromPoint?: (
+      px: number,
+      py: number
+    ) => { offsetNode: Node; offset: number } | null;
   };
   if (typeof docWithFirefoxCaret.caretPositionFromPoint === 'function') {
     const pos = docWithFirefoxCaret.caretPositionFromPoint(x, y);
@@ -279,7 +288,9 @@ export function captureVerticalAnchor(
               // An inset probe can land inside a word. Bound the rewind for
               // unspaced scripts and very large text nodes.
               const text = blockEl.textContent ?? '';
-              const word = text.slice(Math.max(0, offset - 48), offset).match(/(?:^|\s)(\S+)$/)?.[1];
+              const word = text
+                .slice(Math.max(0, offset - 48), offset)
+                .match(/(?:^|\s)(\S+)$/)?.[1];
               if (word && word.length < 48) offset -= word.length;
             }
             return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
@@ -327,8 +338,7 @@ function verifyContextAtOffset(text: string, offset: number, anchor: ReadingAnch
 
   const beforeOk =
     beforeLen === 0 || normalizeWs(actualBefore) === normalizeWs(anchor.contextBefore);
-  const afterOk =
-    afterLen === 0 || normalizeWs(actualAfter) === normalizeWs(anchor.contextAfter);
+  const afterOk = afterLen === 0 || normalizeWs(actualAfter) === normalizeWs(anchor.contextAfter);
 
   return beforeOk && afterOk;
 }
@@ -343,9 +353,7 @@ export function resolveAnchorInContainer(
   container: HTMLElement,
   anchor: ReadingAnchor
 ): AnchorResolutionResult {
-  const targetBlock = container.querySelector<HTMLElement>(
-    `[data-block="${anchor.blockIndex}"]`
-  );
+  const targetBlock = container.querySelector<HTMLElement>(`[data-block="${anchor.blockIndex}"]`);
 
   if (targetBlock) {
     const text = targetBlock.textContent ?? '';

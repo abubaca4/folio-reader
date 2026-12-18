@@ -79,14 +79,19 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
         pkceStorage,
         fetchFn: async (url: RequestInfo | URL) =>
           String(url) === 'https://api.dropboxapi.com/oauth2/token'
-            ? Response.json({ access_token: `token-for-${callbackAccount}`, account_id: callbackAccount })
+            ? Response.json({
+                access_token: `token-for-${callbackAccount}`,
+                account_id: callbackAccount,
+              })
             : new Response('{}', { status: 404 }),
       },
     };
     let store = new ConnectionStore(settings);
     const signIn = async (sourceId: string) => {
       const pending = await store.createPendingDropboxAuth({ sourceId, appKey: 'test-app-key' });
-      return store.completeOAuthRedirectCallback(`http://localhost:5173/?code=abc&state=${pending.state}`);
+      return store.completeOAuthRedirectCallback(
+        `http://localhost:5173/?code=abc&state=${pending.state}`
+      );
     };
 
     const sourceId = `dropbox:${accountId}`;
@@ -121,11 +126,14 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     const previousSource = 'dropbox:previous';
     const previousAccountId = 'dbid:confirmed-before-upgrade';
     store.upsertDropboxConnection({ sourceId: previousSource });
-    tokenStorage.setItem(`folio-reader:dropbox:tokens:${previousSource}`, JSON.stringify({
-      accessToken: 'legacy-token',
-      accountId: previousAccountId,
-      expiresAt: Date.now() + 3600_000,
-    }));
+    tokenStorage.setItem(
+      `folio-reader:dropbox:tokens:${previousSource}`,
+      JSON.stringify({
+        accessToken: 'legacy-token',
+        accountId: previousAccountId,
+        expiresAt: Date.now() + 3600_000,
+      })
+    );
     callbackAccount = previousAccountId;
     expect(await signIn(previousSource)).toMatchObject({ sourceId: previousSource });
     expect(store.getConnection(previousSource)).toMatchObject({ accountId: previousAccountId });
@@ -170,7 +178,14 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
             if (body.path === '') {
               return new Response(
                 JSON.stringify({
-                  entries: [{ '.tag': 'folder', id: 'f-cr', name: '.cloudreader', path_display: '/.cloudreader' }],
+                  entries: [
+                    {
+                      '.tag': 'folder',
+                      id: 'f-cr',
+                      name: '.cloudreader',
+                      path_display: '/.cloudreader',
+                    },
+                  ],
                   has_more: false,
                 }),
                 { status: 200 }
@@ -195,9 +210,9 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
             }
           }
           if (url === 'https://content.dropboxapi.com/2/files/download') {
-            const arg = JSON.parse(
-              new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}'
-            ) as { path: string };
+            const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as {
+              path: string;
+            };
             if (arg.path === DROPBOX_CLOUD_CONFIG_PATH) {
               return new Response(new Uint8Array(remoteConfigBytes), { status: 200 });
             }
@@ -254,9 +269,16 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
         fetchFn: async (input, init) => {
           const url = String(input);
           if (url === 'https://api.dropboxapi.com/oauth2/token') {
-            return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600, account_id: 'dbid:catalog-test-2' }), {
-              status: 200,
-            });
+            return new Response(
+              JSON.stringify({
+                access_token: 'tok',
+                expires_in: 3600,
+                account_id: 'dbid:catalog-test-2',
+              }),
+              {
+                status: 200,
+              }
+            );
           }
           if (url === 'https://api.dropboxapi.com/2/users/get_current_account') {
             return new Response(JSON.stringify({ email: 'reader@example.com' }), { status: 200 });
@@ -266,7 +288,14 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
             if (body.path === '') {
               return new Response(
                 JSON.stringify({
-                  entries: [{ '.tag': 'folder', id: 'f-cr', name: '.cloudreader', path_display: '/.cloudreader' }],
+                  entries: [
+                    {
+                      '.tag': 'folder',
+                      id: 'f-cr',
+                      name: '.cloudreader',
+                      path_display: '/.cloudreader',
+                    },
+                  ],
                   has_more: false,
                 }),
                 { status: 200 }
@@ -377,9 +406,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
     await webdav.writeCloudConfigFile(payload);
     expect(serverFiles.has(`/dav/${WEBDAV_CLOUD_CONFIG_PATH}`)).toBe(true);
     expect(
-      methodsCalled.some(
-        (m) => m.method === 'MKCOL' && m.path.includes('.folio-reader')
-      )
+      methodsCalled.some((m) => m.method === 'MKCOL' && m.path.includes('.folio-reader'))
     ).toBe(false);
     expect(methodsCalled.some((m) => m.method === 'MOVE' || m.method === 'DELETE')).toBe(false);
 

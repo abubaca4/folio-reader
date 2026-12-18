@@ -9,7 +9,7 @@ vi.mock('../../node_modules/djvu-rs/scalar/djvu_rs_bg.wasm?url', () => ({
 }));
 
 function chunk(type: string, payload: Buffer) {
-  const bytes = Buffer.alloc(8 + payload.length + payload.length % 2);
+  const bytes = Buffer.alloc(8 + payload.length + (payload.length % 2));
   bytes.write(type);
   bytes.writeUInt32BE(payload.length, 4);
   bytes.set(payload, 8);
@@ -45,12 +45,15 @@ it('finds OCR through bundled component offsets without reading a scan payload',
   directory.writeUInt32BE(firstOffset, 3);
   directory.writeUInt32BE(firstOffset + shared.length, 7);
   directory.writeUInt32BE(firstOffset + shared.length + scannedPage.length, 11);
-  const blob = new Blob([Buffer.from('AT&T'), form('DJVM', [
-    chunk('DIRM', directory), shared, scannedPage, form('DJVU', [info]),
-  ])]);
+  const blob = new Blob([
+    Buffer.from('AT&T'),
+    form('DJVM', [chunk('DIRM', directory), shared, scannedPage, form('DJVU', [info])]),
+  ]);
   const slice = vi.spyOn(blob, 'slice');
   const source = new DjvuTextSource(blob);
-  expect(await source.readPage(0)).toEqual(new Uint8Array(Buffer.concat([Buffer.from('AT&T'), page])));
+  expect(await source.readPage(0)).toEqual(
+    new Uint8Array(Buffer.concat([Buffer.from('AT&T'), page]))
+  );
   expect(await source.readPage(1)).toBeUndefined();
   expect(slice.mock.calls.every(([start = 0, end = blob.size]) => end - start < 32)).toBe(true);
 });

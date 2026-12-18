@@ -3,38 +3,62 @@ import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 
 const SECTIONS = [
-  { id: 'text', title: 'settings.mobileText', groups: [
-    ['body', 'settings.fontGroupBody'],
-    ['heading', 'settings.fontGroupHeading'],
-    ['status', 'settings.fontGroupStatus'],
-    ['paragraphs', 'settings.mobileParagraphs'],
-    ['typographyReset', 'settings.resetAllTypography'],
-  ] },
-  { id: 'page', title: 'settings.mobilePage', groups: [
-    ['margins', 'settings.mobileMargins'],
-    ['alignment', 'settings.mobileAlignment'],
-    ['pageCount', 'settings.mobilePageCount'],
-    ['desktopWidth', 'settings.desktopWidthMode'],
-  ] },
-  { id: 'appearance', title: 'settings.mobileAppearance', groups: [
-    ['themeMode', 'theme.label'],
-    ['light', 'settings.profileLight'],
-    ['dark', 'settings.profileDark'],
-    ['assets', 'settings.customAssetsSection'],
-  ] },
-  { id: 'reader', title: 'settings.mobileReading', groups: [
-    ['reading', 'reader.modeLabel'],
-    ['controls', 'settings.mobileControls'],
-    ['tapZones', 'settings.tapZonesTitle'],
-  ] },
-  { id: 'device', title: 'settings.mobileDevice', groups: [
-    ['cache', 'settings.cacheQuotaLimit'],
-    ['service', 'settings.serviceDataTitle'],
-  ] },
-  { id: 'general', title: 'settings.mobileGeneral', groups: [
-    ['language', 'language.label'],
-    ['advanced', 'settings.mobileAdvanced'],
-  ] },
+  {
+    id: 'text',
+    title: 'settings.mobileText',
+    groups: [
+      ['body', 'settings.fontGroupBody'],
+      ['heading', 'settings.fontGroupHeading'],
+      ['status', 'settings.fontGroupStatus'],
+      ['paragraphs', 'settings.mobileParagraphs'],
+      ['typographyReset', 'settings.resetAllTypography'],
+    ],
+  },
+  {
+    id: 'page',
+    title: 'settings.mobilePage',
+    groups: [
+      ['margins', 'settings.mobileMargins'],
+      ['alignment', 'settings.mobileAlignment'],
+      ['pageCount', 'settings.mobilePageCount'],
+      ['desktopWidth', 'settings.desktopWidthMode'],
+    ],
+  },
+  {
+    id: 'appearance',
+    title: 'settings.mobileAppearance',
+    groups: [
+      ['themeMode', 'theme.label'],
+      ['light', 'settings.profileLight'],
+      ['dark', 'settings.profileDark'],
+      ['assets', 'settings.customAssetsSection'],
+    ],
+  },
+  {
+    id: 'reader',
+    title: 'settings.mobileReading',
+    groups: [
+      ['reading', 'reader.modeLabel'],
+      ['controls', 'settings.mobileControls'],
+      ['tapZones', 'settings.tapZonesTitle'],
+    ],
+  },
+  {
+    id: 'device',
+    title: 'settings.mobileDevice',
+    groups: [
+      ['cache', 'settings.cacheQuotaLimit'],
+      ['service', 'settings.serviceDataTitle'],
+    ],
+  },
+  {
+    id: 'general',
+    title: 'settings.mobileGeneral',
+    groups: [
+      ['language', 'language.label'],
+      ['advanced', 'settings.mobileAdvanced'],
+    ],
+  },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]['id'];
@@ -43,7 +67,7 @@ export type MobileSettingsGroup = (typeof SECTIONS)[number]['groups'][number][0]
 export function useMobileSettingsMenu(
   isMobile: boolean,
   summaries: Partial<Record<MobileSettingsGroup, string>>,
-  version: string,
+  version: string
 ) {
   const { t } = useI18n();
   const [section, setSection] = useState<SectionId | null>(null);
@@ -60,7 +84,8 @@ export function useMobileSettingsMenu(
     setGroup(null);
   };
   const closeSection = () => {
-    if (section) restore.current = { id: `settings-section-${section}`, scrollY: sectionScroll.current };
+    if (section)
+      restore.current = { id: `settings-section-${section}`, scrollY: sectionScroll.current };
     setGroup(null);
     setSection(null);
   };
@@ -106,39 +131,50 @@ export function useMobileSettingsMenu(
           {t(groupInfo?.[1] ?? sectionInfo?.title ?? 'nav.settings')}
         </h1>
         {!section && (
-          <span class="badge" data-testid="settings-app-version">{`${t('app.name')} v${version}`}</span>
+          <span
+            class="badge"
+            data-testid="settings-app-version"
+          >{`${t('app.name')} v${version}`}</span>
         )}
       </div>
-      {!sectionInfo && SECTIONS.map(({ id, title, groups }) => (
-        <button
-          key={id}
-          id={`settings-section-${id}`}
-          type="button"
-          class="nav-btn settings-menu-row"
-          onClick={() => {
-            sectionScroll.current = window.scrollY;
-            setSection(id);
-          }}
-        >
-          <span>{t(title)}<small>{summaries[groups[0][0]]}</small></span>
-          <span aria-hidden="true">›</span>
-        </button>
-      ))}
-      {!group && sectionInfo?.groups.map(([id, title]) => (
-        <button
-          key={id}
-          id={`settings-group-${id}`}
-          type="button"
-          class="nav-btn settings-menu-row"
-          onClick={() => {
-            groupScroll.current = window.scrollY;
-            setGroup(id);
-          }}
-        >
-          <span>{t(title)}{summaries[id] && <small>{summaries[id]}</small>}</span>
-          <span aria-hidden="true">›</span>
-        </button>
-      ))}
+      {!sectionInfo &&
+        SECTIONS.map(({ id, title, groups }) => (
+          <button
+            key={id}
+            id={`settings-section-${id}`}
+            type="button"
+            class="nav-btn settings-menu-row"
+            onClick={() => {
+              sectionScroll.current = window.scrollY;
+              setSection(id);
+            }}
+          >
+            <span>
+              {t(title)}
+              <small>{summaries[groups[0][0]]}</small>
+            </span>
+            <span aria-hidden="true">›</span>
+          </button>
+        ))}
+      {!group &&
+        sectionInfo?.groups.map(([id, title]) => (
+          <button
+            key={id}
+            id={`settings-group-${id}`}
+            type="button"
+            class="nav-btn settings-menu-row"
+            onClick={() => {
+              groupScroll.current = window.scrollY;
+              setGroup(id);
+            }}
+          >
+            <span>
+              {t(title)}
+              {summaries[id] && <small>{summaries[id]}</small>}
+            </span>
+            <span aria-hidden="true">›</span>
+          </button>
+        ))}
     </section>
   );
 

@@ -2,7 +2,12 @@ import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import { type HeaderInfo, stripStem, type ExtractedCloudBookMetadata } from './catalogHeaderCore';
 import { runWorkerCatalogHeader } from './parserClient';
 
-export { decodeXmlHeaderBytes, parseEpubOpfMetadata, parseFb2DescriptionMetadata, type ExtractedCloudBookMetadata } from './catalogHeaderCore';
+export {
+  decodeXmlHeaderBytes,
+  parseEpubOpfMetadata,
+  parseFb2DescriptionMetadata,
+  type ExtractedCloudBookMetadata,
+} from './catalogHeaderCore';
 
 /** A stream-only FB2 (or a server ignoring Range) needs only its first few pages. */
 function sequentialPages(stream: ReadableStream<Uint8Array>) {
@@ -33,18 +38,35 @@ function sequentialPages(stream: ReadableStream<Uint8Array>) {
       return new Blob([await consume(length)]);
     },
     async close() {
-      try { await reader.cancel(); } catch { /* The provider may already have aborted. */ }
+      try {
+        await reader.cancel();
+      } catch {
+        /* The provider may already have aborted. */
+      }
       reader.releaseLock();
     },
   };
 }
 
 export async function extractCloudBookHeaderMetadata(
-  provider: BookSourceProvider, entry: CloudFileEntry, signal?: AbortSignal
+  provider: BookSourceProvider,
+  entry: CloudFileEntry,
+  signal?: AbortSignal
 ): Promise<ExtractedCloudBookMetadata> {
   const name = entry.name.trim().toLowerCase();
-  const kind = name.endsWith('.fb2') ? 'fb2' : name.endsWith('.epub') ? 'epub' : name.endsWith('.zip') ? 'fb2.zip' : null;
-  if (!kind) return { format: stripStem(entry.name) !== entry.name ? name.split('.').pop() || 'file' : 'file', title: stripStem(entry.name), authors: [] };
+  const kind = name.endsWith('.fb2')
+    ? 'fb2'
+    : name.endsWith('.epub')
+      ? 'epub'
+      : name.endsWith('.zip')
+        ? 'fb2.zip'
+        : null;
+  if (!kind)
+    return {
+      format: stripStem(entry.name) !== entry.name ? name.split('.').pop() || 'file' : 'file',
+      title: stripStem(entry.name),
+      authors: [],
+    };
   const info: HeaderInfo = { kind, fileName: entry.name, size: entry.size };
   const fullStream = () => provider.downloadFileStream(entry.relativePath, signal);
   let streamPages: ReturnType<typeof sequentialPages> | undefined;
@@ -54,14 +76,20 @@ export async function extractCloudBookHeaderMetadata(
     signal?.throwIfAborted();
     if (!fullArchive && !streamPages) {
       const response = provider.downloadFileRange
-        ? await provider.downloadFileRange(entry.relativePath, { startByte: start, endByte: start + length - 1, signal })
+        ? await provider.downloadFileRange(entry.relativePath, {
+            startByte: start,
+            endByte: start + length - 1,
+            signal,
+          })
         : { status: 200, stream: await fullStream() };
       if (response.status === 206) return new Response(response.stream).blob();
       if (response.status !== 200) throw new Error(`Unexpected range response: ${response.status}`);
       if (kind === 'fb2') streamPages = sequentialPages(response.stream);
       else fullArchive = await new Response(response.stream).blob();
     }
-    return streamPages ? streamPages.read(start, length) : fullArchive!.slice(start, start + length);
+    return streamPages
+      ? streamPages.read(start, length)
+      : fullArchive!.slice(start, start + length);
   };
   try {
     signal?.throwIfAborted();

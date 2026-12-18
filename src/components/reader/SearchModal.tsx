@@ -146,7 +146,9 @@ export function SearchModal({
           <span class="muted" data-testid="search-count">
             {searching && progress
               ? book.format === 'txt'
-                ? t('reader.searchingTextProgress', { percent: Math.round(100 * progress.done / progress.total) })
+                ? t('reader.searchingTextProgress', {
+                    percent: Math.round((100 * progress.done) / progress.total),
+                  })
                 : t('reader.searchingProgress', { done: progress.done, total: progress.total })
               : t('reader.searchResultsCount', { count: matches.length })}
           </span>

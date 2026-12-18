@@ -14,7 +14,11 @@ export function escapeAttr(value: string): string {
 /**
  * Resolves a POSIX relative reference against a base file/directory path inside an archive.
  */
-export function resolvePosixPath(baseFileOrDir: string, relativeRef: string, isBaseFile = true): string {
+export function resolvePosixPath(
+  baseFileOrDir: string,
+  relativeRef: string,
+  isBaseFile = true
+): string {
   const cleanRef = relativeRef.split('#')[0]?.split('?')[0] ?? '';
   if (!cleanRef) return '';
   if (cleanRef.startsWith('/')) {

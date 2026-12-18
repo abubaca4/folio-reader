@@ -10,7 +10,9 @@ export function startColumnsAt(prose: HTMLElement, block: HTMLElement, offset: n
     if (node instanceof HTMLElement) {
       if (node.hidden) return;
       node.hidden = true;
-      undo.push(() => { node.hidden = false; });
+      undo.push(() => {
+        node.hidden = false;
+      });
     } else if (node instanceof Text && node.length) {
       const span = document.createElement('span');
       span.hidden = true;
@@ -51,13 +53,15 @@ export function startColumnsAt(prose: HTMLElement, block: HTMLElement, offset: n
         else el.setAttribute('class', classes);
       });
     }
-    for (let prev = node.previousSibling; prev; ) {
+    for (let prev = node.previousSibling; prev;) {
       const before = prev.previousSibling;
       hide(prev);
       prev = before;
     }
   }
-  return () => { for (const restore of undo.reverse()) restore(); };
+  return () => {
+    for (const restore of undo.reverse()) restore();
+  };
 }
 
 // Locate the first character on this line, including a line continued from
@@ -89,18 +93,35 @@ function selectColumns(range: Range, node: Text, left: number, right: number): v
   range.setEnd(node, firstOffset(node, right, -Infinity, 0));
 }
 
-export function columnTopAnchor(prose: HTMLElement, viewport: DOMRect, hit: ReadingAnchor): ReadingAnchor {
+export function columnTopAnchor(
+  prose: HTMLElement,
+  viewport: DOMRect,
+  hit: ReadingAnchor
+): ReadingAnchor {
   let block = prose.querySelector<HTMLElement>(`[data-block="${hit.blockIndex}"]`);
   if (!block) return hit;
   // A caret hit can land after a centered heading or a standalone image.
   const blocks = document.createTreeWalker(prose, NodeFilter.SHOW_ELEMENT, {
-    acceptNode: el => (el as Element).hasAttribute('data-block') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+    acceptNode: (el) =>
+      (el as Element).hasAttribute('data-block')
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP,
   });
   blocks.currentNode = block;
-  for (let prev = blocks.previousNode() as HTMLElement | null; prev; prev = blocks.previousNode() as HTMLElement | null) {
+  for (
+    let prev = blocks.previousNode() as HTMLElement | null;
+    prev;
+    prev = blocks.previousNode() as HTMLElement | null
+  ) {
     const boxes = prev.getClientRects();
     const last = boxes[boxes.length - 1];
-    if (!last || last.right <= viewport.left || last.left >= viewport.right || last.bottom <= viewport.top) break;
+    if (
+      !last ||
+      last.right <= viewport.left ||
+      last.left >= viewport.right ||
+      last.bottom <= viewport.top
+    )
+      break;
     block = prev;
   }
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -109,14 +130,23 @@ export function columnTopAnchor(prose: HTMLElement, viewport: DOMRect, hit: Read
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     selectColumns(range, node, viewport.left, viewport.right);
     for (const r of range.getClientRects()) {
-      if (r.width < 0.1 || r.right <= viewport.left || r.left >= viewport.right ||
-          r.bottom <= viewport.top || r.top >= viewport.bottom) continue;
+      if (
+        r.width < 0.1 ||
+        r.right <= viewport.left ||
+        r.left >= viewport.right ||
+        r.bottom <= viewport.top ||
+        r.top >= viewport.bottom
+      )
+        continue;
       const offset = firstOffset(node, viewport.left, r.top, viewport.width);
-      if (offset < node.length) return buildAnchorFromBlock(hit, block, base + offset, hit.globalPercent);
+      if (offset < node.length)
+        return buildAnchorFromBlock(hit, block, base + offset, hit.globalPercent);
     }
     base += node.length;
   }
-  return block.dataset.block === String(hit.blockIndex) ? hit : buildAnchorFromBlock(hit, block, 0, hit.globalPercent);
+  return block.dataset.block === String(hit.blockIndex)
+    ? hit
+    : buildAnchorFromBlock(hit, block, 0, hit.globalPercent);
 }
 
 interface Line {
@@ -128,8 +158,12 @@ interface Line {
 // Measure text fragments near the current position, never the bounding boxes of
 // whole paragraphs. Stop after reaching the neighboring column.
 export function adjacentColumnAnchor(
-  prose: HTMLElement, columns: HTMLElement, current: ReadingAnchor,
-  stride: number, steps: number, previousPage = false
+  prose: HTMLElement,
+  columns: HTMLElement,
+  current: ReadingAnchor,
+  stride: number,
+  steps: number,
+  previousPage = false
 ): ReadingAnchor | null {
   const resolved = resolveAnchorInContainer(prose, current);
   const block = resolved.blockEl;
@@ -142,13 +176,20 @@ export function adjacentColumnAnchor(
   const column = columnOf(target);
   const tolerance = Math.max(2, Math.min(10, target.height * 0.4));
   const walker = document.createTreeWalker(prose, NodeFilter.SHOW_ELEMENT, {
-    acceptNode: el => (el as Element).hasAttribute('data-block') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+    acceptNode: (el) =>
+      (el as Element).hasAttribute('data-block')
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP,
   });
   walker.currentNode = block;
   const backwards = steps < 0;
   let previous: Line | undefined;
   let remaining = Math.abs(steps);
-  for (let b: HTMLElement | null = block; b; b = (backwards ? walker.previousNode() : walker.nextNode()) as HTMLElement | null) {
+  for (
+    let b: HTMLElement | null = block;
+    b;
+    b = (backwards ? walker.previousNode() : walker.nextNode()) as HTMLElement | null
+  ) {
     const item = b;
     if (previousPage && item !== block) {
       const boxes = item.getClientRects();
@@ -162,28 +203,52 @@ export function adjacentColumnAnchor(
       const node = n;
       const start = base;
       const radius = Math.abs(steps);
-      selectColumns(range, node, origin.left + (column - radius) * stride, origin.left + (column + radius + 1) * stride);
+      selectColumns(
+        range,
+        node,
+        origin.left + (column - radius) * stride,
+        origin.left + (column + radius + 1) * stride
+      );
       for (const r of range.getClientRects()) {
         if (r.width < 0.1 || !r.height) continue;
         const col = columnOf(r);
         if (backwards ? col > column : col < column) continue;
         const last = lines.at(-1);
         if (last && last.column === col && Math.abs(last.y - r.top) < tolerance) continue;
-        lines.push({ column: col, y: r.top, anchor: () => buildAnchorFromBlock(current, item,
-          start + firstOffset(node, origin.left + col * stride, r.top, stride), current.globalPercent) });
+        lines.push({
+          column: col,
+          y: r.top,
+          anchor: () =>
+            buildAnchorFromBlock(
+              current,
+              item,
+              start + firstOffset(node, origin.left + col * stride, r.top, stride),
+              current.globalPercent
+            ),
+        });
       }
       base += node.length;
     }
     if (!lines.length && (item.matches('img') || item.querySelector('img'))) {
       const r = item.getClientRects()[0];
-      if (r) lines.push({ column: columnOf(r), y: r.top, anchor: () => buildAnchorFromBlock(current, item, 0, current.globalPercent) });
+      if (r)
+        lines.push({
+          column: columnOf(r),
+          y: r.top,
+          anchor: () => buildAnchorFromBlock(current, item, 0, current.globalPercent),
+        });
     }
     for (const line of backwards ? lines.reverse() : lines) {
       const diff = line.column - column;
-      if (backwards ? diff > 0 || (!diff && line.y >= target.top - tolerance)
-        : diff < 0 || (!diff && line.y <= target.top + tolerance)) continue;
+      if (
+        backwards
+          ? diff > 0 || (!diff && line.y >= target.top - tolerance)
+          : diff < 0 || (!diff && line.y <= target.top + tolerance)
+      )
+        continue;
       if (previousPage) {
-        if (diff < -1 || (diff === -1 && line.y < target.top - tolerance)) return previous?.anchor() ?? null;
+        if (diff < -1 || (diff === -1 && line.y < target.top - tolerance))
+          return previous?.anchor() ?? null;
       } else if (--remaining === 0) return line.anchor();
       previous = line;
     }

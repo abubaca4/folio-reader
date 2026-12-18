@@ -1,4 +1,11 @@
-import { BlobReader, BlobWriter, configure, type Entry, TextWriter, ZipReader } from '@zip.js/zip.js';
+import {
+  BlobReader,
+  BlobWriter,
+  configure,
+  type Entry,
+  TextWriter,
+  ZipReader,
+} from '@zip.js/zip.js';
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import {
@@ -9,13 +16,7 @@ import {
   putChaptersBatch,
   putFootnotesBatch,
 } from '@/storage/db';
-import type {
-
-  BookMetadata,
-  ChapterRecord,
-  FootnoteRecord,
-  TocItem,
-} from '@/types/book';
+import type { BookMetadata, ChapterRecord, FootnoteRecord, TocItem } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { escapeAttr, escapeHtml, resolvePosixPath } from '@/utils/xmlSanitize';
 import { epubChapterRequest, type EpubChapterRequest } from './epubChapterRequest';
@@ -61,9 +62,7 @@ function buildEntryLookup(entries: Entry[]): Map<string, Entry> {
 function findEntry(lookup: Map<string, Entry>, targetPath: string): Entry | undefined {
   const clean = targetPath.replace(/\\/g, '/').replace(/^\/+/, '');
   return (
-    lookup.get(clean) ??
-    lookup.get(normalizeEntryKey(clean)) ??
-    lookup.get(clean.toLowerCase())
+    lookup.get(clean) ?? lookup.get(normalizeEntryKey(clean)) ?? lookup.get(clean.toLowerCase())
   );
 }
 
@@ -587,7 +586,11 @@ export function sanitizeEpubXhtml(
       } else if (local === 'aside') {
         const epubType = (attrs['epub:type'] ?? '').toLowerCase();
         const role = (attrs.role ?? '').toLowerCase();
-        if (epubType.includes('footnote') || epubType.includes('endnote') || role === 'doc-footnote') {
+        if (
+          epubType.includes('footnote') ||
+          epubType.includes('endnote') ||
+          role === 'doc-footnote'
+        ) {
           footnoteAsideDepth = 1;
           currentFootnoteId = attrs.id ?? `fn-${footnotes.length}`;
           footnoteParts = [];
@@ -595,7 +598,11 @@ export function sanitizeEpubXhtml(
         }
       }
 
-      if ((local === 'h1' || local === 'h2' || local === 'h3') && !firstHeading && footnoteAsideDepth === 0) {
+      if (
+        (local === 'h1' || local === 'h2' || local === 'h3') &&
+        !firstHeading &&
+        footnoteAsideDepth === 0
+      ) {
         headingCapture = true;
         headingBuf = '';
       }
@@ -609,7 +616,8 @@ export function sanitizeEpubXhtml(
           if (resolved) {
             referencedAssets.add(resolved);
             const alt = attrs.alt ?? '';
-            const blockAttr = blockDepth === 0 && footnoteAsideDepth === 0 ? ` data-block="${blockCount++}"` : '';
+            const blockAttr =
+              blockDepth === 0 && footnoteAsideDepth === 0 ? ` data-block="${blockCount++}"` : '';
             targetParts().push(
               `<img data-asset="${escapeAttr(resolved)}" alt="${escapeAttr(alt)}" class="folio-book-image"${idAttr}${blockAttr} />`
             );
@@ -633,7 +641,8 @@ export function sanitizeEpubXhtml(
         if (isNoteRef && href) {
           const noteId = href.startsWith('#')
             ? href.slice(1)
-            : resolvePosixPath(chapterPath, href, true) + (href.includes('#') ? `#${href.split('#')[1]}` : '');
+            : resolvePosixPath(chapterPath, href, true) +
+              (href.includes('#') ? `#${href.split('#')[1]}` : '');
           targetParts().push(
             `<a href="#fn-${escapeAttr(noteId)}" data-footnote="${escapeAttr(noteId)}" class="folio-footnote-ref"${idAttr}>`
           );
@@ -648,7 +657,6 @@ export function sanitizeEpubXhtml(
       }
 
       if (ALLOWED_HTML_TAGS.has(local)) {
-
         let blockAttr = '';
         if (BLOCK_TAGS.has(local) && footnoteAsideDepth === 0) {
           if (blockDepth === 0) {
@@ -756,8 +764,16 @@ export class EpubParser implements BookFormatParser {
    */
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
     ensureZipConfigured();
-    const { blob, pathHash, relativePath, fileName, fileSize, opfsKey, archiveInnerPath, zipCodepage } =
-      ctx;
+    const {
+      blob,
+      pathHash,
+      relativePath,
+      fileName,
+      fileSize,
+      opfsKey,
+      archiveInnerPath,
+      zipCodepage,
+    } = ctx;
 
     ctx.onProgress?.({ stage: 'parsing', percent: 15 });
     const reader = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
@@ -885,7 +901,8 @@ export async function loadEpubChapter(
 }
 
 export async function readEpubChapter(
-  book: EpubChapterRequest, fileStore: LocalFileStore
+  book: EpubChapterRequest,
+  fileStore: LocalFileStore
 ): Promise<ChapterRecord> {
   const { chapterIndex, spineHref } = book;
   const cached = await getChapter(book.pathHash, chapterIndex);
@@ -934,12 +951,14 @@ export async function readEpubChapter(
         const mime = guessMimeFromPath(assetPath);
         const blob = await readEntryBlob(assetEntry, mime);
         // Persist each image before inflating the next (some spines contain entire comics).
-        await putAssetsBatch([{
-          pathHash: book.pathHash,
-          assetId: assetPath,
-          mimeType: mime,
-          blob,
-        }]);
+        await putAssetsBatch([
+          {
+            pathHash: book.pathHash,
+            assetId: assetPath,
+            mimeType: mime,
+            blob,
+          },
+        ]);
       }
     }
     if (parsed.footnotes.length > 0) {

@@ -46,7 +46,9 @@ function writeStore(store: Record<string, string>) {
   for (const [key, value] of Object.entries(store)) memoryFallback.set(key, value);
   try {
     storage()?.setItem(STORAGE_KEY, JSON.stringify(store));
-  } catch { /* In-memory copy above still serves this session. */ }
+  } catch {
+    /* In-memory copy above still serves this session. */
+  }
 }
 
 export function recallPdfPassword(pathHash: string): string | undefined {

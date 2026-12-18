@@ -1,6 +1,13 @@
 import type { BookMetadata } from '@/types/book';
 import { WordCompoundFile, wordView } from './legacyWordCompound';
-import { rasterType, saveWordBook, WordStyle, type WordBlock, type WordImage, type WordRun } from './legacyWordBook';
+import {
+  rasterType,
+  saveWordBook,
+  WordStyle,
+  type WordBlock,
+  type WordImage,
+  type WordRun,
+} from './legacyWordBook';
 import type { BookFormatParser, ParseContext } from './registry';
 
 interface TextPiece {
@@ -18,8 +25,11 @@ interface PropertyRange {
 
 const BYTE_LENGTHS = [1, 1, 2, 4, 2, 2, 0, 3] as const;
 const TOGGLE_STYLES = new Map([
-  [0x0835, WordStyle.Bold], [0x0836, WordStyle.Italic], [0x0837, WordStyle.Strike],
-  [0x0853, WordStyle.Strike], [0x2a3e, WordStyle.Underline],
+  [0x0835, WordStyle.Bold],
+  [0x0836, WordStyle.Italic],
+  [0x0837, WordStyle.Strike],
+  [0x0853, WordStyle.Strike],
+  [0x2a3e, WordStyle.Underline],
 ]);
 const UNICODE = new TextDecoder('utf-16le', { ignoreBOM: true });
 const ANSI = new TextDecoder('windows-1252', { ignoreBOM: true });
@@ -63,14 +73,21 @@ function readTextPieces(clx: Uint8Array, textLength: number, docLength: number):
   if (textLength > docLength) invalidDoc();
   const view = wordView(clx);
   let offset = 0;
-  while (clx[offset] === 1 && offset + 3 <= clx.length) offset += 3 + view.getUint16(offset + 1, true);
+  while (clx[offset] === 1 && offset + 3 <= clx.length)
+    offset += 3 + view.getUint16(offset + 1, true);
   if (clx[offset] !== 2 || offset + 5 > clx.length) invalidDoc();
   const length = view.getUint32(offset + 1, true);
   const count = (length - 4) / 12;
   const cpOffset = offset + 5;
   const pieceOffset = cpOffset + (count + 1) * 4;
-  if (!Number.isInteger(count) || count < 1 || cpOffset + length > clx.length ||
-      view.getUint32(cpOffset, true) !== 0 || view.getUint32(cpOffset + count * 4, true) < textLength) invalidDoc();
+  if (
+    !Number.isInteger(count) ||
+    count < 1 ||
+    cpOffset + length > clx.length ||
+    view.getUint32(cpOffset, true) !== 0 ||
+    view.getUint32(cpOffset + count * 4, true) < textLength
+  )
+    invalidDoc();
 
   const pieces: TextPiece[] = [];
   for (let index = 0; index < count; index++) {
@@ -80,7 +97,12 @@ function readTextPieces(clx: Uint8Array, textLength: number, docLength: number):
     const position = view.getUint32(pieceOffset + index * 8 + 2, true);
     const charBytes = position & 0x40000000 ? 1 : 2;
     const fileOffset = charBytes === 1 ? (position & 0x3fffffff) / 2 : position & 0x3fffffff;
-    if (!Number.isInteger(fileOffset) || end < start || fileOffset + (end - start) * charBytes > docLength) invalidDoc();
+    if (
+      !Number.isInteger(fileOffset) ||
+      end < start ||
+      fileOffset + (end - start) * charBytes > docLength
+    )
+      invalidDoc();
     if (end > start) pieces.push({ offset: fileOffset, charBytes, length: end - start });
   }
   return pieces;
@@ -109,7 +131,11 @@ function* readSprms(bytes: Uint8Array): Generator<[number, Uint8Array]> {
   }
 }
 
-function readPropertyRanges(doc: Uint8Array, pageTable: Uint8Array, paragraph: boolean): PropertyRange[] {
+function readPropertyRanges(
+  doc: Uint8Array,
+  pageTable: Uint8Array,
+  paragraph: boolean
+): PropertyRange[] {
   const count = (pageTable.length - 4) / 8;
   if (!Number.isInteger(count) || count < 1) return [];
   const table = wordView(pageTable);
@@ -139,7 +165,9 @@ function readPropertyRanges(doc: Uint8Array, pageTable: Uint8Array, paragraph: b
         const payloadLength = byteLength ? byteLength * 2 - 1 : page[offset + 1]! * 2;
         if (payloadLength < 2 || payloadStart + payloadLength > 511) continue;
         ranges.push({
-          start, end, style: view.getUint16(payloadStart, true),
+          start,
+          end,
+          style: view.getUint16(payloadStart, true),
           properties: page.subarray(payloadStart + 2, payloadStart + payloadLength),
         });
       }
@@ -198,7 +226,12 @@ function inlinePicture(data: Uint8Array | undefined, offset: number): WordImage 
       const uids = [0x46b, 0x6e1, 0x6e3].includes(instance) ? 2 : 1;
       const bytes = data.subarray(pos + 9 + uids * 16, end);
       const mimeType = rasterType(bytes);
-      if (mimeType) return { kind: 'image', assetId: `doc-picture-${offset}`, blob: new Blob([new Uint8Array(bytes)], { type: mimeType }) };
+      if (mimeType)
+        return {
+          kind: 'image',
+          assetId: `doc-picture-${offset}`,
+          blob: new Blob([new Uint8Array(bytes)], { type: mimeType }),
+        };
     }
     pos = end;
   }
@@ -227,14 +260,20 @@ function decodeUnicode(bytes: Uint8Array): string {
   const last = view.getUint16(bytes.length - 2, true);
   const looseStart = first >= 0xdc00 && first <= 0xdfff;
   const looseEnd = last >= 0xd800 && last <= 0xdbff;
-  return (looseStart ? String.fromCharCode(first) : '') +
+  return (
+    (looseStart ? String.fromCharCode(first) : '') +
     UNICODE.decode(bytes.subarray(looseStart ? 2 : 0, bytes.length - (looseEnd ? 2 : 0))) +
-    (looseEnd ? String.fromCharCode(last) : '');
+    (looseEnd ? String.fromCharCode(last) : '')
+  );
 }
 
 function* docBlocks(
-  doc: Uint8Array, data: Uint8Array | undefined, pieces: TextPiece[],
-  paragraphs: PropertyRange[], characters: PropertyRange[], ctx: ParseContext,
+  doc: Uint8Array,
+  data: Uint8Array | undefined,
+  pieces: TextPiece[],
+  paragraphs: PropertyRange[],
+  characters: PropertyRange[],
+  ctx: ParseContext
 ): Generator<WordBlock> {
   const fields: boolean[] = [];
   let hiddenFields = 0;
@@ -256,7 +295,10 @@ function* docBlocks(
       const current = characters[nextRange - 1];
       const active = current && current.end > position ? current : undefined;
       const boundary = active?.end ?? characters[nextRange]?.start ?? offset + length * charBytes;
-      const end = Math.min(length, cursor + Math.max(1, Math.ceil((boundary - position) / charBytes)));
+      const end = Math.min(
+        length,
+        cursor + Math.max(1, Math.ceil((boundary - position) / charBytes))
+      );
       const bytes = source.subarray(cursor * charBytes, end * charBytes);
       const text = charBytes === 1 ? ANSI.decode(bytes) : decodeUnicode(bytes);
       const { style, picture } = characterProperties(active);
@@ -294,7 +336,10 @@ function* docBlocks(
       append(text.slice(start), style);
       cursor = end;
     }
-    ctx.onProgress?.({ stage: 'parsing', percent: 20 + Math.round((index + 1) / pieces.length * 75) });
+    ctx.onProgress?.({
+      stage: 'parsing',
+      percent: 20 + Math.round(((index + 1) / pieces.length) * 75),
+    });
   }
   if (runs.length) yield { kind: 'paragraph', runs };
 }
@@ -318,6 +363,11 @@ export class DocParser implements BookFormatParser {
     const paragraphs = readPropertyRanges(doc, fib.tableRecord(table, 13), true);
     const characters = readPropertyRanges(doc, fib.tableRecord(table, 12), false);
     const data = file.getStream('Data');
-    return saveWordBook(ctx, this.format, docBlocks(doc, data, pieces, paragraphs, characters, ctx), {});
+    return saveWordBook(
+      ctx,
+      this.format,
+      docBlocks(doc, data, pieces, paragraphs, characters, ctx),
+      {}
+    );
   }
 }

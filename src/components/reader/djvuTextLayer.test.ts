@@ -5,14 +5,18 @@ it('positions DjVu OCR at the scan coordinates and copies the original separator
   const canvasContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   const wrapper = document.createElement('div');
   document.body.append(wrapper);
-  const dispose = renderDjvuTextLayer(wrapper, { width: 100, height: 200, dpi: 300 }, {
-    plain: 'Hello  world\nNext line',
-    zones: [
-      { t: 'Hello', x: 10, y: 20, w: 20, h: 10 },
-      { t: 'world', x: 40, y: 20, w: 20, h: 10 },
-      { t: 'Next line', x: 10, y: 40, w: 50, h: 10 },
-    ],
-  });
+  const dispose = renderDjvuTextLayer(
+    wrapper,
+    { width: 100, height: 200, dpi: 300 },
+    {
+      plain: 'Hello  world\nNext line',
+      zones: [
+        { t: 'Hello', x: 10, y: 20, w: 20, h: 10 },
+        { t: 'world', x: 40, y: 20, w: 20, h: 10 },
+        { t: 'Next line', x: 10, y: 40, w: 50, h: 10 },
+      ],
+    }
+  );
   const selection = document.getSelection()!;
   try {
     const spans = wrapper.querySelectorAll<HTMLElement>('span');

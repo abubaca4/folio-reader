@@ -9,7 +9,7 @@ import type { MobileSettingsGroup } from './MobileSettingsMenu';
 export function mergeSettingsDraft(
   baseline: ReaderSettings,
   draft: ReaderSettings,
-  latest: ReaderSettings,
+  latest: ReaderSettings
 ): ReaderSettings {
   const isObject = (value: unknown): value is Record<string, unknown> =>
     Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -53,7 +53,16 @@ function snapNumber(value: number, min: number, max: number, step: number): numb
   return clampNumber(min + Math.round((value - min) / step) * step, min, max);
 }
 
-function NumberStepper({ labelId, min, max, step, value, onValue, disabled, ...attrs }: StepperProps) {
+function NumberStepper({
+  labelId,
+  min,
+  max,
+  step,
+  value,
+  onValue,
+  disabled,
+  ...attrs
+}: StepperProps) {
   const { t } = useI18n();
   const [text, setText] = useState(String(value));
   const editing = useRef(false);
@@ -73,7 +82,9 @@ function NumberStepper({ labelId, min, max, step, value, onValue, disabled, ...a
         aria-label={t('settings.mobileDecrease')}
         disabled={disabled || value <= min}
         onClick={() => move(-step)}
-      >−</button>
+      >
+        −
+      </button>
       <input
         class="text-input"
         type="number"
@@ -85,7 +96,9 @@ function NumberStepper({ labelId, min, max, step, value, onValue, disabled, ...a
         disabled={disabled}
         value={text}
         {...attrs}
-        onFocus={() => { editing.current = true; }}
+        onFocus={() => {
+          editing.current = true;
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();
         }}
@@ -93,13 +106,20 @@ function NumberStepper({ labelId, min, max, step, value, onValue, disabled, ...a
           const raw = event.currentTarget.value;
           setText(raw);
           const next = Number(raw);
-          if (raw && Number.isFinite(next) && Math.abs(next - snapNumber(next, min, max, step)) < 0.000001) {
+          if (
+            raw &&
+            Number.isFinite(next) &&
+            Math.abs(next - snapNumber(next, min, max, step)) < 0.000001
+          ) {
             onValue(next);
           }
         }}
         onBlur={() => {
           editing.current = false;
-          const next = text && Number.isFinite(Number(text)) ? snapNumber(Number(text), min, max, step) : value;
+          const next =
+            text && Number.isFinite(Number(text))
+              ? snapNumber(Number(text), min, max, step)
+              : value;
           setText(String(next));
           if (next !== value) onValue(next);
         }}
@@ -110,14 +130,20 @@ function NumberStepper({ labelId, min, max, step, value, onValue, disabled, ...a
         aria-label={t('settings.mobileIncrease')}
         disabled={disabled || value >= max}
         onClick={() => move(step)}
-      >+</button>
+      >
+        +
+      </button>
     </span>
   );
 }
 
 function VisualSlider({ labelId, min, max, step, value, onValue }: StepperProps) {
   const active = useRef<{
-    id: number; x: number; y: number; initial: number; direction: 'pending' | 'vertical' | 'horizontal';
+    id: number;
+    x: number;
+    y: number;
+    initial: number;
+    direction: 'pending' | 'vertical' | 'horizontal';
   } | null>(null);
   const adjustAt = (event: JSX.TargetedPointerEvent<HTMLDivElement>) => {
     const { left, width } = event.currentTarget.getBoundingClientRect();
@@ -146,7 +172,11 @@ function VisualSlider({ labelId, min, max, step, value, onValue }: StepperProps)
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
         active.current = {
-          id: event.pointerId, x: event.clientX, y: event.clientY, initial: value, direction: 'pending',
+          id: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          initial: value,
+          direction: 'pending',
         };
       }}
       onPointerMove={(event) => {
@@ -169,7 +199,10 @@ function VisualSlider({ labelId, min, max, step, value, onValue }: StepperProps)
         const drag = active.current;
         if (!drag || drag.id !== event.pointerId) return;
         active.current = null;
-        if (drag.direction === 'horizontal' || (drag.direction === 'pending' && event.pointerType === 'mouse')) {
+        if (
+          drag.direction === 'horizontal' ||
+          (drag.direction === 'pending' && event.pointerType === 'mouse')
+        ) {
           adjustAt(event);
         }
       }}
@@ -182,8 +215,13 @@ function VisualSlider({ labelId, min, max, step, value, onValue }: StepperProps)
         const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
         if (direction === undefined && event.key !== 'Home' && event.key !== 'End') return;
         event.preventDefault();
-        onValue(event.key === 'Home' ? min : event.key === 'End' ? max :
-          clampNumber(value + (direction ?? 0) * step, min, max));
+        onValue(
+          event.key === 'Home'
+            ? min
+            : event.key === 'End'
+              ? max
+              : clampNumber(value + (direction ?? 0) * step, min, max)
+        );
       }}
     />
   );
@@ -219,7 +257,12 @@ function fontStyle(font: FontStyleSettings, size: number): JSX.CSSProperties {
   };
 }
 
-export function MobileSettingsPreview({ group, settings, theme, viewportWidth }: {
+export function MobileSettingsPreview({
+  group,
+  settings,
+  theme,
+  viewportWidth,
+}: {
   group: MobileSettingsGroup;
   settings: ReaderSettings;
   theme: ThemeProfile;
@@ -227,20 +270,24 @@ export function MobileSettingsPreview({ group, settings, theme, viewportWidth }:
 }) {
   const { t } = useI18n();
   const [background, setBackground] = useState<string | null>(null);
-  const backgroundId = group === 'light' || group === 'dark' || group === 'themeMode'
-    ? theme.backgroundAssetId : undefined;
+  const backgroundId =
+    group === 'light' || group === 'dark' || group === 'themeMode'
+      ? theme.backgroundAssetId
+      : undefined;
   useEffect(() => {
     setBackground(null);
     if (!backgroundId) return;
     let active = true;
     let objectUrl: string | null = null;
-    void createBackgroundObjectUrl(backgroundId).then((url) => {
-      if (!active && url) URL.revokeObjectURL(url);
-      else {
-        objectUrl = url;
-        setBackground(url);
-      }
-    }).catch(() => {});
+    void createBackgroundObjectUrl(backgroundId)
+      .then((url) => {
+        if (!active && url) URL.revokeObjectURL(url);
+        else {
+          objectUrl = url;
+          setBackground(url);
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -249,7 +296,20 @@ export function MobileSettingsPreview({ group, settings, theme, viewportWidth }:
 
   const typography = settings.typography;
   const sizes = resolveReaderFontSizes(settings, viewportWidth);
-  if (!['body', 'heading', 'status', 'paragraphs', 'alignment', 'margins', 'desktopWidth', 'light', 'dark', 'themeMode'].includes(group)) {
+  if (
+    ![
+      'body',
+      'heading',
+      'status',
+      'paragraphs',
+      'alignment',
+      'margins',
+      'desktopWidth',
+      'light',
+      'dark',
+      'themeMode',
+    ].includes(group)
+  ) {
     return null;
   }
   const pageLayout = ['margins', 'paragraphs', 'alignment', 'desktopWidth'].includes(group);
@@ -262,32 +322,57 @@ export function MobileSettingsPreview({ group, settings, theme, viewportWidth }:
         color: theme.textColor,
         backgroundColor: theme.bgColor,
         borderColor: theme.borderColor,
-        padding: pageLayout ? `${Math.min(settings.marginVerticalPx, 24)}px ${Math.min(settings.marginHorizontalPx, 48)}px` : undefined,
+        padding: pageLayout
+          ? `${Math.min(settings.marginVerticalPx, 24)}px ${Math.min(settings.marginHorizontalPx, 48)}px`
+          : undefined,
         maxWidth: group === 'desktopWidth' ? `${settings.desktopMaxWidthPx / 2}px` : undefined,
       }}
     >
-      {background && <span aria-hidden="true" class="settings-preview-background" style={{
-        backgroundImage: `url(${background})`, opacity: theme.backgroundOpacity,
-      }} />}
+      {background && (
+        <span
+          aria-hidden="true"
+          class="settings-preview-background"
+          style={{
+            backgroundImage: `url(${background})`,
+            opacity: theme.backgroundOpacity,
+          }}
+        />
+      )}
       {group === 'heading' ? (
-        <strong style={fontStyle(typography.heading, sizes.heading.size)}>{t('settings.mobilePreviewHeading')}</strong>
+        <strong style={fontStyle(typography.heading, sizes.heading.size)}>
+          {t('settings.mobilePreviewHeading')}
+        </strong>
       ) : group === 'status' ? (
-        <span style={{
-          ...fontStyle(typography.statusAndNotes, sizes.status.size),
-          color: theme.statusTextColor,
-          backgroundColor: theme.statusBgColor,
-        }}>{t('settings.mobilePreviewNote')}</span>
+        <span
+          style={{
+            ...fontStyle(typography.statusAndNotes, sizes.status.size),
+            color: theme.statusTextColor,
+            backgroundColor: theme.statusBgColor,
+          }}
+        >
+          {t('settings.mobilePreviewNote')}
+        </span>
       ) : (
-        <div style={{
-          ...fontStyle(typography.body, sizes.body.size),
-          textAlign: typography.textAlign,
-          hyphens: typography.hyphenation ? 'auto' : 'none',
-        }}>
-          <p style={{
-            textIndent: `${typography.paragraphIndentEm}em`,
-            marginBottom: pageLayout ? `${typography.paragraphSpacing}em` : 0,
-          }}>{t('settings.mobilePreviewText')}</p>
-          {pageLayout && <p style={{ textIndent: `${typography.paragraphIndentEm}em` }}>{t('settings.mobilePreviewSecond')}</p>}
+        <div
+          style={{
+            ...fontStyle(typography.body, sizes.body.size),
+            textAlign: typography.textAlign,
+            hyphens: typography.hyphenation ? 'auto' : 'none',
+          }}
+        >
+          <p
+            style={{
+              textIndent: `${typography.paragraphIndentEm}em`,
+              marginBottom: pageLayout ? `${typography.paragraphSpacing}em` : 0,
+            }}
+          >
+            {t('settings.mobilePreviewText')}
+          </p>
+          {pageLayout && (
+            <p style={{ textIndent: `${typography.paragraphIndentEm}em` }}>
+              {t('settings.mobilePreviewSecond')}
+            </p>
+          )}
         </div>
       )}
     </figure>

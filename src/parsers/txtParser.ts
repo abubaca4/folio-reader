@@ -30,11 +30,22 @@ export class TxtParser implements BookFormatParser {
   }
 
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    const { blob, pathHash, relativePath, fileName, fileSize, opfsKey, archiveInnerPath, zipCodepage } = ctx;
+    const {
+      blob,
+      pathHash,
+      relativePath,
+      fileName,
+      fileSize,
+      opfsKey,
+      archiveInnerPath,
+      zipCodepage,
+    } = ctx;
     let encoding = ctx.textEncoding;
     if (!encoding) {
       const { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } = await import('./textEncoding');
-      encoding = detectTextEncoding(new Uint8Array(await blob.slice(0, TEXT_ENCODING_SAMPLE_BYTES).arrayBuffer()));
+      encoding = detectTextEncoding(
+        new Uint8Array(await blob.slice(0, TEXT_ENCODING_SAMPLE_BYTES).arrayBuffer())
+      );
     }
     const decoder = new TextDecoder(encoding);
     const chapterWeights: number[] = [];

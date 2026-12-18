@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { CloudIcon, DropboxIcon, FolderIcon, LocalFileIcon, MoreVerticalIcon, WebDavServerIcon } from '@/components/icons';
+import {
+  CloudIcon,
+  DropboxIcon,
+  FolderIcon,
+  LocalFileIcon,
+  MoreVerticalIcon,
+  WebDavServerIcon,
+} from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { getPlatform } from '@/platform';
 import type { CloudConnectionConfig } from '@/storage/connectionStore';
 import { getFolioDB } from '@/storage/db';
-import { normalizeRelativePosixPath, parseSourceUri, stripLocalCloudCachePrefix } from '@/storage/providers';
+import {
+  normalizeRelativePosixPath,
+  parseSourceUri,
+  stripLocalCloudCachePrefix,
+} from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
 
 interface Source {
@@ -33,9 +44,10 @@ function buildTree(books: BookMetadata[]) {
       key: JSON.stringify([type, uri?.accountLabel ?? '', book.sourceId ?? '']),
       connectionId: book.sourceId,
     };
-    const relativePath = type === 'local'
-      ? normalizeRelativePosixPath(book.relativePath).replace(/^local\//, '')
-      : stripLocalCloudCachePrefix(uri?.relativePath ?? book.relativePath);
+    const relativePath =
+      type === 'local'
+        ? normalizeRelativePosixPath(book.relativePath).replace(/^local\//, '')
+        : stripLocalCloudCachePrefix(uri?.relativePath ?? book.relativePath);
     let folder = root;
     folder.sources.set(source.key, source);
     for (const name of relativePath.split('::')[0]!.split('/').slice(0, -1)) {
@@ -58,9 +70,13 @@ async function findAvailable(books: BookMetadata[], signal: AbortSignal): Promis
   // Bound concurrent OPFS handles. Legacy text imports may contain only derived chapters.
   for (let index = 0; index < books.length && !signal.aborted; index += 12) {
     const batch = books.slice(index, index + 12);
-    const present = await Promise.all(batch.map(async book => book.opfsKey
-      ? fileStore.exists(book.opfsKey).catch(() => false)
-      : Boolean(await (await getFolioDB()).count('chapters', [book.pathHash, 0]))));
+    const present = await Promise.all(
+      batch.map(async (book) =>
+        book.opfsKey
+          ? fileStore.exists(book.opfsKey).catch(() => false)
+          : Boolean(await (await getFolioDB()).count('chapters', [book.pathHash, 0]))
+      )
+    );
     available.push(...batch.filter((_, itemIndex) => present[itemIndex]));
   }
   return available;
@@ -76,36 +92,61 @@ interface Props {
   onReady: () => void;
 }
 
-export function CachedBooksView({ books, connections, path, onNavigate, onOpen, onActions, onReady }: Props) {
+export function CachedBooksView({
+  books,
+  connections,
+  path,
+  onNavigate,
+  onOpen,
+  onActions,
+  onReady,
+}: Props) {
   const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<{ books: BookMetadata[]; available: BookMetadata[] }>();
   const [limit, setLimit] = useState(BATCH);
   useEffect(() => setLimit(BATCH), [path]);
   useEffect(() => {
     const controller = new AbortController();
-    void findAvailable(books, controller.signal).then(available => {
-      if (!controller.signal.aborted) setSnapshot({ books, available });
-    }).catch(() => {
-      if (!controller.signal.aborted) setSnapshot({ books, available: [] });
-    });
+    void findAvailable(books, controller.signal)
+      .then((available) => {
+        if (!controller.signal.aborted) setSnapshot({ books, available });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSnapshot({ books, available: [] });
+      });
     return () => controller.abort();
   }, [books]);
   const ready = snapshot?.books === books;
-  useEffect(() => { if (ready) onReady(); }, [ready, onReady]);
+  useEffect(() => {
+    if (ready) onReady();
+  }, [ready, onReady]);
   const root = useMemo(() => buildTree(snapshot?.available ?? []), [snapshot]);
   const parts = path.split('/').filter(Boolean);
   let folder = root;
   for (const name of parts) folder = folder.children.get(name) ?? makeFolder();
   const names = [...folder.children.keys()].sort(compare);
-  const files = [...folder.files].sort((a, b) => compare(a.book.title, b.book.title) ||
-    compare(a.source.key, b.source.key) || compare(a.book.pathHash, b.book.pathHash));
+  const files = [...folder.files].sort(
+    (a, b) =>
+      compare(a.book.title, b.book.title) ||
+      compare(a.source.key, b.source.key) ||
+      compare(a.book.pathHash, b.book.pathHash)
+  );
   const labels = new Map<string, string>();
   const groups = new Map<string, Source[]>();
   for (const source of folder.sources.values()) {
-    const display = connections.find(item => item.sourceId === source.connectionId)?.displayName.trim();
-    const provider = source.type === 'webdav' ? 'WebDAV' : source.type === 'onedrive' ? 'OneDrive'
-      : source.type === 'dropbox' ? 'Dropbox' : source.type === 'local' ? t('library.sourceLocalBadge')
-        : t('library.sourceCloudBadge');
+    const display = connections
+      .find((item) => item.sourceId === source.connectionId)
+      ?.displayName.trim();
+    const provider =
+      source.type === 'webdav'
+        ? 'WebDAV'
+        : source.type === 'onedrive'
+          ? 'OneDrive'
+          : source.type === 'dropbox'
+            ? 'Dropbox'
+            : source.type === 'local'
+              ? t('library.sourceLocalBadge')
+              : t('library.sourceCloudBadge');
     const name = display && !/[:/\\@]/.test(display) ? display : provider;
     const group = groups.get(name) ?? [];
     group.push(source);
@@ -113,61 +154,115 @@ export function CachedBooksView({ books, connections, path, onNavigate, onOpen, 
   }
   for (const [name, group] of groups) {
     group.sort((a, b) => compare(a.key, b.key));
-    group.forEach((source, index) => labels.set(source.key, group.length === 1
-      ? name : t('library.cachedSourceNumber', { name, number: index + 1 })));
+    group.forEach((source, index) =>
+      labels.set(
+        source.key,
+        group.length === 1 ? name : t('library.cachedSourceNumber', { name, number: index + 1 })
+      )
+    );
   }
   const renderSource = (source: Source) => {
-    const Icon = source.type === 'webdav' ? WebDavServerIcon : source.type === 'dropbox' ? DropboxIcon
-      : source.type === 'local' ? LocalFileIcon : CloudIcon;
-    return <span class="cached-book-source"><Icon className="ui-icon" />{labels.get(source.key)}</span>;
+    const Icon =
+      source.type === 'webdav'
+        ? WebDavServerIcon
+        : source.type === 'dropbox'
+          ? DropboxIcon
+          : source.type === 'local'
+            ? LocalFileIcon
+            : CloudIcon;
+    return (
+      <span class="cached-book-source">
+        <Icon className="ui-icon" />
+        {labels.get(source.key)}
+      </span>
+    );
   };
   return (
-    <section class="card cached-books-view" aria-labelledby="cached-books-heading" data-testid="cached-books-view">
+    <section
+      class="card cached-books-view"
+      aria-labelledby="cached-books-heading"
+      data-testid="cached-books-view"
+    >
       <header class="cached-books-header">
-        <button type="button" class="nav-btn" data-testid="cached-folder-up"
+        <button
+          type="button"
+          class="nav-btn"
+          data-testid="cached-folder-up"
           onClick={() => onNavigate(parts.length ? parts.slice(0, -1).join('/') : null)}
-        >← {t('library.back')}</button>
+        >
+          ← {t('library.back')}
+        </button>
         <h1 id="cached-books-heading">{t('library.cachedBooksView')}</h1>
         {folder.sources.size === 1 && renderSource(folder.sources.values().next().value!)}
       </header>
       {parts.length > 0 && (
         <nav class="cloud-breadcrumbs" aria-label={t('library.cachedBookFolders')}>
-          <button type="button" class="cloud-crumb-btn" onClick={() => onNavigate('')}>{t('library.cachedBooksView')}</button>
+          <button type="button" class="cloud-crumb-btn" onClick={() => onNavigate('')}>
+            {t('library.cachedBooksView')}
+          </button>
           {parts.map((part, index) => (
-            <button key={index} type="button" class="cloud-crumb-btn"
+            <button
+              key={index}
+              type="button"
+              class="cloud-crumb-btn"
               aria-current={index === parts.length - 1 ? 'location' : undefined}
               onClick={() => onNavigate(parts.slice(0, index + 1).join('/'))}
-            >{part}</button>
+            >
+              {part}
+            </button>
           ))}
         </nav>
       )}
       {!ready && !snapshot && <p role="status">{t('common.loading')}</p>}
-      {ready && names.length + files.length === 0 && <p class="muted">{t('library.emptyCachedBooks')}</p>}
+      {ready && names.length + files.length === 0 && (
+        <p class="muted">{t('library.emptyCachedBooks')}</p>
+      )}
       {names.length + files.length > 0 && (
         <ul class="book-list">
-          {names.slice(0, limit).map(name => (
+          {names.slice(0, limit).map((name) => (
             <li key={name}>
-              <button type="button" class="nav-btn cached-folder-button" data-testid="cached-folder"
+              <button
+                type="button"
+                class="nav-btn cached-folder-button"
+                data-testid="cached-folder"
                 onClick={() => onNavigate(path ? path + '/' + name : name)}
-              ><FolderIcon className="ui-icon" />{name}</button>
+              >
+                <FolderIcon className="ui-icon" />
+                {name}
+              </button>
             </li>
           ))}
           {files.slice(0, Math.max(0, limit - names.length)).map(({ book, source }) => (
-            <li class="book-row cached-file-row" key={book.pathHash} data-testid={'cached-file-' + book.pathHash}>
-              <button type="button" class="recent-book-open" title={book.title} onClick={() => onOpen(book)}>
+            <li
+              class="book-row cached-file-row"
+              key={book.pathHash}
+              data-testid={'cached-file-' + book.pathHash}
+            >
+              <button
+                type="button"
+                class="recent-book-open"
+                title={book.title}
+                onClick={() => onOpen(book)}
+              >
                 <span class="book-row-title">{book.title}</span>
                 {book.fileName !== book.title && <span class="book-row-meta">{book.fileName}</span>}
                 {folder.sources.size > 1 && renderSource(source)}
               </button>
-              <button type="button" class="nav-btn icon-only-btn" aria-haspopup="dialog"
-                aria-label={t('library.bookActionsMenu')} onClick={() => onActions(book)}
-              ><MoreVerticalIcon className="ui-icon" /></button>
+              <button
+                type="button"
+                class="nav-btn icon-only-btn"
+                aria-haspopup="dialog"
+                aria-label={t('library.bookActionsMenu')}
+                onClick={() => onActions(book)}
+              >
+                <MoreVerticalIcon className="ui-icon" />
+              </button>
             </li>
           ))}
         </ul>
       )}
       {limit < names.length + files.length && (
-        <button type="button" class="nav-btn" onClick={() => setLimit(value => value + BATCH)}>
+        <button type="button" class="nav-btn" onClick={() => setLimit((value) => value + BATCH)}>
           {t('library.cachedShowMore')}
         </button>
       )}

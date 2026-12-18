@@ -1,7 +1,14 @@
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import { isQuotaExceededError } from '@/storage/cacheManager';
-import { deleteBookContentData, deleteChaptersFrom, getBookMetadata, getBookState, getFolioDB, putBookMetadata } from '@/storage/db';
+import {
+  deleteBookContentData,
+  deleteChaptersFrom,
+  getBookMetadata,
+  getBookState,
+  getFolioDB,
+  putBookMetadata,
+} from '@/storage/db';
 import { computeSampledContentHash } from '@/sync/bookIdentity';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
@@ -59,20 +66,33 @@ async function preserveExistingMetadataAndCleanChapters(
     remoteLastModified: existing.remoteLastModified,
   };
   if (stagedTextKey) {
-    const sameSource = existing.opfsKey === metadata.opfsKey ||
-      (existing.contentHash === metadata.contentHash && existing.textEncodingFingerprint === metadata.textEncodingFingerprint);
+    const sameSource =
+      existing.opfsKey === metadata.opfsKey ||
+      (existing.contentHash === metadata.contentHash &&
+        existing.textEncodingFingerprint === metadata.textEncodingFingerprint);
     const changingDecoder = sameSource && existing.textEncoding !== merged.textEncoding;
     const state = changingDecoder ? await getBookState(merged.pathHash) : undefined;
     const originalState = JSON.stringify(state);
-    const remapped = state && await (await import('./textEncodingAnchors')).remapTextAnchors(source, existing, merged, state);
+    const remapped =
+      state &&
+      (await (
+        await import('./textEncodingAnchors')
+      ).remapTextAnchors(source, existing, merged, state));
     const db = await getFolioDB();
     const tx = db.transaction(['chapters', 'books', 'states'], 'readwrite');
     const current = await tx.objectStore('books').get(merged.pathHash);
-    if (!current || current.opfsKey !== existing.opfsKey || current.textEncodingUpdatedAt !== existing.textEncodingUpdatedAt) {
+    if (
+      !current ||
+      current.opfsKey !== existing.opfsKey ||
+      current.textEncodingUpdatedAt !== existing.textEncodingUpdatedAt
+    ) {
       await tx.done;
       throw new DOMException('Cached book changed', 'AbortError');
     }
-    if (changingDecoder && JSON.stringify(await tx.objectStore('states').get(merged.pathHash)) !== originalState) {
+    if (
+      changingDecoder &&
+      JSON.stringify(await tx.objectStore('states').get(merged.pathHash)) !== originalState
+    ) {
       await tx.done;
       throw new Error('Reading position changed during encoding conversion');
     }
@@ -109,15 +129,28 @@ export async function ingestFromOpfs(
   let parsedPath = req.relativePath;
   let stagedTextKey: string | undefined;
   try {
-    return await ingest(req, fileStore, (path) => { parsedPath = path; }, (existing) => {
-      if (req.encodingAction && (!existing || existing.opfsKey !== req.opfsKey || existing.format !== 'txt')) {
-        throw new DOMException('Cached book changed', 'AbortError');
+    return await ingest(
+      req,
+      fileStore,
+      (path) => {
+        parsedPath = path;
+      },
+      (existing) => {
+        if (
+          req.encodingAction &&
+          (!existing || existing.opfsKey !== req.opfsKey || existing.format !== 'txt')
+        ) {
+          throw new DOMException('Cached book changed', 'AbortError');
+        }
+        if (
+          existing?.format === 'txt' &&
+          (req.encodingAction || existing.opfsKey !== req.opfsKey)
+        ) {
+          stagedTextKey = `staged:${existing.pathHash}:${crypto.randomUUID()}`;
+        }
+        return stagedTextKey;
       }
-      if (existing?.format === 'txt' && (req.encodingAction || existing.opfsKey !== req.opfsKey)) {
-        stagedTextKey = `staged:${existing.pathHash}:${crypto.randomUUID()}`;
-      }
-      return stagedTextKey;
-    });
+    );
   } catch (error) {
     if (req.encodingAction) {
       if (stagedTextKey) await deleteChaptersFrom(stagedTextKey, 0);
@@ -143,17 +176,22 @@ export async function ingestFromOpfs(
 
 function pdfPasswordRequester(
   req: IngestRequest
-): ((incorrect: boolean, fileName: string, pathHash: string) => Promise<string | null>) | undefined {
+):
+  | ((incorrect: boolean, fileName: string, pathHash: string) => Promise<string | null>)
+  | undefined {
   const port = req.pdfPasswordPort;
   if (!port) return undefined;
-  return (incorrect, fileName, pathHash) => new Promise<string | null>((resolve) => {
-    port.onmessage = event => resolve(typeof event.data === 'string' ? event.data : null);
-    port.postMessage({ incorrect, fileName, pathHash });
-  });
+  return (incorrect, fileName, pathHash) =>
+    new Promise<string | null>((resolve) => {
+      port.onmessage = (event) => resolve(typeof event.data === 'string' ? event.data : null);
+      port.postMessage({ incorrect, fileName, pathHash });
+    });
 }
 
 async function ingest(
-  req: IngestRequest, fileStore: LocalFileStore, selectPath: (path: string) => void,
+  req: IngestRequest,
+  fileStore: LocalFileStore,
+  selectPath: (path: string) => void,
   stageText: (existing?: BookMetadata) => string | undefined
 ): Promise<IngestResult> {
   const requestPdfPassword = pdfPasswordRequester(req);
@@ -220,7 +258,8 @@ async function ingest(
       stagedTextKey,
       pdfPassword: req.pdfPassword,
       requestPdfPassword,
-      ...(chosen.format === 'txt' && await chooseEncoding(req, extractedBlob, chosen.fileName, existing)),
+      ...(chosen.format === 'txt' &&
+        (await chooseEncoding(req, extractedBlob, chosen.fileName, existing))),
       pathHash,
       relativePath: virtualPath,
       fileName: chosen.fileName,
@@ -237,7 +276,13 @@ async function ingest(
     }
     return {
       kind: 'book',
-      metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing, fileStore, extractedBlob, stagedTextKey),
+      metadata: await preserveExistingMetadataAndCleanChapters(
+        metadata,
+        existing,
+        fileStore,
+        extractedBlob,
+        stagedTextKey
+      ),
     };
   }
 
@@ -255,7 +300,7 @@ async function ingest(
     stagedTextKey,
     pdfPassword: req.pdfPassword,
     requestPdfPassword,
-    ...(parser.format === 'txt' && await chooseEncoding(req, rawBlob, req.fileName, existing)),
+    ...(parser.format === 'txt' && (await chooseEncoding(req, rawBlob, req.fileName, existing))),
     pathHash,
     relativePath: req.relativePath,
     fileName: req.fileName,
@@ -267,6 +312,12 @@ async function ingest(
 
   return {
     kind: 'book',
-    metadata: await preserveExistingMetadataAndCleanChapters(metadata, existing, fileStore, rawBlob, stagedTextKey),
+    metadata: await preserveExistingMetadataAndCleanChapters(
+      metadata,
+      existing,
+      fileStore,
+      rawBlob,
+      stagedTextKey
+    ),
   };
 }

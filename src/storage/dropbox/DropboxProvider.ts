@@ -236,8 +236,7 @@ function createMemoryStorage(): DropboxKeyValueStorage {
 
 function getDefaultStorage(kind: 'local' | 'session'): DropboxKeyValueStorage {
   try {
-    const candidate =
-      kind === 'session' ? globalThis.sessionStorage : globalThis.localStorage;
+    const candidate = kind === 'session' ? globalThis.sessionStorage : globalThis.localStorage;
     if (
       candidate &&
       typeof candidate.getItem === 'function' &&
@@ -273,10 +272,7 @@ function toBase64Url(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]!);
   }
-  const b64 =
-    typeof btoa === 'function'
-      ? btoa(binary)
-      : Buffer.from(bytes).toString('base64');
+  const b64 = typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
   return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
@@ -372,7 +368,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     this.displayName = options.displayName?.trim() || 'Dropbox';
     this.appKey = (options.appKey ?? DEFAULT_DROPBOX_APP_KEY).trim();
     this.booksSubfolder = normalizeRelativePosixPath(options.booksSubfolder ?? '');
-    this.syncFolder = normalizeRelativePosixPath(options.syncFolder ?? DEFAULT_SYNC_DIR) || DEFAULT_SYNC_DIR;
+    this.syncFolder =
+      normalizeRelativePosixPath(options.syncFolder ?? DEFAULT_SYNC_DIR) || DEFAULT_SYNC_DIR;
     this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
     this.tokenStorage = options.tokenStorage ?? getDefaultStorage('local');
     this.pkceStorage = options.pkceStorage ?? getDefaultStorage('session');
@@ -381,8 +378,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     this.now = options.now ?? (() => Date.now());
     this.uploadSessionThresholdBytes =
       options.uploadSessionThresholdBytes ?? DEFAULT_DROPBOX_SIMPLE_UPLOAD_LIMIT_BYTES;
-    this.uploadChunkSizeBytes =
-      options.uploadChunkSizeBytes ?? DEFAULT_DROPBOX_SESSION_CHUNK_BYTES;
+    this.uploadChunkSizeBytes = options.uploadChunkSizeBytes ?? DEFAULT_DROPBOX_SESSION_CHUNK_BYTES;
   }
 
   private get tokenStorageKey(): string {
@@ -583,7 +579,9 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       window.location.assign(url);
       return;
     }
-    throw new Error('Dropbox interactive OAuth redirect requires a browser window or onAuthorizeRedirect');
+    throw new Error(
+      'Dropbox interactive OAuth redirect requires a browser window or onAuthorizeRedirect'
+    );
   }
 
   /**
@@ -665,7 +663,12 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     const expiresInSec = typeof data.expires_in === 'number' ? data.expires_in : 14_400;
     const accountId = data.account_id?.trim();
     if (!accountId) {
-      throw new DropboxApiError('Dropbox OAuth response has no account ID', 400, undefined, 'AUTH_EXPIRED');
+      throw new DropboxApiError(
+        'Dropbox OAuth response has no account ID',
+        400,
+        undefined,
+        'AUTH_EXPIRED'
+      );
     }
     return {
       accessToken: data.access_token,
@@ -728,7 +731,12 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
       const data = (await response.json()) as DropboxTokenResponse;
       if (current.accountId && data.account_id && current.accountId !== data.account_id) {
-        throw new DropboxApiError('Dropbox token refresh changed accounts', 401, undefined, 'AUTH_EXPIRED');
+        throw new DropboxApiError(
+          'Dropbox token refresh changed accounts',
+          401,
+          undefined,
+          'AUTH_EXPIRED'
+        );
       }
       const expiresInSec = typeof data.expires_in === 'number' ? data.expires_in : 14_400;
       const updated: DropboxAuthTokens = {
@@ -773,7 +781,12 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   private async ensureValidAccessToken(): Promise<string> {
     const tokens = this.readTokens();
     if (!tokens) {
-      throw new DropboxApiError('Dropbox account is not authenticated', 401, undefined, 'AUTH_EXPIRED');
+      throw new DropboxApiError(
+        'Dropbox account is not authenticated',
+        401,
+        undefined,
+        'AUTH_EXPIRED'
+      );
     }
     if (tokens.expiresAt <= this.now() + TOKEN_EXPIRY_SKEW_MS) {
       if (!tokens.refreshToken) {
@@ -888,7 +901,9 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     const mapped = mapDropboxErrorCode(response.status, summary, tags);
     const code = mapped === 'UNKNOWN' && defaultCode ? defaultCode : mapped;
     const rawDetail = rawText || summary || `HTTP ${response.status}`;
-    const msg = summary ? `${fallbackMessage}: ${summary}` : `${fallbackMessage} (${response.status})`;
+    const msg = summary
+      ? `${fallbackMessage}: ${summary}`
+      : `${fallbackMessage} (${response.status})`;
     return new DropboxApiError(msg, response.status, summary, code, rawDetail);
   }
 
@@ -956,9 +971,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   private async collectListFolderEntries(
     apiPath: string
-  ): Promise<
-    { ok: true; entries: DropboxMetadataItem[] } | { ok: false; err: DropboxApiError }
-  > {
+  ): Promise<{ ok: true; entries: DropboxMetadataItem[] } | { ok: false; err: DropboxApiError }> {
     const items: DropboxMetadataItem[] = [];
     const firstRes = await this.apiRpcNoThrow<DropboxListFolderResponse>('/files/list_folder', {
       path: apiPath,
@@ -1009,7 +1022,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       return;
     }
 
-    const err = await this.buildApiError(response, `Dropbox create_folder_v2 failed for ${normalized}`);
+    const err = await this.buildApiError(
+      response,
+      `Dropbox create_folder_v2 failed for ${normalized}`
+    );
     if (response.status === 409 && err.code === 'CONFLICT') {
       this.ensuredFolders.add(normalized);
       return;
@@ -1337,7 +1353,12 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
         }
         const json = (await startResp.json()) as { session_id?: string };
         if (!json.session_id) {
-          throw new DropboxApiError('Missing Dropbox upload session_id', 500, undefined, 'SERVER_ERROR');
+          throw new DropboxApiError(
+            'Missing Dropbox upload session_id',
+            500,
+            undefined,
+            'SERVER_ERROR'
+          );
         }
         sessionId = json.session_id;
         offset = end;
@@ -1364,7 +1385,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
             })
           );
           if (!finishOnlyResp.ok) {
-            const err = await this.buildApiError(finishOnlyResp, 'Dropbox upload_session/finish failed');
+            const err = await this.buildApiError(
+              finishOnlyResp,
+              'Dropbox upload_session/finish failed'
+            );
             this.throwLoggedError(err, 'upload_session/finish');
           }
         }
@@ -1385,7 +1409,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
           })
         );
         if (!appendResp.ok) {
-          const err = await this.buildApiError(appendResp, 'Dropbox upload_session/append_v2 failed');
+          const err = await this.buildApiError(
+            appendResp,
+            'Dropbox upload_session/append_v2 failed'
+          );
           this.throwLoggedError(err, 'upload_session/append_v2');
         }
         offset = end;
@@ -1540,8 +1567,17 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     if (!response.ok) {
       const err = await this.buildApiError(response, `Dropbox ${operation} failed for ${apiPath}`);
       if (mode !== 'overwrite' && err.code === 'CONFLICT') throw err;
-      if ((typeof mode === 'object' && err.code === 'NOT_FOUND') || (mode !== 'overwrite' && response.status === 412)) {
-        throw new DropboxApiError(err.message, response.status, err.summary, 'CONFLICT', err.rawDetail);
+      if (
+        (typeof mode === 'object' && err.code === 'NOT_FOUND') ||
+        (mode !== 'overwrite' && response.status === 412)
+      ) {
+        throw new DropboxApiError(
+          err.message,
+          response.status,
+          err.summary,
+          'CONFLICT',
+          err.rawDetail
+        );
       }
       this.throwLoggedError(err, operation);
     }
@@ -1571,9 +1607,9 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       );
       const hasUnifiedConfig = Boolean(
         syncFolderRes?.ok &&
-          syncFolderRes.entries.some(
-            (item) => item['.tag'] === 'file' && item.name.toLowerCase() === 'cloud-config.json'
-          )
+        syncFolderRes.entries.some(
+          (item) => item['.tag'] === 'file' && item.name.toLowerCase() === 'cloud-config.json'
+        )
       );
       if (hasUnifiedConfig) {
         const bytes = await this.readRawApiPath(
@@ -1617,22 +1653,34 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
   }
 
   async readVersionedSyncFile(path: string) {
-    const response = await this.downloadRawApiPath(this.toSyncApiPath(path), 'readVersionedSyncFile');
+    const response = await this.downloadRawApiPath(
+      this.toSyncApiPath(path),
+      'readVersionedSyncFile'
+    );
     if (!response) return { data: null, version: null };
     let rev: unknown;
     try {
       rev = JSON.parse(response.headers.get('Dropbox-API-Result') ?? 'null')?.rev;
-    } catch { /* Missing or malformed metadata cannot authorize an update. */ }
+    } catch {
+      /* Missing or malformed metadata cannot authorize an update. */
+    }
     if (typeof rev !== 'string' || !rev.trim()) {
-      throw new DropboxApiError('Missing revision in Dropbox-API-Result on download', response.status);
+      throw new DropboxApiError(
+        'Missing revision in Dropbox-API-Result on download',
+        response.status
+      );
     }
     return { data: new Uint8Array(await response.arrayBuffer()), version: rev };
   }
 
   async writeVersionedSyncFile(
-    path: string, data: Uint8Array, expectedVersion: string | null, _contentType?: string
+    path: string,
+    data: Uint8Array,
+    expectedVersion: string | null,
+    _contentType?: string
   ): Promise<void> {
-    const mode = expectedVersion === null ? 'add' : { '.tag': 'update' as const, update: expectedVersion };
+    const mode =
+      expectedVersion === null ? 'add' : { '.tag': 'update' as const, update: expectedVersion };
     await this.writeRawApiPath(this.toSyncApiPath(path), data, 'writeVersionedSyncFile', mode);
   }
 
@@ -1687,7 +1735,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     );
 
     if (!response.ok) {
-      const err = await this.buildApiError(response, `Dropbox deleteSyncFile failed for ${relativePath}`);
+      const err = await this.buildApiError(
+        response,
+        `Dropbox deleteSyncFile failed for ${relativePath}`
+      );
       if (response.status === 409 && isNotFoundSummary(err.summary)) {
         return;
       }

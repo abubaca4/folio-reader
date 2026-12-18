@@ -18,11 +18,7 @@ import {
   updateReaderSettings,
 } from '@/storage/settingsStore';
 import type { ProgressIndexEntry } from '@/sync/bookIdentity';
-import {
-  balanceSettingsColumns,
-  SETTINGS_CARD_IDS,
-  SettingsView,
-} from './SettingsView';
+import { balanceSettingsColumns, SETTINGS_CARD_IDS, SettingsView } from './SettingsView';
 
 afterEach(async () => {
   await clearFolioDBDataForTests();
@@ -35,9 +31,10 @@ it('keeps typography changes on cancellation and resets only after confirmation'
   resetAllSettingsToDefaults();
   const before = loadDeviceSettings().desktopBodySizePx;
   saveDeviceSettings({ ...loadDeviceSettings(), desktopBodySizePx: 34 });
-  const click = (id: string) => act(() => {
-    host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click();
-  });
+  const click = (id: string) =>
+    act(() => {
+      host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click();
+    });
   try {
     await act(() => render(h(SettingsView, {}), host));
     await click('reset-all-typography');
@@ -66,21 +63,26 @@ it('shows and edits all three font sizes in the active viewport profile', async 
   const desktopSizes = { desktopBodySizePx: 42, desktopHeadingSizePx: 47, desktopStatusSizePx: 28 };
   saveDeviceSettings({ ...loadDeviceSettings(), ...desktopSizes });
   const groups = ['body', 'heading', 'status'] as const;
-  const slider = (group: typeof groups[number]) =>
+  const slider = (group: (typeof groups)[number]) =>
     host.querySelector<HTMLInputElement>(`[data-testid="${group}-font-size"]`)!;
   const click = async (element: HTMLElement) => {
-    await act(() => { element.click(); });
+    await act(() => {
+      element.click();
+    });
   };
-  const selectMobileFont = async (group: typeof groups[number]) => {
+  const selectMobileFont = async (group: (typeof groups)[number]) => {
     if (slider(group)) return;
-    if (host.querySelector('[data-testid="settings-mobile-back"]') && !host.querySelector('#settings-group-body')) {
+    if (
+      host.querySelector('[data-testid="settings-mobile-back"]') &&
+      !host.querySelector('#settings-group-body')
+    ) {
       await click(host.querySelector<HTMLButtonElement>('[data-testid="settings-mobile-back"]')!);
     }
     const text = host.querySelector<HTMLButtonElement>('#settings-section-text');
     if (text) await click(text);
     await click(host.querySelector<HTMLButtonElement>(`#settings-group-${group}`)!);
   };
-  const readSize = (group: typeof groups[number]) => {
+  const readSize = (group: (typeof groups)[number]) => {
     const { min, max, value } = slider(group);
     return [Number(min), Number(max), Number(value)];
   };
@@ -93,10 +95,12 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     }
     return sizes;
   };
-  const setSize = async (group: typeof groups[number], value: number) => {
+  const setSize = async (group: (typeof groups)[number], value: number) => {
     const input = slider(group);
     input.value = String(value);
-    await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(() => {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     const apply = host.querySelector<HTMLButtonElement>('[data-testid="settings-draft-apply"]');
     if (apply) await click(apply);
   };
@@ -104,7 +108,11 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     resize(390);
     await act(() => render(h(SettingsView, {}), host));
     expect(host.querySelector('input[type=range]')).toBeNull();
-    expect(await readMobileSizes()).toEqual([[12, 35, 18], [14, 23, 22], [10, 26, 12]]);
+    expect(await readMobileSizes()).toEqual([
+      [12, 35, 18],
+      [14, 23, 22],
+      [10, 26, 12],
+    ]);
     await selectMobileFont('body');
     await setSize('body', 34);
     await selectMobileFont('heading');
@@ -116,11 +124,21 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     expect(loadDeviceSettings()).toMatchObject({ ...mobileSizes, ...desktopSizes });
 
     await act(() => resize(320));
-    expect(await readMobileSizes()).toEqual([[12, 29, 29], [14, 37, 37], [10, 22, 22]]);
+    expect(await readMobileSizes()).toEqual([
+      [12, 29, 29],
+      [14, 37, 37],
+      [10, 22, 22],
+    ]);
     expect(loadDeviceSettings()).toMatchObject(mobileSizes);
 
     await act(() => resize(768));
-    await vi.waitFor(() => expect(readDesktopSizes()).toEqual([[12, 56, 42], [14, 64, 47], [10, 32, 28]]));
+    await vi.waitFor(() =>
+      expect(readDesktopSizes()).toEqual([
+        [12, 56, 42],
+        [14, 64, 47],
+        [10, 32, 28],
+      ])
+    );
     await setSize('body', 53);
     await setSize('heading', 62);
     await setSize('status', 31);
@@ -132,7 +150,11 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     });
 
     await act(() => resize(390));
-    expect(await readMobileSizes()).toEqual([[12, 35, 34], [14, 40, 39], [10, 26, 25]]);
+    expect(await readMobileSizes()).toEqual([
+      [12, 35, 34],
+      [14, 40, 39],
+      [10, 26, 25],
+    ]);
     await click(host.querySelector<HTMLButtonElement>('[data-testid="settings-mobile-back"]')!);
     expect(document.activeElement?.id).toBe('settings-group-status');
     await click(host.querySelector<HTMLButtonElement>('[data-testid="settings-mobile-back"]')!);
@@ -153,10 +175,16 @@ it('previews mobile edits, discards cancelled groups and applies only edited fie
   resetAllSettingsToDefaults();
   const byId = <T extends HTMLElement = HTMLButtonElement>(id: string) =>
     host.querySelector<T>(`[data-testid="${id}"]`)!;
-  const click = async (element: HTMLElement) => { await act(() => { element.click(); }); };
+  const click = async (element: HTMLElement) => {
+    await act(() => {
+      element.click();
+    });
+  };
   const edit = async (input: HTMLInputElement, value: string) => {
     input.value = value;
-    await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(() => {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
   };
   try {
     await act(() => render(h(SettingsView, {}), host));
@@ -174,11 +202,20 @@ it('previews mobile edits, discards cancelled groups and applies only edited fie
     await edit(byId<HTMLInputElement>('body-font-size'), '25');
     const lineHeight = byId<HTMLInputElement>('body-line-height');
     await edit(lineHeight, '1.73');
-    await act(() => { lineHeight.dispatchEvent(new FocusEvent('blur')); });
+    await act(() => {
+      lineHeight.dispatchEvent(new FocusEvent('blur'));
+    });
     expect(lineHeight.value).toBe('1.75');
-    const step = byId<HTMLInputElement>('body-font-size').parentElement!.querySelector('button:last-child')!;
-    for (const [type, clientY] of [['pointerdown', 20], ['pointermove', 52], ['pointerup', 62]] as const) {
-      step.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', isPrimary: true, clientY }));
+    const step =
+      byId<HTMLInputElement>('body-font-size').parentElement!.querySelector('button:last-child')!;
+    for (const [type, clientY] of [
+      ['pointerdown', 20],
+      ['pointermove', 52],
+      ['pointerup', 62],
+    ] as const) {
+      step.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, pointerType: 'touch', isPrimary: true, clientY })
+      );
     }
     expect(byId<HTMLInputElement>('body-font-size').value).toBe('25');
 
@@ -208,10 +245,16 @@ it('ignores a vertical swipe on background opacity and cancels a horizontal prev
   resetAllSettingsToDefaults();
   updateReaderSettings((prev) => ({
     ...prev,
-    lightProfile: { ...prev.lightProfile, backgroundAssetId: 'preview-image', backgroundOpacity: 0.25 },
+    lightProfile: {
+      ...prev.lightProfile,
+      backgroundAssetId: 'preview-image',
+      backgroundOpacity: 0.25,
+    },
   }));
   const click = async (id: string) => {
-    await act(() => { host.querySelector<HTMLButtonElement>(`#${id}`)!.click(); });
+    await act(() => {
+      host.querySelector<HTMLButtonElement>(`#${id}`)!.click();
+    });
   };
   try {
     await act(() => render(h(SettingsView, {}), host));
@@ -222,9 +265,16 @@ it('ignores a vertical swipe on background opacity and cancels a horizontal prev
     slider.setPointerCapture = vi.fn();
     const pointer = async (type: string, clientX: number, clientY: number) => {
       await act(() => {
-        slider.dispatchEvent(new PointerEvent(type, {
-          pointerType: 'touch', pointerId: 7, button: 0, isPrimary: true, clientX, clientY,
-        }));
+        slider.dispatchEvent(
+          new PointerEvent(type, {
+            pointerType: 'touch',
+            pointerId: 7,
+            button: 0,
+            isPrimary: true,
+            clientX,
+            clientY,
+          })
+        );
       });
     };
     await pointer('pointerdown', 20, 20);
@@ -292,7 +342,13 @@ describe('SettingsView 2-column height balancing', () => {
       16
     );
     expect(skewed.left).toEqual(['general']);
-    expect(skewed.right).toEqual(['typography', 'themeProfiles', 'device', 'customAssets', 'reader']);
+    expect(skewed.right).toEqual([
+      'typography',
+      'themeProfiles',
+      'device',
+      'customAssets',
+      'reader',
+    ]);
     expect(skewed.leftHeight).toBe(900);
     expect(skewed.rightHeight).toBe(5 * 150 + 4 * 16);
   });
@@ -360,7 +416,9 @@ describe('SettingsView 2-column height balancing', () => {
         .querySelector('[data-testid="typography-section"]')
         ?.getAttribute('data-settings-col');
       expect(typographyColBefore).toBe('right');
-      const autoWidthCb = host.querySelector('[data-testid="desktop-width-auto-checkbox"]') as HTMLInputElement;
+      const autoWidthCb = host.querySelector(
+        '[data-testid="desktop-width-auto-checkbox"]'
+      ) as HTMLInputElement;
       autoWidthCb.focus();
       expect(document.activeElement).toBe(autoWidthCb);
 

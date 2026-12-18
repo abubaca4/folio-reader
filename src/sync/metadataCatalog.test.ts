@@ -2,12 +2,14 @@ import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { extractCloudBookHeaderMetadata } from '@/parsers/headerMetadata';
-import {
-  clearFolioDBDataForTests,
-  resetFolioDBForTests,
-} from '@/storage/db';
+import { clearFolioDBDataForTests, resetFolioDBForTests } from '@/storage/db';
 import { CloudStorageError } from '@/storage/errors';
-import type { BookSourceProvider, CloudFileEntry, RangeDownloadOptions, SyncProvider } from '@/storage/providers';
+import type {
+  BookSourceProvider,
+  CloudFileEntry,
+  RangeDownloadOptions,
+  SyncProvider,
+} from '@/storage/providers';
 import {
   getLocalMetadataCatalog,
   getMetadataCatalogPathForSource,
@@ -24,12 +26,20 @@ import {
 
 function createMemoryProvider(
   files: Map<string, { bytes: Uint8Array; mtime: number; eTag?: string }>,
-  options?: { supportRange?: boolean; onRangeRead?: (path: string, start: number, end: number) => void }
+  options?: {
+    supportRange?: boolean;
+    onRangeRead?: (path: string, start: number, end: number) => void;
+  }
 ): BookSourceProvider & SyncProvider {
   const supportRange = options?.supportRange ?? true;
   const syncStore = new Map<string, Uint8Array>();
 
-  const buildEntry = (path: string, bytes: Uint8Array, mtime: number, eTag?: string): CloudFileEntry => ({
+  const buildEntry = (
+    path: string,
+    bytes: Uint8Array,
+    mtime: number,
+    eTag?: string
+  ): CloudFileEntry => ({
     id: path,
     name: path.split('/').pop() || path,
     relativePath: path,
@@ -132,7 +142,12 @@ function createMemoryProvider(
   return provider;
 }
 
-function makeLargeFb2Bytes(title: string, authorFirst: string, authorLast: string, series: string): Uint8Array {
+function makeLargeFb2Bytes(
+  title: string,
+  authorFirst: string,
+  authorLast: string,
+  series: string
+): Uint8Array {
   const header = `<?xml version="1.0" encoding="utf-8"?>
 <FictionBook xmlns="http://www.gfib2.org/ns/1.0">
   <description>
@@ -198,11 +213,7 @@ describe('Deep Metadata Catalog & Header-Only Range Extraction', () => {
 
   it('extracts FB2 <description> and EPUB .opf metadata via HTTP Range without downloading full book bodies', async () => {
     const fb2Bytes = makeLargeFb2Bytes('Dune Messiah', 'Frank', 'Herbert', 'Dune');
-    const epubBytes = await makeLargeEpubBytes(
-      'Hyperion Fall',
-      'Dan Simmons',
-      'Hyperion Cantos'
-    );
+    const epubBytes = await makeLargeEpubBytes('Hyperion Fall', 'Dan Simmons', 'Hyperion Cantos');
     const fb2ZipBytes = await makeFb2ZipBytes(
       `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><author><first-name>Stanislaw</first-name><last-name>Lem</last-name></author><book-title>Solaris</book-title><lang>pl</lang></title-info></description><body><section><p>Text</p></section></body></FictionBook>`
     );
@@ -278,9 +289,18 @@ describe('Deep Metadata Catalog & Header-Only Range Extraction', () => {
 
   it('plans incremental diffs cleanly, skipping unchanged files, pruning deleted entries, and preserving partial scans on cancel', async () => {
     const files = new Map([
-      ['Books/unchanged.fb2', { bytes: makeLargeFb2Bytes('Unchanged', 'Ann', 'One', 'S1'), mtime: 1000, eTag: 'v1' }],
-      ['Books/modified.fb2', { bytes: makeLargeFb2Bytes('Modified V2', 'Bob', 'Two', 'S2'), mtime: 2500, eTag: 'v2' }],
-      ['Books/newbook.fb2', { bytes: makeLargeFb2Bytes('Brand New', 'Cat', 'Three', 'S3'), mtime: 3000, eTag: 'v1' }],
+      [
+        'Books/unchanged.fb2',
+        { bytes: makeLargeFb2Bytes('Unchanged', 'Ann', 'One', 'S1'), mtime: 1000, eTag: 'v1' },
+      ],
+      [
+        'Books/modified.fb2',
+        { bytes: makeLargeFb2Bytes('Modified V2', 'Bob', 'Two', 'S2'), mtime: 2500, eTag: 'v2' },
+      ],
+      [
+        'Books/newbook.fb2',
+        { bytes: makeLargeFb2Bytes('Brand New', 'Cat', 'Three', 'S3'), mtime: 3000, eTag: 'v1' },
+      ],
     ]);
 
     const provider = createMemoryProvider(files);
@@ -363,7 +383,10 @@ describe('Deep Metadata Catalog & Header-Only Range Extraction', () => {
     const syncStore = new Map<string, { data: Uint8Array; eTag: string; mtime: number }>();
     let readCount = 0;
 
-    const makeSourceAndSync = (sourceId: string, booksSubfolder: string): BookSourceProvider & SyncProvider => ({
+    const makeSourceAndSync = (
+      sourceId: string,
+      booksSubfolder: string
+    ): BookSourceProvider & SyncProvider => ({
       sourceId,
       providerType: 'webdav',
       displayName: sourceId,

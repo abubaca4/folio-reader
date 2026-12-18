@@ -35,7 +35,7 @@ describe('PDF password dialog', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('dialog[open]')).toBeTruthy();
     });
-    const cancel = [...document.querySelectorAll('button')].find(b => b.type === 'button')!;
+    const cancel = [...document.querySelectorAll('button')].find((b) => b.type === 'button')!;
     cancel.click();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(document.querySelector('dialog')).toBeNull();

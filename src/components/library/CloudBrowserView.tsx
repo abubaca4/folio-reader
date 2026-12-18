@@ -39,7 +39,11 @@ import {
   useCloudConnections,
   validateCloudEntryName,
 } from '@/storage';
-import { stripLocalCloudCachePrefix, type BookSourceProvider, type CloudFileEntry } from '@/storage/providers';
+import {
+  stripLocalCloudCachePrefix,
+  type BookSourceProvider,
+  type CloudFileEntry,
+} from '@/storage/providers';
 import {
   buildCloudSourcePathKey,
   getCloudFileCacheSourceId,
@@ -64,14 +68,7 @@ import { CloudSearchWorkerClient } from './cloudSearchClient';
 import { MetadataCatalogScanControl } from './MetadataCatalogScanControl';
 import { CloudFolderDownloadDialog } from './CloudFolderDownloadDialog';
 
-export type CloudViewMode =
-  | 'xlarge'
-  | 'large'
-  | 'medium'
-  | 'small'
-  | 'list'
-  | 'details'
-  | 'tiles';
+export type CloudViewMode = 'xlarge' | 'large' | 'medium' | 'small' | 'list' | 'details' | 'tiles';
 export type CloudSortField = 'name' | 'mtime' | 'size';
 export type CloudSortDirection = 'asc' | 'desc';
 
@@ -343,7 +340,10 @@ export function CloudBrowserView({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CloudFileEntry | null>(null);
 
-  const [uploadConfirmation, setUploadConfirmation] = useState<{ files: File[]; names: string[] } | null>(null);
+  const [uploadConfirmation, setUploadConfirmation] = useState<{
+    files: File[];
+    names: string[];
+  } | null>(null);
   const uploadCheckRef = useRef(false);
   const uploadFileInputRef = useRef<HTMLInputElement>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
@@ -386,18 +386,15 @@ export function CloudBrowserView({
   const tRef = useRef(t);
   tRef.current = t;
 
-  useOverlayBackHandler(
-    Boolean(showNewFolderModal || renameTarget || menuEntry),
-    () => {
-      if (renameTarget) {
-        setRenameTarget(null);
-      } else if (showNewFolderModal) {
-        setShowNewFolderModal(false);
-      } else if (menuEntry) {
-        setMenuEntry(null);
-      }
+  useOverlayBackHandler(Boolean(showNewFolderModal || renameTarget || menuEntry), () => {
+    if (renameTarget) {
+      setRenameTarget(null);
+    } else if (showNewFolderModal) {
+      setShowNewFolderModal(false);
+    } else if (menuEntry) {
+      setMenuEntry(null);
     }
-  );
+  });
 
   useEffect(() => {
     if (!menuEntry) return;
@@ -450,7 +447,8 @@ export function CloudBrowserView({
       const seq = ++loadSeqRef.current;
       const explicitRefresh = Boolean(options?.explicitRefresh);
 
-      if (options?.historyMode === 'push' || options?.historyMode === 'replace') onDirectoryNavigate?.();
+      if (options?.historyMode === 'push' || options?.historyMode === 'replace')
+        onDirectoryNavigate?.();
       if (
         options?.historyMode === 'push' &&
         typeof window !== 'undefined' &&
@@ -645,10 +643,7 @@ export function CloudBrowserView({
       }
 
       const syncKey = `${sourceId}:enabled`;
-      if (
-        syncedCatalogStateRef.current.inFlight ||
-        syncedCatalogStateRef.current.key === syncKey
-      ) {
+      if (syncedCatalogStateRef.current.inFlight || syncedCatalogStateRef.current.key === syncKey) {
         return;
       }
       syncedCatalogStateRef.current = { key: syncKey, inFlight: true };
@@ -749,8 +744,7 @@ export function CloudBrowserView({
       ...cachedSubfolderEntries,
       ...crawlDiscoveredEntries,
     ];
-    const catalogEntries =
-      metadataCatalogEnabled && metadataCatalog ? metadataCatalog.entries : [];
+    const catalogEntries = metadataCatalogEnabled && metadataCatalog ? metadataCatalog.entries : [];
     client.setDataset(combinedFiles, catalogEntries);
   }, [
     entries,
@@ -869,7 +863,8 @@ export function CloudBrowserView({
         }
       };
 
-      const rootEntries = entriesRef.current ?? cacheMap.get(currentPath.toLowerCase())?.entries ?? [];
+      const rootEntries =
+        entriesRef.current ?? cacheMap.get(currentPath.toLowerCase())?.entries ?? [];
       enqueueFolders(rootEntries);
 
       // Process already-fresh cached folders without network first to discover nested uncached folders
@@ -929,9 +924,7 @@ export function CloudBrowserView({
             }
           } catch (err) {
             if (isNotFoundCloudError(err)) {
-              await evictDirectoryCachePrefix(activeSourceId, target.relativePath).catch(
-                () => {}
-              );
+              await evictDirectoryCachePrefix(activeSourceId, target.relativePath).catch(() => {});
             }
           } finally {
             doneCount += 1;
@@ -974,12 +967,7 @@ export function CloudBrowserView({
     if (isSearchActive) {
       return workerSearchResults ?? [];
     }
-    return sortCloudEntries(
-      entries ?? [],
-      sortState.field,
-      sortState.dir,
-      sortState.foldersFirst
-    );
+    return sortCloudEntries(entries ?? [], sortState.field, sortState.dir, sortState.foldersFirst);
   }, [isSearchActive, workerSearchResults, entries, sortState]);
 
   const visibleEntries = useMemo(
@@ -1040,8 +1028,8 @@ export function CloudBrowserView({
   }, [cachedBooks, sourceProvider]);
 
   const matchingPathProgress = useMemo(
-    () => progressIndex.filter(entry => mayMatchCloudBookByPath(sourceProvider, entry)),
-    [progressIndex, sourceProvider],
+    () => progressIndex.filter((entry) => mayMatchCloudBookByPath(sourceProvider, entry)),
+    [progressIndex, sourceProvider]
   );
 
   const [thumbRecordsById, setThumbRecordsById] = useState<Map<string, CoverThumbnailRecord>>(
@@ -1362,8 +1350,10 @@ export function CloudBrowserView({
   };
 
   const renderDownloadButton = (entry: CloudFileEntry) => (
-    <button type="button" class="nav-btn icon-only-btn"
-      data-testid={"cloud-cache-" + entry.name}
+    <button
+      type="button"
+      class="nav-btn icon-only-btn"
+      data-testid={'cloud-cache-' + entry.name}
       title={t('library.cacheOffline')}
       aria-label={t('library.cacheOffline')}
       disabled={busy}
@@ -1399,23 +1389,25 @@ export function CloudBrowserView({
           fileName: file.name,
           percent: 0,
         });
-        await sourceProvider.uploadFile(
-          currentPath,
-          file,
-          (loaded, total) => {
-            const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100;
-            setUploadProgress({
-              index: i + 1,
-              total: files.length,
-              fileName: file.name,
-              percent: pct,
-            });
-          },
-          controller.signal
-        ).catch((error: unknown) => {
-          if (!controller.signal.aborted) failures.push(formatCloudError(error, t));
-          throw error;
-        });
+        await sourceProvider
+          .uploadFile(
+            currentPath,
+            file,
+            (loaded, total) => {
+              const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100;
+              setUploadProgress({
+                index: i + 1,
+                total: files.length,
+                fileName: file.name,
+                percent: pct,
+              });
+            },
+            controller.signal
+          )
+          .catch((error: unknown) => {
+            if (!controller.signal.aborted) failures.push(formatCloudError(error, t));
+            throw error;
+          });
         uploadedFiles.push(file);
       }
     } catch {
@@ -1454,9 +1446,11 @@ export function CloudBrowserView({
             zipCodepage: loadSavedZipCodepage(),
             syncEngine: getCloudSyncEngine(),
           }).catch((error: unknown) => {
-            failures.push(error instanceof BookParseError
-              ? t('library.unreadableUpload', { name: uploadedFile.name })
-              : formatCloudError(error, t));
+            failures.push(
+              error instanceof BookParseError
+                ? t('library.unreadableUpload', { name: uploadedFile.name })
+                : formatCloudError(error, t)
+            );
             refreshedAnyHistoryOrCache = true;
             return null;
           });
@@ -1485,11 +1479,19 @@ export function CloudBrowserView({
   };
 
   const requestUploadFiles = async (fileList: FileList | File[]) => {
-    if (!canWrite || !sourceProvider.uploadFile || uploadCheckRef.current || uploadAbortRef.current || uploadConfirmation) return;
+    if (
+      !canWrite ||
+      !sourceProvider.uploadFile ||
+      uploadCheckRef.current ||
+      uploadAbortRef.current ||
+      uploadConfirmation
+    )
+      return;
     const files = Array.from(fileList);
     if (files.length === 0) return;
     const sequence = loadSeqRef.current;
-    const isCurrent = () => sequence === loadSeqRef.current && sourceProvider === sourceProviderRef.current;
+    const isCurrent = () =>
+      sequence === loadSeqRef.current && sourceProvider === sourceProviderRef.current;
     uploadCheckRef.current = true;
     try {
       const seen = new Set<string>();
@@ -1498,7 +1500,10 @@ export function CloudBrowserView({
         const name = validateCloudEntryName(file.name);
         if (!name) continue;
         const key = name.toLowerCase();
-        if (seen.has(key) || await sourceProvider.getFileMeta(joinRelativePosixPath(currentPath, name))) {
+        if (
+          seen.has(key) ||
+          (await sourceProvider.getFileMeta(joinRelativePosixPath(currentPath, name)))
+        ) {
           conflicts.add(name);
         }
         if (!isCurrent()) return;
@@ -1559,7 +1564,9 @@ export function CloudBrowserView({
       const target = renameTarget;
       await sourceProvider.renameEntry(target.relativePath, valid, target.isFolder);
       if (target.isFolder) {
-        await evictDirectoryCachePrefix(sourceProvider.sourceId, target.relativePath).catch(() => {});
+        await evictDirectoryCachePrefix(sourceProvider.sourceId, target.relativePath).catch(
+          () => {}
+        );
       }
       await updateLocalMetadataCatalogOnDeleteOrRename({
         sourceId: sourceProvider.sourceId,
@@ -1585,7 +1592,9 @@ export function CloudBrowserView({
     try {
       await sourceProvider.deleteEntry(target.relativePath, target.isFolder);
       if (target.isFolder) {
-        await evictDirectoryCachePrefix(sourceProvider.sourceId, target.relativePath).catch(() => {});
+        await evictDirectoryCachePrefix(sourceProvider.sourceId, target.relativePath).catch(
+          () => {}
+        );
       }
       await updateLocalMetadataCatalogOnDeleteOrRename({
         sourceId: sourceProvider.sourceId,
@@ -1603,22 +1612,31 @@ export function CloudBrowserView({
     }
   };
 
-  const menuCachedBook = menuEntry && !menuEntry.isFolder
-    ? cachedByRelativePath.get(menuEntry.relativePath.toLowerCase()) : undefined;
+  const menuCachedBook =
+    menuEntry && !menuEntry.isFolder
+      ? cachedByRelativePath.get(menuEntry.relativePath.toLowerCase())
+      : undefined;
 
   const renderEntryActions = (entry: CloudFileEntry, cachedMeta?: BookMetadata) => (
     <span class="cloud-entry-actions-wrap">
       {entry.isFolder ? (
-        <button type="button" class="nav-btn icon-only-btn"
+        <button
+          type="button"
+          class="nav-btn icon-only-btn"
           data-testid={`cloud-download-folder-${entry.name}`}
           aria-label={t('library.folderDownload', { name: entry.name })}
           title={t('library.folderDownload', { name: entry.name })}
           disabled={busy || writeOpBusy}
-          onClick={event => { event.stopPropagation(); setDownloadFolder(entry); }}
+          onClick={(event) => {
+            event.stopPropagation();
+            setDownloadFolder(entry);
+          }}
         >
           <DownloadIcon className="ui-icon" />
         </button>
-      ) : !cachedMeta && renderDownloadButton(entry)}
+      ) : (
+        !cachedMeta && renderDownloadButton(entry)
+      )}
       {(canWrite || cachedMeta) && (
         <button
           type="button"
@@ -1750,14 +1768,10 @@ export function CloudBrowserView({
             class="nav-btn"
             data-testid="cloud-back-btn"
             title={
-              currentPath !== ''
-                ? t('library.upToParentFolder')
-                : t('library.backToRecentBooks')
+              currentPath !== '' ? t('library.upToParentFolder') : t('library.backToRecentBooks')
             }
             aria-label={
-              currentPath !== ''
-                ? t('library.upToParentFolder')
-                : t('library.backToRecentBooks')
+              currentPath !== '' ? t('library.upToParentFolder') : t('library.backToRecentBooks')
             }
             onClick={handleHeaderBackClick}
           >
@@ -1846,11 +1860,7 @@ export function CloudBrowserView({
       </div>
 
       {uploadProgress && (
-        <div
-          class="cloud-search-progress-banner"
-          role="status"
-          data-testid="cloud-upload-progress"
-        >
+        <div class="cloud-search-progress-banner" role="status" data-testid="cloud-upload-progress">
           <span>
             {t('library.uploadingFileProgress', {
               index: uploadProgress.index,
@@ -1941,9 +1951,7 @@ export function CloudBrowserView({
                 type="checkbox"
                 data-testid="cloud-search-metadata-toggle"
                 checked={searchByMetadata}
-                onChange={(e) =>
-                  setSearchByMetadata((e.currentTarget as HTMLInputElement).checked)
-                }
+                onChange={(e) => setSearchByMetadata((e.currentTarget as HTMLInputElement).checked)}
               />
               <span>{t('library.searchByMetadataToggle')}</span>
             </label>
@@ -2231,10 +2239,7 @@ export function CloudBrowserView({
                 <div class="cloud-entry-body">
                   <div class="cloud-entry-title">{entry.name}</div>
                   {catMeta && (
-                    <div
-                      class="muted cloud-entry-submeta"
-                      data-testid={`cloud-meta-${entry.name}`}
-                    >
+                    <div class="muted cloud-entry-submeta" data-testid={`cloud-meta-${entry.name}`}>
                       {formatCatalogMetaLine(catMeta)}
                     </div>
                   )}
@@ -2326,12 +2331,23 @@ export function CloudBrowserView({
         >
           <div class="modal-dialog card book-context-dialog">
             <div class="modal-header-row">
-              <strong class="book-context-title" id="cloud-actions-title">{menuEntry.name}</strong>
-              <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={() => setMenuEntry(null)}>×</button>
+              <strong class="book-context-title" id="cloud-actions-title">
+                {menuEntry.name}
+              </strong>
+              <button
+                type="button"
+                class="nav-btn"
+                aria-label={t('common.close')}
+                onClick={() => setMenuEntry(null)}
+              >
+                ×
+              </button>
             </div>
             <div class="book-context-actions">
               {menuCachedBook && (
-                <button type="button" class="nav-btn drawer-action-btn"
+                <button
+                  type="button"
+                  class="nav-btn drawer-action-btn"
                   onClick={() => {
                     onCacheOrPinCloudBook(menuEntry, menuCachedBook);
                     setMenuEntry(null);
@@ -2341,27 +2357,29 @@ export function CloudBrowserView({
                   {menuCachedBook.isPinned ? t('library.unpin') : t('library.pin')}
                 </button>
               )}
-              {canWrite && <>
-              <button
-                type="button"
-                class="nav-btn drawer-action-btn"
-                data-testid={`cloud-menu-rename-${menuEntry.name}`}
-                onClick={() => openRenameDialogFor(menuEntry)}
-              >
-                {t('library.rename')}
-              </button>
-              <button
-                type="button"
-                class="nav-btn drawer-action-btn book-context-danger"
-                data-testid={`cloud-menu-delete-${menuEntry.name}`}
-                onClick={() => {
-                  setDeleteTarget(menuEntry);
-                  setMenuEntry(null);
-                }}
-              >
-                {t('common.delete')}
-              </button>
-              </>}
+              {canWrite && (
+                <>
+                  <button
+                    type="button"
+                    class="nav-btn drawer-action-btn"
+                    data-testid={`cloud-menu-rename-${menuEntry.name}`}
+                    onClick={() => openRenameDialogFor(menuEntry)}
+                  >
+                    {t('library.rename')}
+                  </button>
+                  <button
+                    type="button"
+                    class="nav-btn drawer-action-btn book-context-danger"
+                    data-testid={`cloud-menu-delete-${menuEntry.name}`}
+                    onClick={() => {
+                      setDeleteTarget(menuEntry);
+                      setMenuEntry(null);
+                    }}
+                  >
+                    {t('common.delete')}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -2412,7 +2430,10 @@ export function CloudBrowserView({
               />
             </label>
             {newFolderError && (
-              <div class="error-banner" style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '6px' }}>
+              <div
+                class="error-banner"
+                style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '6px' }}
+              >
                 {newFolderError}
               </div>
             )}
@@ -2484,7 +2505,10 @@ export function CloudBrowserView({
               />
             </label>
             {renameError && (
-              <div class="error-banner" style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '6px' }}>
+              <div
+                class="error-banner"
+                style={{ fontSize: '0.8rem', padding: '6px 8px', marginTop: '6px' }}
+              >
                 {renameError}
               </div>
             )}
@@ -2522,7 +2546,9 @@ export function CloudBrowserView({
       {uploadConfirmation && (
         <ConfirmDialog
           title={t('library.replaceCloudFiles')}
-          message={t('library.replaceCloudFilesBody', { names: uploadConfirmation.names.join(', ') })}
+          message={t('library.replaceCloudFilesBody', {
+            names: uploadConfirmation.names.join(', '),
+          })}
           confirmLabel={t('library.replaceCloudFiles')}
           cancelLabel={t('common.cancel')}
           confirmDanger

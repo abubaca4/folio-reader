@@ -34,15 +34,30 @@ export async function openPdf(blob: Blob, password?: string) {
   const initial = new Uint8Array(await blob.slice(0, chunk).arrayBuffer());
   const range = new pdf.PDFDataRangeTransport(blob.size, initial, true);
   let closed = false;
-  range.abort = () => { closed = true; };
+  range.abort = () => {
+    closed = true;
+  };
   range.requestDataRange = (start, end) => {
-    void blob.slice(start, end).arrayBuffer().then(buffer => {
-      if (!closed) range.onDataRange(start, new Uint8Array(buffer));
-    }, () => { void task.destroy(); });
+    void blob
+      .slice(start, end)
+      .arrayBuffer()
+      .then(
+        (buffer) => {
+          if (!closed) range.onDataRange(start, new Uint8Array(buffer));
+        },
+        () => {
+          void task.destroy();
+        }
+      );
   };
   const task = pdf.getDocument({
-    range, rangeChunkSize: chunk, disableStream: true, disableAutoFetch: true,
-    useWasm: true, useSystemFonts: true, canvasMaxAreaInBytes: 32 * 1024 * 1024,
+    range,
+    rangeChunkSize: chunk,
+    disableStream: true,
+    disableAutoFetch: true,
+    useWasm: true,
+    useSystemFonts: true,
+    canvasMaxAreaInBytes: 32 * 1024 * 1024,
     ...(password === undefined ? {} : { password }),
     ...pdfAssetUrls(typeof window === 'undefined' ? 'http://localhost/' : window.location.href),
   });
@@ -58,16 +73,30 @@ export async function pdfOutline(document: PDFDocumentProxy): Promise<TocItem[]>
       const children = await walk(node.items);
       let index: number | undefined;
       try {
-        const dest = typeof node.dest === 'string' ? await document.getDestination(node.dest) : node.dest;
+        const dest =
+          typeof node.dest === 'string' ? await document.getDestination(node.dest) : node.dest;
         const ref = dest?.[0];
         if (typeof ref === 'number') index = ref;
         else if (ref) index = await document.getPageIndex(ref);
-      } catch { /* Keep navigable descendants of an invalid destination. */ }
-      if (index === undefined || !Number.isInteger(index) || index < 0 || index >= document.numPages) {
+      } catch {
+        /* Keep navigable descendants of an invalid destination. */
+      }
+      if (
+        index === undefined ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= document.numPages
+      ) {
         index = children[0]?.chapterIndex;
       }
       if (index === undefined || !node.title.trim()) result.push(...children);
-      else result.push({ id: 'pdf-toc-' + id++, title: node.title.trim(), chapterIndex: index, children });
+      else
+        result.push({
+          id: 'pdf-toc-' + id++,
+          title: node.title.trim(),
+          chapterIndex: index,
+          children,
+        });
     }
     return result;
   }
@@ -77,7 +106,9 @@ export async function pdfOutline(document: PDFDocumentProxy): Promise<TocItem[]>
 export class PdfParser implements BookFormatParser {
   readonly format = 'pdf' as const;
   readonly extensions = ['.pdf'] as const;
-  canParse(name: string) { return /\.pdf$/i.test(name); }
+  canParse(name: string) {
+    return /\.pdf$/i.test(name);
+  }
 
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
     // Only encrypted PDFs that actually need a password reach the prompt:
@@ -110,13 +141,23 @@ export class PdfParser implements BookFormatParser {
       const info = metadata?.info as { Title?: string; Author?: string } | undefined;
       const now = Date.now();
       const book: BookMetadata = {
-        pathHash: ctx.pathHash, relativePath: ctx.relativePath, fileName: ctx.fileName,
-        fileSize: ctx.fileSize, opfsKey: ctx.opfsKey, format: 'pdf', parserVersion: PARSER_VERSION,
+        pathHash: ctx.pathHash,
+        relativePath: ctx.relativePath,
+        fileName: ctx.fileName,
+        fileSize: ctx.fileSize,
+        opfsKey: ctx.opfsKey,
+        format: 'pdf',
+        parserVersion: PARSER_VERSION,
         title: info?.Title?.trim() || ctx.fileName.replace(/\.pdf$/i, ''),
-        authors: info?.Author?.trim() ? [info.Author.trim()] : [], genres: [],
-        chapterCount: doc.numPages, totalChars: 0, toc,
-        isPinned: false, addedAt: now, lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
-      cachedWithoutReading: ctx.cachedWithoutReading,
+        authors: info?.Author?.trim() ? [info.Author.trim()] : [],
+        genres: [],
+        chapterCount: doc.numPages,
+        totalChars: 0,
+        toc,
+        isPinned: false,
+        addedAt: now,
+        lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
+        cachedWithoutReading: ctx.cachedWithoutReading,
       };
       await putBookMetadata(book);
       if (password !== undefined) rememberPdfPassword(ctx.pathHash, password);

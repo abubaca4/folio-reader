@@ -7,7 +7,7 @@ export async function listCloudFolderBooks(
   provider: BookSourceProvider,
   root: string,
   includeSubfolders: boolean,
-  signal: AbortSignal,
+  signal: AbortSignal
 ) {
   const directories = [normalizeCachedDirectoryPath(root)];
   const visited = new Set(directories);
@@ -47,9 +47,15 @@ export async function downloadCloudFolderBooks(
   entries: CloudFileEntry[],
   cacheBook: (entry: CloudFileEntry) => Promise<'downloaded' | 'cached'>,
   onProgress: (entry: CloudFileEntry, index: number) => void,
-  signal: AbortSignal,
+  signal: AbortSignal
 ): Promise<FolderDownloadResult> {
-  const result: FolderDownloadResult = { downloaded: 0, cached: 0, manual: [], failed: [], remaining: [] };
+  const result: FolderDownloadResult = {
+    downloaded: 0,
+    cached: 0,
+    manual: [],
+    failed: [],
+    remaining: [],
+  };
   for (const [index, entry] of entries.entries()) {
     let outcome: FolderOutcome;
     try {
@@ -62,7 +68,10 @@ export async function downloadCloudFolderBooks(
         result.remaining = entries.slice(index);
         break;
       }
-      outcome = error instanceof Error && error.message.includes('ManualBookOpenRequired') ? 'manual' : 'failed';
+      outcome =
+        error instanceof Error && error.message.includes('ManualBookOpenRequired')
+          ? 'manual'
+          : 'failed';
     }
     if (outcome === 'downloaded' || outcome === 'cached') result[outcome]++;
     else result[outcome].push(entry);

@@ -1,9 +1,4 @@
-import {
-  putAssetsBatch,
-  putBookMetadata,
-  putChaptersBatch,
-  putFootnotesBatch,
-} from '@/storage/db';
+import { putAssetsBatch, putBookMetadata, putChaptersBatch, putFootnotesBatch } from '@/storage/db';
 import type {
   AssetRecord,
   BookMetadata,
@@ -93,8 +88,16 @@ export class Fb2Parser implements BookFormatParser {
   }
 
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    const { blob, pathHash, relativePath, fileName, fileSize, opfsKey, archiveInnerPath, zipCodepage } =
-      ctx;
+    const {
+      blob,
+      pathHash,
+      relativePath,
+      fileName,
+      fileSize,
+      opfsKey,
+      archiveInnerPath,
+      zipCodepage,
+    } = ctx;
 
     // Inspect XML prolog from first 512 bytes without loading the full file.
     const headBuffer = new Uint8Array(await blob.slice(0, 512).arrayBuffer());
@@ -211,8 +214,8 @@ export class Fb2Parser implements BookFormatParser {
     let bodyDepth = 0;
     let bodyMode: 'none' | 'main' | 'notes' = 'none';
     let seenMainBody = false;
-        let rootName: string | undefined;
-        let readableBody = false;
+    let rootName: string | undefined;
+    let readableBody = false;
     let frontMatterEmitted = false;
 
     const emitFrontMatterIfApplicable = () => {
@@ -353,7 +356,7 @@ export class Fb2Parser implements BookFormatParser {
     const handleOpenTag = (rawTagName: string, attrs: Record<string, string>) => {
       const name = rawTagName.toLowerCase();
       rootName ??= name;
-            tagStack.push(name);
+      tagStack.push(name);
 
       if (name === 'binary') {
         inBinary = true;
@@ -566,7 +569,8 @@ export class Fb2Parser implements BookFormatParser {
         return;
       }
 
-      const activeFrame = activeTarget === 'body' ? sectionStack[sectionStack.length - 1] : undefined;
+      const activeFrame =
+        activeTarget === 'body' ? sectionStack[sectionStack.length - 1] : undefined;
       const markBodyContent = () => {
         if (activeFrame) {
           activeFrame.hasBodyContent = true;
@@ -661,9 +665,7 @@ export class Fb2Parser implements BookFormatParser {
               `<a href="#fn-${escapeAttr(noteId)}" data-footnote="${escapeAttr(noteId)}" class="folio-footnote-ref">`
             );
           } else if (/^https?:\/\//i.test(href)) {
-            appendHtml(
-              `<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer">`
-            );
+            appendHtml(`<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer">`);
           } else {
             appendHtml('<span>');
           }
@@ -721,7 +723,11 @@ export class Fb2Parser implements BookFormatParser {
         }
       }
 
-      if (!readableBody && (activeTarget === 'body' || activeTarget === 'title') && /\S/.test(text)) {
+      if (
+        !readableBody &&
+        (activeTarget === 'body' || activeTarget === 'title') &&
+        /\S/.test(text)
+      ) {
         readableBody = true;
       }
       if (activeTarget === 'title') {
@@ -799,7 +805,13 @@ export class Fb2Parser implements BookFormatParser {
           authorField = null;
           return;
         }
-        if (currentAuthor && (name === 'first-name' || name === 'middle-name' || name === 'last-name' || name === 'nickname')) {
+        if (
+          currentAuthor &&
+          (name === 'first-name' ||
+            name === 'middle-name' ||
+            name === 'last-name' ||
+            name === 'nickname')
+        ) {
           authorField = null;
           return;
         }
@@ -914,7 +926,9 @@ export class Fb2Parser implements BookFormatParser {
           top.title = top.titleParts.join('').replace(/\s+/g, ' ').trim();
           if (top.title) {
             const idx = top.blockCount++;
-            top.htmlParts.unshift(`<h2 class="fb2-chapter-title" data-block="${idx}">${escapeHtml(top.title)}</h2>`);
+            top.htmlParts.unshift(
+              `<h2 class="fb2-chapter-title" data-block="${idx}">${escapeHtml(top.title)}</h2>`
+            );
             top.charCount += top.title.length;
           }
           updateActiveTarget();

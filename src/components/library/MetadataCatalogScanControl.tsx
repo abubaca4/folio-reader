@@ -1,11 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useI18n } from '@/i18n';
-import {
-  type BookSourceProvider,
-  getConnectionStore,
-  type SyncProvider,
-} from '@/storage';
+import { type BookSourceProvider, getConnectionStore, type SyncProvider } from '@/storage';
 import {
   getLocalMetadataCatalog,
   listCloudTreeBookFiles,

@@ -21,7 +21,11 @@ export const JPEG_THUMB_QUALITY = 0.8;
 export interface DecodedCoverSource {
   width: number;
   height: number;
-  draw: (ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number) => void;
+  draw: (
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    w: number,
+    h: number
+  ) => void;
   close?: () => void;
 }
 
@@ -192,7 +196,9 @@ export async function generateCoverThumbnailBlob(
 ): Promise<GeneratedCoverThumbnail | null> {
   const maxWidth = options?.maxWidth ?? MAX_COVER_THUMB_WIDTH;
   const maxHeight = options?.maxHeight ?? MAX_COVER_THUMB_HEIGHT;
-  const decoded = await (options?.decode ? options.decode(sourceBlob) : decodeCoverBlob(sourceBlob));
+  const decoded = await (options?.decode
+    ? options.decode(sourceBlob)
+    : decodeCoverBlob(sourceBlob));
   if (!decoded) return null;
 
   try {
@@ -240,10 +246,7 @@ export async function generateCoverThumbnailBlob(
 export function resolveCanonicalBookThumbnailId(
   meta: Pick<BookMetadata, 'syncBookId' | 'contentHash' | 'pathHash'>
 ): string {
-  return (
-    meta.syncBookId?.trim() ||
-    `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`
-  );
+  return meta.syncBookId?.trim() || `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
 }
 
 export async function ensureCoverThumbnailFromBlob(
@@ -325,7 +328,9 @@ export function resolveCloudSourcePathKey(params: {
     }
   }
   const clean = rel.replace(/^\/+/, '').toLowerCase();
-  return clean ? `${cloudThumbnailSourceId(sourceId, parsed?.providerType, parsed?.accountLabel)}:${clean}` : undefined;
+  return clean
+    ? `${cloudThumbnailSourceId(sourceId, parsed?.providerType, parsed?.accountLabel)}:${clean}`
+    : undefined;
 }
 
 export async function syncUpdatedBookCoverThumbnail(params: {

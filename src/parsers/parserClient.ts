@@ -35,8 +35,15 @@ function getParserWorker(): Worker | null {
 }
 
 function dispatch<K extends keyof ParserJobs>(
-  worker: Worker, type: K, payload: ParserJobs[K]['payload'],
-  { onProgress, onSearchProgress, signal, transfer }: {
+  worker: Worker,
+  type: K,
+  payload: ParserJobs[K]['payload'],
+  {
+    onProgress,
+    onSearchProgress,
+    signal,
+    transfer,
+  }: {
     transfer?: Transferable[];
     onProgress?: (progress: ParseProgress) => void;
     onSearchProgress?: SearchBookOptions['onProgress'];
@@ -58,8 +65,11 @@ function dispatch<K extends keyof ParserJobs>(
       } else if (event.data.type === 'error') {
         cleanup();
         const { message, name } = event.data;
-        reject(name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED'
-          ? new DOMException(message, name) : new Error(message));
+        reject(
+          name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED'
+            ? new DOMException(message, name)
+            : new Error(message)
+        );
       }
     };
     const handleError = (err: ErrorEvent) => {
@@ -90,14 +100,18 @@ function dispatch<K extends keyof ParserJobs>(
 }
 
 async function runWorkerIngest(
-  payload: ParserJobs['ingest']['payload'], onProgress?: (progress: ParseProgress) => void,
-  interactive = false, signal?: AbortSignal
+  payload: ParserJobs['ingest']['payload'],
+  onProgress?: (progress: ParseProgress) => void,
+  interactive = false,
+  signal?: AbortSignal
 ) {
   // PDF and DjVu have dedicated workers.
   const worker = /\.(pdf|djvu?)$/i.test(payload.fileName) ? null : getParserWorker();
-  const channel = interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
+  const channel =
+    interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
   // Encrypted PDFs prompt from inside ingest only when PDF.js requires a password.
-  const passwordChannel = interactive && /\.pdf$/i.test(payload.fileName) ? new MessageChannel() : null;
+  const passwordChannel =
+    interactive && /\.pdf$/i.test(payload.fileName) ? new MessageChannel() : null;
   if (payload.pdfPassword === undefined && /\.pdf$/i.test(payload.fileName)) {
     payload.pdfPassword = recallPdfPassword(await computePathHash(payload.relativePath));
   }
@@ -105,7 +119,10 @@ async function runWorkerIngest(
   if (channel) {
     // Bootstrap an empty device's index before the worker looks for a choice.
     // Reading an existing index is local, including when the app is offline.
-    if (!payload.encodingAction) await getCloudSyncEngine()?.getCachedOrLoadProgressIndex().catch(() => {});
+    if (!payload.encodingAction)
+      await getCloudSyncEngine()
+        ?.getCachedOrLoadProgressIndex()
+        .catch(() => {});
     payload.encodingPort = channel.port2;
     channel.port1.onmessage = async ({ data }) => {
       try {
@@ -136,8 +153,15 @@ async function runWorkerIngest(
     const { ingestFromOpfs } = await import('./ingestService');
     return await ingestFromOpfs({ ...payload, onProgress });
   } catch (error) {
-    if (promptError && !payload.encodingAction && payload.archiveEntryIndex === undefined && !payload.archiveInnerPath) {
-      await getPlatform().fileStore.deleteFile(payload.opfsKey).catch(() => {});
+    if (
+      promptError &&
+      !payload.encodingAction &&
+      payload.archiveEntryIndex === undefined &&
+      !payload.archiveInnerPath
+    ) {
+      await getPlatform()
+        .fileStore.deleteFile(payload.opfsKey)
+        .catch(() => {});
     }
     throw promptError ?? error;
   } finally {
@@ -154,20 +178,27 @@ export function runWorkerChapter(book: BookMetadata, chapterIndex: number) {
   return import('./epubParser').then(({ loadEpubChapter }) => loadEpubChapter(book, chapterIndex));
 }
 
-export function translateTextState(book: BookMetadata, state: BookStateRecord): Promise<BookStateRecord> | undefined {
+export function translateTextState(
+  book: BookMetadata,
+  state: BookStateRecord
+): Promise<BookStateRecord> | undefined {
   if (book.format !== 'txt' || !book.textEncoding) return;
-  const differs = (anchor?: ReadingAnchor) => anchor?.textEncoding && anchor.textEncoding !== book.textEncoding;
-  if (!differs(state.anchor) && !state.bookmarks?.some(mark => differs(mark.anchor))) return;
+  const differs = (anchor?: ReadingAnchor) =>
+    anchor?.textEncoding && anchor.textEncoding !== book.textEncoding;
+  if (!differs(state.anchor) && !state.bookmarks?.some((mark) => differs(mark.anchor))) return;
   const worker = getParserWorker();
   if (worker) return dispatch(worker, 'translateAnchors', { book, state });
   return import('./textEncodingAnchors').then(({ translateSyncedAnchors }) =>
-    translateSyncedAnchors(book, structuredClone(state), getPlatform().fileStore));
+    translateSyncedAnchors(book, structuredClone(state), getPlatform().fileStore)
+  );
 }
 
 export function runWorkerCover(file: File, zipCodepage: ZipCodepage = 'auto') {
   const worker = getParserWorker();
   if (worker) return dispatch(worker, 'cover', { file, fileName: file.name, zipCodepage });
-  return import('./coverExtractionCore').then(({ extractCoverBlob }) => extractCoverBlob(file, file.name, zipCodepage));
+  return import('./coverExtractionCore').then(({ extractCoverBlob }) =>
+    extractCoverBlob(file, file.name, zipCodepage)
+  );
 }
 
 export async function runWorkerCatalogHeader(info: HeaderInfo, source: Blob | HeaderPageReader) {
@@ -179,7 +210,9 @@ export async function runWorkerCatalogHeader(info: HeaderInfo, source: Blob | He
   if (typeof source !== 'function') return dispatch(worker, 'catalog', { info, blob: source });
   const { port1, port2 } = new MessageChannel();
   let providerError: unknown;
-  serveHeaderPages(port1, source, error => { providerError = error; });
+  serveHeaderPages(port1, source, (error) => {
+    providerError = error;
+  });
   try {
     return await dispatch(worker, 'catalog', { info, port: port2 }, { transfer: [port2] });
   } catch (error) {
@@ -218,7 +251,7 @@ export async function importBookStream(options: {
   const baseHash = await computePathHash(options.relativePath);
   let opfsKey = `raw_${baseHash}_${options.fileName}`;
   // Keep the previous bytes intact until the user accepts the encoding.
-  if (/\.(txt|zip)$/i.test(options.fileName) && await platform.fileStore.exists(opfsKey)) {
+  if (/\.(txt|zip)$/i.test(options.fileName) && (await platform.fileStore.exists(opfsKey))) {
     opfsKey = `raw_${baseHash}_${Date.now()}_${options.fileName}`;
   }
 
@@ -243,7 +276,9 @@ export async function importBookStream(options: {
       (prog) => {
         const scaled = 20 + Math.round(prog.percent * 0.8);
         options.onProgress?.({ stage: prog.stage, percent: Math.min(100, scaled) });
-      }, true, options.signal
+      },
+      true,
+      options.signal
     )
   );
 
@@ -291,7 +326,9 @@ export async function importBookFromOpfsFile(options: {
       (prog) => {
         const scaled = 20 + Math.round(prog.percent * 0.8);
         options.onProgress?.({ stage: prog.stage, percent: Math.min(100, scaled) });
-      }, options.interactive, options.signal
+      },
+      options.interactive,
+      options.signal
     );
   if (options.staged) return ingest();
   const result = await cache.runWithQuotaRecovery(ingest);
@@ -326,7 +363,9 @@ export async function importArchiveEntryFromOpfs(options: {
         zipCodepage: options.zipCodepage,
         archiveEntryIndex: options.archiveEntryIndex,
       },
-      options.onProgress, true, options.signal
+      options.onProgress,
+      true,
+      options.signal
     )
   );
   if (result.kind === 'book') {
@@ -349,15 +388,26 @@ export async function ensureLatestParserVersion(
         .catch(() => meta);
     }
     if (meta.format !== 'txt') return meta;
-    const choice = findProgressTextEncoding(await getPersistedProgressIndex(), meta.contentHash, meta.textEncodingFingerprint);
-    if (meta.textEncodingUpdatedAt !== undefined && (!choice || choice.textEncodingUpdatedAt <= meta.textEncodingUpdatedAt)) return meta;
+    const choice = findProgressTextEncoding(
+      await getPersistedProgressIndex(),
+      meta.contentHash,
+      meta.textEncodingFingerprint
+    );
+    if (
+      meta.textEncodingUpdatedAt !== undefined &&
+      (!choice || choice.textEncodingUpdatedAt <= meta.textEncodingUpdatedAt)
+    )
+      return meta;
   }
   return reparseCachedBook(meta, false, onProgress);
 }
 
 export function needsParserRefresh(meta: BookMetadata): boolean {
-  return meta.parserVersion !== PARSER_VERSION || meta.format === 'txt' ||
-    (meta.format === 'djvu' && !meta.djvuOutlineChecked);
+  return (
+    meta.parserVersion !== PARSER_VERSION ||
+    meta.format === 'txt' ||
+    (meta.format === 'djvu' && !meta.djvuOutlineChecked)
+  );
 }
 
 export async function editTextEncoding(meta: BookMetadata, signal?: AbortSignal) {
@@ -373,9 +423,12 @@ export async function editTextEncoding(meta: BookMetadata, signal?: AbortSignal)
 }
 
 async function reparseCachedBook(
-  meta: BookMetadata, edit: boolean, onProgress?: (progress: ParseProgress) => void, signal?: AbortSignal
+  meta: BookMetadata,
+  edit: boolean,
+  onProgress?: (progress: ParseProgress) => void,
+  signal?: AbortSignal
 ): Promise<BookMetadata> {
-  if (!meta.opfsKey || !await getPlatform().fileStore.exists(meta.opfsKey)) {
+  if (!meta.opfsKey || !(await getPlatform().fileStore.exists(meta.opfsKey))) {
     if (edit) throw new Error('Source no longer cached');
     return meta;
   }
@@ -397,7 +450,9 @@ async function reparseCachedBook(
       archiveInnerPath: meta.archiveInnerPath,
       encodingAction: meta.format === 'txt' ? (edit ? 'edit' : 'refresh') : undefined,
     },
-    onProgress, edit, signal
+    onProgress,
+    edit,
+    signal
   );
 
   return result.kind === 'book' ? result.metadata : meta;

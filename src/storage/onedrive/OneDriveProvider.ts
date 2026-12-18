@@ -83,9 +83,18 @@ function parseAbsoluteUrl(raw?: string): URL | undefined {
 
 // Never copy unknown server strings into diagnostics, even if supplied as an error code.
 const SAFE_GRAPH_CODES = new Set([
-  'InvalidAuthenticationToken', 'invalidAudience', 'unauthenticated', 'invalid_grant',
-  'insufficient_claims', 'accessDenied', 'Authorization_RequestDenied', 'itemNotFound',
-  'nameAlreadyExists', 'invalidRequest', 'quotaLimitReached', 'activityLimitReached',
+  'InvalidAuthenticationToken',
+  'invalidAudience',
+  'unauthenticated',
+  'invalid_grant',
+  'insufficient_claims',
+  'accessDenied',
+  'Authorization_RequestDenied',
+  'itemNotFound',
+  'nameAlreadyExists',
+  'invalidRequest',
+  'quotaLimitReached',
+  'activityLimitReached',
 ]);
 
 function discard(response: Response): void {
@@ -121,8 +130,10 @@ function isAbortError(err: unknown): boolean {
  * file really exists there.
  */
 function isUploadConflict(err: unknown): boolean {
-  return err instanceof CloudStorageError &&
-    (err.code === 'CONFLICT' || (err.status === 400 && err.rawDetail === 'invalidRequest'));
+  return (
+    err instanceof CloudStorageError &&
+    (err.code === 'CONFLICT' || (err.status === 400 && err.rawDetail === 'invalidRequest'))
+  );
 }
 
 function responseError(status: number, rawDetail?: string): CloudStorageError {
@@ -172,7 +183,9 @@ function modifiedTime(item: DriveItem): number | undefined {
 }
 
 function fileSize(item: DriveItem): number | undefined {
-  return typeof item.size === 'number' && Number.isSafeInteger(item.size) && item.size >= 0 ? item.size : undefined;
+  return typeof item.size === 'number' && Number.isSafeInteger(item.size) && item.size >= 0
+    ? item.size
+    : undefined;
 }
 
 function toEntry(item: DriveItem, parent: string): CloudFileEntry {
@@ -209,13 +222,15 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
       // "Books" segment typed by the user selects that folder itself instead
       // of creating Books/Books.
       const segments = normalizedSubfolder.split('/').filter(Boolean);
-      this.booksSubfolder = segments[0]?.toLowerCase() === 'books'
-        ? segments.slice(1).join('/')
-        : normalizedSubfolder;
+      this.booksSubfolder =
+        segments[0]?.toLowerCase() === 'books' ? segments.slice(1).join('/') : normalizedSubfolder;
     } else {
       this.booksSubfolder = normalizedSubfolder;
     }
-    this.simpleUploadLimitBytes = Math.max(0, options.simpleUploadLimitBytes ?? SIMPLE_UPLOAD_LIMIT);
+    this.simpleUploadLimitBytes = Math.max(
+      0,
+      options.simpleUploadLimitBytes ?? SIMPLE_UPLOAD_LIMIT
+    );
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
   }
 
@@ -224,7 +239,11 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   }
 
   getCatalogSourceIdentity(): CatalogSourceIdentity {
-    return { providerType: this.providerType, accountIdOrUrl: this.options.accountId, booksSubfolder: this.booksSubfolder };
+    return {
+      providerType: this.providerType,
+      accountIdOrUrl: this.options.accountId,
+      booksSubfolder: this.booksSubfolder,
+    };
   }
 
   isAuthenticated(): Promise<boolean> {
@@ -250,7 +269,12 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     }
   }
 
-  private async graph(operation: string, url: string, init: RequestInit = {}, expectedStatus?: number): Promise<Response> {
+  private async graph(
+    operation: string,
+    url: string,
+    init: RequestInit = {},
+    expectedStatus?: number
+  ): Promise<Response> {
     const parsed = parseAbsoluteUrl(url);
     if (parsed?.origin !== GRAPH_ORIGIN || parsed.username || parsed.password) {
       throw error('UNKNOWN', undefined, 'Unexpected OneDrive Graph URL');
@@ -259,12 +283,20 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     const headers = new Headers(init.headers);
     const send = (token: string) => {
       headers.set('Authorization', `Bearer ${token}`);
-      return this.request(operation, url, { ...init, headers: new Headers(headers), redirect: 'error' });
+      return this.request(operation, url, {
+        ...init,
+        headers: new Headers(headers),
+        redirect: 'error',
+      });
     };
     let response = await send(await this.options.getAccessToken());
     if (response.status === 401) {
       const graphCode = await graphErrorCode(response);
-      console.warn('[OneDrive] Graph rejected token; retrying with forced refresh', { operation, status: 401, graphCode });
+      console.warn('[OneDrive] Graph rejected token; retrying with forced refresh', {
+        operation,
+        status: 401,
+        graphCode,
+      });
       init.signal?.throwIfAborted();
       let token: string;
       try {
@@ -278,14 +310,21 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     }
     if (!response.ok && response.status !== expectedStatus) {
       const graphCode = await graphErrorCode(response);
-      console.warn('[OneDrive] Graph request failed', { operation, status: response.status, graphCode });
+      console.warn('[OneDrive] Graph request failed', {
+        operation,
+        status: response.status,
+        graphCode,
+      });
       throw responseError(response.status, graphCode);
     }
     return response;
   }
 
   private async signedRequest(operation: string, url: URL, init: RequestInit): Promise<Response> {
-    const response = await this.request(operation, url.href, { ...init, referrerPolicy: 'no-referrer' });
+    const response = await this.request(operation, url.href, {
+      ...init,
+      referrerPolicy: 'no-referrer',
+    });
     if (!response.ok) {
       discard(response);
       console.warn('[OneDrive] Signed request failed', { operation, status: response.status });
@@ -298,7 +337,12 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     return [this.booksSubfolder, relativePath].filter(Boolean).join('/');
   }
 
-  private async getItem(operation: string, url: string, select: string, signal?: AbortSignal): Promise<DriveItem | null> {
+  private async getItem(
+    operation: string,
+    url: string,
+    select: string,
+    signal?: AbortSignal
+  ): Promise<DriveItem | null> {
     const response = await this.graph(operation, `${url}?$select=${select}`, { signal }, 404);
     if (response.status === 404) {
       discard(response);
@@ -321,10 +365,11 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     const visited = new Set<string>();
     const entries: CloudFileEntry[] = [];
     while (next) {
-      if (visited.has(next)) throw error('UNKNOWN', undefined, 'OneDrive returned a repeated page URL');
+      if (visited.has(next))
+        throw error('UNKNOWN', undefined, 'OneDrive returned a repeated page URL');
       visited.add(next);
       const response = await this.graph('list books', next);
-      const page = await response.json() as { value: DriveItem[]; '@odata.nextLink'?: string };
+      const page = (await response.json()) as { value: DriveItem[]; '@odata.nextLink'?: string };
       for (const item of page.value) {
         if (!item.remoteItem && (item.file || item.folder)) entries.push(toEntry(item, path));
       }
@@ -344,7 +389,12 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     return { ...entry, relativePath: path };
   }
 
-  private async getBookItem(operation: string, relativePath: string, select: string, signal?: AbortSignal): Promise<DriveItem | null> {
+  private async getBookItem(
+    operation: string,
+    relativePath: string,
+    select: string,
+    signal?: AbortSignal
+  ): Promise<DriveItem | null> {
     if (this.booksRoot === 'drive') {
       const path = this.bookPath(normalizeRelativePosixPath(relativePath));
       return this.getItem(operation, itemPath(ROOT, path), select, signal);
@@ -355,7 +405,10 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     return parent ? this.getItem(operation, itemPath(parent, name), select, signal) : null;
   }
 
-  private async download(item: DriveItem, options?: RangeDownloadOptions): Promise<RangeDownloadResponse> {
+  private async download(
+    item: DriveItem,
+    options?: RangeDownloadOptions
+  ): Promise<RangeDownloadResponse> {
     if (!item.file || item.remoteItem) throw error('NOT_FILE');
     let downloadUrl = item[DOWNLOAD_URL];
     if (!downloadUrl) {
@@ -363,7 +416,9 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
       // rather than /content, whose authenticated redirect is blocked by browser CORS.
       const target = itemUrl(item.id);
       const getUrl = async (url: string): Promise<string | undefined> => {
-        const response = await this.graph('resolve download URL by ID', url, { signal: options?.signal });
+        const response = await this.graph('resolve download URL by ID', url, {
+          signal: options?.signal,
+        });
         return ((await response.json()) as Pick<DriveItem, typeof DOWNLOAD_URL>)[DOWNLOAD_URL];
       };
       downloadUrl = await getUrl(`${target}?select=id,${DOWNLOAD_URL}`);
@@ -371,7 +426,9 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     }
     const url = parseAbsoluteUrl(downloadUrl);
     if (url?.protocol !== 'https:' || url.username || url.password) {
-      console.warn('[OneDrive] Cannot download file', { reason: downloadUrl ? 'invalid_download_url' : 'missing_download_url' });
+      console.warn('[OneDrive] Cannot download file', {
+        reason: downloadUrl ? 'invalid_download_url' : 'missing_download_url',
+      });
       throw error('UNKNOWN', undefined, 'Invalid OneDrive download URL');
     }
     const range = formatHttpRangeHeader(options);
@@ -379,8 +436,11 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
       headers: range ? { Range: range } : undefined,
       signal: options?.signal,
     });
-    if (!response.body) throw error('NETWORK_ERROR', response.status, 'Missing OneDrive download body');
-    const { start, end, totalSize } = parseContentRangeHeader(response.headers.get('Content-Range'));
+    if (!response.body)
+      throw error('NETWORK_ERROR', response.status, 'Missing OneDrive download body');
+    const { start, end, totalSize } = parseContentRangeHeader(
+      response.headers.get('Content-Range')
+    );
     return {
       stream: response.body,
       status: response.status,
@@ -393,13 +453,24 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     };
   }
 
-  async downloadFileRange(relativePath: string, options?: RangeDownloadOptions): Promise<RangeDownloadResponse> {
-    const item = await this.getBookItem('get book download URL', relativePath, `${ITEM_FIELDS},${DOWNLOAD_URL}`, options?.signal);
+  async downloadFileRange(
+    relativePath: string,
+    options?: RangeDownloadOptions
+  ): Promise<RangeDownloadResponse> {
+    const item = await this.getBookItem(
+      'get book download URL',
+      relativePath,
+      `${ITEM_FIELDS},${DOWNLOAD_URL}`,
+      options?.signal
+    );
     if (!item) throw error('NOT_FOUND', 404);
     return this.download(item, options);
   }
 
-  async downloadFileStream(relativePath: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  async downloadFileStream(
+    relativePath: string,
+    signal?: AbortSignal
+  ): Promise<ReadableStream<Uint8Array>> {
     return (await this.downloadFileRange(relativePath, { signal })).stream;
   }
 
@@ -425,7 +496,12 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     }
     // Resolve each ancestor separately rather than following a shortcut out of the book tree.
     for (const part of parts) {
-      const folder = await this.getItem('get book folder', itemPath(parent, part), ITEM_FIELDS, signal);
+      const folder = await this.getItem(
+        'get book folder',
+        itemPath(parent, part),
+        ITEM_FIELDS,
+        signal
+      );
       if (!folder) return null;
       if (!folder.folder || folder.remoteItem) throw error('NOT_FOLDER');
       parent = itemUrl(folder.id);
@@ -443,18 +519,24 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     const parts = this.writableBookParts(parentPath);
     validateBookName(folderName);
     const parent = await this.bookParent(parts);
-    discard(await this.graph('create book folder', `${parent}/children`, {
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ name: folderName, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
-    }));
+    discard(
+      await this.graph('create book folder', `${parent}/children`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({
+          name: folderName,
+          folder: {},
+          '@microsoft.graph.conflictBehavior': 'fail',
+        }),
+      })
+    );
   }
 
   async uploadFile(
     parentPath: string,
     file: File,
     onProgress?: (loaded: number, total: number) => void,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<void> {
     const parts = this.writableBookParts(parentPath);
     validateBookName(file.name);
@@ -463,14 +545,27 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     // Create-first: probing the target upfront would 404 on every new file.
     // Only a conflict response triggers the existing-file lookup + replace.
     if (file.size <= this.simpleUploadLimitBytes) {
-      const put = (url: string) => this.graph('upload book', url, {
-        method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file, signal,
-      });
+      const put = (url: string) =>
+        this.graph('upload book', url, {
+          method: 'PUT',
+          headers: { 'Content-Type': file.type || 'application/octet-stream' },
+          body: file,
+          signal,
+        });
       try {
-        discard(await put(`${itemPath(parent, file.name)}:/content?@microsoft.graph.conflictBehavior=fail`));
+        discard(
+          await put(
+            `${itemPath(parent, file.name)}:/content?@microsoft.graph.conflictBehavior=fail`
+          )
+        );
       } catch (err) {
         if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
-        const existing = await this.getItem('check book upload target', itemPath(parent, file.name), ITEM_FIELDS, signal);
+        const existing = await this.getItem(
+          'check book upload target',
+          itemPath(parent, file.name),
+          ITEM_FIELDS,
+          signal
+        );
         if (!existing) throw err;
         if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
         discard(await put(`${itemUrl(existing.id)}/content`));
@@ -483,7 +578,12 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
       created = await this.createEmptyBookFile(parent, file.name, signal);
     } catch (err) {
       if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
-      const existing = await this.getItem('check book upload target', itemPath(parent, file.name), ITEM_FIELDS, signal);
+      const existing = await this.getItem(
+        'check book upload target',
+        itemPath(parent, file.name),
+        ITEM_FIELDS,
+        signal
+      );
       if (!existing) throw err;
       if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
       await this.uploadInSession(itemUrl(existing.id), file, onProgress, signal);
@@ -497,9 +597,15 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
       if (created.cleanupEtag) {
         // If another client changed the file or the final fragment committed
         // before its response failed, the original eTag no longer matches.
-        void this.graph('clean up empty upload target', target, {
-          method: 'DELETE', headers: { 'If-Match': created.cleanupEtag },
-        }, 412).then(discard, () => {});
+        void this.graph(
+          'clean up empty upload target',
+          target,
+          {
+            method: 'DELETE',
+            headers: { 'If-Match': created.cleanupEtag },
+          },
+          412
+        ).then(discard, () => {});
       }
       throw err;
     }
@@ -516,33 +622,50 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   private async createEmptyBookFile(
     parent: string,
     fileName: string,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<{ id: string; cleanupEtag?: string }> {
     const response = await this.graph('create book file', `${parent}/children`, {
-      method: 'POST', headers: JSON_HEADERS, signal,
-      body: JSON.stringify({ name: fileName, file: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
+      method: 'POST',
+      headers: JSON_HEADERS,
+      signal,
+      body: JSON.stringify({
+        name: fileName,
+        file: {},
+        '@microsoft.graph.conflictBehavior': 'fail',
+      }),
     });
-    const created = await response.json().catch(() => null) as DriveItem | null;
+    const created = (await response.json().catch(() => null)) as DriveItem | null;
     if (typeof created?.id === 'string' && created.id) {
-      const confirmedPlaceholder = response.status === 201 && created.name === fileName
-        && created.file && !created.folder && !created.remoteItem && created.size === 0
-        && typeof created.eTag === 'string' && STRONG_ETAG.test(created.eTag);
+      const confirmedPlaceholder =
+        response.status === 201 &&
+        created.name === fileName &&
+        created.file &&
+        !created.folder &&
+        !created.remoteItem &&
+        created.size === 0 &&
+        typeof created.eTag === 'string' &&
+        STRONG_ETAG.test(created.eTag);
       return { id: created.id, cleanupEtag: confirmedPlaceholder ? created.eTag : undefined };
     }
-    const probed = await this.getItem('check created book file', itemPath(parent, fileName), ITEM_FIELDS, signal);
-    if (!probed?.id) throw error('UNKNOWN', undefined, 'Created book file was not returned by Graph');
+    const probed = await this.getItem(
+      'check created book file',
+      itemPath(parent, fileName),
+      ITEM_FIELDS,
+      signal
+    );
+    if (!probed?.id)
+      throw error('UNKNOWN', undefined, 'Created book file was not returned by Graph');
     return { id: probed.id };
   }
 
-  private async createUploadSession(
-    target: string,
-    signal?: AbortSignal,
-  ): Promise<URL> {
+  private async createUploadSession(target: string, signal?: AbortSignal): Promise<URL> {
     const session = await this.graph('create upload session', `${target}/createUploadSession`, {
-      method: 'POST', headers: JSON_HEADERS, signal,
+      method: 'POST',
+      headers: JSON_HEADERS,
+      signal,
       body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'replace' } }),
     });
-    const { uploadUrl } = await session.json() as { uploadUrl?: string };
+    const { uploadUrl } = (await session.json()) as { uploadUrl?: string };
     const url = parseAbsoluteUrl(uploadUrl);
     if (url?.protocol !== 'https:' || url.username || url.password) {
       throw error('UNKNOWN', undefined, 'Invalid OneDrive upload URL');
@@ -551,8 +674,13 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   }
 
   private async uploadSessionNextOffset(url: URL, signal?: AbortSignal): Promise<number | null> {
-    const response = await this.signedRequest('get upload session status', url, { method: 'GET', signal });
-    const body = await response.json().catch(() => null) as { nextExpectedRanges?: unknown } | null;
+    const response = await this.signedRequest('get upload session status', url, {
+      method: 'GET',
+      signal,
+    });
+    const body = (await response.json().catch(() => null)) as {
+      nextExpectedRanges?: unknown;
+    } | null;
     discard(response);
     const range = Array.isArray(body?.nextExpectedRanges) ? body.nextExpectedRanges[0] : undefined;
     if (typeof range !== 'string') return null;
@@ -564,7 +692,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     target: string,
     file: File,
     onProgress?: (loaded: number, total: number) => void,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<void> {
     let url = await this.createUploadSession(target, signal);
     let completed = false;
@@ -579,7 +707,9 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
         try {
           // Fetch derives Content-Length from the Blob; browsers forbid setting it explicitly.
           response = await this.signedRequest('upload fragment', url, {
-            method: 'PUT', signal, redirect: 'error',
+            method: 'PUT',
+            signal,
+            redirect: 'error',
             headers: { 'Content-Range': `bytes ${start}-${end - 1}/${file.size}` },
             body: file.slice(start, end),
           });
@@ -594,7 +724,8 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
           let nextOffset: number | null = null;
           let sessionGone = status === 404;
           if (!sessionGone) {
-            const retryable = code === 'NETWORK_ERROR' || status === 416 || (status !== undefined && status >= 500);
+            const retryable =
+              code === 'NETWORK_ERROR' || status === 416 || (status !== undefined && status >= 500);
             if (!retryable || failures >= MAX_FRAGMENT_FAILURES) throw err;
             failures++;
             await abortableDelay(250 * 2 ** (failures - 1), signal);
@@ -629,8 +760,10 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     } finally {
       if (!completed) {
         // Use a separate request so cancellation still works after the upload signal aborts.
-        void this.signedRequest('cancel upload session', url, { method: 'DELETE', redirect: 'error' })
-          .then(discard, () => {});
+        void this.signedRequest('cancel upload session', url, {
+          method: 'DELETE',
+          redirect: 'error',
+        }).then(discard, () => {});
       }
     }
   }
@@ -639,23 +772,36 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     const name = parts.pop();
     if (!name) throw error('INVALID_PATH'); // Never rename or delete the configured source root.
     const parent = await this.bookParent(parts);
-    const item = await this.getItem('get book mutation target', itemPath(parent, name), ITEM_FIELDS);
+    const item = await this.getItem(
+      'get book mutation target',
+      itemPath(parent, name),
+      ITEM_FIELDS
+    );
     if (!item) throw error('NOT_FOUND', 404);
-    if (item.remoteItem || !(isFolder ? item.folder : item.file)) throw error(isFolder ? 'NOT_FOLDER' : 'NOT_FILE');
+    if (item.remoteItem || !(isFolder ? item.folder : item.file))
+      throw error(isFolder ? 'NOT_FOLDER' : 'NOT_FILE');
     return itemUrl(item.id);
   }
 
   async renameEntry(entryPath: string, newName: string, isFolder: boolean): Promise<void> {
     const parts = this.writableBookParts(entryPath);
     validateBookName(newName);
-    discard(await this.graph('rename book entry', await this.bookMutationTarget(parts, isFolder), {
-      method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ name: newName }),
-    }));
+    discard(
+      await this.graph('rename book entry', await this.bookMutationTarget(parts, isFolder), {
+        method: 'PATCH',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ name: newName }),
+      })
+    );
   }
 
   async deleteEntry(entryPath: string, isFolder: boolean): Promise<void> {
     const parts = this.writableBookParts(entryPath);
-    discard(await this.graph('delete book entry', await this.bookMutationTarget(parts, isFolder), { method: 'DELETE' }));
+    discard(
+      await this.graph('delete book entry', await this.bookMutationTarget(parts, isFolder), {
+        method: 'DELETE',
+      })
+    );
   }
 
   private syncPath(relativePath: string): string[] {
@@ -668,40 +814,56 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
   private appRoot(): Promise<string> {
     // GET provisions approot on first access. Share only the in-flight request so
     // a recreated app folder is picked up on the next operation.
-    return this.appRootRequest ??= this.graph('open app folder', `${DRIVE}/special/approot`)
+    return (this.appRootRequest ??= this.graph('open app folder', `${DRIVE}/special/approot`)
       .then(async (response) => {
-        const root = await response.json() as DriveItem;
+        const root = (await response.json()) as DriveItem;
         if (!root.folder || root.remoteItem) throw error('NOT_FOLDER');
         return itemUrl(root.id);
       })
-      .finally(() => { this.appRootRequest = undefined; });
+      .finally(() => {
+        this.appRootRequest = undefined;
+      }));
   }
 
   async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
     const path = this.syncPath(relativePath).join('/');
-    const item = await this.getItem('get sync download URL', itemPath(await this.appRoot(), path), `${ITEM_FIELDS},${DOWNLOAD_URL}`);
+    const item = await this.getItem(
+      'get sync download URL',
+      itemPath(await this.appRoot(), path),
+      `${ITEM_FIELDS},${DOWNLOAD_URL}`
+    );
     if (!item) return null;
     const { stream } = await this.download(item);
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }
 
-  private async ensureChildFolder(parent: string, name: string, kind: 'book' | 'sync', signal?: AbortSignal): Promise<string> {
+  private async ensureChildFolder(
+    parent: string,
+    name: string,
+    kind: 'book' | 'sync',
+    signal?: AbortSignal
+  ): Promise<string> {
     const path = itemPath(parent, name);
     let folder = await this.getItem(`get ${kind} folder`, path, ITEM_FIELDS, signal);
     if (!folder) {
-      const response = await this.graph(`create ${kind} folder`, `${parent}/children`, {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
-        signal,
-      }, 409);
+      const response = await this.graph(
+        `create ${kind} folder`,
+        `${parent}/children`,
+        {
+          method: 'POST',
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
+          signal,
+        },
+        409
+      );
       if (response.status === 409) {
         // Another device may have created the same path after our lookup.
         discard(response);
         folder = await this.getItem(`get ${kind} folder`, path, ITEM_FIELDS, signal);
         if (!folder) throw error('CONFLICT', 409);
       } else {
-        folder = await response.json() as DriveItem;
+        folder = (await response.json()) as DriveItem;
       }
     }
     if (!folder.folder || folder.remoteItem) throw error('NOT_FOLDER');
@@ -716,15 +878,27 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     return `${itemPath(parent, name)}:/content`;
   }
 
-  async createSyncFile(relativePath: string, data: Uint8Array, contentType = 'application/octet-stream'): Promise<void> {
+  async createSyncFile(
+    relativePath: string,
+    data: Uint8Array,
+    contentType = 'application/octet-stream'
+  ): Promise<void> {
     const target = await this.syncWriteTarget(relativePath);
     // Graph's driveItem conflictBehavior query option overrides the default PUT replace.
-    discard(await this.graph('create sync file', `${target}?@microsoft.graph.conflictBehavior=fail`, {
-      method: 'PUT', headers: { 'Content-Type': contentType }, body: new Uint8Array(data),
-    }));
+    discard(
+      await this.graph('create sync file', `${target}?@microsoft.graph.conflictBehavior=fail`, {
+        method: 'PUT',
+        headers: { 'Content-Type': contentType },
+        body: new Uint8Array(data),
+      })
+    );
   }
 
-  async writeSyncFile(relativePath: string, data: Uint8Array, contentType = 'application/octet-stream'): Promise<void> {
+  async writeSyncFile(
+    relativePath: string,
+    data: Uint8Array,
+    contentType = 'application/octet-stream'
+  ): Promise<void> {
     const target = await this.syncWriteTarget(relativePath);
     const response = await this.graph('write sync file', target, {
       method: 'PUT',
@@ -736,7 +910,11 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
 
   async deleteSyncFile(relativePath: string): Promise<void> {
     const path = this.syncPath(relativePath).join('/');
-    const item = await this.getItem('get sync file for deletion', itemPath(await this.appRoot(), path), ITEM_FIELDS);
+    const item = await this.getItem(
+      'get sync file for deletion',
+      itemPath(await this.appRoot(), path),
+      ITEM_FIELDS
+    );
     if (!item) return;
     if (!item.file || item.remoteItem) throw error('NOT_FILE');
     discard(await this.graph('delete sync file', itemUrl(item.id), { method: 'DELETE' }, 404));

@@ -20,23 +20,31 @@ const mocks = vi.hoisted(() => {
     connection,
     provider,
     state: {
-      connections: [connection] as Array<typeof connection & { booksRoot?: 'app' | 'drive'; canWriteBooks?: boolean }>,
+      connections: [connection] as Array<
+        typeof connection & { booksRoot?: 'app' | 'drive'; canWriteBooks?: boolean }
+      >,
       activeSyncSourceId: null as string | null,
     },
     store: {
-      createPendingOneDriveAuth: vi.fn<(payload: {
-        clientId: string;
-        booksSubfolder: string;
-        sourceId?: string;
-        booksRoot?: 'app' | 'drive';
-        canWriteBooks?: boolean;
-      }) => Promise<void>>(),
-      updateOneDriveConnection: vi.fn<(payload: {
-        sourceId: string;
-        booksRoot: 'app' | 'drive';
-        booksSubfolder: string;
-        canWriteBooks: boolean;
-      }) => Promise<'saved' | 'redirecting'>>(),
+      createPendingOneDriveAuth:
+        vi.fn<
+          (payload: {
+            clientId: string;
+            booksSubfolder: string;
+            sourceId?: string;
+            booksRoot?: 'app' | 'drive';
+            canWriteBooks?: boolean;
+          }) => Promise<void>
+        >(),
+      updateOneDriveConnection:
+        vi.fn<
+          (payload: {
+            sourceId: string;
+            booksRoot: 'app' | 'drive';
+            booksSubfolder: string;
+            canWriteBooks: boolean;
+          }) => Promise<'saved' | 'redirecting'>
+        >(),
       getBookSourceProviders: () => [provider],
       getConnection: () => connection,
       getSyncProvider: () => provider,
@@ -95,7 +103,9 @@ function byTestId<T extends HTMLElement>(id: string): T {
 }
 
 async function openModal() {
-  await act(() => render(h(CloudConnectionsModal, { open: true, onClose: vi.fn(), onNotify: notify }), root));
+  await act(() =>
+    render(h(CloudConnectionsModal, { open: true, onClose: vi.fn(), onNotify: notify }), root)
+  );
 }
 
 async function openOneDriveForm() {
@@ -120,7 +130,9 @@ async function openOneDriveEdit() {
 it('defaults new OneDrive connections to the app folder without asking for drive write access', async () => {
   enableAppKeyFields();
   await openOneDriveForm();
-  expect(byTestId<HTMLInputElement>('onedrive-client-id-input').value).toBe(DEFAULT_ONEDRIVE_CLIENT_ID);
+  expect(byTestId<HTMLInputElement>('onedrive-client-id-input').value).toBe(
+    DEFAULT_ONEDRIVE_CLIENT_ID
+  );
   expect(byTestId<HTMLSelectElement>('onedrive-books-root-select').value).toBe('app');
   expect(root.querySelector('[data-testid="onedrive-write-access-checkbox"]')).toBeNull();
   expect(root.textContent).toContain('creates a Books folder inside its app folder');
@@ -139,13 +151,17 @@ it('requests OneDrive write access only after opt-in and resets the opt-in for t
   await changeSelect('onedrive-books-root-select', 'drive');
   const checkbox = byTestId<HTMLInputElement>('onedrive-write-access-checkbox');
   expect(checkbox.checked).toBe(false);
-  expect(document.getElementById(checkbox.getAttribute('aria-describedby')!)?.textContent)
-    .toContain('Files.ReadWrite');
+  expect(
+    document.getElementById(checkbox.getAttribute('aria-describedby')!)?.textContent
+  ).toContain('Files.ReadWrite');
   await act(() => checkbox.click());
   expect(checkbox.checked).toBe(true);
   await act(async () => byTestId('onedrive-connect-submit').click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
-    clientId: DEFAULT_ONEDRIVE_CLIENT_ID, booksRoot: 'drive', booksSubfolder: '', canWriteBooks: true,
+    clientId: DEFAULT_ONEDRIVE_CLIENT_ID,
+    booksRoot: 'drive',
+    booksSubfolder: '',
+    canWriteBooks: true,
   });
 
   await act(() => {
@@ -157,7 +173,9 @@ it('requests OneDrive write access only after opt-in and resets the opt-in for t
   expect(byTestId<HTMLInputElement>('onedrive-write-access-checkbox').checked).toBe(false);
   await act(() => byTestId('onedrive-connect-submit').click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenLastCalledWith({
-    clientId: DEFAULT_ONEDRIVE_CLIENT_ID, booksRoot: 'drive', booksSubfolder: '',
+    clientId: DEFAULT_ONEDRIVE_CLIENT_ID,
+    booksRoot: 'drive',
+    booksSubfolder: '',
   });
 });
 
@@ -176,22 +194,29 @@ it('reports a client ID missing its final character and accepts the full ID on r
   await submit(DEFAULT_ONEDRIVE_CLIENT_ID.slice(0, -1));
   expect(root.textContent).toContain('35 characters; it must have 36');
   expect(warn).toHaveBeenCalledExactlyOnceWith('[OneDrive] Client ID validation failed', {
-    reason: 'invalid_length', length: 35, expectedLength: 36, groupLengths: [8, 4, 4, 4, 11],
+    reason: 'invalid_length',
+    length: 35,
+    expectedLength: 36,
+    groupLengths: [8, 4, 4, 4, 11],
   });
   expect(mocks.store.createPendingOneDriveAuth).not.toHaveBeenCalled();
   await submit(DEFAULT_ONEDRIVE_CLIENT_ID);
   expect(root.textContent).not.toContain('35 characters');
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
-    clientId: DEFAULT_ONEDRIVE_CLIENT_ID, booksRoot: 'app', booksSubfolder: '',
+    clientId: DEFAULT_ONEDRIVE_CLIENT_ID,
+    booksRoot: 'app',
+    booksSubfolder: '',
   });
 });
 
 it('reconnects with the saved OneDrive settings and reports a localized error without exposing provider details', async () => {
-  mocks.store.createPendingOneDriveAuth.mockRejectedValueOnce(new CloudStorageError({
-    code: 'NETWORK_ERROR',
-    providerType: 'onedrive',
-    rawDetail: 'raw provider response',
-  }));
+  mocks.store.createPendingOneDriveAuth.mockRejectedValueOnce(
+    new CloudStorageError({
+      code: 'NETWORK_ERROR',
+      providerType: 'onedrive',
+      rawDetail: 'raw provider response',
+    })
+  );
   await openModal();
   const { sourceId, clientId, booksSubfolder } = mocks.connection;
   const card = byTestId(`conn-card-${sourceId}`);
@@ -202,7 +227,11 @@ it('reconnects with the saved OneDrive settings and reports a localized error wi
   expect(byTestId(`catalog-toggle-${sourceId}`)).toBeTruthy();
   await act(() => byTestId(`reconnect-onedrive-${sourceId}`).click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
-    sourceId, clientId, booksRoot: 'drive', booksSubfolder, displayName: mocks.connection.displayName,
+    sourceId,
+    clientId,
+    booksRoot: 'drive',
+    booksSubfolder,
+    displayName: mocks.connection.displayName,
   });
   expect(notify).toHaveBeenCalledWith(expect.stringMatching(/network error/i));
   expect(notify).not.toHaveBeenCalledWith(expect.stringContaining('raw provider response'));
@@ -215,31 +244,50 @@ it('offers an explicit write upgrade in the edit form without changing its ident
   expect(document.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`)).toBeNull();
   await openOneDriveEdit();
   const upgrade = byTestId(`upgrade-onedrive-${sourceId}`);
-  expect(document.getElementById(upgrade.getAttribute('aria-describedby')!)?.textContent)
-    .toContain('not just the books folder');
+  expect(document.getElementById(upgrade.getAttribute('aria-describedby')!)?.textContent).toContain(
+    'not just the books folder'
+  );
   await act(() => upgrade.click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
-    sourceId, clientId, booksRoot: 'drive', booksSubfolder, canWriteBooks: true,
+    sourceId,
+    clientId,
+    booksRoot: 'drive',
+    booksSubfolder,
+    canWriteBooks: true,
   });
-  await vi.waitFor(() => expect((byTestId('conn-back-btn') as HTMLButtonElement).disabled).toBe(false));
+  await vi.waitFor(() =>
+    expect((byTestId('conn-back-btn') as HTMLButtonElement).disabled).toBe(false)
+  );
   await act(() => byTestId('conn-back-btn').click());
   await vi.waitFor(() => expect(byTestId(`conn-readonly-badge-${sourceId}`)).toBeTruthy());
 });
 
-it.each([false, true])('preserves the saved OneDrive write setting (%s) on ordinary reconnect', async (canWriteBooks) => {
-  mocks.state.connections = [{ ...mocks.connection, canWriteBooks }];
-  await openModal();
-  const { sourceId, clientId, booksSubfolder } = mocks.connection;
-  const card = byTestId(`conn-card-${sourceId}`);
-  expect(Boolean(card.querySelector(`[data-testid="conn-readonly-badge-${sourceId}"]`))).toBe(!canWriteBooks);
-  expect(card.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`)).toBeNull();
-  await openOneDriveEdit();
-  expect(Boolean(root.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`))).toBe(!canWriteBooks);
-  await act(() => byTestId(`reconnect-onedrive-${sourceId}`).click());
-  expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
-    sourceId, clientId, booksRoot: 'drive', booksSubfolder, displayName: mocks.connection.displayName, canWriteBooks,
-  });
-});
+it.each([false, true])(
+  'preserves the saved OneDrive write setting (%s) on ordinary reconnect',
+  async (canWriteBooks) => {
+    mocks.state.connections = [{ ...mocks.connection, canWriteBooks }];
+    await openModal();
+    const { sourceId, clientId, booksSubfolder } = mocks.connection;
+    const card = byTestId(`conn-card-${sourceId}`);
+    expect(Boolean(card.querySelector(`[data-testid="conn-readonly-badge-${sourceId}"]`))).toBe(
+      !canWriteBooks
+    );
+    expect(card.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`)).toBeNull();
+    await openOneDriveEdit();
+    expect(Boolean(root.querySelector(`[data-testid="upgrade-onedrive-${sourceId}"]`))).toBe(
+      !canWriteBooks
+    );
+    await act(() => byTestId(`reconnect-onedrive-${sourceId}`).click());
+    expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
+      sourceId,
+      clientId,
+      booksRoot: 'drive',
+      booksSubfolder,
+      displayName: mocks.connection.displayName,
+      canWriteBooks,
+    });
+  }
+);
 
 it('reconnects an app-folder connection without a drive write upgrade or read-only badge', async () => {
   mocks.state.connections = [{ ...mocks.connection, booksRoot: 'app' }];
@@ -252,7 +300,11 @@ it('reconnects an app-folder connection without a drive write upgrade or read-on
   expect(root.querySelector('[data-testid^="upgrade-onedrive-"]')).toBeNull();
   await act(() => byTestId(`reconnect-onedrive-${sourceId}`).click());
   expect(mocks.store.createPendingOneDriveAuth).toHaveBeenCalledExactlyOnceWith({
-    sourceId, clientId, booksRoot: 'app', booksSubfolder, displayName: mocks.connection.displayName,
+    sourceId,
+    clientId,
+    booksRoot: 'app',
+    booksSubfolder,
+    displayName: mocks.connection.displayName,
   });
 });
 
@@ -280,8 +332,12 @@ it('edits a legacy drive connection without changing its Client ID or carrying d
   expect(root.querySelector('[data-testid="onedrive-subfolder-input"]')).toBeNull();
   await act(async () => byTestId('onedrive-save-edit-submit').click());
   expect(mocks.store.updateOneDriveConnection).toHaveBeenCalledExactlyOnceWith({
-    sourceId: mocks.connection.sourceId, booksRoot: 'app', booksSubfolder: 'Novels', canWriteBooks: false,
-    clientId: mocks.connection.clientId, displayName: 'Renamed OD',
+    sourceId: mocks.connection.sourceId,
+    booksRoot: 'app',
+    booksSubfolder: 'Novels',
+    canWriteBooks: false,
+    clientId: mocks.connection.clientId,
+    displayName: 'Renamed OD',
   });
   expect(root.querySelector('[data-testid="edit-onedrive-form"]')).toBeNull();
   expect(mocks.store.createPendingOneDriveAuth).not.toHaveBeenCalled();
@@ -299,14 +355,19 @@ it('keeps the edit draft after an error and delegates a drive permission change 
   expect(checkbox.checked).toBe(false);
   await act(() => checkbox.click());
   await act(async () => byTestId('onedrive-save-edit-submit').click());
-  expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not save OneDrive connection changes');
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain(
+    'Could not save OneDrive connection changes'
+  );
   expect(root.textContent).not.toContain('raw provider response');
   expect(checkbox.checked).toBe(true);
   await act(async () => byTestId('onedrive-save-edit-submit').click());
   expect(mocks.store.updateOneDriveConnection).toHaveBeenLastCalledWith({
-    sourceId: mocks.connection.sourceId, booksRoot: 'drive',
-    booksSubfolder: mocks.connection.booksSubfolder, canWriteBooks: true,
-    clientId: mocks.connection.clientId, displayName: mocks.connection.displayName,
+    sourceId: mocks.connection.sourceId,
+    booksRoot: 'drive',
+    booksSubfolder: mocks.connection.booksSubfolder,
+    canWriteBooks: true,
+    clientId: mocks.connection.clientId,
+    displayName: mocks.connection.displayName,
   });
   expect(root.querySelector('[role="alert"]')).toBeNull();
   expect(byTestId('edit-onedrive-form')).toBeTruthy();

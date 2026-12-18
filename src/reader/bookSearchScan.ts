@@ -25,7 +25,9 @@ function extractBlocksFromHtml(html: string): Array<{ blockIndex: number; text: 
   let blockDepth = 0;
   let unmarked = '';
   const parser = new SaxesParser({ fragment: true, position: false });
-  parser.on('error', () => { /* Tolerate mismatched inline tags in older cached IR. */ });
+  parser.on('error', () => {
+    /* Tolerate mismatched inline tags in older cached IR. */
+  });
   parser.on('opentag', ({ attributes }) => {
     depth++;
     if (attributes['data-block'] !== undefined) {
@@ -78,7 +80,8 @@ export function searchChapterRecord(
     // across parser boundaries while each match belongs to its starting block.
     const text = block.text + (followingText ?? '');
     const lowerText = text.toLowerCase();
-    const offsets = followingText === undefined ? undefined : lowercaseOffsets(text, lowerText.length);
+    const offsets =
+      followingText === undefined ? undefined : lowercaseOffsets(text, lowerText.length);
     let searchFrom = 0;
 
     while (searchFrom <= lowerText.length - queryLen) {
@@ -91,19 +94,19 @@ export function searchChapterRecord(
 
       const contextBefore = block.text.slice(Math.max(0, idx - 20), idx);
       const matchText = text.slice(idx, end);
-      const contextAfter = block.text.slice(
-        idx,
-        Math.min(block.text.length, idx + 20)
-      );
+      const contextAfter = block.text.slice(idx, Math.min(block.text.length, idx + 20));
       const snippetStart = Math.max(0, idx - 36);
       const snippetEnd = Math.min(text.length, end + 48);
       const prefix = snippetStart > 0 ? '…' : '';
       const suffix = snippetEnd < text.length ? '…' : '';
       const snippet = `${prefix}${text.slice(snippetStart, snippetEnd).trim()}${suffix}`;
 
-      const chFrac = followingText !== undefined
-        ? idx / Math.max(1, chapter.charCount)
-        : blocks.length <= 1 ? 0 : b / (blocks.length - 1);
+      const chFrac =
+        followingText !== undefined
+          ? idx / Math.max(1, chapter.charCount)
+          : blocks.length <= 1
+            ? 0
+            : b / (blocks.length - 1);
       const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, chFrac);
 
       matches.push({
@@ -147,7 +150,10 @@ async function readTextOverlap(
   return overlap;
 }
 
-export async function scanBook(options: SearchBookOptions, fileStore?: LocalFileStore): Promise<SearchMatch[]> {
+export async function scanBook(
+  options: SearchBookOptions,
+  fileStore?: LocalFileStore
+): Promise<SearchMatch[]> {
   const {
     book,
     metrics,
@@ -164,9 +170,7 @@ export async function scanBook(options: SearchBookOptions, fileStore?: LocalFile
 
   const lowerQuery = trimmed.toLowerCase();
   const total = Math.max(1, book.chapterCount);
-  const startIdx = fromBeginning
-    ? 0
-    : Math.max(0, Math.min(total - 1, currentChapterIndex));
+  const startIdx = fromBeginning ? 0 : Math.max(0, Math.min(total - 1, currentChapterIndex));
 
   const results: SearchMatch[] = [];
   let scanned = 0;
@@ -202,9 +206,10 @@ export async function scanBook(options: SearchBookOptions, fileStore?: LocalFile
     const chapter = await getChapter(book.pathHash, chIdx);
     scanned += 1;
     if (chapter) {
-      const followingText = book.format === 'txt'
-        ? await readTextOverlap(book, chIdx, lowerQuery.length - 1, signal)
-        : undefined;
+      const followingText =
+        book.format === 'txt'
+          ? await readTextOverlap(book, chIdx, lowerQuery.length - 1, signal)
+          : undefined;
       if (signal?.aborted) break;
       const found = searchChapterRecord(
         chapter,

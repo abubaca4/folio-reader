@@ -40,8 +40,17 @@ export interface WordDetails {
 }
 
 export function rasterType(bytes: Uint8Array): string | undefined {
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
-      bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return 'image/png';
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  )
+    return 'image/png';
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
   return undefined;
 }
@@ -102,9 +111,18 @@ export async function saveWordBook(
   ctx: ParseContext,
   format: 'doc' | 'rtf',
   blocks: Iterable<WordBlock>,
-  details: WordDetails,
+  details: WordDetails
 ): Promise<BookMetadata> {
-  const { pathHash, relativePath, fileName, fileSize, opfsKey, archiveInnerPath, zipCodepage, contentHash } = ctx;
+  const {
+    pathHash,
+    relativePath,
+    fileName,
+    fileSize,
+    opfsKey,
+    archiveInnerPath,
+    zipCodepage,
+    contentHash,
+  } = ctx;
   const chapterIds: string[] = [];
   const chapterWeights: number[] = [];
   const batch: ChapterRecord[] = [];
@@ -123,7 +141,11 @@ export async function saveWordBook(
     const chapterIndex = chapterIds.length;
     const chapterId = `${format}-${chapterIndex}`;
     batch.push({
-      pathHash, chapterIndex, chapterId, title, charCount,
+      pathHash,
+      chapterIndex,
+      chapterId,
+      title,
+      charCount,
       html: html.join(''),
       cumulativeCharOffset: totalChars,
       blockCount: html.length,
@@ -140,26 +162,41 @@ export async function saveWordBook(
   for (const block of boundedBlocks(blocks)) {
     const text = block.kind === 'paragraph' ? block.runs.map((run) => run.text).join('') : '';
     const sceneSeparator = isSceneSeparator(text);
-    const headingTitle = block.kind === 'paragraph' && block.heading && !sceneSeparator
-      ? text.trim().replace(/\s+/g, ' ').slice(0, 512) : '';
-    if (details.title && !embeddedTitleMatched && normalizeTitle(text) === normalizeTitle(details.title)) {
+    const headingTitle =
+      block.kind === 'paragraph' && block.heading && !sceneSeparator
+        ? text.trim().replace(/\s+/g, ' ').slice(0, 512)
+        : '';
+    if (
+      details.title &&
+      !embeddedTitleMatched &&
+      normalizeTitle(text) === normalizeTitle(details.title)
+    ) {
       embeddedTitleMatched = true;
     }
-    if (html.length && (
-      (headingTitle && bodyChars >= MIN_BODY_BEFORE_HEADING_SPLIT) ||
-      charCount + text.length > WORD_CHAPTER_CHARS || html.length >= CHAPTER_BLOCK_LIMIT
-    )) {
+    if (
+      html.length &&
+      ((headingTitle && bodyChars >= MIN_BODY_BEFORE_HEADING_SPLIT) ||
+        charCount + text.length > WORD_CHAPTER_CHARS ||
+        html.length >= CHAPTER_BLOCK_LIMIT)
+    ) {
       finishChapter();
       if (batch.length >= CHAPTER_BATCH_SIZE) await putChaptersBatch(batch.splice(0));
     }
     const dataBlock = `data-block="${html.length}"`;
     if (block.kind === 'image') {
       if (!images.has(block.assetId)) {
-        const asset: AssetRecord = { pathHash, assetId: block.assetId, blob: block.blob, mimeType: block.blob.type };
+        const asset: AssetRecord = {
+          pathHash,
+          assetId: block.assetId,
+          blob: block.blob,
+          mimeType: block.blob.type,
+        };
         await putAssetsBatch([asset]);
         images.add(block.assetId);
       }
-      html.push(`<div ${dataBlock}><img class="folio-book-image" data-asset="${escapeAttr(block.assetId)}" alt=""></div>`);
+      html.push(
+        `<div ${dataBlock}><img class="folio-book-image" data-asset="${escapeAttr(block.assetId)}" alt=""></div>`
+      );
       continue;
     }
     let anchor = '';
@@ -187,7 +224,10 @@ export async function saveWordBook(
   const now = Date.now();
   const fileStem = fileName.replace(/\.[^.]+$/, '') || fileName;
   const metadata: BookMetadata = {
-    pathHash, relativePath, fileName, format,
+    pathHash,
+    relativePath,
+    fileName,
+    format,
     title: embeddedTitleMatched ? details.title!.trim() : fileStem,
     authors: details.authors ?? [],
     genres: [],

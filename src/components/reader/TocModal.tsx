@@ -25,7 +25,11 @@ function collectExpandableIds(items: TocItem[], out: Set<string>): void {
   }
 }
 
-function collectAncestorIdsForChapter(items: TocItem[], targetIdx: number, path: string[]): string[] | null {
+function collectAncestorIdsForChapter(
+  items: TocItem[],
+  targetIdx: number,
+  path: string[]
+): string[] | null {
   for (const item of items) {
     if (item.children.length > 0) {
       const found = collectAncestorIdsForChapter(item.children, targetIdx, [...path, item.id]);
@@ -108,7 +112,9 @@ function TocBranch({
                   {isExpanded ? '▾' : '▸'}
                 </button>
               ) : depth > 0 ? (
-                <span class="toc-leaf-dot" aria-hidden="true">•</span>
+                <span class="toc-leaf-dot" aria-hidden="true">
+                  •
+                </span>
               ) : hasLevelParents ? (
                 <span class="toc-toggle-spacer" aria-hidden="true" />
               ) : null}
@@ -120,9 +126,11 @@ function TocBranch({
               >
                 <span class="toc-item-title">{item.title}</span>
                 <span class="toc-item-meta-row">
-                  {!metrics.fixedPages && <span class="toc-item-meta">
-                    {t('reader.tocEntryLength', { length: stats.pageLength })}
-                  </span>}
+                  {!metrics.fixedPages && (
+                    <span class="toc-item-meta">
+                      {t('reader.tocEntryLength', { length: stats.pageLength })}
+                    </span>
+                  )}
                   <span class="toc-item-meta">
                     {t('reader.tocEntryPosition', {
                       percent: stats.startPercent.toFixed(1),
@@ -245,7 +253,9 @@ export function TocModal({
       <div class="modal-dialog card toc-modal-dialog">
         <div class="modal-header-row">
           {bookmarksOnly ? (
-            <strong>{t('reader.bookmarks')} ({bookmarks.length})</strong>
+            <strong>
+              {t('reader.bookmarks')} ({bookmarks.length})
+            </strong>
           ) : (
             <div class="modal-tabs" role="tablist">
               <button
@@ -328,7 +338,9 @@ export function TocModal({
               {book.toc.length === 0 ? (
                 <p class="muted">{t('reader.tocEmpty')}</p>
               ) : matchingIds?.size === 0 ? (
-                <p class="muted" role="status">{t('reader.tocSearchEmpty')}</p>
+                <p class="muted" role="status">
+                  {t('reader.tocSearchEmpty')}
+                </p>
               ) : (
                 <div class="toc-root">
                   <TocBranch

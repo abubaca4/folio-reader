@@ -11,7 +11,12 @@ interface ListInstance {
   overrides: Map<number, Partial<ListLevel>>;
 }
 
-const HTML_NUMBER_TYPES = new Map([['lowerLetter', 'a'], ['upperLetter', 'A'], ['lowerRoman', 'i'], ['upperRoman', 'I']]);
+const HTML_NUMBER_TYPES = new Map([
+  ['lowerLetter', 'a'],
+  ['upperLetter', 'A'],
+  ['lowerRoman', 'i'],
+  ['upperRoman', 'I'],
+]);
 
 function integer(value: string | undefined): number | undefined {
   if (!value || !/^-?\d{1,9}$/.test(value)) return undefined;
@@ -23,7 +28,7 @@ export class DocxNumbering {
 
   constructor(
     private readonly definitions: Map<string, Map<number, Partial<ListLevel>>>,
-    private readonly instances: Map<string, ListInstance>,
+    private readonly instances: Map<string, ListInstance>
   ) {}
 
   wrap(id: string, depth: number, content: string): string | undefined {
@@ -57,7 +62,7 @@ export async function readDocxNumbering(entry: FileEntry | undefined): Promise<D
     let levels: Map<number, Partial<ListLevel>> | undefined;
     let instance: ListInstance | undefined;
     let level: Partial<ListLevel> | undefined;
-    parser.on('opentag', tag => {
+    parser.on('opentag', (tag) => {
       if (!isWordName(tag.uri)) return;
       const value = wordAttribute(tag, 'val');
       switch (tag.local) {
@@ -100,7 +105,7 @@ export async function readDocxNumbering(entry: FileEntry | undefined): Promise<D
         }
       }
     });
-    parser.on('closetag', tag => {
+    parser.on('closetag', (tag) => {
       if (!isWordName(tag.uri)) return;
       if (tag.local === 'abstractNum') levels = undefined;
       else if (tag.local === 'num') instance = undefined;

@@ -155,8 +155,16 @@ describe('reader metrics, anchoring, search & settings', () => {
     const metrics = buildChapterMetrics(makeMeta({ format: 'djvu', chapterCount: 226 }));
     const jump = vi.fn();
     try {
-      render(h(JumpToModal, { metrics, currentPercent: 0, onJumpToPercent: jump,
-        onJumpToPage: vi.fn(), onClose: vi.fn() }), host);
+      render(
+        h(JumpToModal, {
+          metrics,
+          currentPercent: 0,
+          onJumpToPercent: jump,
+          onJumpToPage: vi.fn(),
+          onClose: vi.fn(),
+        }),
+        host
+      );
       const page = host.querySelector<HTMLInputElement>('[data-testid="jump-page-input"]')!;
       page.value = '11';
       page.dispatchEvent(new Event('input', { bubbles: true }));
@@ -182,24 +190,33 @@ describe('reader metrics, anchoring, search & settings', () => {
       totalChars: 24,
     });
     await putBookMetadata(book);
-    await putChaptersBatch(['line1\n\nline2', '123456needle'].map((text, chapterIndex) => ({
-      pathHash: book.pathHash,
-      chapterIndex,
-      chapterId: book.chapterIds![chapterIndex]!,
-      title: '',
-      html: `<div class="txt-block" data-block="0">${text}</div>`,
-      charCount: text.length,
-      cumulativeCharOffset: chapterIndex * 12,
-      blockCount: 1,
-    })));
+    await putChaptersBatch(
+      ['line1\n\nline2', '123456needle'].map((text, chapterIndex) => ({
+        pathHash: book.pathHash,
+        chapterIndex,
+        chapterId: book.chapterIds![chapterIndex]!,
+        title: '',
+        html: `<div class="txt-block" data-block="0">${text}</div>`,
+        charCount: text.length,
+        cumulativeCharOffset: chapterIndex * 12,
+        blockCount: 1,
+      }))
+    );
     saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
     const host = document.body.appendChild(document.createElement('div'));
-    const button = (testId: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!;
+    const button = (testId: string) =>
+      host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!;
     try {
-      render(h(ReaderView, {
-        pathHash: book.pathHash, themeMode: 'light', onCycleTheme: () => {},
-        isFullscreen: false, onFullscreenChange: () => {},
-      }), host);
+      render(
+        h(ReaderView, {
+          pathHash: book.pathHash,
+          themeMode: 'light',
+          onCycleTheme: () => {},
+          isFullscreen: false,
+          onFullscreenChange: () => {},
+        }),
+        host
+      );
       await waitForReaderLoaded(host);
       expect(host.querySelector('.txt-block')?.textContent).toBe('line1\n\nline2');
       expect(host.querySelector('.reader-progress-tick')).toBeNull();
@@ -207,11 +224,15 @@ describe('reader metrics, anchoring, search & settings', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', cancelable: true }));
 
       button('scroll-next-chapter-btn').click();
-      await vi.waitFor(() => expect(host.querySelector('.txt-block')?.textContent).toBe('123456needle'));
+      await vi.waitFor(() =>
+        expect(host.querySelector('.txt-block')?.textContent).toBe('123456needle')
+      );
       expect(host.querySelector('[data-testid="toc-panel"]')).toBeNull();
       expect(button('scroll-prev-chapter-btn').textContent).not.toContain('Chapter');
       button('scroll-prev-chapter-btn').click();
-      await vi.waitFor(() => expect(host.querySelector('.txt-block')?.textContent).toBe('line1\n\nline2'));
+      await vi.waitFor(() =>
+        expect(host.querySelector('.txt-block')?.textContent).toBe('line1\n\nline2')
+      );
 
       button('status-progress-btn').click();
       const input = await vi.waitFor(() => {
@@ -221,13 +242,24 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
       input.value = '75';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      await vi.waitFor(() => expect(host.querySelector<HTMLInputElement>('[data-testid="jump-slider"]')?.value).toBe('75'));
-      button('jump-apply-btn').form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await vi.waitFor(() => expect(host.querySelector('.txt-block')?.textContent).toBe('123456needle'));
+      await vi.waitFor(() =>
+        expect(host.querySelector<HTMLInputElement>('[data-testid="jump-slider"]')?.value).toBe(
+          '75'
+        )
+      );
+      button('jump-apply-btn').form!.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true })
+      );
+      await vi.waitFor(() =>
+        expect(host.querySelector('.txt-block')?.textContent).toBe('123456needle')
+      );
       await vi.waitFor(() => expect(button('status-progress-btn').textContent).toContain('75.00%'));
-      await vi.waitFor(async () => {
-        expect((await getBookState(book.pathHash))?.anchor?.charOffset).toBe(6);
-      }, { timeout: 300 });
+      await vi.waitFor(
+        async () => {
+          expect((await getBookState(book.pathHash))?.anchor?.charOffset).toBe(6);
+        },
+        { timeout: 300 }
+      );
 
       button('reader-bookmark-btn').click();
       await vi.waitFor(async () => {
@@ -243,7 +275,11 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
 
       const matches = await searchBook({
-        book, metrics: buildChapterMetrics(book), query: 'needle', fromBeginning: true, currentChapterIndex: 0,
+        book,
+        metrics: buildChapterMetrics(book),
+        query: 'needle',
+        fromBeginning: true,
+        currentChapterIndex: 0,
       });
       expect(matches).toMatchObject([{ chapterIndex: 1, charOffset: 6, globalPercent: 75 }]);
     } finally {
@@ -252,39 +288,66 @@ describe('reader metrics, anchoring, search & settings', () => {
     }
   });
 
-  it.each(['fb2', 'epub', 'doc', 'rtf', 'docx'] as const)('distinguishes fallback TOC entries from actual headings in %s', async (format) => {
-    const chapterId = format === 'fb2' ? 'intro' : 'body.xhtml';
-    const book = makeMeta({
-      format,
-      chapterCount: 1,
-      chapterIds: [chapterId],
-      chapterWeights: [4],
-      toc: [{ id: chapterId, title: 'Body', chapterIndex: 0, anchorId: format === 'epub' ? undefined : chapterId, children: [] }],
-    });
-    await putBookMetadata(book);
-    await putChaptersBatch([{
-      pathHash: book.pathHash, chapterIndex: 0, chapterId, title: 'Body',
-      html: '<p data-block="0">Body</p>', charCount: 4, cumulativeCharOffset: 0, blockCount: 1,
-    }]);
-    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
-    const host = document.body.appendChild(document.createElement('div'));
-    try {
-      render(h(ReaderView, {
-        pathHash: book.pathHash, themeMode: 'light', onCycleTheme: () => {},
-        isFullscreen: false, onFullscreenChange: () => {},
-      }), host);
-      await waitForReaderLoaded(host);
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', cancelable: true }));
-      if (format === 'fb2' || format === 'epub') {
-        expect(host.querySelector('[data-testid="toggle-toc-btn"]')).toBeNull();
-      } else {
-        await vi.waitFor(() => expect(host.querySelector('.toc-item-btn')?.textContent).toContain('Body'));
+  it.each(['fb2', 'epub', 'doc', 'rtf', 'docx'] as const)(
+    'distinguishes fallback TOC entries from actual headings in %s',
+    async (format) => {
+      const chapterId = format === 'fb2' ? 'intro' : 'body.xhtml';
+      const book = makeMeta({
+        format,
+        chapterCount: 1,
+        chapterIds: [chapterId],
+        chapterWeights: [4],
+        toc: [
+          {
+            id: chapterId,
+            title: 'Body',
+            chapterIndex: 0,
+            anchorId: format === 'epub' ? undefined : chapterId,
+            children: [],
+          },
+        ],
+      });
+      await putBookMetadata(book);
+      await putChaptersBatch([
+        {
+          pathHash: book.pathHash,
+          chapterIndex: 0,
+          chapterId,
+          title: 'Body',
+          html: '<p data-block="0">Body</p>',
+          charCount: 4,
+          cumulativeCharOffset: 0,
+          blockCount: 1,
+        },
+      ]);
+      saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
+      const host = document.body.appendChild(document.createElement('div'));
+      try {
+        render(
+          h(ReaderView, {
+            pathHash: book.pathHash,
+            themeMode: 'light',
+            onCycleTheme: () => {},
+            isFullscreen: false,
+            onFullscreenChange: () => {},
+          }),
+          host
+        );
+        await waitForReaderLoaded(host);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', cancelable: true }));
+        if (format === 'fb2' || format === 'epub') {
+          expect(host.querySelector('[data-testid="toggle-toc-btn"]')).toBeNull();
+        } else {
+          await vi.waitFor(() =>
+            expect(host.querySelector('.toc-item-btn')?.textContent).toContain('Body')
+          );
+        }
+      } finally {
+        render(null, host);
+        host.remove();
       }
-    } finally {
-      render(null, host);
-      host.remove();
     }
-  });
+  );
 
   it('searches TXT across segment boundaries with chapter-local anchor offsets', async () => {
     const segments = ['İXNE', 'ED', 'LE needle'];
@@ -296,21 +359,38 @@ describe('reader metrics, anchoring, search & settings', () => {
     });
     await putBookMetadata(book);
     let cumulativeCharOffset = 0;
-    await putChaptersBatch(segments.map((text, chapterIndex) => {
-      const record = {
-        pathHash: book.pathHash, chapterIndex, chapterId: book.chapterIds![chapterIndex]!, title: '',
-        html: `<div class="txt-block" data-block="0">${text}</div>`,
-        charCount: text.length, cumulativeCharOffset, blockCount: 1,
-      };
-      cumulativeCharOffset += text.length;
-      return record;
-    }));
+    await putChaptersBatch(
+      segments.map((text, chapterIndex) => {
+        const record = {
+          pathHash: book.pathHash,
+          chapterIndex,
+          chapterId: book.chapterIds![chapterIndex]!,
+          title: '',
+          html: `<div class="txt-block" data-block="0">${text}</div>`,
+          charCount: text.length,
+          cumulativeCharOffset,
+          blockCount: 1,
+        };
+        cumulativeCharOffset += text.length;
+        return record;
+      })
+    );
     const options = {
-      book, metrics: buildChapterMetrics(book), query: 'needle', fromBeginning: false, currentChapterIndex: 1,
+      book,
+      metrics: buildChapterMetrics(book),
+      query: 'needle',
+      fromBeginning: false,
+      currentChapterIndex: 1,
     };
     expect(await searchBook(options)).toMatchObject([
       { chapterIndex: 2, charOffset: 3, matchText: 'needle' },
-      { chapterIndex: 0, charOffset: 2, matchText: 'NEEDLE', contextBefore: 'İX', contextAfter: 'NE' },
+      {
+        chapterIndex: 0,
+        charOffset: 2,
+        matchText: 'NEEDLE',
+        contextBefore: 'İX',
+        contextAfter: 'NE',
+      },
     ]);
     expect(await searchBook({ ...options, query: 'needleİX' })).toEqual([]);
   });
@@ -409,11 +489,15 @@ describe('reader metrics, anchoring, search & settings', () => {
     );
     await writer.add(
       'c0.xhtml',
-      new TextReader('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Alpha starlight beacon.</p></body></html>')
+      new TextReader(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Alpha starlight beacon.</p></body></html>'
+      )
     );
     await writer.add(
       'c1.xhtml',
-      new TextReader('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Beta starlight horizon.</p></body></html>')
+      new TextReader(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Beta starlight horizon.</p></body></html>'
+      )
     );
     const epubBlob = await writer.close();
     await store.writeFromStream('raw_search_epub', epubBlob.stream());
@@ -496,9 +580,15 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     const origInnerHeight = window.innerHeight;
     const origScrollTo = window.scrollTo;
-    const origDocScrollH = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    const origDocScrollH = Object.getOwnPropertyDescriptor(
+      document.documentElement,
+      'scrollHeight'
+    );
     Object.defineProperty(window, 'innerHeight', { value: 400, configurable: true });
-    Object.defineProperty(document.documentElement, 'scrollHeight', { value: 3000, configurable: true });
+    Object.defineProperty(document.documentElement, 'scrollHeight', {
+      value: 3000,
+      configurable: true,
+    });
     window.scrollTo = ((opts?: ScrollToOptions | number, y?: number) => {
       const top = typeof opts === 'number' ? (y ?? 0) : (opts?.top ?? 0);
       document.documentElement.scrollTop = Math.max(0, Math.round(top));
@@ -568,9 +658,7 @@ describe('reader metrics, anchoring, search & settings', () => {
     Range.prototype.getBoundingClientRect = function () {
       const start = this.startContainer;
       const el =
-        start.nodeType === Node.ELEMENT_NODE
-          ? (start as HTMLElement)
-          : start.parentElement;
+        start.nodeType === Node.ELEMENT_NODE ? (start as HTMLElement) : start.parentElement;
       const block = el?.closest('[data-block]') as HTMLElement | null;
       return block ? rectSpy(block) : new DOMRect(0, 0, 0, 0);
     };
@@ -605,18 +693,22 @@ describe('reader metrics, anchoring, search & settings', () => {
       await flush(20);
 
       // Verify paginated-columns moved to column 2 (-1064px).
-      expect(host.querySelector('[data-testid="paginated-columns"]')?.getAttribute('style')).toContain(
-        'translate3d(-1064px'
-      );
+      expect(
+        host.querySelector('[data-testid="paginated-columns"]')?.getAttribute('style')
+      ).toContain('translate3d(-1064px');
 
       // Open drawer to switch reading modes cleanly across Paginated -> Chapter Scroll -> Continuous Scroll -> Paginated
       const switchMode = async (nextMode: 'paginated' | 'chapter-scroll' | 'continuous-scroll') => {
         (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
         await flush(15);
-        const modeSelect = host.querySelector('[data-testid="reading-mode-select"]') as HTMLSelectElement;
+        const modeSelect = host.querySelector(
+          '[data-testid="reading-mode-select"]'
+        ) as HTMLSelectElement;
         modeSelect.value = nextMode;
         modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
-        const closeBtn = host.querySelector('[data-testid="reader-drawer"] button[aria-label]') as HTMLButtonElement | null;
+        const closeBtn = host.querySelector(
+          '[data-testid="reader-drawer"] button[aria-label]'
+        ) as HTMLButtonElement | null;
         closeBtn?.click();
       };
 
@@ -637,7 +729,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       await switchMode('continuous-scroll');
       await flush(60);
 
-      const contScroll = host.querySelector('[data-testid="continuous-scroll-reader"]') as HTMLElement;
+      const contScroll = host.querySelector(
+        '[data-testid="continuous-scroll-reader"]'
+      ) as HTMLElement;
       expect(contScroll).not.toBeNull();
       expect(getDocumentScrollY()).toBe(320);
 
@@ -649,12 +743,19 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       const nextCols = host.querySelector('[data-testid="paginated-columns"]') as HTMLElement;
       expect(nextCols).not.toBeNull();
-      expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+      expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain(
+        'Chapter One'
+      );
       expect(nextCols.style.transform).toContain('translate3d(-532px');
 
       // Direct capture helpers sanity check for block-level top-left detection.
       const prose = host.querySelector('[data-testid="reader-chapter-content"]') as HTMLElement;
-      const pagAnchor = capturePaginatedAnchor(prose, new DOMRect(0, 0, 500, 400), chapters[1]!, 66.7);
+      const pagAnchor = capturePaginatedAnchor(
+        prose,
+        new DOMRect(0, 0, 500, 400),
+        chapters[1]!,
+        66.7
+      );
       expect(pagAnchor.blockIndex).toBe(1);
       expect(pagAnchor.chapterIndex).toBe(1);
 
@@ -682,32 +783,62 @@ describe('reader metrics, anchoring, search & settings', () => {
   it('recomputes the previous chapter end after an image loads without pinning the provisional text', async () => {
     const book = makeMeta({ pathHash: 'illustrated', chapterCount: 1, chapterWeights: [40] });
     const chapter: ChapterRecord = {
-      pathHash: book.pathHash, chapterIndex: 0, chapterId: 'ch-0', title: 'Illustrated',
+      pathHash: book.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Illustrated',
       html: '<div data-block="0"><img data-asset="a"></div><p data-block="1">Body</p>',
-      charCount: 4, cumulativeCharOffset: 0, blockCount: 2,
+      charCount: 4,
+      cumulativeCharOffset: 0,
+      blockCount: 2,
     };
-    await putAssetsBatch([{ pathHash: book.pathHash, assetId: 'a', mimeType: 'image/png', blob: new Blob(['image']) }]);
+    await putAssetsBatch([
+      { pathHash: book.pathHash, assetId: 'a', mimeType: 'image/png', blob: new Blob(['image']) },
+    ]);
     const original = URL.createObjectURL;
     const revoke = URL.revokeObjectURL;
     URL.createObjectURL = () => 'blob:picture';
     URL.revokeObjectURL = () => {};
     let pages = 2;
-    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return new DOMRect(0, 0, this.classList.contains('paginated-prose') ? pages * 792 - 32 : 760, 600);
-    });
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        return new DOMRect(
+          0,
+          0,
+          this.classList.contains('paginated-prose') ? pages * 792 - 32 : 760,
+          600
+        );
+      });
     const host = document.body.appendChild(document.createElement('div'));
     const onLocationChange = vi.fn();
     try {
-      render(h(PaginatedView, {
-        book, chapter, metrics: buildChapterMetrics(book), animation: 'none', fontSize: 18,
-        initialTarget: { kind: 'end', chapterIndex: 0, revision: 1 }, turnRequest: null,
-        enableTapZones: false, enableSwipe: false, enablePinchZoom: false, onLocationChange,
-        onRequestChapter: vi.fn(), onOpenFootnote: vi.fn(), onTapZone: vi.fn(), onFontSizeChange: vi.fn(),
-      }), host);
+      render(
+        h(PaginatedView, {
+          book,
+          chapter,
+          metrics: buildChapterMetrics(book),
+          animation: 'none',
+          fontSize: 18,
+          initialTarget: { kind: 'end', chapterIndex: 0, revision: 1 },
+          turnRequest: null,
+          enableTapZones: false,
+          enableSwipe: false,
+          enablePinchZoom: false,
+          onLocationChange,
+          onRequestChapter: vi.fn(),
+          onOpenFootnote: vi.fn(),
+          onTapZone: vi.fn(),
+          onFontSizeChange: vi.fn(),
+        }),
+        host
+      );
       await vi.waitFor(() => {
         expect(host.querySelector('img')?.src).toBe('blob:picture');
         // Virtual pages (weight 40 / 1024 chars per page), not the 2 rendered columns.
-        expect(onLocationChange).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 1, totalPagesInChapter: 1 }));
+        expect(onLocationChange).toHaveBeenLastCalledWith(
+          expect.objectContaining({ pageInChapter: 1, totalPagesInChapter: 1 })
+        );
       });
       const callsBeforeLoad = onLocationChange.mock.calls.length;
       pages = 3;
@@ -715,8 +846,12 @@ describe('reader metrics, anchoring, search & settings', () => {
       // The image load re-measures and re-emits, but the reported
       // chapter pages stay virtual (1) instead of following the
       // rendered column count to 3.
-      await vi.waitFor(() => expect(onLocationChange.mock.calls.length).toBeGreaterThan(callsBeforeLoad));
-      expect(onLocationChange).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 1, totalPagesInChapter: 1 }));
+      await vi.waitFor(() =>
+        expect(onLocationChange.mock.calls.length).toBeGreaterThan(callsBeforeLoad)
+      );
+      expect(onLocationChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pageInChapter: 1, totalPagesInChapter: 1 })
+      );
       expect(host.querySelector('[hidden]')).toBeNull();
     } finally {
       render(null, host);
@@ -808,21 +943,29 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(getTx()).toContain('translate3d(-0px');
 
       // Wheel down turns 1 page forward; immediate second notch within 280ms cooldown is ignored.
-      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+      stage.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })
+      );
       nowMs += 80;
-      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+      stage.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })
+      );
       await new Promise((r) => setTimeout(r, 15));
       expect(getTx()).toContain('translate3d(-792px');
 
       // After cooldown (>= 280ms), wheel down turns to page 3 (-1584px).
       nowMs += 300;
-      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+      stage.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })
+      );
       await new Promise((r) => setTimeout(r, 15));
       expect(getTx()).toContain('translate3d(-1584px');
 
       // Wheel up turns back 1 page (-792px).
       nowMs += 300;
-      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
+      stage.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })
+      );
       await new Promise((r) => setTimeout(r, 15));
       expect(getTx()).toContain('translate3d(-792px');
 
@@ -862,30 +1005,40 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(centerDoubleDown.defaultPrevented).toBe(false);
 
       // Middle 40% click (clientX = 380 of 760) does NOT turn page.
-      stage.dispatchEvent(new MouseEvent('click', { clientX: 380, clientY: 200, button: 0, bubbles: true }));
+      stage.dispatchEvent(
+        new MouseEvent('click', { clientX: 380, clientY: 200, button: 0, bubbles: true })
+      );
       await new Promise((r) => setTimeout(r, 10));
       expect(getTx()).toContain('translate3d(-792px');
 
       // Left 30% click (clientX = 100) turns to previous page (0px).
-      stage.dispatchEvent(new MouseEvent('click', { clientX: 100, clientY: 200, button: 0, bubbles: true }));
+      stage.dispatchEvent(
+        new MouseEvent('click', { clientX: 100, clientY: 200, button: 0, bubbles: true })
+      );
       await new Promise((r) => setTimeout(r, 10));
       expect(getTx()).toContain('translate3d(-0px');
 
       // Right 30% click (clientX = 700) turns to next page (-792px).
-      stage.dispatchEvent(new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true }));
+      stage.dispatchEvent(
+        new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true })
+      );
       await new Promise((r) => setTimeout(r, 10));
       expect(getTx()).toContain('translate3d(-792px');
 
       // Clicking a footnote link opens footnote instead of turning page.
       const fnLink = host.querySelector('a[data-footnote="n1"]') as HTMLElement;
-      fnLink.dispatchEvent(new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true }));
+      fnLink.dispatchEvent(
+        new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true })
+      );
       await new Promise((r) => setTimeout(r, 10));
       expect(onOpenFootnote).toHaveBeenCalledWith('n1');
       expect(getTx()).toContain('translate3d(-792px');
 
       // Clicking a regular link in right 30% does NOT turn page.
       const extLink = host.querySelector('a[href="https://example.com"]') as HTMLElement;
-      extLink.dispatchEvent(new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true }));
+      extLink.dispatchEvent(
+        new MouseEvent('click', { clientX: 700, clientY: 200, button: 0, bubbles: true })
+      );
       await new Promise((r) => setTimeout(r, 10));
       expect(getTx()).toContain('translate3d(-792px');
 
@@ -894,7 +1047,9 @@ describe('reader metrics, anchoring, search & settings', () => {
         isCollapsed: false,
         toString: () => 'Selected phrase',
       } as unknown as Selection);
-      stage.dispatchEvent(new MouseEvent('click', { clientX: 100, clientY: 200, button: 0, bubbles: true }));
+      stage.dispatchEvent(
+        new MouseEvent('click', { clientX: 100, clientY: 200, button: 0, bubbles: true })
+      );
       await new Promise((r) => setTimeout(r, 10));
       expect(getTx()).toContain('translate3d(-792px');
       selSpy.mockRestore();
@@ -950,7 +1105,11 @@ describe('reader metrics, anchoring, search & settings', () => {
   });
 
   it('blurs toolbar controls after interaction and hides mobile exit-fullscreen pill when a tap zone handles fullscreen', async () => {
-    const meta = makeMeta({ pathHash: 'polish-reader-book', chapterCount: 1, chapterWeights: [1200] });
+    const meta = makeMeta({
+      pathHash: 'polish-reader-book',
+      chapterCount: 1,
+      chapterWeights: [1200],
+    });
     await putBookMetadata(meta);
     await putChaptersBatch([
       {
@@ -998,7 +1157,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       await waitForReaderLoaded(host);
 
       // Bottom-bar theme button blurs after interaction
-      const themeBtn = host.querySelector('[data-testid="reader-theme-cycle-btn"]') as HTMLButtonElement;
+      const themeBtn = host.querySelector(
+        '[data-testid="reader-theme-cycle-btn"]'
+      ) as HTMLButtonElement;
       themeBtn.focus();
       expect(document.activeElement).toBe(themeBtn);
       themeBtn.click();
@@ -1008,7 +1169,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       (host.querySelector('[data-testid="reader-menu-btn"]') as HTMLButtonElement).click();
       await new Promise((r) => setTimeout(r, 15));
 
-      const animSelect = host.querySelector('[data-testid="page-animation-select"]') as HTMLSelectElement;
+      const animSelect = host.querySelector(
+        '[data-testid="page-animation-select"]'
+      ) as HTMLSelectElement;
       animSelect.focus();
       expect(document.activeElement).toBe(animSelect);
       animSelect.value = 'fade';
@@ -1024,7 +1187,9 @@ describe('reader metrics, anchoring, search & settings', () => {
         tapZones: { ...DEFAULT_TAP_ZONES, middleCenter: 'none', bottomCenter: 'none' },
       });
       await new Promise((r) => setTimeout(r, 20));
-      const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
+      const fsBtn = host.querySelector(
+        '[data-testid="reader-fullscreen-btn"]'
+      ) as HTMLButtonElement;
       expect(fsBtn).not.toBeNull();
       fsBtn.click();
       await new Promise((r) => setTimeout(r, 20));
@@ -1075,7 +1240,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       body.scrollTop = 0;
       body.dispatchEvent(new Event('scroll'));
       await new Promise((r) => setTimeout(r, 15));
-      expect(host.querySelector('[data-testid="footnote-scroll-counter"]')?.textContent).toBe('1/3 (0%)');
+      expect(host.querySelector('[data-testid="footnote-scroll-counter"]')?.textContent).toBe(
+        '1/3 (0%)'
+      );
 
       // ArrowDown scrolls the footnote body and does NOT leak to window keydown listeners.
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
@@ -1085,7 +1252,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       body.scrollTop = 200;
       body.dispatchEvent(new Event('scroll'));
       await new Promise((r) => setTimeout(r, 15));
-      expect(host.querySelector('[data-testid="footnote-scroll-counter"]')?.textContent).toBe('2/3 (50%)');
+      expect(host.querySelector('[data-testid="footnote-scroll-counter"]')?.textContent).toBe(
+        '2/3 (50%)'
+      );
 
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       expect(onClose).toHaveBeenCalledTimes(1);
@@ -1106,8 +1275,9 @@ describe('reader metrics, anchoring, search & settings', () => {
     const host = document.createElement('div');
     try {
       render(h(BookPropertiesModal, { book, onTogglePin: vi.fn(), onClose: vi.fn() }), host);
-      expect(host.querySelector('[data-testid="properties-file-path"]')?.textContent)
-        .toBe('WebDAV · reader@nas.example · /Series/Book.fb2.zip::Book.fb2');
+      expect(host.querySelector('[data-testid="properties-file-path"]')?.textContent).toBe(
+        'WebDAV · reader@nas.example · /Series/Book.fb2.zip::Book.fb2'
+      );
     } finally {
       render(null, host);
     }
@@ -1128,7 +1298,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(input).not.toBeNull();
       expect(input!.value).toBe('open-sesame');
 
-      host.querySelector<HTMLButtonElement>('[data-testid="properties-pdf-password-forget"]')!.click();
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="properties-pdf-password-forget"]')!
+        .click();
       await new Promise((r) => setTimeout(r, 15));
       expect(recallPdfPassword(book.pathHash)).toBeUndefined();
       expect(host.querySelector('[data-testid="properties-pdf-password"]')).toBeNull();
@@ -1159,13 +1331,12 @@ describe('reader metrics, anchoring, search & settings', () => {
     const onClose = vi.fn();
 
     try {
-      render(
-        h(BookPropertiesModal, { book: meta, onTogglePin: () => {}, onClose }),
-        host
-      );
+      render(h(BookPropertiesModal, { book: meta, onTogglePin: () => {}, onClose }), host);
       await new Promise((r) => setTimeout(r, 30));
 
-      const coverBtn = host.querySelector('[data-testid="properties-cover-btn"]') as HTMLButtonElement;
+      const coverBtn = host.querySelector(
+        '[data-testid="properties-cover-btn"]'
+      ) as HTMLButtonElement;
       expect(coverBtn).not.toBeNull();
       coverBtn.click();
       await new Promise((r) => setTimeout(r, 15));
@@ -1197,7 +1368,11 @@ describe('reader metrics, anchoring, search & settings', () => {
     expect(computeNextHeaderOffset(60, 10, 80, 0)).toBe(0);
 
     // Live mobile Chapter Scroll integration
-    const meta = makeMeta({ pathHash: 'scroll-chrome-book', chapterCount: 1, chapterWeights: [1200] });
+    const meta = makeMeta({
+      pathHash: 'scroll-chrome-book',
+      chapterCount: 1,
+      chapterWeights: [1200],
+    });
     await putBookMetadata(meta);
     await putChaptersBatch([
       {
@@ -1304,7 +1479,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(settingsView.querySelector('[data-testid="custom-assets-section"]')).not.toBeNull();
       expect(settingsView.querySelector('[data-testid="tap-grid-config"]')).not.toBeNull();
 
-      const autoCb = host.querySelector('[data-testid="desktop-width-auto-checkbox"]') as HTMLInputElement;
+      const autoCb = host.querySelector(
+        '[data-testid="desktop-width-auto-checkbox"]'
+      ) as HTMLInputElement;
       const slider = host.querySelector('[data-testid="typography-max-width"]') as HTMLInputElement;
       expect(autoCb.checked).toBe(true);
       expect(slider.disabled).toBe(true);
@@ -1359,7 +1536,9 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     expect(clampCharsPerPage(100)).toBe(256);
     expect(clampCharsPerPage(12000)).toBe(8192);
-    expect(applyRemoteSyncedSettings({ ...loadReaderSettings(), charsPerPage: 100 }).charsPerPage).toBe(256);
+    expect(
+      applyRemoteSyncedSettings({ ...loadReaderSettings(), charsPerPage: 100 }).charsPerPage
+    ).toBe(256);
 
     const synced = applyRemoteSyncedSettings({
       ...loadReaderSettings(),
@@ -1375,9 +1554,15 @@ describe('reader metrics, anchoring, search & settings', () => {
       const versionBadge = host.querySelector('[data-testid="settings-app-version"]');
       expect(versionBadge).not.toBeNull();
       expect(versionBadge?.textContent).toMatch(/^Folio Reader v\d+\.\d+\.\d+$/);
-      const spinInput = host.querySelector('[data-testid="settings-chars-per-page"]') as HTMLInputElement;
-      const decBtn = host.querySelector('[data-testid="settings-chars-per-page-dec"]') as HTMLButtonElement;
-      const incBtn = host.querySelector('[data-testid="settings-chars-per-page-inc"]') as HTMLButtonElement;
+      const spinInput = host.querySelector(
+        '[data-testid="settings-chars-per-page"]'
+      ) as HTMLInputElement;
+      const decBtn = host.querySelector(
+        '[data-testid="settings-chars-per-page-dec"]'
+      ) as HTMLButtonElement;
+      const incBtn = host.querySelector(
+        '[data-testid="settings-chars-per-page-inc"]'
+      ) as HTMLButtonElement;
       expect(spinInput).not.toBeNull();
       expect(spinInput.type).toBe('number');
       expect(spinInput.inputMode).toBe('numeric');
@@ -1418,7 +1603,11 @@ describe('reader metrics, anchoring, search & settings', () => {
   });
 
   it('handles 9-zone tap grid in mobile scroll modes, ignores drags/controls, and scrolls 90% viewport on turns', async () => {
-    const meta = makeMeta({ pathHash: 'scroll-tap-book', chapterCount: 2, chapterWeights: [1024, 1024] });
+    const meta = makeMeta({
+      pathHash: 'scroll-tap-book',
+      chapterCount: 2,
+      chapterWeights: [1024, 1024],
+    });
     const chapters: ChapterRecord[] = [
       {
         pathHash: meta.pathHash,
@@ -1447,10 +1636,16 @@ describe('reader metrics, anchoring, search & settings', () => {
     const origInnerWidth = window.innerWidth;
     const origInnerHeight = window.innerHeight;
     const origScrollBy = window.scrollBy;
-    const origDocScrollH = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    const origDocScrollH = Object.getOwnPropertyDescriptor(
+      document.documentElement,
+      'scrollHeight'
+    );
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true });
-    Object.defineProperty(document.documentElement, 'scrollHeight', { value: 2000, configurable: true });
+    Object.defineProperty(document.documentElement, 'scrollHeight', {
+      value: 2000,
+      configurable: true,
+    });
     document.documentElement.scrollTop = 0;
     const metrics = buildChapterMetrics(meta, chapters, 1024);
 
@@ -1464,7 +1659,10 @@ describe('reader metrics, anchoring, search & settings', () => {
     window.scrollBy = scrollBySpy as unknown as typeof window.scrollBy;
 
     try {
-      const renderChapterScroll = (turnReq: { direction: 'prev' | 'next'; seq: number } | null, anim: 'slide' | 'none' = 'slide') =>
+      const renderChapterScroll = (
+        turnReq: { direction: 'prev' | 'next'; seq: number } | null,
+        anim: 'slide' | 'none' = 'slide'
+      ) =>
         render(
           h(ChapterScrollView, {
             book: meta,
@@ -1488,45 +1686,65 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       const scroller1 = host1.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scroller1.getBoundingClientRect = () =>
-        ({ left: 0, top: 0, width: 300, height: 600, right: 300, bottom: 600 } as DOMRect);
+        ({ left: 0, top: 0, width: 300, height: 600, right: 300, bottom: 600 }) as DOMRect;
 
       // Right-middle tap -> middleRight
-      scroller1.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      scroller1.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 })
+      );
       expect(onTapZone1).toHaveBeenLastCalledWith('middleRight');
 
       // Center tap -> middleCenter
-      scroller1.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 150, clientY: 300 }));
+      scroller1.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 150, clientY: 300 })
+      );
       expect(onTapZone1).toHaveBeenLastCalledWith('middleCenter');
 
       // Footnote link wins over tap zone
       const fnLink = host1.querySelector('a[data-footnote="fn1"]') as HTMLElement;
-      fnLink.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      fnLink.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 })
+      );
       expect(onOpenFootnote1).toHaveBeenCalledWith('fn1');
       expect(onTapZone1).toHaveBeenCalledTimes(2);
 
       // Next chapter button wins over tap zone
-      const nextBtn = host1.querySelector('[data-testid="scroll-next-chapter-btn"]') as HTMLButtonElement;
-      nextBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      const nextBtn = host1.querySelector(
+        '[data-testid="scroll-next-chapter-btn"]'
+      ) as HTMLButtonElement;
+      nextBtn.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 })
+      );
       expect(onReqChapter).toHaveBeenCalledWith(1, false);
       expect(onTapZone1).toHaveBeenCalledTimes(2);
 
       // Non-empty text selection suppresses tap zone
       const origGetSelection = window.getSelection;
-      window.getSelection = (() => ({ toString: () => 'selected text' })) as unknown as typeof window.getSelection;
-      scroller1.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      window.getSelection = (() => ({
+        toString: () => 'selected text',
+      })) as unknown as typeof window.getSelection;
+      scroller1.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 })
+      );
       window.getSelection = origGetSelection;
       expect(onTapZone1).toHaveBeenCalledTimes(2);
 
       // Touch drag >10px suppresses following click
       const touchDragEvent = (type: string, x: number, y: number) => {
-        const ev = new Event(type, { bubbles: true }) as Event & { touches: Array<{ clientX: number; clientY: number }> };
-        Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [{ clientX: x, clientY: y }] });
+        const ev = new Event(type, { bubbles: true }) as Event & {
+          touches: Array<{ clientX: number; clientY: number }>;
+        };
+        Object.defineProperty(ev, 'touches', {
+          value: type === 'touchend' ? [] : [{ clientX: x, clientY: y }],
+        });
         return ev;
       };
       scroller1.dispatchEvent(touchDragEvent('touchstart', 250, 300));
       scroller1.dispatchEvent(touchDragEvent('touchmove', 250, 340));
       scroller1.dispatchEvent(touchDragEvent('touchend', 250, 340));
-      scroller1.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+      scroller1.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 250, clientY: 300 })
+      );
       expect(onTapZone1).toHaveBeenCalledTimes(2);
 
       // Scroll turns step ~90% of viewport height (smooth vs instant)
@@ -1573,11 +1791,15 @@ describe('reader metrics, anchoring, search & settings', () => {
       renderContinuous(null);
       await new Promise((r) => setTimeout(r, 30));
 
-      const scroller2 = host2.querySelector('[data-testid="continuous-scroll-reader"]') as HTMLElement;
+      const scroller2 = host2.querySelector(
+        '[data-testid="continuous-scroll-reader"]'
+      ) as HTMLElement;
       scroller2.getBoundingClientRect = () =>
-        ({ left: 0, top: 0, width: 300, height: 500, right: 300, bottom: 500 } as DOMRect);
+        ({ left: 0, top: 0, width: 300, height: 500, right: 300, bottom: 500 }) as DOMRect;
 
-      scroller2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 40, clientY: 250 }));
+      scroller2.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 40, clientY: 250 })
+      );
       expect(onTapZone2).toHaveBeenLastCalledWith('middleLeft');
 
       renderContinuous({ direction: 'next', seq: 1 });
@@ -1597,7 +1819,11 @@ describe('reader metrics, anchoring, search & settings', () => {
   });
 
   it('hides Exit Fullscreen button on mobile across all modes when toggleChrome tap zone is mapped and shows top-right when unmapped', async () => {
-    const meta = makeMeta({ pathHash: 'fullscreen-pill-book', chapterCount: 1, chapterWeights: [1024] });
+    const meta = makeMeta({
+      pathHash: 'fullscreen-pill-book',
+      chapterCount: 1,
+      chapterWeights: [1024],
+    });
     await putBookMetadata(meta);
     await putChaptersBatch([
       {
@@ -1620,7 +1846,11 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     try {
       // Chapter-scroll on mobile with default tapZones (center = toggleChrome) -> hidden
-      saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll', enableTapZones: true });
+      saveReaderSettings({
+        ...loadReaderSettings(),
+        readingMode: 'chapter-scroll',
+        enableTapZones: true,
+      });
       render(
         h(ReaderView, {
           pathHash: meta.pathHash,
@@ -1636,7 +1866,11 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // Continuous-scroll on mobile with default tapZones -> hidden
       render(null, host);
-      saveReaderSettings({ ...loadReaderSettings(), readingMode: 'continuous-scroll', enableTapZones: true });
+      saveReaderSettings({
+        ...loadReaderSettings(),
+        readingMode: 'continuous-scroll',
+        enableTapZones: true,
+      });
       render(
         h(ReaderView, {
           pathHash: meta.pathHash,
@@ -1676,7 +1910,9 @@ describe('reader metrics, anchoring, search & settings', () => {
         expect(btn).not.toBeNull();
         expect(btn?.closest('.reader-article-frame .fullscreen-exit-anchor')).not.toBeNull();
       });
-      const exitBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLElement | null;
+      const exitBtn = host.querySelector(
+        '[data-testid="exit-fullscreen-btn"]'
+      ) as HTMLElement | null;
       expect(exitBtn).not.toBeNull();
     } finally {
       render(null, host);
@@ -1686,7 +1922,11 @@ describe('reader metrics, anchoring, search & settings', () => {
   });
 
   it('collapses full App topbar + reader chrome on mobile scroll and hides pointer events when fully retracted', async () => {
-    const meta = makeMeta({ pathHash: 'full-app-chrome-book', chapterCount: 1, chapterWeights: [1200] });
+    const meta = makeMeta({
+      pathHash: 'full-app-chrome-book',
+      chapterCount: 1,
+      chapterWeights: [1200],
+    });
     await putBookMetadata(meta);
     await putChaptersBatch([
       {
@@ -1807,7 +2047,11 @@ describe('reader metrics, anchoring, search & settings', () => {
     const origHash = window.location.hash;
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true });
-    saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll', enableTapZones: true });
+    saveReaderSettings({
+      ...loadReaderSettings(),
+      readingMode: 'chapter-scroll',
+      enableTapZones: true,
+    });
     window.location.hash = `#/reader/${meta.pathHash}`;
     document.documentElement.scrollTop = 0;
 
@@ -1844,10 +2088,12 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       const scroller = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scroller.getBoundingClientRect = () =>
-        ({ left: 0, top: 0, width: 390, height: 600, right: 390, bottom: 600 } as DOMRect);
+        ({ left: 0, top: 0, width: 390, height: 600, right: 390, bottom: 600 }) as DOMRect;
 
       // Visual center of visible text between top (240) and bottom (600 - 90 = 510): y = 240 + 270/2 = 375 -> middleCenter
-      scroller.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 375 }));
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 375 })
+      );
       await vi.waitFor(
         () => {
           expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
@@ -1858,8 +2104,10 @@ describe('reader metrics, anchoring, search & settings', () => {
       // Exit fullscreen via middleCenter tap -> resets bottom offset and reveals bottom bar immediately
       const scrollerFs = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scrollerFs.getBoundingClientRect = () =>
-        ({ left: 0, top: 40, width: 390, height: 560, right: 390, bottom: 600 } as DOMRect);
-      scrollerFs.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
+        ({ left: 0, top: 40, width: 390, height: 560, right: 390, bottom: 600 }) as DOMRect;
+      scrollerFs.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 })
+      );
       await vi.waitFor(
         () => {
           expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
@@ -1872,14 +2120,16 @@ describe('reader metrics, anchoring, search & settings', () => {
       // Retract bottom bar via window scroll, enter fullscreen, then exit fullscreen -> offset resets to 0px immediately
       const scroller2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scroller2.getBoundingClientRect = () =>
-        ({ left: 0, top: -260, width: 390, height: 1800, right: 390, bottom: 1540 } as DOMRect);
+        ({ left: 0, top: -260, width: 390, height: 1800, right: 390, bottom: 1540 }) as DOMRect;
       document.documentElement.scrollTop = 260;
       window.dispatchEvent(new Event('scroll'));
       expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('90px');
       expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(true);
 
       // Now bottom bar is retracted (bottomInset = 0); visible text is y = 240..600 -> center y = 420
-      scroller2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
+      scroller2.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 })
+      );
       await vi.waitFor(
         () => {
           expect(host.querySelector('.reader-shell-fullscreen')).not.toBeNull();
@@ -1888,10 +2138,14 @@ describe('reader metrics, anchoring, search & settings', () => {
       );
 
       // Click center to exit fullscreen -> scroll-retracted bottom offset must reset to 0px immediately
-      const scrollerFs2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
+      const scrollerFs2 = host.querySelector(
+        '[data-testid="chapter-scroll-reader"]'
+      ) as HTMLElement;
       scrollerFs2.getBoundingClientRect = () =>
-        ({ left: 0, top: -220, width: 390, height: 1800, right: 390, bottom: 1580 } as DOMRect);
-      scrollerFs2.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 }));
+        ({ left: 0, top: -220, width: 390, height: 1800, right: 390, bottom: 1580 }) as DOMRect;
+      scrollerFs2.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 })
+      );
       await vi.waitFor(
         () => {
           expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
@@ -1991,7 +2245,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       configurable: true,
       get: () => activeFsEl,
     });
-    document.documentElement.requestFullscreen = reqFsMock as unknown as typeof document.documentElement.requestFullscreen;
+    document.documentElement.requestFullscreen =
+      reqFsMock as unknown as typeof document.documentElement.requestFullscreen;
     document.exitFullscreen = exitFsMock as unknown as typeof document.exitFullscreen;
 
     saveReaderSettings({ ...loadReaderSettings(), readingMode: 'paginated' });
@@ -2004,7 +2259,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(h(App, { needRefresh: false }), host);
       await waitForReaderLoaded(host);
 
-      const fsBtn = host.querySelector('[data-testid="reader-fullscreen-btn"]') as HTMLButtonElement;
+      const fsBtn = host.querySelector(
+        '[data-testid="reader-fullscreen-btn"]'
+      ) as HTMLButtonElement;
       expect(fsBtn).not.toBeNull();
       fsBtn.click();
       await new Promise((r) => setTimeout(r, 30));
@@ -2064,10 +2321,14 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       const bottomNav = host.querySelector('[data-testid="app-bottom-bar"]') as HTMLElement;
       const fireSwipe = (el: HTMLElement, x1: number, y1: number, x2: number, y2: number) => {
-        const ts = new Event('touchstart', { bubbles: true }) as Event & { touches: Array<{ clientX: number; clientY: number }> };
+        const ts = new Event('touchstart', { bubbles: true }) as Event & {
+          touches: Array<{ clientX: number; clientY: number }>;
+        };
         Object.defineProperty(ts, 'touches', { value: [{ clientX: x1, clientY: y1 }] });
         el.dispatchEvent(ts);
-        const te = new Event('touchend', { bubbles: true }) as Event & { changedTouches: Array<{ clientX: number; clientY: number }> };
+        const te = new Event('touchend', { bubbles: true }) as Event & {
+          changedTouches: Array<{ clientX: number; clientY: number }>;
+        };
         Object.defineProperty(te, 'changedTouches', { value: [{ clientX: x2, clientY: y2 }] });
         el.dispatchEvent(te);
       };
@@ -2123,9 +2384,15 @@ describe('reader metrics, anchoring, search & settings', () => {
       const menu = host.querySelector('[data-testid="topbar-lang-menu"]') as HTMLElement;
       expect(menu).not.toBeNull();
       expect(menu.querySelector('[data-testid="topbar-lang-option-auto"]')).not.toBeNull();
-      expect(menu.querySelector('[data-testid="topbar-lang-option-en"]')?.textContent).toBe('English');
-      expect(menu.querySelector('[data-testid="topbar-lang-option-ru"]')?.textContent).toBe('Русский');
-      expect(menu.querySelector('[data-testid="topbar-lang-option-de"]')?.textContent).toBe('Deutsch');
+      expect(menu.querySelector('[data-testid="topbar-lang-option-en"]')?.textContent).toBe(
+        'English'
+      );
+      expect(menu.querySelector('[data-testid="topbar-lang-option-ru"]')?.textContent).toBe(
+        'Русский'
+      );
+      expect(menu.querySelector('[data-testid="topbar-lang-option-de"]')?.textContent).toBe(
+        'Deutsch'
+      );
 
       // Selecting an option updates label and closes menu; reset cleanly afterwards
       (menu.querySelector('[data-testid="topbar-lang-option-ru"]') as HTMLButtonElement).click();
@@ -2185,11 +2452,21 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     expect(resolveStateConflict(1000, remoteAhead, mkState(4000, 40)).winner).toEqual(remoteAhead);
     expect(resolveStateConflict(1000, localMoved, mkState(4000, 22)).winner.updatedAt).toBe(4000);
-    expect(resolveStateConflict(baseLocal, mkState(4000, 4), { ...baseLocal, updatedAt: 5000 }).winner.percent).toBe(4);
-    expect(resolveStateConflict(baseLocal, { ...baseLocal, updatedAt: 5000 }, mkState(4000, 4)).winner.percent).toBe(4);
+    expect(
+      resolveStateConflict(baseLocal, mkState(4000, 4), { ...baseLocal, updatedAt: 5000 }).winner
+        .percent
+    ).toBe(4);
+    expect(
+      resolveStateConflict(baseLocal, { ...baseLocal, updatedAt: 5000 }, mkState(4000, 4)).winner
+        .percent
+    ).toBe(4);
 
     // Reader adoption follows the same resolution.
-    const meta = makeMeta({ pathHash: 'sync-ui-book', chapterCount: 2, chapterWeights: [1000, 1000] });
+    const meta = makeMeta({
+      pathHash: 'sync-ui-book',
+      chapterCount: 2,
+      chapterWeights: [1000, 1000],
+    });
     await putBookMetadata(meta);
     await putChaptersBatch([
       {
@@ -2267,13 +2544,17 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
       await vi.waitFor(() => {
         expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
-        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain(
+          'Chapter One'
+        );
       });
 
       // Case B: both move; the further cloud anchor is adopted without prompting.
       (host.querySelector('[data-testid="scroll-prev-chapter-btn"]') as HTMLButtonElement).click();
       await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter Zero');
+        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain(
+          'Chapter Zero'
+        );
       });
 
       renderWithRemote({
@@ -2293,7 +2574,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
       await vi.waitFor(() => {
         expect(host.querySelector('[data-testid="sync-conflict-banner"]')).toBeNull();
-        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain('Chapter One');
+        expect(host.querySelector('[data-testid="reader-compact-header"]')?.textContent).toContain(
+          'Chapter One'
+        );
       });
       await vi.waitFor(async () => {
         expect((await getBookState(meta.pathHash))?.percent).toBe(75);
@@ -2301,20 +2584,28 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       const toggle = host.querySelector('[data-testid="reader-bookmark-btn"]') as HTMLButtonElement;
       toggle.click();
-      await vi.waitFor(async () => expect((await getBookState(meta.pathHash))?.bookmarks).toHaveLength(1));
+      await vi.waitFor(async () =>
+        expect((await getBookState(meta.pathHash))?.bookmarks).toHaveLength(1)
+      );
       const saved = (await getBookState(meta.pathHash))!;
       const id = saved.bookmarks![0]!.id;
       toggle.click();
       const confirm = await vi.waitFor(() => {
-        const button = host.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-confirm"]');
+        const button = host.querySelector<HTMLButtonElement>(
+          '[data-testid="confirm-dialog-confirm"]'
+        );
         expect(button).not.toBeNull();
         return button!;
       });
       expect((await getBookState(meta.pathHash))?.bookmarkTombstones?.[id]).toBeUndefined();
       confirm.click();
-      await vi.waitFor(async () => expect((await getBookState(meta.pathHash))?.bookmarkTombstones?.[id]).toBeDefined());
+      await vi.waitFor(async () =>
+        expect((await getBookState(meta.pathHash))?.bookmarkTombstones?.[id]).toBeDefined()
+      );
       renderWithRemote({ ...saved, updatedAt: saved.updatedAt + 1 });
-      await vi.waitFor(async () => expect((await getBookState(meta.pathHash))?.bookmarks).toEqual([]));
+      await vi.waitFor(async () =>
+        expect((await getBookState(meta.pathHash))?.bookmarks).toEqual([])
+      );
       expect(toggle.getAttribute('aria-pressed')).toBe('false');
     } finally {
       render(null, host);
@@ -2329,8 +2620,12 @@ describe('reader metrics, anchoring, search & settings', () => {
     const store = new ConnectionStore({
       storage: {
         getItem: (key) => entries.get(key) ?? null,
-        setItem: (key, value) => { entries.set(key, value); },
-        removeItem: (key) => { entries.delete(key); },
+        setItem: (key, value) => {
+          entries.set(key, value);
+        },
+        removeItem: (key) => {
+          entries.delete(key);
+        },
       },
     });
     const sourceId = 'webdav:cloud-exit';
@@ -2339,8 +2634,12 @@ describe('reader metrics, anchoring, search & settings', () => {
       { id: 'author', name: 'Author', relativePath: 'Author', isFolder: true, size: 0, mtime: 100 },
     ];
     let finishNested!: (entries: typeof rootEntries) => void;
-    const pendingNested = new Promise<typeof rootEntries>((resolve) => { finishNested = resolve; });
-    const listDirectory = vi.fn(async (path: string) => path === '' ? rootEntries : pendingNested);
+    const pendingNested = new Promise<typeof rootEntries>((resolve) => {
+      finishNested = resolve;
+    });
+    const listDirectory = vi.fn(async (path: string) =>
+      path === '' ? rootEntries : pendingNested
+    );
     const provider: BookSourceProvider = {
       sourceId,
       providerType: 'webdav',
@@ -2400,23 +2699,36 @@ describe('reader metrics, anchoring, search & settings', () => {
     const onSeek = vi.fn();
     const onClick = vi.fn();
     const metrics = buildChapterMetrics(makeMeta());
-    const mount = (canSeek: boolean) => render(h(ChapterTickProgressBar, {
-      metrics,
-      globalPercent: 25,
-      onClick,
-      onSeek: canSeek ? onSeek : undefined,
-    }), host);
+    const mount = (canSeek: boolean) =>
+      render(
+        h(ChapterTickProgressBar, {
+          metrics,
+          globalPercent: 25,
+          onClick,
+          onSeek: canSeek ? onSeek : undefined,
+        }),
+        host
+      );
     try {
       mount(true);
-      const bar = host.querySelector<HTMLButtonElement>('[data-testid="chapter-tick-progress-bar"]')!;
+      const bar = host.querySelector<HTMLButtonElement>(
+        '[data-testid="chapter-tick-progress-bar"]'
+      )!;
       vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 0, 100, 8));
       bar.setPointerCapture = vi.fn();
       bar.hasPointerCapture = () => true;
       bar.releasePointerCapture = vi.fn();
       const pointer = (type: string, clientX: number, pointerType = 'mouse') => {
-        bar.dispatchEvent(new PointerEvent(type, {
-          bubbles: true, pointerId: 1, isPrimary: true, pointerType, button: 0, clientX,
-        }));
+        bar.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            pointerId: 1,
+            isPrimary: true,
+            pointerType,
+            button: 0,
+            clientX,
+          })
+        );
       };
       const click = () => bar.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
       const preview = () => bar.querySelector('.reader-progress-preview');
@@ -2513,7 +2825,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(appBottomBar.querySelector('[data-testid="library-menu-btn"]')).not.toBeNull();
       expect(appBottomBar.querySelector('[data-testid="bottom-nav-library"]')).toBeNull();
       expect(appBottomBar.querySelector('[data-testid="bottom-nav-settings"]')).not.toBeNull();
-      const readerNavBtn = appBottomBar.querySelector('[data-testid="bottom-nav-reader"]') as HTMLButtonElement;
+      const readerNavBtn = appBottomBar.querySelector(
+        '[data-testid="bottom-nav-reader"]'
+      ) as HTMLButtonElement;
       expect(readerNavBtn).not.toBeNull();
       expect(readerNavBtn.disabled).toBe(true);
     } finally {
@@ -2558,7 +2872,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(stackClasses[2]).toContain('reader-bottom-bar');
 
       // Unified bottom bar: [Library] [Menu] [Settings] on left and [Fullscreen] [Theme] [TOC] [Search] [Bookmark] on desktop right
-      const bottomBar = hostWithBook.querySelector('[data-testid="reader-bottom-bar"]') as HTMLElement;
+      const bottomBar = hostWithBook.querySelector(
+        '[data-testid="reader-bottom-bar"]'
+      ) as HTMLElement;
       expect(bottomBar).not.toBeNull();
       const leftOrder = Array.from(
         bottomBar.querySelectorAll('.reader-bottom-bar-left > button[data-testid]')
@@ -2610,15 +2926,20 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(drawer.querySelector('[data-testid="drawer-font-inc-btn"]')).not.toBeNull();
 
       // Switch to paginated mode inside drawer to verify short Animation label without clipping
-      const modeSelect = drawer.querySelector('[data-testid="reading-mode-select"]') as HTMLSelectElement;
+      const modeSelect = drawer.querySelector(
+        '[data-testid="reading-mode-select"]'
+      ) as HTMLSelectElement;
       modeSelect.value = 'paginated';
       modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 15));
-      const animSelect = drawer.querySelector('[data-testid="page-animation-select"]') as HTMLSelectElement;
+      const animSelect = drawer.querySelector(
+        '[data-testid="page-animation-select"]'
+      ) as HTMLSelectElement;
       expect(animSelect).not.toBeNull();
-      expect(animSelect.closest('.drawer-control-row')?.querySelector('.drawer-control-label')?.textContent).toBe(
-        'Animation'
-      );
+      expect(
+        animSelect.closest('.drawer-control-row')?.querySelector('.drawer-control-label')
+          ?.textContent
+      ).toBe('Animation');
     } finally {
       render(null, hostWithBook);
       hostWithBook.remove();
@@ -2631,33 +2952,55 @@ describe('reader metrics, anchoring, search & settings', () => {
     // mocked prose width renders only 2 columns.
     const book = makeMeta({ pathHash: 'slide-note', chapterCount: 1, chapterWeights: [3072] });
     const chapter: ChapterRecord = {
-      pathHash: book.pathHash, chapterIndex: 0, chapterId: 'ch-0', title: 'Notes',
+      pathHash: book.pathHash,
+      chapterIndex: 0,
+      chapterId: 'ch-0',
+      title: 'Notes',
       html: '<p data-block="0">Text <a data-footnote="n">1</a></p><p data-block="1">Last line</p>',
-      charCount: 120, cumulativeCharOffset: 0, blockCount: 2,
+      charCount: 120,
+      cumulativeCharOffset: 0,
+      blockCount: 2,
     };
-    await putFootnotesBatch([{ pathHash: book.pathHash, noteId: 'n', title: '1', html: '<p>Note</p>' }]);
+    await putFootnotesBatch([
+      { pathHash: book.pathHash, noteId: 'n', title: '1', html: '<p>Note</p>' },
+    ]);
     const host = document.body.appendChild(document.createElement('div'));
     const location = vi.fn();
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
       if (this.classList.contains('paginated-prose')) return new DOMRect(0, 0, 1032, 400);
       if (this.classList.contains('paginated-end-sentinel')) return new DOMRect(1064, 0, 1, 1);
       return new DOMRect(0, 0, 500, 400);
     });
-    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+      this: HTMLElement
+    ) {
       return [this.getBoundingClientRect()] as unknown as DOMRectList;
     });
     const props = {
-      book, chapter, metrics: buildChapterMetrics(book), fontSize: 18, animation: 'slide' as const,
+      book,
+      chapter,
+      metrics: buildChapterMetrics(book),
+      fontSize: 18,
+      animation: 'slide' as const,
       initialTarget: { kind: 'start' as const, chapterIndex: 0, revision: 1 },
-      enableTapZones: false, enableSwipe: false, enablePinchZoom: false,
-      onRequestChapter: vi.fn(), onLocationChange: location, onOpenFootnote: vi.fn(),
-      onTapZone: vi.fn(), onFontSizeChange: vi.fn(),
+      enableTapZones: false,
+      enableSwipe: false,
+      enablePinchZoom: false,
+      onRequestChapter: vi.fn(),
+      onLocationChange: location,
+      onOpenFootnote: vi.fn(),
+      onTapZone: vi.fn(),
+      onFontSizeChange: vi.fn(),
     };
     try {
       render(h(PaginatedView, { ...props, turnRequest: null }), host);
       const preview = () => host.querySelector('.paginated-footnote-preview');
       await vi.waitFor(() => expect(preview()?.textContent).toContain('Note'));
-      expect(location).toHaveBeenLastCalledWith(expect.objectContaining({ totalPagesInChapter: 3 }));
+      expect(location).toHaveBeenLastCalledWith(
+        expect.objectContaining({ totalPagesInChapter: 3 })
+      );
       const columns = host.querySelector<HTMLElement>('.paginated-columns')!;
       const animations = vi.fn().mockReturnValue([{ playState: 'running' }]);
       columns.getAnimations = animations;
@@ -2665,9 +3008,13 @@ describe('reader metrics, anchoring, search & settings', () => {
       await vi.waitFor(() => expect(columns.style.transform).toContain('-532px'));
       expect(preview()).not.toBeNull();
       animations.mockReturnValue([]);
-      columns.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'transform' }));
+      columns.dispatchEvent(
+        Object.assign(new Event('transitionend'), { propertyName: 'transform' })
+      );
       await vi.waitFor(() => expect(preview()).toBeNull());
-      expect(location).toHaveBeenLastCalledWith(expect.objectContaining({ pageInChapter: 3, totalPagesInChapter: 3, chapterFraction: 1 }));
+      expect(location).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pageInChapter: 3, totalPagesInChapter: 3, chapterFraction: 1 })
+      );
     } finally {
       render(null, host);
       host.remove();
@@ -2680,39 +3027,67 @@ describe('reader metrics, anchoring, search & settings', () => {
     async (animation) => {
       const book = makeMeta({ pathHash: 'reflow-turn', chapterCount: 1, chapterWeights: [10] });
       const chapter: ChapterRecord = {
-        pathHash: book.pathHash, chapterIndex: 0, chapterId: 'ch-0', title: 'Turn',
-        html: '<p data-block="0">Alpha beta</p>', charCount: 10, cumulativeCharOffset: 0, blockCount: 1,
+        pathHash: book.pathHash,
+        chapterIndex: 0,
+        chapterId: 'ch-0',
+        title: 'Turn',
+        html: '<p data-block="0">Alpha beta</p>',
+        charCount: 10,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
       };
       const host = document.body.appendChild(document.createElement('div'));
       const fixture = document.createElement('div');
       fixture.innerHTML = chapter.html;
       const anchor = buildAnchorFromBlock(chapter, fixture.firstElementChild!, 6, 50);
       const props = {
-        book, chapter, metrics: buildChapterMetrics(book), fontSize: 18, animation,
+        book,
+        chapter,
+        metrics: buildChapterMetrics(book),
+        fontSize: 18,
+        animation,
         initialTarget: { kind: 'anchor' as const, chapterIndex: 0, revision: 2, anchor },
-        enableTapZones: false, enableSwipe: false, enablePinchZoom: false,
-        onRequestChapter: vi.fn(), onLocationChange: vi.fn(), onOpenFootnote: vi.fn(),
-        onTapZone: vi.fn(), onFontSizeChange: vi.fn(),
+        enableTapZones: false,
+        enableSwipe: false,
+        enablePinchZoom: false,
+        onRequestChapter: vi.fn(),
+        onLocationChange: vi.fn(),
+        onOpenFootnote: vi.fn(),
+        onTapZone: vi.fn(),
+        onFontSizeChange: vi.fn(),
       };
-      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ) {
         return new DOMRect(0, 0, this.classList.contains('paginated-prose') ? 1032 : 500, 400);
       });
-      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 220, 10, 20));
-      vi.spyOn(Range.prototype, 'getClientRects').mockReturnValue([new DOMRect(0, 220, 10, 20)] as unknown as DOMRectList);
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 220, 10, 20)
+      );
+      vi.spyOn(Range.prototype, 'getClientRects').mockReturnValue([
+        new DOMRect(0, 220, 10, 20),
+      ] as unknown as DOMRectList);
       try {
         render(h(PaginatedView, { ...props, turnRequest: null }), host);
         await vi.waitFor(() => expect(host.querySelector('[hidden]')?.textContent).toBe('Alpha '));
         const columns = host.querySelector<HTMLElement>('.paginated-columns')!;
         const viewport = host.querySelector<HTMLElement>('.paginated-viewport')!;
         const starts: string[] = [];
-        Object.defineProperty(columns, 'offsetWidth', { get() { starts.push(columns.style.transform); return 500; } });
+        Object.defineProperty(columns, 'offsetWidth', {
+          get() {
+            starts.push(columns.style.transform);
+            return 500;
+          },
+        });
         viewport.animate = vi.fn();
         render(h(PaginatedView, { ...props, turnRequest: { direction: 'prev', seq: 1 } }), host);
         await vi.waitFor(() => expect(host.querySelector('[hidden]')).toBeNull());
         expect(props.onRequestChapter).not.toHaveBeenCalled();
         expect(columns.style.transform).toContain('translate3d(-0px');
-        expect(starts.some(value => value.includes('-532px'))).toBe(animation === 'slide');
-        expect(columns.classList.contains('paginated-slide-transition')).toBe(animation === 'slide');
+        expect(starts.some((value) => value.includes('-532px'))).toBe(animation === 'slide');
+        expect(columns.classList.contains('paginated-slide-transition')).toBe(
+          animation === 'slide'
+        );
         expect(!!host.querySelector('.paginated-cover-flap-prev')).toBe(animation === 'cover');
         expect(viewport.animate).toHaveBeenCalledTimes(animation === 'fade' ? 1 : 0);
       } finally {
@@ -2739,7 +3114,10 @@ describe('reader metrics, anchoring, search & settings', () => {
     const origGetClientRects = HTMLElement.prototype.getClientRects;
     HTMLElement.prototype.getBoundingClientRect = function () {
       const el = this as HTMLElement;
-      if (el.classList?.contains('paginated-stage') || el.getAttribute?.('data-testid') === 'paginated-viewport') {
+      if (
+        el.classList?.contains('paginated-stage') ||
+        el.getAttribute?.('data-testid') === 'paginated-viewport'
+      ) {
         return new DOMRect(0, 0, 500, 400);
       }
       if (el.getAttribute?.('data-testid') === 'paginated-columns') {
@@ -2802,7 +3180,11 @@ describe('reader metrics, anchoring, search & settings', () => {
   });
 
   it('unlocks touch text selection on stationary ~400ms long-press and ignores rapid double-taps', async () => {
-    const meta = makeMeta({ pathHash: 'longpress-select-book', chapterCount: 1, chapterWeights: [900] });
+    const meta = makeMeta({
+      pathHash: 'longpress-select-book',
+      chapterCount: 1,
+      chapterWeights: [900],
+    });
     const chapter: ChapterRecord = {
       pathHash: meta.pathHash,
       chapterIndex: 0,
@@ -2816,7 +3198,8 @@ describe('reader metrics, anchoring, search & settings', () => {
 
     const origInnerWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
-    const origCaretPos = (document as Document & { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+    const origCaretPos = (document as Document & { caretPositionFromPoint?: unknown })
+      .caretPositionFromPoint;
 
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -2862,7 +3245,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       // Rapid tap does NOT trigger touch-selection-active.
       const touchEvt = (type: string, x: number, y: number) => {
         const ev = new Event(type, { bubbles: true });
-        Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [{ clientX: x, clientY: y }] });
+        Object.defineProperty(ev, 'touches', {
+          value: type === 'touchend' ? [] : [{ clientX: x, clientY: y }],
+        });
         return ev;
       };
       prose.dispatchEvent(touchEvt('touchstart', 100, 100));
@@ -2884,7 +3269,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(window.getSelection()?.toString()).toBe('remarkable');
 
       prose.dispatchEvent(touchEvt('touchend', 100, 100));
-      prose.dispatchEvent(new MouseEvent('click', { clientX: 100, clientY: 100, button: 0, bubbles: true }));
+      prose.dispatchEvent(
+        new MouseEvent('click', { clientX: 100, clientY: 100, button: 0, bubbles: true })
+      );
       expect(onTapZone).not.toHaveBeenCalled();
 
       // Clearing selection returns viewport to rapid-tap safe mode (removes touch-selection-active).
@@ -2898,7 +3285,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(null, host);
       host.remove();
       Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
-      (document as Document & { caretPositionFromPoint?: unknown }).caretPositionFromPoint = origCaretPos;
+      (document as Document & { caretPositionFromPoint?: unknown }).caretPositionFromPoint =
+        origCaretPos;
     }
   });
 
@@ -3004,9 +3392,7 @@ describe('reader metrics, anchoring, search & settings', () => {
           id: 'part-1',
           title: 'Part One',
           chapterIndex: 0,
-          children: [
-            { id: 'sub-1', title: 'Nested Leaf Chapter', chapterIndex: 1, children: [] },
-          ],
+          children: [{ id: 'sub-1', title: 'Nested Leaf Chapter', chapterIndex: 1, children: [] }],
         },
         { id: 'part-2', title: 'Top-Level Leaf Chapter', chapterIndex: 2, children: [] },
       ],
@@ -3036,7 +3422,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(host.querySelectorAll('.toc-list-nested')).toHaveLength(0);
       const firstBtn = host.querySelector('.toc-item-btn') as HTMLElement;
       expect(firstBtn.querySelector('.toc-item-title')?.textContent).toContain('Without Ellipsis');
-      const metas = Array.from(firstBtn.querySelectorAll('.toc-item-meta')).map((el) => el.textContent);
+      const metas = Array.from(firstBtn.querySelectorAll('.toc-item-meta')).map(
+        (el) => el.textContent
+      );
       expect(metas).toEqual(['16 pp.', '0.0%, p. 1']);
 
       // 2) Hierarchical TOC: caret only on parent node, nested list indented, nested leaf has bullet dot
@@ -3095,12 +3483,16 @@ describe('reader metrics, anchoring, search & settings', () => {
       // 1) Library with 0 cached books reports 0 B Book Cache despite 3 MB browser usage
       render(h(LibraryView, {}), libHost);
       await vi.waitFor(() => {
-        expect(libHost.querySelector('[data-testid="book-cache-size"]')?.textContent).toContain('0 B');
+        expect(libHost.querySelector('[data-testid="book-cache-size"]')?.textContent).toContain(
+          '0 B'
+        );
       });
 
       // Add pinned + unpinned book, refresh Library
       await putBookMetadata(makeMeta({ pathHash: 'pinned-book', isPinned: true, fileSize: 1000 }));
-      await putBookMetadata(makeMeta({ pathHash: 'unpinned-book', isPinned: false, fileSize: 2000 }));
+      await putBookMetadata(
+        makeMeta({ pathHash: 'unpinned-book', isPinned: false, fileSize: 2000 })
+      );
       await putChaptersBatch([
         {
           pathHash: 'unpinned-book',
@@ -3116,14 +3508,18 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(null, libHost);
       render(h(LibraryView, {}), libHost);
       await vi.waitFor(() => {
-        const clearBtn = libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement | null;
+        const clearBtn = libHost.querySelector(
+          '[data-testid="clear-unpinned-cache-btn"]'
+        ) as HTMLButtonElement | null;
         expect(clearBtn).not.toBeNull();
         // The button stays disabled until the storage breakdown has loaded.
         expect(clearBtn!.disabled).toBe(false);
       });
 
       // Click Clear unpinned -> confirmation dialog opens; Cancel keeps unpinned book
-      (libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement).click();
+      (
+        libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement
+      ).click();
       await vi.waitFor(() => {
         expect(libHost.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull();
       });
@@ -3133,9 +3529,13 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(await getBookMetadata('unpinned-book')).toBeDefined();
 
       // Confirm Clear unpinned -> deletes ONLY unpinned book, keeps pinned book, progress, custom asset
-      (libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement).click();
+      (
+        libHost.querySelector('[data-testid="clear-unpinned-cache-btn"]') as HTMLButtonElement
+      ).click();
       await new Promise((r) => setTimeout(r, 15));
-      (libHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+      (
+        libHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement
+      ).click();
       await vi.waitFor(async () => {
         expect(await getBookMetadata('unpinned-book')).toBeUndefined();
         expect(await getBookMetadata('pinned-book')).toBeDefined();
@@ -3146,7 +3546,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       // 2) Settings -> Device-Local App & Service Data reporting & confirmation-protected reset
       render(h(SettingsView, {}), settingsHost);
       await vi.waitFor(() => {
-        expect(settingsHost.querySelector('[data-testid="app-service-data-section"]')).not.toBeNull();
+        expect(
+          settingsHost.querySelector('[data-testid="app-service-data-section"]')
+        ).not.toBeNull();
         // 'saved-progress' state + evicted 'unpinned-book' preserved in progressIndex = 2 entries
         expect(
           settingsHost.querySelector('[data-testid="service-data-progress"]')?.textContent
@@ -3157,18 +3559,26 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
 
       // Cancel preserves states & custom assets
-      (settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement).click();
+      (
+        settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement
+      ).click();
       await new Promise((r) => setTimeout(r, 15));
       expect(settingsHost.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull();
-      (settingsHost.querySelector('[data-testid="confirm-dialog-cancel"]') as HTMLButtonElement).click();
+      (
+        settingsHost.querySelector('[data-testid="confirm-dialog-cancel"]') as HTMLButtonElement
+      ).click();
       await new Promise((r) => setTimeout(r, 15));
       expect(await getBookState('saved-progress')).toBeDefined();
       expect(await listCustomAssets()).toHaveLength(1);
 
       // Confirm deletes states & custom assets while keeping pinned-book intact
-      (settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement).click();
+      (
+        settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement
+      ).click();
       await new Promise((r) => setTimeout(r, 15));
-      (settingsHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+      (
+        settingsHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement
+      ).click();
       await vi.waitFor(async () => {
         expect(await getBookState('saved-progress')).toBeUndefined();
         expect(await listCustomAssets()).toHaveLength(0);
@@ -3263,11 +3673,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(lightboxDepth).toBe(2);
 
       // First Back swipe closes ONLY Cover Lightbox, keeping Book Properties open
-      window.history.replaceState(
-        { folioOverlayDepth: 1 },
-        '',
-        '#/reader/back-stack-book'
-      );
+      window.history.replaceState({ folioOverlayDepth: 1 }, '', '#/reader/back-stack-book');
       window.dispatchEvent(new PopStateEvent('popstate', { state: { folioOverlayDepth: 1 } }));
       await new Promise((r) => setTimeout(r, 20));
       expect(host.querySelector('[data-testid="cover-lightbox"]')).toBeNull();
@@ -3511,7 +3917,11 @@ describe('reader metrics, anchoring, search & settings', () => {
       })
     ).toBe(false);
 
-    const meta = makeMeta({ pathHash: 'desktop-exit-gutter-book', chapterCount: 1, chapterWeights: [600] });
+    const meta = makeMeta({
+      pathHash: 'desktop-exit-gutter-book',
+      chapterCount: 1,
+      chapterWeights: [600],
+    });
     await putBookMetadata(meta);
     await putChaptersBatch([
       {
@@ -3550,7 +3960,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       );
       await new Promise((r) => setTimeout(r, 40));
 
-      const wideBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLButtonElement;
+      const wideBtn = host.querySelector(
+        '[data-testid="exit-fullscreen-btn"]'
+      ) as HTMLButtonElement;
       expect(wideBtn).not.toBeNull();
       expect(wideBtn.closest('.reader-article-frame')).toBeNull();
       expect(wideBtn.classList.contains('fullscreen-exit-pill-desktop')).toBe(true);
@@ -3565,7 +3977,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
       await new Promise((r) => setTimeout(r, 40));
 
-      const compactBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLButtonElement;
+      const compactBtn = host.querySelector(
+        '[data-testid="exit-fullscreen-btn"]'
+      ) as HTMLButtonElement;
       expect(compactBtn).not.toBeNull();
       expect(compactBtn.classList.contains('fullscreen-exit-pill-compact')).toBe(true);
       expect(compactBtn.getAttribute('data-compact')).toBe('true');
@@ -3583,7 +3997,9 @@ describe('reader metrics, anchoring, search & settings', () => {
       window.dispatchEvent(new Event('resize'));
       await new Promise((r) => setTimeout(r, 40));
 
-      const resizedBtn = host.querySelector('[data-testid="exit-fullscreen-btn"]') as HTMLButtonElement;
+      const resizedBtn = host.querySelector(
+        '[data-testid="exit-fullscreen-btn"]'
+      ) as HTMLButtonElement;
       expect(resizedBtn.classList.contains('fullscreen-exit-pill-compact')).toBe(true);
       expect(resizedBtn.textContent?.trim()).toBe('×');
     } finally {

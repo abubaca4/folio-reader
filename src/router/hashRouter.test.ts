@@ -107,7 +107,11 @@ describe('overlayHistory back-stack', () => {
     expect(window.history.state.folioOverlayDepth).toBe(2);
 
     // Simulate user swiping Back from depth 2 -> depth 1
-    window.history.replaceState({ folioOverlayId: infoId, folioOverlayDepth: 1 }, '', '#/reader/test-book');
+    window.history.replaceState(
+      { folioOverlayId: infoId, folioOverlayDepth: 1 },
+      '',
+      '#/reader/test-book'
+    );
     window.dispatchEvent(
       new PopStateEvent('popstate', { state: { folioOverlayId: infoId, folioOverlayDepth: 1 } })
     );

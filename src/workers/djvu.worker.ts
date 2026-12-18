@@ -29,13 +29,20 @@ worker.onmessage = ({ data }: MessageEvent<DjvuRequest>) => {
       } else {
         if (!source) throw new Error('DjVu document is closed');
         switch (data.type) {
-          case 'page': result = await source.getPage(data.index); break;
-          case 'render': result = await source.render(data.index, data.info, data.width, data.height); break;
-          case 'text': result = await source.getText(data.index); break;
+          case 'page':
+            result = await source.getPage(data.index);
+            break;
+          case 'render':
+            result = await source.render(data.index, data.info, data.width, data.height);
+            break;
+          case 'text':
+            result = await source.getText(data.index);
+            break;
         }
       }
       if (pending.delete(data.id)) {
-        const transfer = result && typeof result === 'object' && 'pixels' in result ? [result.pixels] : [];
+        const transfer =
+          result && typeof result === 'object' && 'pixels' in result ? [result.pixels] : [];
         respond({ id: data.id, result }, transfer);
       }
     } catch (error) {

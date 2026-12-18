@@ -263,7 +263,8 @@ export async function updateCachedBookFields(
 export async function listBooks(): Promise<BookMetadata[]> {
   const db = await getFolioDB();
   const books = await db.getAll('books');
-  return books.filter(book => !book.relativePath.startsWith('staged-book/'))
+  return books
+    .filter((book) => !book.relativePath.startsWith('staged-book/'))
     .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
 }
 
@@ -273,14 +274,20 @@ export async function commitBookReplacement(
   parsed: BookMetadata,
   update: (parsed: BookMetadata, current: BookMetadata) => BookMetadata,
   signal?: AbortSignal,
-  createIfMissing = false,
+  createIfMissing = false
 ) {
   const db = await getFolioDB();
   const tx = db.transaction(['books', 'chapters', 'footnotes', 'assets'], 'readwrite');
   const books = tx.objectStore('books');
   const saved = await books.get(original.pathHash);
-  if (signal?.aborted || (createIfMissing ? saved !== undefined :
-    !saved || saved.opfsKey !== original.opfsKey || (original.contentHash && saved.contentHash !== original.contentHash))) {
+  if (
+    signal?.aborted ||
+    (createIfMissing
+      ? saved !== undefined
+      : !saved ||
+        saved.opfsKey !== original.opfsKey ||
+        (original.contentHash && saved.contentHash !== original.contentHash))
+  ) {
     await tx.done;
     throw new DOMException('Cached book changed', 'AbortError');
   }
@@ -311,13 +318,18 @@ export async function commitBookReplacement(
     signal?.throwIfAborted();
     await books.delete(parsed.pathHash);
     await books.put(metadata);
-    const releasedKey = original.opfsKey && !(await books.index('by-opfsKey').count(original.opfsKey))
-      ? original.opfsKey
-      : undefined;
+    const releasedKey =
+      original.opfsKey && !(await books.index('by-opfsKey').count(original.opfsKey))
+        ? original.opfsKey
+        : undefined;
     await tx.done;
     return { metadata, releasedKey };
   } catch (error) {
-    try { tx.abort(); } catch { /* The underlying request may have already aborted it. */ }
+    try {
+      tx.abort();
+    } catch {
+      /* The underlying request may have already aborted it. */
+    }
     await tx.done.catch(() => {});
     throw error;
   }
@@ -347,7 +359,10 @@ export async function getBookChapters(pathHash: string): Promise<ChapterRecord[]
   return list.sort((a, b) => a.chapterIndex - b.chapterIndex);
 }
 
-export async function deleteChaptersFrom(pathHash: string, fromChapterIndex: number): Promise<void> {
+export async function deleteChaptersFrom(
+  pathHash: string,
+  fromChapterIndex: number
+): Promise<void> {
   const db = await getFolioDB();
   const tx = db.transaction('chapters', 'readwrite');
   const index = tx.store.index('by-pathHash');
@@ -425,7 +440,10 @@ export async function getAsset(
   const db = await getFolioDB();
   const record = await db.get('assets', [pathHash, assetId]);
   if (!record) return undefined;
-  if (record.data && (typeof record.blob?.size !== 'number' || typeof record.blob?.slice !== 'function')) {
+  if (
+    record.data &&
+    (typeof record.blob?.size !== 'number' || typeof record.blob?.slice !== 'function')
+  ) {
     return {
       ...record,
       blob: new Blob([record.data], { type: record.mimeType }),
@@ -713,18 +731,13 @@ function hydrateCoverThumbnailRecord(
   rec: CoverThumbnailRecord | undefined
 ): CoverThumbnailRecord | undefined {
   if (!rec) return undefined;
-  if (
-    rec.data &&
-    (typeof rec.blob?.size !== 'number' || typeof rec.blob?.slice !== 'function')
-  ) {
+  if (rec.data && (typeof rec.blob?.size !== 'number' || typeof rec.blob?.slice !== 'function')) {
     return { ...rec, blob: new Blob([rec.data], { type: rec.mimeType }) };
   }
   return rec;
 }
 
-export async function getCoverThumbnail(
-  bookId: string
-): Promise<CoverThumbnailRecord | undefined> {
+export async function getCoverThumbnail(bookId: string): Promise<CoverThumbnailRecord | undefined> {
   const id = bookId.trim();
   if (!id) return undefined;
   const db = await getFolioDB();
@@ -833,10 +846,7 @@ export async function listAllCustomAssetRecords(): Promise<CustomAssetRecord[]> 
   return rows.map((row) => hydrateCustomAssetRecord(row)!);
 }
 
-export async function deleteCustomAsset(
-  id: string,
-  options?: { purge?: boolean }
-): Promise<void> {
+export async function deleteCustomAsset(id: string, options?: { purge?: boolean }): Promise<void> {
   const db = await getFolioDB();
   if (options?.purge) {
     await db.delete('customAssets', id);

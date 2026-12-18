@@ -1,8 +1,4 @@
-import {
-  getLanguagePreference,
-  type LanguagePreference,
-  setLanguagePreference,
-} from '@/i18n';
+import { getLanguagePreference, type LanguagePreference, setLanguagePreference } from '@/i18n';
 import { stageBookReplacement } from './bookReplacement';
 import { createHistoryAccountResolver, historyArchiveMember } from './historySource';
 import { forgetPdfPassword } from '@/parsers/pdfPassword';
@@ -36,7 +32,12 @@ import {
 } from '@/storage/coverThumbnails';
 import { CacheManager, removeBookPayload } from '@/storage/cacheManager';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
-import { parseSourceUri, resolveCloudHistorySource, type BookSourceProvider, type SyncProvider } from '@/storage/providers';
+import {
+  parseSourceUri,
+  resolveCloudHistorySource,
+  type BookSourceProvider,
+  type SyncProvider,
+} from '@/storage/providers';
 import {
   applyRemoteSyncedSettings,
   getSyncedSettingsUpdatedAt,
@@ -45,10 +46,7 @@ import {
   setSyncedSettingsUpdatedAt,
   subscribeSyncedSettingsDirty,
 } from '@/storage/settingsStore';
-import type {
-  BookMetadata,
-  BookStateRecord,
-} from '@/types/book';
+import type { BookMetadata, BookStateRecord } from '@/types/book';
 import type { SyncedReaderSettings } from '@/types/reader';
 import { type AssetSyncResult, syncCustomAssetsWithProvider } from './assetSync';
 import {
@@ -209,7 +207,11 @@ function parseProgressIndexPayload(
   if (Array.isArray(parsed)) return { entries: sortProgressIndexEntries(parsed), tombstones: {} };
   const entries = Array.isArray(parsed.entries) ? sortProgressIndexEntries(parsed.entries) : [];
   const tombstones: DeletionTombstones = {};
-  if (parsed.tombstones && typeof parsed.tombstones === 'object' && !Array.isArray(parsed.tombstones)) {
+  if (
+    parsed.tombstones &&
+    typeof parsed.tombstones === 'object' &&
+    !Array.isArray(parsed.tombstones)
+  ) {
     for (const [k, v] of Object.entries(parsed.tombstones as Record<string, unknown>)) {
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
         tombstones[k] = v;
@@ -279,8 +281,11 @@ function decodeJsonUtf8<T>(raw: Uint8Array): T {
 
 function supportsVersionedWrites(provider: SyncProvider): boolean {
   if (Boolean(provider.readVersionedSyncFile) !== Boolean(provider.writeVersionedSyncFile)) {
-    throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType,
-      message: 'Incomplete conditional write support' });
+    throw new CloudStorageError({
+      code: 'CONFLICT',
+      providerType: provider.providerType,
+      message: 'Incomplete conditional write support',
+    });
   }
   return Boolean(provider.writeVersionedSyncFile);
 }
@@ -292,10 +297,13 @@ function mergeProgressEntry(
 ): ProgressIndexEntry {
   const local = entryToBookStateRecord('', base);
   const remote = entryToBookStateRecord('', incoming);
-  const takeRemote = resolveStateConflict(
-    typeof ancestor === 'object' ? entryToBookStateRecord('', ancestor) : ancestor, local, remote,
-    !base.contentHash || !incoming.contentHash || base.contentHash === incoming.contentHash
-  ).outcome === 'remote-silent';
+  const takeRemote =
+    resolveStateConflict(
+      typeof ancestor === 'object' ? entryToBookStateRecord('', ancestor) : ancestor,
+      local,
+      remote,
+      !base.contentHash || !incoming.contentHash || base.contentHash === incoming.contentHash
+    ).outcome === 'remote-silent';
   const winner = takeRemote ? incoming : base;
   const loser = takeRemote ? base : incoming;
   const mergedHashes =
@@ -334,7 +342,10 @@ export class CloudSyncEngine {
   private readonly syncIntervalMs: number;
 
   private readonly onStatusChange?: (status: SyncEngineStatus) => void;
-  private readonly onRemoteStateAdopted?: (state: BookStateRecord, previous?: BookStateRecord) => void;
+  private readonly onRemoteStateAdopted?: (
+    state: BookStateRecord,
+    previous?: BookStateRecord
+  ) => void;
   private readonly onRemoteBookUpdated?: (meta: BookMetadata, state?: BookStateRecord) => void;
   private readonly onSyncUpdatedCallback?: (event: SyncUpdatedEvent) => void;
   private readonly onSyncedSettingsApplied?: (settings: SyncedReaderSettings) => void;
@@ -374,7 +385,10 @@ export class CloudSyncEngine {
     this.reparseBookOverride = options.reparseBook;
     this.isOnline =
       options.isOnline ??
-      (() => (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? navigator.onLine : true));
+      (() =>
+        typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+          ? navigator.onLine
+          : true);
     this.now = options.now ?? (() => Date.now());
     this.syncIntervalMs = options.syncIntervalMs ?? DEFAULT_SYNC_INTERVAL_MS;
     this.onStatusChange = options.onStatusChange;
@@ -574,7 +588,8 @@ export class CloudSyncEngine {
       if (!latestMeta) {
         return { bookId, contentHash, updatedMeta: meta };
       }
-      if (latestMeta.format === 'txt' && latestMeta.contentHash) contentHash = latestMeta.contentHash;
+      if (latestMeta.format === 'txt' && latestMeta.contentHash)
+        contentHash = latestMeta.contentHash;
       const updatedMeta: BookMetadata = {
         ...latestMeta,
         // Respect a syncBookId changed concurrently after our snapshot, but
@@ -615,7 +630,7 @@ export class CloudSyncEngine {
   private async recordHistoryDeletions(ids: Set<string>, at: number) {
     const snapshot = await editLocalHistory(({ entries, tombstones }) => {
       for (const id of ids) tombstones[id] = Math.max(at, tombstones[id] ?? 0);
-      return { entries: entries.filter(e => !ids.has(e.bookId)), tombstones };
+      return { entries: entries.filter((e) => !ids.has(e.bookId)), tombstones };
     });
     this.cachedProgressIndex = snapshot.entries;
     await this.persistLocalSnapshotBackup(snapshot.entries, snapshot.tombstones);
@@ -663,8 +678,12 @@ export class CloudSyncEngine {
     const versioned = supportsVersionedWrites(provider);
     if (initializeEmpty) {
       if (!versioned) {
-        if (!provider.createSyncFile) throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType,
-          message: 'Initializing history requires conditional writes' });
+        if (!provider.createSyncFile)
+          throw new CloudStorageError({
+            code: 'CONFLICT',
+            providerType: provider.providerType,
+            message: 'Initializing history requires conditional writes',
+          });
         await provider.createSyncFile(PROGRESS_INDEX_PATH, compressed, 'application/gzip');
         return;
       }
@@ -673,12 +692,19 @@ export class CloudSyncEngine {
         throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType });
       }
       if (data) {
-        const history = parseProgressIndexPayload(await decodeJsonGzip<RemoteProgressIndexFile | ProgressIndexEntry[]>(data, this.compute));
+        const history = parseProgressIndexPayload(
+          await decodeJsonGzip<RemoteProgressIndexFile | ProgressIndexEntry[]>(data, this.compute)
+        );
         if (history.entries.length || Object.keys(history.tombstones).length) {
           throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType });
         }
       }
-      await provider.writeVersionedSyncFile!(PROGRESS_INDEX_PATH, compressed, version, 'application/gzip');
+      await provider.writeVersionedSyncFile!(
+        PROGRESS_INDEX_PATH,
+        compressed,
+        version,
+        'application/gzip'
+      );
     } else {
       await provider.writeSyncFile(PROGRESS_INDEX_PATH, compressed, 'application/gzip');
     }
@@ -686,11 +712,14 @@ export class CloudSyncEngine {
 
   /** Apply an acknowledged snapshot without rolling back edits made during network I/O. */
   private async commitHistory(before: HistorySnapshot, acknowledged: HistorySnapshot) {
-    const initial = new Map(before.entries.map(e => [e.bookId, e]));
-    const committed = await editLocalHistory(current => {
-      const entries = new Map(acknowledged.entries.map(e => [e.bookId, e]));
+    const initial = new Map(before.entries.map((e) => [e.bookId, e]));
+    const committed = await editLocalHistory((current) => {
+      const entries = new Map(acknowledged.entries.map((e) => [e.bookId, e]));
       const tombstones = { ...acknowledged.tombstones };
-      for (const id of new Set([...Object.keys(before.tombstones), ...Object.keys(current.tombstones)])) {
+      for (const id of new Set([
+        ...Object.keys(before.tombstones),
+        ...Object.keys(current.tombstones),
+      ])) {
         if (before.tombstones[id] === current.tombstones[id]) continue;
         if (current.tombstones[id] === undefined) delete tombstones[id];
         else tombstones[id] = Math.max(current.tombstones[id]!, tombstones[id] ?? 0);
@@ -699,8 +728,18 @@ export class CloudSyncEngine {
         const beforeEdit = initial.get(entry.bookId);
         if (JSON.stringify(beforeEdit) !== JSON.stringify(entry)) {
           const ack = entries.get(entry.bookId);
-          entries.set(entry.bookId, ack && beforeEdit ? mergeProgressEntry(entry, ack, beforeEdit) :
-            ack ? { ...entry, ...mergeBookmarks(ack, entry), ...mergeProgressTextEncoding(entry, ack) } : entry);
+          entries.set(
+            entry.bookId,
+            ack && beforeEdit
+              ? mergeProgressEntry(entry, ack, beforeEdit)
+              : ack
+                ? {
+                    ...entry,
+                    ...mergeBookmarks(ack, entry),
+                    ...mergeProgressTextEncoding(entry, ack),
+                  }
+                : entry
+          );
         }
         initial.delete(entry.bookId);
       }
@@ -716,36 +755,54 @@ export class CloudSyncEngine {
     return committed;
   }
 
-  private async mergeHistory(provider: SyncProvider, baseline: ProgressIndexEntry[], useSession: boolean,
-    openedBook?: { pathHash: string; baseUpdatedAt: number }) {
+  private async mergeHistory(
+    provider: SyncProvider,
+    baseline: ProgressIndexEntry[],
+    useSession: boolean,
+    openedBook?: { pathHash: string; baseUpdatedAt: number }
+  ) {
     const [entries, tombstones, books, states] = await Promise.all([
-      getPersistedProgressIndex(), getPersistedTombstones(), listBooks(), listBookStates(),
+      getPersistedProgressIndex(),
+      getPersistedTombstones(),
+      listBooks(),
+      listBookStates(),
     ]);
-    const local = new Map(entries.map(e => [e.bookId, e]));
-    const ancestors = new Map(baseline.map(e => [e.bookId, e]));
-    const stateByPath = new Map(states.map(s => [s.pathHash, s]));
+    const local = new Map(entries.map((e) => [e.bookId, e]));
+    const ancestors = new Map(baseline.map((e) => [e.bookId, e]));
+    const stateByPath = new Map(states.map((s) => [s.pathHash, s]));
     const paths = new Map<string, { id: string; meta: BookMetadata }>();
     const sessionBases = new Map<string, number>();
     const placeholders = new Set<string>();
     // Identity lookup may involve file I/O. Do it before acquiring the revision for the upload.
-    const lookup = books.some(b => !b.syncBookId) ? await this.readRemoteProgressIndex(provider) : [];
+    const lookup = books.some((b) => !b.syncBookId)
+      ? await this.readRemoteProgressIndex(provider)
+      : [];
     for (const book of books) {
       const state = stateByPath.get(book.pathHash);
       if (book.cachedWithoutReading || (!state && !book.lastOpenedAt)) {
         // A never-opened offline pin is not history, but can still own a deleted payload.
-        paths.set(book.pathHash, { id: book.syncBookId ?? `bk_${(book.contentHash || book.pathHash).slice(0, 24)}`, meta: book });
+        paths.set(book.pathHash, {
+          id: book.syncBookId ?? `bk_${(book.contentHash || book.pathHash).slice(0, 24)}`,
+          meta: book,
+        });
         continue;
       }
       const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(book, lookup);
       paths.set(book.pathHash, { id: bookId, meta: updatedMeta });
       const existing = local.get(bookId);
       if (state) placeholders.delete(bookId);
-      else if (!existing || (existing.stateUpdatedAt === 0 && !existing.p && !existing.anchor)) placeholders.add(bookId);
-      const built = this.buildProgressIndexEntry(updatedMeta,
-        state ?? (existing && entryToBookStateRecord(book.pathHash, existing)), bookId, contentHash);
+      else if (!existing || (existing.stateUpdatedAt === 0 && !existing.p && !existing.anchor))
+        placeholders.add(bookId);
+      const built = this.buildProgressIndexEntry(
+        updatedMeta,
+        state ?? (existing && entryToBookStateRecord(book.pathHash, existing)),
+        bookId,
+        contentHash
+      );
       local.set(bookId, existing ? mergeProgressEntry(built, existing) : built);
       if (useSession) {
-        const base = this.sessionBaseMap.get(book.pathHash) ??
+        const base =
+          this.sessionBaseMap.get(book.pathHash) ??
           (openedBook?.pathHash === book.pathHash ? openedBook.baseUpdatedAt : undefined);
         if (base !== undefined && base > 0) sessionBases.set(bookId, base);
       }
@@ -753,14 +810,19 @@ export class CloudSyncEngine {
 
     for (let attempt = 1; ; attempt++) {
       const versioned = supportsVersionedWrites(provider);
-      const { data, version } = versioned ? await provider.readVersionedSyncFile!(PROGRESS_INDEX_PATH) :
-        { data: await provider.readSyncFile(PROGRESS_INDEX_PATH), version: null };
+      const { data, version } = versioned
+        ? await provider.readVersionedSyncFile!(PROGRESS_INDEX_PATH)
+        : { data: await provider.readSyncFile(PROGRESS_INDEX_PATH), version: null };
       if (versioned && (data === null) !== (version === null)) {
         throw new CloudStorageError({ code: 'CONFLICT', providerType: provider.providerType });
       }
-      const remote = parseProgressIndexPayload(data ? await decodeJsonGzip<RemoteProgressIndexFile | ProgressIndexEntry[]>(data, this.compute) : null);
+      const remote = parseProgressIndexPayload(
+        data
+          ? await decodeJsonGzip<RemoteProgressIndexFile | ProgressIndexEntry[]>(data, this.compute)
+          : null
+      );
       const mergedTombstones = mergeTombstones(tombstones, remote.tombstones);
-      const merged = new Map(remote.entries.map(e => [e.bookId, e]));
+      const merged = new Map(remote.entries.map((e) => [e.bookId, e]));
       const pushed = new Set<string>();
       for (const [id, entry] of local) {
         if (entry.t <= (mergedTombstones[id] ?? -1)) continue;
@@ -769,8 +831,12 @@ export class CloudSyncEngine {
         if (other && other.t > (mergedTombstones[id] ?? -1)) {
           // Opening a cached book with no saved state is not a rewind to zero.
           next = placeholders.has(id)
-            ? { ...other, t: Math.max(entry.t, other.t), stateUpdatedAt: other.stateUpdatedAt ?? other.t,
-                ...mergeProgressTextEncoding(other, entry) }
+            ? {
+                ...other,
+                t: Math.max(entry.t, other.t),
+                stateUpdatedAt: other.stateUpdatedAt ?? other.t,
+                ...mergeProgressTextEncoding(other, entry),
+              }
             : mergeProgressEntry(entry, other, ancestors.get(id) ?? sessionBases.get(id));
         }
         merged.set(id, next);
@@ -781,22 +847,45 @@ export class CloudSyncEngine {
         else delete mergedTombstones[id];
       }
       const sortedIndex = sortProgressIndexEntries([...merged.values()]);
-      const indexChanged = JSON.stringify(sortedIndex) !== JSON.stringify(remote.entries) || !areTombstonesEqual(remote.tombstones, mergedTombstones);
+      const indexChanged =
+        JSON.stringify(sortedIndex) !== JSON.stringify(remote.entries) ||
+        !areTombstonesEqual(remote.tombstones, mergedTombstones);
       if (indexChanged) {
-        const payload = Object.keys(mergedTombstones).length ? { entries: sortedIndex, tombstones: mergedTombstones } : sortedIndex;
+        const payload = Object.keys(mergedTombstones).length
+          ? { entries: sortedIndex, tombstones: mergedTombstones }
+          : sortedIndex;
         const bytes = await encodeJsonGzip(payload, this.compute);
         try {
-          if (versioned) await provider.writeVersionedSyncFile!(PROGRESS_INDEX_PATH, bytes, version, 'application/gzip');
+          if (versioned)
+            await provider.writeVersionedSyncFile!(
+              PROGRESS_INDEX_PATH,
+              bytes,
+              version,
+              'application/gzip'
+            );
           else await provider.writeSyncFile(PROGRESS_INDEX_PATH, bytes, 'application/gzip');
         } catch (error) {
-          if (versioned && attempt < 3 && error instanceof CloudStorageError && error.code === 'CONFLICT') continue;
+          if (
+            versioned &&
+            attempt < 3 &&
+            error instanceof CloudStorageError &&
+            error.code === 'CONFLICT'
+          )
+            continue;
           throw error;
         }
       }
 
-      const committed = await this.commitHistory({ entries, tombstones }, { entries: sortedIndex, tombstones: mergedTombstones });
-      const remoteIds = new Set(remote.entries.map(e => e.bookId));
-      const pulledBookIds = new Set(remote.entries.filter(e => !local.has(e.bookId) && merged.has(e.bookId)).map(e => e.bookId));
+      const committed = await this.commitHistory(
+        { entries, tombstones },
+        { entries: sortedIndex, tombstones: mergedTombstones }
+      );
+      const remoteIds = new Set(remote.entries.map((e) => e.bookId));
+      const pulledBookIds = new Set(
+        remote.entries
+          .filter((e) => !local.has(e.bookId) && merged.has(e.bookId))
+          .map((e) => e.bookId)
+      );
       for (const [path, { id, meta }] of paths) {
         const entry = merged.get(id);
         const previous = stateByPath.get(path);
@@ -820,7 +909,11 @@ export class CloudSyncEngine {
             await tx.done;
             forgetPdfPassword(path);
             await removeBookPayload(path, this.fileStore);
-            await deleteCoverThumbnailForBook({ bookId: id, pathHash: path, sourcePathKey: resolveCloudSourcePathKey(latest) });
+            await deleteCoverThumbnailForBook({
+              bookId: id,
+              pathHash: path,
+              sourcePathKey: resolveCloudSourcePathKey(latest),
+            });
           }
           continue;
         }
@@ -829,9 +922,14 @@ export class CloudSyncEngine {
         let next = ack;
         if (current && JSON.stringify(current) !== JSON.stringify(previous)) {
           // A bookmark-only edit in flight must not turn the old position into a rewind.
-          next = previous ? resolveStateConflict(previous, current, ack,
-            !entry?.contentHash || !meta.contentHash || entry.contentHash === meta.contentHash).winner :
-            { ...current, ...mergeBookmarks(current, ack) };
+          next = previous
+            ? resolveStateConflict(
+                previous,
+                current,
+                ack,
+                !entry?.contentHash || !meta.contentHash || entry.contentHash === meta.contentHash
+              ).winner
+            : { ...current, ...mergeBookmarks(current, ack) };
         }
         if (JSON.stringify(current) !== JSON.stringify(next)) {
           await tx.objectStore('states').put(next);
@@ -842,9 +940,21 @@ export class CloudSyncEngine {
       }
       for (const id of Object.keys(committed.tombstones)) {
         const entry = local.get(id);
-        if (entry) await deleteCoverThumbnailForBook({ bookId: id, sourcePathKey: resolveCloudSourcePathKey(entry) });
+        if (entry)
+          await deleteCoverThumbnailForBook({
+            bookId: id,
+            sourcePathKey: resolveCloudSourcePathKey(entry),
+          });
       }
-      return { sortedIndex, mergedTombstones, syncedBooks: pushed.size, pulledBookIds, indexChanged, previousStates: stateByPath, remoteEntries: remote.entries };
+      return {
+        sortedIndex,
+        mergedTombstones,
+        syncedBooks: pushed.size,
+        pulledBookIds,
+        indexChanged,
+        previousStates: stateByPath,
+        remoteEntries: remote.entries,
+      };
     }
   }
 
@@ -1015,9 +1125,13 @@ export class CloudSyncEngine {
     // Opening a book reconciles progress, not settings, fonts or textures. Serialize it
     // with regular cycles so an older pull cannot apply after a successful upload.
     while (this.activeSyncPromise) await this.activeSyncPromise;
-    const run = this.runSyncCycle({ forcePull: true, openedBook: {
-      pathHash: meta.pathHash, baseUpdatedAt: sessionBaseUpdatedAt,
-    } });
+    const run = this.runSyncCycle({
+      forcePull: true,
+      openedBook: {
+        pathHash: meta.pathHash,
+        baseUpdatedAt: sessionBaseUpdatedAt,
+      },
+    });
     this.activeSyncPromise = this.openedBookPull = run;
     let result: SyncCycleResult;
     try {
@@ -1190,7 +1304,9 @@ export class CloudSyncEngine {
       : null;
     const hasRemoteData =
       // A create-only backend cannot replace an existing index, even if it is logically empty.
-      (remoteHistoryRaw !== null && Boolean(targetProvider.createSyncFile) && !supportsVersionedWrites(targetProvider)) ||
+      (remoteHistoryRaw !== null &&
+        Boolean(targetProvider.createSyncFile) &&
+        !supportsVersionedWrites(targetProvider)) ||
       remoteBundle.entries.length > 0 ||
       Object.keys(remoteBundle.tombstones).length > 0 ||
       remoteSettings !== null;
@@ -1234,11 +1350,19 @@ export class CloudSyncEngine {
     options?: { backendId?: string; preloadedProbe?: SyncBackendProbeResult }
   ): Promise<SyncCycleResult> {
     if (strategy === 'upload-local' || strategy === 'use-local') {
-      return this.runPushLocalToCloud(targetProvider, options?.backendId, strategy === 'upload-local');
+      return this.runPushLocalToCloud(
+        targetProvider,
+        options?.backendId,
+        strategy === 'upload-local'
+      );
     }
 
     if (strategy === 'merge' || strategy === 'merge-upload') {
-      return this.runSyncCycle({ forcePull: true, fullPush: true }, targetProvider, options?.backendId);
+      return this.runSyncCycle(
+        { forcePull: true, fullPush: true },
+        targetProvider,
+        options?.backendId
+      );
     }
     const backendId = this.resolveBackendKey(targetProvider, options?.backendId);
     if (!backendId) {
@@ -1300,7 +1424,8 @@ export class CloudSyncEngine {
 
       if (strategy === 'start-empty') {
         const [localIndexBefore, localTombstones, localBooks, localStates] = await Promise.all([
-          getPersistedProgressIndex(), getPersistedTombstones(),
+          getPersistedProgressIndex(),
+          getPersistedTombstones(),
           listBooks(),
           listBookStates(),
         ]);
@@ -1310,10 +1435,7 @@ export class CloudSyncEngine {
 
         for (const meta of localBooks) {
           const st = stateByHash.get(meta.pathHash);
-          const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(
-            meta,
-            []
-          );
+          const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(meta, []);
           const prevEntry = prevByBookId.get(bookId);
           const localEntry = this.buildProgressIndexEntry(
             updatedMeta,
@@ -1330,12 +1452,16 @@ export class CloudSyncEngine {
             bookId,
             contentHash || prevEntry?.contentHash || ''
           );
-          if (prevEntry) Object.assign(localEntry, mergeProgressTextEncoding(localEntry, prevEntry));
+          if (prevEntry)
+            Object.assign(localEntry, mergeProgressTextEncoding(localEntry, prevEntry));
           cachedOnlyEntries.push(localEntry);
         }
 
-        await this.commitHistory({ entries: localIndexBefore, tombstones: localTombstones }, { entries: cachedOnlyEntries, tombstones: {} });
-        await deleteSyncQueueItems(switchQueue.flatMap(q => q.id ?? []));
+        await this.commitHistory(
+          { entries: localIndexBefore, tombstones: localTombstones },
+          { entries: cachedOnlyEntries, tombstones: {} }
+        );
+        await deleteSyncQueueItems(switchQueue.flatMap((q) => q.id ?? []));
 
         const finishedAt = this.now();
         this.lastBackgroundPullAt = finishedAt;
@@ -1412,7 +1538,7 @@ export class CloudSyncEngine {
               percent: prevEntry?.p ?? 0,
               anchor: prevEntry?.anchor,
               bookmarks: prevEntry?.bookmarks,
-                bookmarkTombstones: prevEntry?.bookmarkTombstones,
+              bookmarkTombstones: prevEntry?.bookmarkTombstones,
               syncBookId: bookId,
               perBookOverrides: prevEntry?.perBookOverrides,
             },
@@ -1423,27 +1549,36 @@ export class CloudSyncEngine {
             const adopted = entryToBookStateRecord(updatedMeta.pathHash, existingRemote);
             const tx = (await getFolioDB()).transaction(['states', 'books'], 'readwrite');
             const current = await tx.objectStore('states').get(meta.pathHash);
-            if (await tx.objectStore('books').get(meta.pathHash) && JSON.stringify(current) === JSON.stringify(st)) {
+            if (
+              (await tx.objectStore('books').get(meta.pathHash)) &&
+              JSON.stringify(current) === JSON.stringify(st)
+            ) {
               await tx.objectStore('states').put(adopted);
               await tx.done;
               this.recordSessionBaseUpdatedAt(meta.pathHash, adopted.updatedAt);
               this.emitRemoteStateAdopted(adopted, st);
             }
-          } else if (remoteBundle.tombstones[bookId] === undefined || localEntry.t > remoteBundle.tombstones[bookId]!) {
+          } else if (
+            remoteBundle.tombstones[bookId] === undefined ||
+            localEntry.t > remoteBundle.tombstones[bookId]!
+          ) {
             nextMap.set(bookId, localEntry);
           }
         }
 
-        await this.commitHistory({ entries: localIndexBefore, tombstones: localTombstones }, { entries: [...nextMap.values()], tombstones: remoteBundle.tombstones });
-        const settingsTs = await this.syncSettingsWithProvider(
-          targetProvider,
-          false,
-          'pull-only'
+        await this.commitHistory(
+          { entries: localIndexBefore, tombstones: localTombstones },
+          { entries: [...nextMap.values()], tombstones: remoteBundle.tombstones }
         );
+        const settingsTs = await this.syncSettingsWithProvider(targetProvider, false, 'pull-only');
         const assetRes = await syncCustomAssetsWithProvider(targetProvider, 'pull-cloud');
         const assetWarning =
           assetRes.warnings.length > 0 ? assetRes.warnings.slice(0, 2).join('; ') : undefined;
-        await deleteSyncQueueItems(switchQueue.filter(q => q.type !== QUEUE_TYPE_CUSTOM_ASSETS || !assetRes.failedCount).flatMap(q => q.id ?? []));
+        await deleteSyncQueueItems(
+          switchQueue
+            .filter((q) => q.type !== QUEUE_TYPE_CUSTOM_ASSETS || !assetRes.failedCount)
+            .flatMap((q) => q.id ?? [])
+        );
 
         const finishedAt = this.now();
         this.lastBackgroundPullAt = finishedAt;
@@ -1482,7 +1617,6 @@ export class CloudSyncEngine {
           ...(assetWarning ? { assetWarning } : {}),
         };
       }
-
     } catch (err) {
       return this.handleSyncCycleError(err);
     }
@@ -1622,22 +1756,37 @@ export class CloudSyncEngine {
           contentHash
         );
         const existing = indexMap.get(bookId);
-        const included = existing && !st ? { ...existing, t: Math.max(existing.t, localTs), stateUpdatedAt: existing.stateUpdatedAt ?? existing.t,
-          ...mergeProgressTextEncoding(existing, localEntry) } :
-          existing ? mergeProgressEntry(localEntry, existing) : localEntry;
+        const included =
+          existing && !st
+            ? {
+                ...existing,
+                t: Math.max(existing.t, localTs),
+                stateUpdatedAt: existing.stateUpdatedAt ?? existing.t,
+                ...mergeProgressTextEncoding(existing, localEntry),
+              }
+            : existing
+              ? mergeProgressEntry(localEntry, existing)
+              : localEntry;
         indexMap.set(bookId, included);
         acknowledgements.set(updatedMeta.pathHash, included.stateUpdatedAt ?? included.t);
       }
 
       const sortedIndex = sortProgressIndexEntries(Array.from(indexMap.values()));
       await this.writeRemoteProgressIndex(provider, sortedIndex, nextTombstones, initializeEmpty);
-      await this.commitHistory({ entries: localIndex, tombstones: localTombstones }, { entries: sortedIndex, tombstones: nextTombstones });
+      await this.commitHistory(
+        { entries: localIndex, tombstones: localTombstones },
+        { entries: sortedIndex, tombstones: nextTombstones }
+      );
       for (const [hash, ts] of acknowledgements) this.recordSessionBaseUpdatedAt(hash, ts);
       const settingsTs = await this.syncSettingsWithProvider(provider, true, 'push-only');
       const assetRes = await syncCustomAssetsWithProvider(provider, 'push-local');
       const assetWarning =
         assetRes.warnings.length > 0 ? assetRes.warnings.slice(0, 2).join('; ') : undefined;
-      await deleteSyncQueueItems(pushQueue.filter(q => q.type !== QUEUE_TYPE_CUSTOM_ASSETS || !assetRes.failedCount).flatMap(q => q.id ?? []));
+      await deleteSyncQueueItems(
+        pushQueue
+          .filter((q) => q.type !== QUEUE_TYPE_CUSTOM_ASSETS || !assetRes.failedCount)
+          .flatMap((q) => q.id ?? [])
+      );
 
       const finishedAt = this.now();
       this.lastBackgroundPullAt = finishedAt;
@@ -1714,11 +1863,15 @@ export class CloudSyncEngine {
     };
   }
 
-  private async runSyncCycle(options?: {
-    forcePull?: boolean;
-    fullPush?: boolean;
-    openedBook?: { pathHash: string; baseUpdatedAt: number };
-  }, targetProvider?: SyncProvider, targetId?: string): Promise<SyncCycleResult> {
+  private async runSyncCycle(
+    options?: {
+      forcePull?: boolean;
+      fullPush?: boolean;
+      openedBook?: { pathHash: string; baseUpdatedAt: number };
+    },
+    targetProvider?: SyncProvider,
+    targetId?: string
+  ): Promise<SyncCycleResult> {
     const queue = await listSyncQueue();
     const provider = targetProvider ?? this.getSyncProvider();
     const backendId = this.resolveBackendKey(provider, targetId);
@@ -1788,11 +1941,28 @@ export class CloudSyncEngine {
     });
 
     try {
-      const { sortedIndex, mergedTombstones, syncedBooks, pulledBookIds, indexChanged, remoteEntries, previousStates } =
-        await this.mergeHistory(provider, baseline?.entries ?? [], !targetProvider, options?.openedBook);
+      const {
+        sortedIndex,
+        mergedTombstones,
+        syncedBooks,
+        pulledBookIds,
+        indexChanged,
+        remoteEntries,
+        previousStates,
+      } = await this.mergeHistory(
+        provider,
+        baseline?.entries ?? [],
+        !targetProvider,
+        options?.openedBook
+      );
       // Record the acknowledged common ancestor even if a subsequent settings or asset request fails.
-      await putSyncBackendBaseline({ backendId, entries: sortedIndex, tombstones: mergedTombstones,
-        lastSyncAt: baseline?.lastSyncAt ?? 0, settingsUpdatedAt: baseline?.settingsUpdatedAt });
+      await putSyncBackendBaseline({
+        backendId,
+        entries: sortedIndex,
+        tombstones: mergedTombstones,
+        lastSyncAt: baseline?.lastSyncAt ?? 0,
+        settingsUpdatedAt: baseline?.settingsUpdatedAt,
+      });
       // Manual, visibility and startup pulls check changed or unknown hashes
       // and retry pending replacements, using the index received before merge.
       // Not on the opened-book pull (the reader checks that book itself), not
@@ -1806,14 +1976,35 @@ export class CloudSyncEngine {
         await this.absorbDuplicateLocalBooks(remoteEntries, previousStates);
       }
       if (options?.openedBook) {
-        const progressItems = queue.filter(q => q.type === QUEUE_TYPE_BOOK_STATE || q.type === QUEUE_TYPE_PROGRESS_INDEX || q.type === 'recent');
-        await deleteSyncQueueItems(progressItems.flatMap(q => q.id ?? []));
-        this.updateStatus({ isSyncing: false, lastOutcome: 'synced', pendingCount: (await listSyncQueue()).length });
-        this.emitSyncUpdated({ reason: 'remote-state', syncedBooks, pulledBooks: pulledBookIds.size });
-        return { outcome: 'synced', lastSyncAt: this.status.lastSyncAt, syncedBooks, pulledBooks: pulledBookIds.size, conflicts: 0 };
+        const progressItems = queue.filter(
+          (q) =>
+            q.type === QUEUE_TYPE_BOOK_STATE ||
+            q.type === QUEUE_TYPE_PROGRESS_INDEX ||
+            q.type === 'recent'
+        );
+        await deleteSyncQueueItems(progressItems.flatMap((q) => q.id ?? []));
+        this.updateStatus({
+          isSyncing: false,
+          lastOutcome: 'synced',
+          pendingCount: (await listSyncQueue()).length,
+        });
+        this.emitSyncUpdated({
+          reason: 'remote-state',
+          syncedBooks,
+          pulledBooks: pulledBookIds.size,
+        });
+        return {
+          outcome: 'synced',
+          lastSyncAt: this.status.lastSyncAt,
+          syncedBooks,
+          pulledBooks: pulledBookIds.size,
+          conflicts: 0,
+        };
       }
-      const settingsDirty = shouldFullPush || queue.some(q => q.type === QUEUE_TYPE_SETTINGS);
-      const completedItemIds = queue.filter(q => q.type !== QUEUE_TYPE_SETTINGS && q.type !== QUEUE_TYPE_CUSTOM_ASSETS).flatMap(q => q.id ?? []);
+      const settingsDirty = shouldFullPush || queue.some((q) => q.type === QUEUE_TYPE_SETTINGS);
+      const completedItemIds = queue
+        .filter((q) => q.type !== QUEUE_TYPE_SETTINGS && q.type !== QUEUE_TYPE_CUSTOM_ASSETS)
+        .flatMap((q) => q.id ?? []);
       const settingsTs = await this.syncSettingsWithProvider(provider, settingsDirty, 'merge');
       if (settingsDirty) {
         for (const q of queue) {
@@ -1906,11 +2097,15 @@ export class CloudSyncEngine {
    * state is fresher than the winner's, are kept for a later cycle.
    */
   private async absorbDuplicateLocalBooks(
-    remoteEntries: ProgressIndexEntry[], previousStates: Map<string, BookStateRecord>,
+    remoteEntries: ProgressIndexEntry[],
+    previousStates: Map<string, BookStateRecord>
   ): Promise<number> {
-    const entryById = new Map(remoteEntries.map(e => [e.bookId, e]));
+    const entryById = new Map(remoteEntries.map((e) => [e.bookId, e]));
     const books = await listBooks().catch(() => [] as BookMetadata[]);
-    const account = createHistoryAccountResolver([...books, ...remoteEntries], this.getBookSourceProviders?.());
+    const account = createHistoryAccountResolver(
+      [...books, ...remoteEntries],
+      this.getBookSourceProviders?.()
+    );
     const groups = new Map<string, BookMetadata[]>();
     for (const book of books) {
       if (!book.syncBookId || !book.sourceId) continue;
@@ -1924,17 +2119,28 @@ export class CloudSyncEngine {
       if (group.length < 2) continue;
       const entry = entryById.get(group[0]!.syncBookId!);
       if (!entry?.contentHash) continue;
-      let winner = group.find(b => b.contentHash?.toLowerCase() === entry.contentHash.toLowerCase());
+      let winner = group.find(
+        (b) => b.contentHash?.toLowerCase() === entry.contentHash.toLowerCase()
+      );
       if (!winner?.opfsKey) continue;
       for (const copy of group) {
-        if (copy !== winner && copy.opfsKey && await isNewerBookEdition(winner, copy, previousStates.get(winner.pathHash))
-          && await this.fileStore.exists(copy.opfsKey)) winner = copy;
+        if (
+          copy !== winner &&
+          copy.opfsKey &&
+          (await isNewerBookEdition(winner, copy, previousStates.get(winner.pathHash))) &&
+          (await this.fileStore.exists(copy.opfsKey))
+        )
+          winner = copy;
       }
       if (!winner.opfsKey || !(await this.fileStore.exists(winner.opfsKey))) continue;
       for (const loser of group) {
         if (loser.pathHash === winner.pathHash) continue;
-        const [winnerState, loserState] = await Promise.all([getBookState(winner.pathHash), getBookState(loser.pathHash)]);
-        if (loserState && loserState.updatedAt > (winnerState?.updatedAt ?? winner.lastOpenedAt)) continue;
+        const [winnerState, loserState] = await Promise.all([
+          getBookState(winner.pathHash),
+          getBookState(loser.pathHash),
+        ]);
+        if (loserState && loserState.updatedAt > (winnerState?.updatedAt ?? winner.lastOpenedAt))
+          continue;
         // Both records can already have the same merged anchor. Check the original
         // position against the actual winning text, including renamed chapters.
         const original = previousStates.get(loser.pathHash) ?? loserState;
@@ -1945,53 +2151,94 @@ export class CloudSyncEngine {
         if (!identical && !sameAccount && !hit) continue;
         if (!identical && anchor && !hit) {
           const ids = winner.chapterIds ?? winner.spineHrefs;
-          if (!ids?.includes(anchor.chapterId) || (anchor.contextBefore + anchor.contextAfter).trim().length >= 8) continue;
+          if (
+            !ids?.includes(anchor.chapterId) ||
+            (anchor.contextBefore + anchor.contextAfter).trim().length >= 8
+          )
+            continue;
         }
         let base = winnerState ?? loserState;
-        if (base && hit && base.anchor && anchor && base.anchor.contextBefore === anchor.contextBefore &&
-          base.anchor.contextAfter === anchor.contextAfter) {
-          base = recalculateBookStateAfterReplace(loser, winner, { ...base, positionContentHash: undefined }, this.now(), [hit]);
+        if (
+          base &&
+          hit &&
+          base.anchor &&
+          anchor &&
+          base.anchor.contextBefore === anchor.contextBefore &&
+          base.anchor.contextAfter === anchor.contextAfter
+        ) {
+          base = recalculateBookStateAfterReplace(
+            loser,
+            winner,
+            { ...base, positionContentHash: undefined },
+            this.now(),
+            [hit]
+          );
         }
         const mergedState = base && {
-          ...base, pathHash: winner.pathHash, ...mergeBookmarks(winnerState ?? {}, loserState ?? {}),
+          ...base,
+          pathHash: winner.pathHash,
+          ...mergeBookmarks(winnerState ?? {}, loserState ?? {}),
         };
         const target = winner;
-        const committed = await new CacheManager(this.fileStore).runWithQuotaRecovery(async () => {
-          const db = await getFolioDB();
-          const tx = db.transaction(['books', 'states', 'chapters', 'footnotes', 'assets'], 'readwrite');
-          const booksStore = tx.objectStore('books');
-          const states = tx.objectStore('states');
-          const [current, other, currentState, otherState] = await Promise.all([
-            booksStore.get(target.pathHash), booksStore.get(loser.pathHash),
-            states.get(target.pathHash), states.get(loser.pathHash),
-          ]);
-          if (!current || !other || current.opfsKey !== target.opfsKey || other.opfsKey !== loser.opfsKey ||
-            current.contentHash !== target.contentHash || other.contentHash !== loser.contentHash ||
-            current.syncBookId !== target.syncBookId || other.syncBookId !== loser.syncBookId ||
-            JSON.stringify(currentState) !== JSON.stringify(winnerState) || JSON.stringify(otherState) !== JSON.stringify(loserState)) {
-            await tx.done;
-            return false;
-          }
-          const range = IDBKeyRange.bound([loser.pathHash], [loser.pathHash, []], false, true);
-          try {
-            if (!current.isPinned && other.isPinned) await booksStore.put({ ...current, isPinned: true });
-            if (mergedState) await states.put(mergedState);
-            await states.delete(loser.pathHash);
-            await booksStore.delete(loser.pathHash);
-            await tx.objectStore('chapters').delete(range);
-            await tx.objectStore('footnotes').delete(range);
-            await tx.objectStore('assets').delete(range);
-            const released = other.opfsKey && !(await booksStore.index('by-opfsKey').count(other.opfsKey));
-            await tx.done;
-            forgetPdfPassword(loser.pathHash);
-            if (released && other.opfsKey) await this.fileStore.deleteFile(other.opfsKey).catch(() => {});
-          } catch (error) {
-            try { tx.abort(); } catch { /* Already aborted by IndexedDB. */ }
-            await tx.done.catch(() => {});
-            throw error;
-          }
-          return true;
-        }, { protectedPathHashes: [target.pathHash, loser.pathHash] });
+        const committed = await new CacheManager(this.fileStore).runWithQuotaRecovery(
+          async () => {
+            const db = await getFolioDB();
+            const tx = db.transaction(
+              ['books', 'states', 'chapters', 'footnotes', 'assets'],
+              'readwrite'
+            );
+            const booksStore = tx.objectStore('books');
+            const states = tx.objectStore('states');
+            const [current, other, currentState, otherState] = await Promise.all([
+              booksStore.get(target.pathHash),
+              booksStore.get(loser.pathHash),
+              states.get(target.pathHash),
+              states.get(loser.pathHash),
+            ]);
+            if (
+              !current ||
+              !other ||
+              current.opfsKey !== target.opfsKey ||
+              other.opfsKey !== loser.opfsKey ||
+              current.contentHash !== target.contentHash ||
+              other.contentHash !== loser.contentHash ||
+              current.syncBookId !== target.syncBookId ||
+              other.syncBookId !== loser.syncBookId ||
+              JSON.stringify(currentState) !== JSON.stringify(winnerState) ||
+              JSON.stringify(otherState) !== JSON.stringify(loserState)
+            ) {
+              await tx.done;
+              return false;
+            }
+            const range = IDBKeyRange.bound([loser.pathHash], [loser.pathHash, []], false, true);
+            try {
+              if (!current.isPinned && other.isPinned)
+                await booksStore.put({ ...current, isPinned: true });
+              if (mergedState) await states.put(mergedState);
+              await states.delete(loser.pathHash);
+              await booksStore.delete(loser.pathHash);
+              await tx.objectStore('chapters').delete(range);
+              await tx.objectStore('footnotes').delete(range);
+              await tx.objectStore('assets').delete(range);
+              const released =
+                other.opfsKey && !(await booksStore.index('by-opfsKey').count(other.opfsKey));
+              await tx.done;
+              forgetPdfPassword(loser.pathHash);
+              if (released && other.opfsKey)
+                await this.fileStore.deleteFile(other.opfsKey).catch(() => {});
+            } catch (error) {
+              try {
+                tx.abort();
+              } catch {
+                /* Already aborted by IndexedDB. */
+              }
+              await tx.done.catch(() => {});
+              throw error;
+            }
+            return true;
+          },
+          { protectedPathHashes: [target.pathHash, loser.pathHash] }
+        );
         if (!committed) continue;
         absorbed++;
       }
@@ -2015,11 +2262,14 @@ export class CloudSyncEngine {
     // the download finishes. Keep failed probes across restarts for this backend.
     const db = await getFolioDB();
     const key = 'pending-book-updates:' + backendId;
-    const pending = new Map((await db.get('syncCache', key))?.value as [string, string][] | undefined);
-    const byId = new Map(remoteEntries.map(e => [e.bookId, e]));
+    const pending = new Map(
+      (await db.get('syncCache', key))?.value as [string, string][] | undefined
+    );
+    const byId = new Map(remoteEntries.map((e) => [e.bookId, e]));
     const bySourceUri = new Map<string, ProgressIndexEntry>();
     for (const entry of remoteEntries) {
-      if (entry.sourceUri && !historyArchiveMember(entry) && !bySourceUri.has(entry.sourceUri)) bySourceUri.set(entry.sourceUri, entry);
+      if (entry.sourceUri && !historyArchiveMember(entry) && !bySourceUri.has(entry.sourceUri))
+        bySourceUri.set(entry.sourceUri, entry);
     }
     const books = await listBooks();
     let updated = 0;
@@ -2028,22 +2278,28 @@ export class CloudSyncEngine {
       if (!book.sourceId || !book.opfsKey) continue;
       const cached = await this.fileStore.exists(book.opfsKey).catch(() => false);
       if (!cached) continue;
-      const entry = (book.syncBookId ? byId.get(book.syncBookId) : undefined)
-        ?? (book.sourceUri && !historyArchiveMember(book) ? bySourceUri.get(book.sourceUri) : undefined)
-        ?? matchBookIdentity(remoteEntries, {
-            contentHash: book.contentHash,
-            providerHash: book.providerHash,
-            providerHashKey: book.sourceId,
-            pathOrUri: book.sourceUri ?? book.relativePath,
-            fileName: book.fileName,
-            archiveInnerPath: book.archiveInnerPath,
-            title: book.title,
-            author: book.authors?.[0],
-            fileSize: book.fileSize,
-          })?.entry;
+      const entry =
+        (book.syncBookId ? byId.get(book.syncBookId) : undefined) ??
+        (book.sourceUri && !historyArchiveMember(book)
+          ? bySourceUri.get(book.sourceUri)
+          : undefined) ??
+        matchBookIdentity(remoteEntries, {
+          contentHash: book.contentHash,
+          providerHash: book.providerHash,
+          providerHashKey: book.sourceId,
+          pathOrUri: book.sourceUri ?? book.relativePath,
+          fileName: book.fileName,
+          archiveInnerPath: book.archiveInnerPath,
+          title: book.title,
+          author: book.authors?.[0],
+          fileSize: book.fileSize,
+        })?.entry;
       if (!entry) continue;
-      const sameHash = Boolean(book.contentHash && entry.contentHash
-        && book.contentHash.toLowerCase() === entry.contentHash.toLowerCase());
+      const sameHash = Boolean(
+        book.contentHash &&
+        entry.contentHash &&
+        book.contentHash.toLowerCase() === entry.contentHash.toLowerCase()
+      );
       const retry = pending.get(book.pathHash) === book.opfsKey;
       if (sameHash && !retry) continue;
       try {
@@ -2059,9 +2315,10 @@ export class CloudSyncEngine {
       }
       pending.set(book.pathHash, book.opfsKey);
     }
-    const liveKeys = new Set(books.map(book => book.pathHash));
+    const liveKeys = new Set(books.map((book) => book.pathHash));
     for (const path of pending.keys()) if (!liveKeys.has(path)) pending.delete(path);
-    if (pending.size) await db.put('syncCache', { key, value: [...pending], updatedAt: this.now() });
+    if (pending.size)
+      await db.put('syncCache', { key, value: [...pending], updatedAt: this.now() });
     else await db.delete('syncCache', key);
     return { updated, failed };
   }
@@ -2126,9 +2383,15 @@ export class CloudSyncEngine {
     }
 
     const staged = await stageBookReplacement({
-      book, fileStore: this.fileStore, signal, reparse: this.reparseBookOverride,
-      write: async key => this.fileStore.writeFromStream(key,
-        await sourceProvider.downloadFileStream(outerRelativePath, signal)),
+      book,
+      fileStore: this.fileStore,
+      signal,
+      reparse: this.reparseBookOverride,
+      write: async (key) =>
+        this.fileStore.writeFromStream(
+          key,
+          await sourceProvider.downloadFileStream(outerRelativePath, signal)
+        ),
     });
     let updatedMeta: BookMetadata;
     try {
@@ -2140,7 +2403,9 @@ export class CloudSyncEngine {
         contentHash: staged.contentHash,
         providerHash: remoteMeta.providerHash,
         remoteEtag: remoteMeta.eTag,
-        ...(book.sourceId?.startsWith('dropbox') && remoteMeta.eTag ? { remoteRev: remoteMeta.eTag } : {}),
+        ...(book.sourceId?.startsWith('dropbox') && remoteMeta.eTag
+          ? { remoteRev: remoteMeta.eTag }
+          : {}),
         remoteSize: remoteMeta.size,
         remoteMtime: remoteMeta.mtime,
         remoteLastModified: remoteMeta.mtime,
@@ -2195,7 +2460,10 @@ export class CloudSyncEngine {
     const matchesIndex = (entry: ProgressIndexEntry) =>
       (targetBookId && entry.bookId === targetBookId) ||
       (targetUri && entry.sourceUri === targetUri) ||
-      (!targetBookId && !targetUri && targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix);
+      (!targetBookId &&
+        !targetUri &&
+        targetSuffix &&
+        entry.pathSuffix.toLowerCase() === targetSuffix);
 
     const deletedBookIds = new Set<string>();
     if (targetBookId) {
@@ -2212,7 +2480,9 @@ export class CloudSyncEngine {
       const localMeta = await getBookMetadata(params.pathHash);
       if (localMeta) {
         if (deletedBookIds.size === 0) {
-          const id = localMeta.syncBookId ?? `bk_${(localMeta.contentHash || localMeta.pathHash).slice(0, 24)}`;
+          const id =
+            localMeta.syncBookId ??
+            `bk_${(localMeta.contentHash || localMeta.pathHash).slice(0, 24)}`;
           deletedBookIds.add(id);
         }
         matchedSourcePathKey = resolveCloudSourcePathKey({
@@ -2295,7 +2565,8 @@ export class CloudSyncEngine {
     // Also remove any unpinned cached local copy & cover thumbnail corresponding to pruned history entries
     for (const meta of localBooks) {
       if (meta.isPinned) continue;
-      const fallbackId = meta.syncBookId ?? `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
+      const fallbackId =
+        meta.syncBookId ?? `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
       if (removedIds.has(fallbackId)) {
         forgetPdfPassword(meta.pathHash);
         await removeBookPayload(meta.pathHash, this.fileStore);

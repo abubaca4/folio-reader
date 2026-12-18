@@ -79,14 +79,25 @@ export function findProgressTextEncoding(
   let best: ProgressTextEncoding | undefined;
   for (const entry of entries) {
     const { format, textEncoding, textEncodingUpdatedAt } = entry;
-    if (format !== 'txt' || typeof entry.contentHash !== 'string' || entry.contentHash.toLowerCase() !== hash ||
+    if (
+      format !== 'txt' ||
+      typeof entry.contentHash !== 'string' ||
+      entry.contentHash.toLowerCase() !== hash ||
       entry.textEncodingFingerprint !== textEncodingFingerprint ||
-      typeof textEncoding !== 'string' || typeof textEncodingUpdatedAt !== 'number' ||
-      !Number.isFinite(textEncodingUpdatedAt) || textEncodingUpdatedAt <= 0 ||
-      (best && textEncodingUpdatedAt < best.textEncodingUpdatedAt)) continue;
+      typeof textEncoding !== 'string' ||
+      typeof textEncodingUpdatedAt !== 'number' ||
+      !Number.isFinite(textEncodingUpdatedAt) ||
+      textEncodingUpdatedAt <= 0 ||
+      (best && textEncodingUpdatedAt < best.textEncodingUpdatedAt)
+    )
+      continue;
     try {
       const encoding = new TextDecoder(textEncoding).encoding;
-      if (!best || textEncodingUpdatedAt > best.textEncodingUpdatedAt || encoding > best.textEncoding) {
+      if (
+        !best ||
+        textEncodingUpdatedAt > best.textEncodingUpdatedAt ||
+        encoding > best.textEncoding
+      ) {
         best = { textEncoding: encoding, textEncodingUpdatedAt };
       }
     } catch {
@@ -96,11 +107,19 @@ export function findProgressTextEncoding(
   return best;
 }
 
-export function mergeProgressTextEncoding(preferred: ProgressIndexEntry, other: ProgressIndexEntry) {
+export function mergeProgressTextEncoding(
+  preferred: ProgressIndexEntry,
+  other: ProgressIndexEntry
+) {
   const identity = preferred.contentHash ? preferred : other;
-  const textEncodingFingerprint = identity.textEncodingFingerprint ??
+  const textEncodingFingerprint =
+    identity.textEncodingFingerprint ??
     (preferred.contentHash === other.contentHash ? other.textEncodingFingerprint : undefined);
-  const choice = findProgressTextEncoding([preferred, other], identity.contentHash, textEncodingFingerprint);
+  const choice = findProgressTextEncoding(
+    [preferred, other],
+    identity.contentHash,
+    textEncodingFingerprint
+  );
   return {
     textEncoding: choice?.textEncoding,
     textEncodingUpdatedAt: choice?.textEncodingUpdatedAt,
@@ -280,7 +299,10 @@ function evaluateMetadata(
   if (titleMatch === true && authorMatch === true) {
     return { verdict: 'strong', score: 3 };
   }
-  if ((titleMatch === true && authorMatch === null) || (authorMatch === true && titleMatch === null)) {
+  if (
+    (titleMatch === true && authorMatch === null) ||
+    (authorMatch === true && titleMatch === null)
+  ) {
     return { verdict: 'partial', score: 2 };
   }
   if (titleMatch === true || authorMatch === true) {
@@ -321,7 +343,9 @@ function resolveProviderHashMatch(entry: ProgressIndexEntry, query: BookIdentity
 
   return entries.some(([k, hash]) => {
     if (hash !== qHash) return false;
-    return k === providerPrefix || k.startsWith(`${providerPrefix}:`) || k.endsWith(`@${providerPrefix}`);
+    return (
+      k === providerPrefix || k.startsWith(`${providerPrefix}:`) || k.endsWith(`@${providerPrefix}`)
+    );
   });
 }
 
@@ -340,10 +364,11 @@ export function matchBookIdentity(
 
   // Legacy ZIP records can share the container hash across different books.
   const member = query.archiveInnerPath;
-  if (member) entries = entries.filter(entry => {
-    const other = historyArchiveMember(entry);
-    return other === undefined || other === member;
-  });
+  if (member)
+    entries = entries.filter((entry) => {
+      const other = historyArchiveMember(entry);
+      return other === undefined || other === member;
+    });
 
   // Priority 1: Exact contentHash match
   const normalizedContentHash = query.contentHash?.trim().toLowerCase();
@@ -362,12 +387,16 @@ export function matchBookIdentity(
   }
 
   const source = query.pathOrUri ? parseSourceUri(query.pathOrUri) : null;
-  let candidates = member ? entries.filter(entry => historyArchiveMember(entry) === member) : entries;
+  let candidates = member
+    ? entries.filter((entry) => historyArchiveMember(entry) === member)
+    : entries;
   if (source?.providerType === 'webdav' && source.accountLabel) {
     const account = createHistoryAccountResolver([...candidates, source]);
-    candidates = candidates.filter(entry => {
+    candidates = candidates.filter((entry) => {
       const other = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
-      return other?.providerType !== 'webdav' || account(entry.sourceUri) === account(source.sourceUri);
+      return (
+        other?.providerType !== 'webdav' || account(entry.sourceUri) === account(source.sourceUri)
+      );
     });
   }
 
@@ -443,7 +472,9 @@ export function matchBookIdentity(
     } | null = null;
 
     for (const entry of candidates) {
-      const entryFileName = normalizeFileName(entry.fileName || entry.pathSuffix || entry.sourceUri || '');
+      const entryFileName = normalizeFileName(
+        entry.fileName || entry.pathSuffix || entry.sourceUri || ''
+      );
       if (entryFileName !== queryFileName) continue;
 
       const meta = evaluateMetadata(query.title, query.author, entry.title, entry.author);

@@ -15,14 +15,18 @@ function counter(label: string) {
   };
 }
 
-export async function translateSyncedAnchors(book: BookMetadata, state: BookStateRecord, store: LocalFileStore) {
+export async function translateSyncedAnchors(
+  book: BookMetadata,
+  state: BookStateRecord,
+  store: LocalFileStore
+) {
   if (!book.opfsKey) return state;
   let blob = await store.getFile(book.opfsKey);
   if (!blob) return state;
   if (book.archiveInnerPath) {
     const { inspectZipArchive, extractZipEntryBlob } = await import('./zipArchive');
     const entries = await inspectZipArchive(blob, book.zipCodepage);
-    const member = entries.find(entry => entry.decodedPath === book.archiveInnerPath);
+    const member = entries.find((entry) => entry.decodedPath === book.archiveInnerPath);
     if (!member) return state;
     blob = await extractZipEntryBlob(blob, member.entryIndex);
   }
@@ -32,31 +36,47 @@ export async function translateSyncedAnchors(book: BookMetadata, state: BookStat
 // Anchors may have been made offline after a decoder change on another device.
 // Use the decoder at capture time, not the ordering of the devices' clocks.
 export async function remapTextAnchors(
-  blob: Blob, previous: BookMetadata, next: BookMetadata, state: BookStateRecord
+  blob: Blob,
+  previous: BookMetadata,
+  next: BookMetadata,
+  state: BookStateRecord
 ): Promise<BookStateRecord> {
   if (!previous.textEncoding || !next.textEncoding) return state;
   const before = buildChapterMetrics(previous);
-  const anchors: ReadingAnchor[] = (state.bookmarks ?? []).map(mark => mark.anchor);
+  const anchors: ReadingAnchor[] = (state.bookmarks ?? []).map((mark) => mark.anchor);
   if (state.anchor) anchors.push(state.anchor);
   const groups = new Map<string, Target[]>();
   for (const anchor of anchors) {
     const encoding = anchor.textEncoding ?? previous.textEncoding;
     if (encoding === next.textEncoding) continue;
     let label: string;
-    try { label = new TextDecoder(encoding).encoding; } catch { continue; }
+    try {
+      label = new TextDecoder(encoding).encoding;
+    } catch {
+      continue;
+    }
     const group = groups.get(label) ?? [];
-    const offset = anchor.textOffset ?? (before.cumulativeStarts[anchor.chapterIndex] ?? 0) + anchor.charOffset;
+    const offset =
+      anchor.textOffset ?? (before.cumulativeStarts[anchor.chapterIndex] ?? 0) + anchor.charOffset;
     if (!Number.isSafeInteger(offset) || offset < 0) continue;
     group.push({ anchor, offset });
     groups.set(label, group);
   }
   for (const [label, group] of groups) {
-    await translateGroup(blob, label, next, group.sort((a, b) => a.offset - b.offset));
+    await translateGroup(
+      blob,
+      label,
+      next,
+      group.sort((a, b) => a.offset - b.offset)
+    );
   }
   return { ...state, percent: state.anchor?.globalPercent ?? state.percent };
 }
 
-interface Target { anchor: ReadingAnchor; offset: number }
+interface Target {
+  anchor: ReadingAnchor;
+  offset: number;
+}
 
 // Walk both decoders over the same byte stream. Only read as far as the last mark.
 async function translateGroup(blob: Blob, from: string, next: BookMetadata, targets: Target[]) {
@@ -70,11 +90,17 @@ async function translateGroup(blob: Blob, from: string, next: BookMetadata, targ
   function recordReached() {
     while (target < targets.length && targets[target]!.offset <= oldPos) {
       const { anchor } = targets[target++]!;
-      while (segment + 1 < after.chapterCount && after.cumulativeStarts[segment + 1]! <= newPos) segment++;
+      while (segment + 1 < after.chapterCount && after.cumulativeStarts[segment + 1]! <= newPos)
+        segment++;
       const charOffset = Math.max(0, newPos - after.cumulativeStarts[segment]!);
       Object.assign(anchor, {
-        chapterIndex: segment, chapterId: next.chapterIds![segment], charOffset,
-        contextBefore: '', contextAfter: '', textEncoding: next.textEncoding, textOffset: newPos,
+        chapterIndex: segment,
+        chapterId: next.chapterIds![segment],
+        charOffset,
+        contextBefore: '',
+        contextAfter: '',
+        textEncoding: next.textEncoding,
+        textOffset: newPos,
         updatedAt: Math.max(anchor.updatedAt, next.textEncodingUpdatedAt ?? 0),
         globalPercent: computeGlobalPercent(after, segment, charOffset / after.weights[segment]!),
       });

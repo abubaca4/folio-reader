@@ -3,7 +3,13 @@ import { getBookMetadata, getFolioDB, putBookMetadata } from '@/storage/db';
 import type { BookMetadata, TocItem } from '@/types/book';
 import { renderDjvuTextLayer } from '@/components/reader/djvuTextLayer';
 import type {
-  DjvuAction, DjvuBitmap, DjvuPageInfo, DjvuRequest, DjvuResponse, DjvuText, DjvuWorkerData,
+  DjvuAction,
+  DjvuBitmap,
+  DjvuPageInfo,
+  DjvuRequest,
+  DjvuResponse,
+  DjvuText,
+  DjvuWorkerData,
 } from '@/workers/djvuProtocol';
 import { PARSER_VERSION, type BookFormatParser, type ParseContext } from './registry';
 
@@ -22,13 +28,16 @@ export interface DjvuDocument {
 }
 
 class DjvuWorkerClient {
-  private readonly worker = new Worker(new URL('../workers/djvu.worker.ts', import.meta.url), { type: 'module' });
+  private readonly worker = new Worker(new URL('../workers/djvu.worker.ts', import.meta.url), {
+    type: 'module',
+  });
   private readonly pending = new Map<number, (response: DjvuResponse) => void>();
   private id = 0;
   private closed = false;
 
   constructor() {
-    this.worker.onmessage = ({ data }: MessageEvent<DjvuResponse>) => this.pending.get(data.id)?.(data);
+    this.worker.onmessage = ({ data }: MessageEvent<DjvuResponse>) =>
+      this.pending.get(data.id)?.(data);
     this.worker.onerror = (event) => this.destroy(event.message || 'DjVu worker failed');
     this.worker.onmessageerror = () => this.destroy('DjVu worker response could not be read');
   }
@@ -47,7 +56,7 @@ class DjvuWorkerClient {
         this.worker.postMessage({ id, type: 'cancel', requestId: id } satisfies DjvuRequest);
         reject(signal?.reason);
       };
-      this.pending.set(id, response => {
+      this.pending.set(id, (response) => {
         finish();
         if ('error' in response) reject(new Error(response.error));
         else resolve(response.result as T);
@@ -87,9 +96,16 @@ export async function openDjvu(blob: Blob): Promise<DjvuDocument> {
           width: info.width,
           height: info.height,
           async render(canvas) {
-            const bitmap = await client.request<DjvuBitmap>({
-              type: 'render', index, info, width: canvas.width, height: canvas.height,
-            }, controller.signal);
+            const bitmap = await client.request<DjvuBitmap>(
+              {
+                type: 'render',
+                index,
+                info,
+                width: canvas.width,
+                height: canvas.height,
+              },
+              controller.signal
+            );
             controller.signal.throwIfAborted();
             canvas.width = bitmap.width;
             canvas.height = bitmap.height;
@@ -107,11 +123,15 @@ export async function openDjvu(blob: Blob): Promise<DjvuDocument> {
               dispose?.();
             };
             controller.signal.addEventListener('abort', clear, { once: true });
-            void client.request<DjvuText | undefined>({ type: 'text', index }, controller.signal).then(text => {
-              if (active && text && !controller.signal.aborted) dispose = renderDjvuTextLayer(wrapper, info, text);
-            }).catch(() => {
-              // OCR is optional. A corrupt text chunk must leave the scan readable.
-            });
+            void client
+              .request<DjvuText | undefined>({ type: 'text', index }, controller.signal)
+              .then((text) => {
+                if (active && text && !controller.signal.aborted)
+                  dispose = renderDjvuTextLayer(wrapper, info, text);
+              })
+              .catch(() => {
+                // OCR is optional. A corrupt text chunk must leave the scan readable.
+              });
             return clear;
           },
           cleanup: () => controller.abort(),
@@ -142,8 +162,12 @@ export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<Book
   const db = await getFolioDB();
   const tx = db.transaction('books', 'readwrite');
   const current = await tx.store.get(book.pathHash);
-  if (current?.format === 'djvu' && current.opfsKey === book.opfsKey &&
-      current.chapterCount === book.chapterCount && !current.djvuOutlineChecked) {
+  if (
+    current?.format === 'djvu' &&
+    current.opfsKey === book.opfsKey &&
+    current.chapterCount === book.chapterCount &&
+    !current.djvuOutlineChecked
+  ) {
     current.toc = toc;
     current.djvuOutlineChecked = true;
     await tx.store.put(current);
@@ -155,22 +179,38 @@ export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<Book
 export class DjvuParser implements BookFormatParser {
   readonly format = 'djvu' as const;
   readonly extensions = ['.djvu', '.djv'] as const;
-  canParse(fileName: string) { return /\.djvu?$/i.test(fileName); }
+  canParse(fileName: string) {
+    return /\.djvu?$/i.test(fileName);
+  }
 
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
     const client = new DjvuWorkerClient();
     try {
       const numPages = await client.request<number>({ type: 'open', blob: ctx.blob });
       ctx.onProgress?.({ stage: 'parsing', percent: 60 });
-      const toc = await client.request<TocItem[]>({ type: 'outline', blob: ctx.blob, numPages }).catch(() => undefined);
+      const toc = await client
+        .request<TocItem[]>({ type: 'outline', blob: ctx.blob, numPages })
+        .catch(() => undefined);
       const now = Date.now();
       const book: BookMetadata = {
-        pathHash: ctx.pathHash, relativePath: ctx.relativePath, fileName: ctx.fileName,
-        fileSize: ctx.fileSize, opfsKey: ctx.opfsKey, format: 'djvu', parserVersion: PARSER_VERSION,
-        title: ctx.fileName.replace(/\.djvu?$/i, ''), authors: [], genres: [],
-        chapterCount: numPages, totalChars: 0, toc: toc ?? [], djvuOutlineChecked: toc !== undefined,
-        isPinned: false, addedAt: now, lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
-      cachedWithoutReading: ctx.cachedWithoutReading,
+        pathHash: ctx.pathHash,
+        relativePath: ctx.relativePath,
+        fileName: ctx.fileName,
+        fileSize: ctx.fileSize,
+        opfsKey: ctx.opfsKey,
+        format: 'djvu',
+        parserVersion: PARSER_VERSION,
+        title: ctx.fileName.replace(/\.djvu?$/i, ''),
+        authors: [],
+        genres: [],
+        chapterCount: numPages,
+        totalChars: 0,
+        toc: toc ?? [],
+        djvuOutlineChecked: toc !== undefined,
+        isPinned: false,
+        addedAt: now,
+        lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
+        cachedWithoutReading: ctx.cachedWithoutReading,
       };
       await putBookMetadata(book);
       ctx.onProgress?.({ stage: 'saving', percent: 100 });

@@ -23,7 +23,11 @@ describe('sanitizeSfntMaxZones', () => {
     const patched = sanitizeSfntMaxZones(source);
     expect(patched).not.toBe(source);
     const patchedBytes = patched instanceof Uint8Array ? patched : new Uint8Array(patched);
-    expect(new DataView(patchedBytes.buffer, patchedBytes.byteOffset, patchedBytes.byteLength).getUint16(32 + 14)).toBe(1);
+    expect(
+      new DataView(patchedBytes.buffer, patchedBytes.byteOffset, patchedBytes.byteLength).getUint16(
+        32 + 14
+      )
+    ).toBe(1);
     expect(new DataView(source).getUint16(32 + 14)).toBe(0);
     const before = new Uint8Array(makeSfnt(0));
     const after = patchedBytes;

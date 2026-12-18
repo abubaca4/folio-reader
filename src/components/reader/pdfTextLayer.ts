@@ -2,7 +2,11 @@ import type { PDFPageProxy, TextLayer } from 'pdfjs-dist';
 import { loadPdfModule } from '@/parsers/pdfParser';
 import './pdfTextLayer.css';
 
-export function renderPdfTextLayer(wrapper: HTMLElement, page: PDFPageProxy, scale: number): () => void {
+export function renderPdfTextLayer(
+  wrapper: HTMLElement,
+  page: PDFPageProxy,
+  scale: number
+): () => void {
   const doc = wrapper.ownerDocument;
   const container = doc.createElement('div');
   container.className = 'pdf-text-layer';
@@ -11,8 +15,11 @@ export function renderPdfTextLayer(wrapper: HTMLElement, page: PDFPageProxy, sca
 
   function copySelection(event: ClipboardEvent) {
     if (event.defaultPrevented || !event.clipboardData) return;
-    if (event.target instanceof HTMLElement &&
-        (event.target.matches('input, textarea') || event.target.isContentEditable)) return;
+    if (
+      event.target instanceof HTMLElement &&
+      (event.target.matches('input, textarea') || event.target.isContentEditable)
+    )
+      return;
     const selection = doc.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
     const range = selection.getRangeAt(0);
@@ -35,23 +42,28 @@ export function renderPdfTextLayer(wrapper: HTMLElement, page: PDFPageProxy, sca
     container.remove();
   }
 
-  void loadPdfModule().then(({ TextLayer }) => {
-    if (!active) return;
-    const viewport = page.getViewport({ scale });
-    container.style.setProperty('--total-scale-factor', String(scale * page.userUnit));
-    layer = new TextLayer({
-      textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }),
-      container,
-      viewport,
+  void loadPdfModule()
+    .then(({ TextLayer }) => {
+      if (!active) return;
+      const viewport = page.getViewport({ scale });
+      container.style.setProperty('--total-scale-factor', String(scale * page.userUnit));
+      layer = new TextLayer({
+        textContentSource: page.streamTextContent({
+          includeMarkedContent: true,
+          disableNormalization: true,
+        }),
+        container,
+        viewport,
+      });
+      wrapper.append(container);
+      // Copy can target the document body even when the selection is in the layer.
+      doc.addEventListener('copy', copySelection);
+      return layer.render();
+    })
+    .catch(() => {
+      // An unavailable text layer must leave the rendered page usable.
+      removeContainer();
     });
-    wrapper.append(container);
-    // Copy can target the document body even when the selection is in the layer.
-    doc.addEventListener('copy', copySelection);
-    return layer.render();
-  }).catch(() => {
-    // An unavailable text layer must leave the rendered page usable.
-    removeContainer();
-  });
 
   return () => {
     active = false;

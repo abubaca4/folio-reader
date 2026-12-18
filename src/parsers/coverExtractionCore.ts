@@ -1,4 +1,11 @@
-import { BlobReader, BlobWriter, configure, type FileEntry, TextWriter, ZipReader } from '@zip.js/zip.js';
+import {
+  BlobReader,
+  BlobWriter,
+  configure,
+  type FileEntry,
+  TextWriter,
+  ZipReader,
+} from '@zip.js/zip.js';
 import { SaxesParser } from 'saxes';
 import { decodeXmlHeaderBytes } from './catalogHeaderCore';
 import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
@@ -21,7 +28,9 @@ function getAttrIgnoreCase(attrs: Record<string, string>, ...keys: string[]): st
   for (const key of keys) {
     if (attrs[key] !== undefined) return attrs[key];
   }
-  const lowerEntries = Object.entries(attrs).map(([k, v]) => [normalizeTagLocalName(k), v] as const);
+  const lowerEntries = Object.entries(attrs).map(
+    ([k, v]) => [normalizeTagLocalName(k), v] as const
+  );
   for (const key of keys) {
     const target = normalizeTagLocalName(key);
     const hit = lowerEntries.find(([k]) => k === target);
@@ -271,7 +280,9 @@ async function extractCoverBlobFromEpub(blob: Blob): Promise<Blob | null> {
  * `.fb2.zip`, `.zip`, `.epub`) without keeping full chapter payloads in IndexedDB or OPFS.
  */
 export async function extractCoverBlob(
-  file: Blob, fileName: string, zipCodepage: ZipCodepage
+  file: Blob,
+  fileName: string,
+  zipCodepage: ZipCodepage
 ): Promise<Blob | null> {
   const lower = fileName.trim().toLowerCase();
   try {

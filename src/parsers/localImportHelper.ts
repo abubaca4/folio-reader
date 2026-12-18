@@ -120,7 +120,8 @@ export async function linkImportedLocalBook(
       !matchedIndexEntry ||
       (!matchedIndexEntry.anchor &&
         matchedIndexEntry.p <= 0 &&
-        !matchedIndexEntry.bookmarks?.length && !matchedIndexEntry.bookmarkTombstones)
+        !matchedIndexEntry.bookmarks?.length &&
+        !matchedIndexEntry.bookmarkTombstones)
     ) {
       return;
     }

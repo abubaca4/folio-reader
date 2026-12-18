@@ -10,24 +10,36 @@ export interface PdfPasswordRequest {
 
 // Shown only when PDF.js rejects a document as password protected; an empty
 // submission is a real attempt (owner-restricted files may expect it).
-export function PdfPasswordDialog({ fileName, incorrect, finish }: PdfPasswordRequest & {
+export function PdfPasswordDialog({
+  fileName,
+  incorrect,
+  finish,
+}: PdfPasswordRequest & {
   finish: (password?: string) => void;
 }) {
   const [password, setPassword] = useState('');
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { input.current?.focus(); }, []);
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
   return (
     <form
-      onSubmit={event => {
+      onSubmit={(event) => {
         event.preventDefault();
         // Read the DOM value so a just-typed password is never lost to a
         // not-yet-flushed state update.
         finish(input.current?.value ?? password);
       }}
     >
-      <strong id="pdf-password-title">{t('pdf.passwordTitle')} · {fileName}</strong>
+      <strong id="pdf-password-title">
+        {t('pdf.passwordTitle')} · {fileName}
+      </strong>
       <span>{t('pdf.passwordPrompt', { name: fileName })}</span>
-      {incorrect && <span role="alert" class="pdf-password-error">{t('pdf.passwordIncorrect')}</span>}
+      {incorrect && (
+        <span role="alert" class="pdf-password-error">
+          {t('pdf.passwordIncorrect')}
+        </span>
+      )}
       <input
         ref={input}
         type="password"
@@ -35,11 +47,15 @@ export function PdfPasswordDialog({ fileName, incorrect, finish }: PdfPasswordRe
         aria-label={t('pdf.passwordLabel')}
         data-testid="pdf-password-input"
         value={password}
-        onInput={event => setPassword(event.currentTarget.value)}
+        onInput={(event) => setPassword(event.currentTarget.value)}
       />
       <footer>
-        <button type="button" class="nav-btn" onClick={() => finish()}>{t('common.cancel')}</button>
-        <button type="submit" class="nav-btn active" data-testid="pdf-password-open">{t('common.open')}</button>
+        <button type="button" class="nav-btn" onClick={() => finish()}>
+          {t('common.cancel')}
+        </button>
+        <button type="submit" class="nav-btn active" data-testid="pdf-password-open">
+          {t('common.open')}
+        </button>
       </footer>
     </form>
   );

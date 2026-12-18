@@ -60,12 +60,7 @@ export function BookContextMenu({
             <div class="book-context-title">{title}</div>
             {author && <div class="muted book-context-author">{author}</div>}
           </div>
-          <button
-            type="button"
-            class="nav-btn"
-            aria-label={t('common.close')}
-            onClick={onClose}
-          >
+          <button type="button" class="nav-btn" aria-label={t('common.close')} onClick={onClose}>
             ×
           </button>
         </div>
@@ -110,25 +105,31 @@ export function BookContextMenu({
           </button>
 
           {onDownloadCache && (
-            <button type="button" class="nav-btn drawer-action-btn" onClick={() => {
-              onClose();
-              onDownloadCache();
-            }}>
+            <button
+              type="button"
+              class="nav-btn drawer-action-btn"
+              onClick={() => {
+                onClose();
+                onDownloadCache();
+              }}
+            >
               {t('library.cacheOffline')}
             </button>
           )}
 
-          {onRemoveFromHistory && <button
-            type="button"
-            class="nav-btn drawer-action-btn book-context-danger"
-            data-testid="ctx-remove-history"
-            onClick={() => {
-              onClose();
-              onRemoveFromHistory();
-            }}
-          >
-            {t('library.removeFromHistory')}
-          </button>}
+          {onRemoveFromHistory && (
+            <button
+              type="button"
+              class="nav-btn drawer-action-btn book-context-danger"
+              data-testid="ctx-remove-history"
+              onClick={() => {
+                onClose();
+                onRemoveFromHistory();
+              }}
+            >
+              {t('library.removeFromHistory')}
+            </button>
+          )}
         </div>
       </div>
     </div>

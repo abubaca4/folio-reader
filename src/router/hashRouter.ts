@@ -3,9 +3,7 @@ export type AppRoute =
   | { name: 'reader'; pathHash?: string }
   | { name: 'settings' };
 
-export function parseCloudHashRoute(
-  hash: string
-): { sourceId: string; path: string } | null {
+export function parseCloudHashRoute(hash: string): { sourceId: string; path: string } | null {
   const cleaned = hash.replace(/^#\/?/, '').trim();
   if (!cleaned.startsWith('cloud/')) {
     return null;
@@ -50,7 +48,10 @@ export function parseHashRoute(hash: string): AppRoute {
   }
   if (cleaned === 'library/cache' || cleaned.startsWith('library/cache?')) {
     const params = new URLSearchParams(cleaned.slice('library/cache'.length));
-    return { name: 'library', cachedPath: (params.get('path') ?? '').split('/').filter(Boolean).join('/') };
+    return {
+      name: 'library',
+      cachedPath: (params.get('path') ?? '').split('/').filter(Boolean).join('/'),
+    };
   }
   if (cleaned === 'reader') {
     return { name: 'reader' };
@@ -65,9 +66,12 @@ export function parseHashRoute(hash: string): AppRoute {
 export function formatHashRoute(route: AppRoute): string {
   switch (route.name) {
     case 'library':
-      if (route.cloudSourceId) return formatCloudHashRoute(route.cloudSourceId, route.cloudPath ?? '');
+      if (route.cloudSourceId)
+        return formatCloudHashRoute(route.cloudSourceId, route.cloudPath ?? '');
       if (route.cachedPath !== undefined) {
-        return route.cachedPath ? '#/library/cache?path=' + encodeURIComponent(route.cachedPath) : '#/library/cache';
+        return route.cachedPath
+          ? '#/library/cache?path=' + encodeURIComponent(route.cachedPath)
+          : '#/library/cache';
       }
       return '#/library';
     case 'settings':

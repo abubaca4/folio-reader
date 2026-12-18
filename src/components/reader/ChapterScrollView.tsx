@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { useI18n } from '@/i18n';
-import {
-  buildAnchorFromBlock,
-  captureVerticalAnchor,
-} from '@/reader/anchor';
+import { buildAnchorFromBlock, captureVerticalAnchor } from '@/reader/anchor';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
-import { type BookChapterMetrics, computeGlobalPercent, getChapterVirtualPage } from '@/reader/chapterMetrics';
+import {
+  type BookChapterMetrics,
+  computeGlobalPercent,
+  getChapterVirtualPage,
+} from '@/reader/chapterMetrics';
 import {
   getDocumentMaxScroll,
   getDocumentScrollY,
@@ -74,7 +75,11 @@ export function ChapterScrollView({
   const longPress = useTouchLongPressSelection(proseRef);
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
-    const retained = retainedScrollAnchor(scrollTargetRef.current, lastScrollTopRef.current, book.format === 'txt');
+    const retained = retainedScrollAnchor(
+      scrollTargetRef.current,
+      lastScrollTopRef.current,
+      book.format === 'txt'
+    );
     if (retained) return retained;
     const prose = proseRef.current;
     const scroller = scrollerRef.current;
@@ -170,8 +175,11 @@ export function ChapterScrollView({
   }, []);
 
   useLayoutEffect(() => {
-    if (initialTarget.chapterIndex !== chapter.chapterIndex ||
-        appliedRevisionRef.current === initialTarget.revision) return;
+    if (
+      initialTarget.chapterIndex !== chapter.chapterIndex ||
+      appliedRevisionRef.current === initialTarget.revision
+    )
+      return;
     appliedRevisionRef.current = initialTarget.revision;
     scrollTargetRef.current = initialTarget;
     scheduleAlignment();
@@ -184,7 +192,8 @@ export function ChapterScrollView({
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleAlignment);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleAlignment);
     observer?.observe(scroller, { box: 'border-box' });
     window.addEventListener('resize', scheduleAlignment);
     window.visualViewport?.addEventListener('resize', scheduleAlignment);
@@ -244,7 +253,14 @@ export function ChapterScrollView({
         scrollDocumentBy(-step, behavior);
       }
     }
-  }, [turnRequest, animation, book.chapterCount, chapter.chapterIndex, onRequestChapter, cancelTarget]);
+  }, [
+    turnRequest,
+    animation,
+    book.chapterCount,
+    chapter.chapterIndex,
+    onRequestChapter,
+    cancelTarget,
+  ]);
 
   const handleWindowScrollRef = useRef<() => void>(() => {});
   handleWindowScrollRef.current = () => {

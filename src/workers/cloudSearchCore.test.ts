@@ -185,7 +185,16 @@ describe('cloudSearchCore & CloudSearchWorkerClient', () => {
       data: {
         type: 'searchResult',
         requestId: req1,
-        entries: [{ id: 'stale', name: 'stale.fb2', relativePath: 'stale.fb2', isFolder: false, size: 1, mtime: 1 }],
+        entries: [
+          {
+            id: 'stale',
+            name: 'stale.fb2',
+            relativePath: 'stale.fb2',
+            isFolder: false,
+            size: 1,
+            mtime: 1,
+          },
+        ],
       } satisfies CloudSearchWorkerOutboundMessage,
     } as MessageEvent<CloudSearchWorkerOutboundMessage>);
 
@@ -197,7 +206,16 @@ describe('cloudSearchCore & CloudSearchWorkerClient', () => {
       data: {
         type: 'searchResult',
         requestId: req2,
-        entries: [{ id: 'dune', name: 'Dune.fb2', relativePath: 'Dune.fb2', isFolder: false, size: 1, mtime: 1 }],
+        entries: [
+          {
+            id: 'dune',
+            name: 'Dune.fb2',
+            relativePath: 'Dune.fb2',
+            isFolder: false,
+            size: 1,
+            mtime: 1,
+          },
+        ],
       } satisfies CloudSearchWorkerOutboundMessage,
     } as MessageEvent<CloudSearchWorkerOutboundMessage>);
 

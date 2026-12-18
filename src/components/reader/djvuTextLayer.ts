@@ -1,6 +1,10 @@
 import type { DjvuPageInfo, DjvuText } from '@/workers/djvuProtocol';
 
-export function renderDjvuTextLayer(wrapper: HTMLElement, page: DjvuPageInfo, text: DjvuText): () => void {
+export function renderDjvuTextLayer(
+  wrapper: HTMLElement,
+  page: DjvuPageInfo,
+  text: DjvuText
+): () => void {
   const document = wrapper.ownerDocument;
   const layer = document.createElement('div');
   layer.className = 'djvu-text-layer';
@@ -19,14 +23,18 @@ export function renderDjvuTextLayer(wrapper: HTMLElement, page: DjvuPageInfo, te
       offsets.set(node, start);
       offset = start + value.length;
     }
-    span.style.left = (100 * zone.x / page.width) + '%';
-    span.style.top = (100 * zone.y / page.height) + '%';
+    span.style.left = (100 * zone.x) / page.width + '%';
+    span.style.top = (100 * zone.y) / page.height + '%';
     const lines = value.split('\n');
     const fontHeight = zone.h / lines.length;
-    span.style.fontSize = (100 * fontHeight / page.height) + 'cqh';
+    span.style.fontSize = (100 * fontHeight) / page.height + 'cqh';
     if (metrics) {
-      const naturalWidth = lines.reduce((max, line) => Math.max(max, metrics.measureText(line).width), 0);
-      if (naturalWidth > 0) span.style.transform = `scaleX(${100 * zone.w / (naturalWidth * fontHeight)})`;
+      const naturalWidth = lines.reduce(
+        (max, line) => Math.max(max, metrics.measureText(line).width),
+        0
+      );
+      if (naturalWidth > 0)
+        span.style.transform = `scaleX(${(100 * zone.w) / (naturalWidth * fontHeight)})`;
     }
     layer.append(span);
   }
@@ -34,14 +42,21 @@ export function renderDjvuTextLayer(wrapper: HTMLElement, page: DjvuPageInfo, te
   wrapper.append(layer);
 
   const copy = (event: ClipboardEvent) => {
-    if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable]')) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest('input, textarea, [contenteditable]')
+    )
+      return;
     const selection = document.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed || !event.clipboardData) return;
     const range = selection.getRangeAt(0);
     const start = offsets.get(range.startContainer);
     const end = offsets.get(range.endContainer);
     if (start === undefined || end === undefined) return;
-    event.clipboardData.setData('text/plain', text.plain.slice(start + range.startOffset, end + range.endOffset));
+    event.clipboardData.setData(
+      'text/plain',
+      text.plain.slice(start + range.startOffset, end + range.endOffset)
+    );
     event.preventDefault();
   };
   document.addEventListener('copy', copy);

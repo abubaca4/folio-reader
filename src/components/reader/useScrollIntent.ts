@@ -23,14 +23,23 @@ export function useScrollIntent(
 ): void {
   useEffect(() => {
     const belongsToReader = (target: EventTarget | null) =>
-      target === window || target === document || target === document.body ||
-      target === document.documentElement || (target instanceof Node && viewportRef.current?.contains(target));
+      target === window ||
+      target === document ||
+      target === document.body ||
+      target === document.documentElement ||
+      (target instanceof Node && viewportRef.current?.contains(target));
     const onScrollGesture = (event: Event) => {
       if (belongsToReader(event.target)) cancelTarget();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (scrollKeys.has(event.key) && belongsToReader(event.target) &&
-          !(event.target instanceof Element && event.target.closest('input, select, textarea, button, [contenteditable]'))) {
+      if (
+        scrollKeys.has(event.key) &&
+        belongsToReader(event.target) &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest('input, select, textarea, button, [contenteditable]')
+        )
+      ) {
         cancelTarget();
       }
     };
@@ -41,8 +50,11 @@ export function useScrollIntent(
       }
     };
     const onPointerMove = (event: PointerEvent) => {
-      if (pointer && event.pointerId === pointer.id &&
-          Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 10) {
+      if (
+        pointer &&
+        event.pointerId === pointer.id &&
+        Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 10
+      ) {
         pointer = null;
         cancelTarget();
       }

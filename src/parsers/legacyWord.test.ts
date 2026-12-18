@@ -40,7 +40,15 @@ function syntheticDoc(): Blob {
   binary.fill(255, 76, 512);
   u32(76, 1);
 
-  const directory = (index: number, name: string, type: number, start: number, size: number, right = free, child = free) => {
+  const directory = (
+    index: number,
+    name: string,
+    type: number,
+    start: number,
+    size: number,
+    right = free,
+    child = free
+  ) => {
     const offset = sector(0) + index * 128;
     for (let unit = 0; unit < name.length; unit++) u16(offset + unit * 2, name.charCodeAt(unit));
     u16(offset + 64, (name.length + 1) * 2);
@@ -77,7 +85,8 @@ function syntheticDoc(): Blob {
   u16(doc + 52, 34);
   u32(doc + 54 + 33 * 8 + 4, 33);
   binary.set(new TextEncoder().encode(compressed), doc + 512);
-  for (let unit = 0; unit < unicode.length; unit++) u16(doc + 640 + unit * 2, unicode.charCodeAt(unit));
+  for (let unit = 0; unit < unicode.length; unit++)
+    u16(doc + 640 + unit * 2, unicode.charCodeAt(unit));
   return new Blob([file]);
 }
 
@@ -86,15 +95,24 @@ describe('legacy Word formats', () => {
     const book = await new DocParser().ingest(context(syntheticDoc(), 'Synthetic.DOC'));
     const chapters = await getBookChapters(book.pathHash);
     expect(book).toMatchObject({ format: 'doc', title: 'Synthetic', chapterCount: 1, toc: [] });
-    expect(chapters[0]?.html).toBe('<p data-block="0">Title</p><p data-block="1">Кириллица &lt;&amp;&gt;</p>');
+    expect(chapters[0]?.html).toBe(
+      '<p data-block="0">Title</p><p data-block="1">Кириллица &lt;&amp;&gt;</p>'
+    );
   });
 
   it('reads RTF codepages and Unicode, supports styled headings and skips non-body destinations', async () => {
     const rtf = String.raw`{\rtf1\ansi\ansicpg1251{\stylesheet{\s1\outlinelevel0\b Heading;}}{\info{\title \'c3\'eb\'e0\'e2\'e0}{\author Author}}{\header Ignored}\pard\s1 \'c3\'eb\'e0\'e2\'e0\par\pard\plain \uc2\u1046?? {\i italic} \{<&>\} {\field{\*\fldinst OMIT}{\fldrslt Visible}} {\upr{alternative}{\*\ud Unicode}}\par}`;
     const book = await new RtfParser().ingest(context(new Blob([rtf]), 'Synthetic.RTF'));
     const [chapter] = await getBookChapters(book.pathHash);
-    expect(book).toMatchObject({ format: 'rtf', title: 'Глава', authors: ['Author'], toc: [{ title: 'Глава' }] });
-    expect(chapter?.html).toContain('<h1 data-block="0" id="rtf-heading-0"><strong>Глава</strong></h1>');
+    expect(book).toMatchObject({
+      format: 'rtf',
+      title: 'Глава',
+      authors: ['Author'],
+      toc: [{ title: 'Глава' }],
+    });
+    expect(chapter?.html).toContain(
+      '<h1 data-block="0" id="rtf-heading-0"><strong>Глава</strong></h1>'
+    );
     expect(chapter?.html).toContain('<em>italic</em>');
     expect(renderText(chapter!.html)).toBe('ГлаваЖ italic {<&>} Visible Unicode');
   });
@@ -106,9 +124,17 @@ describe('legacy Word formats', () => {
     expect(book).toMatchObject({
       title: 'Current Title',
       chapterCount: 1,
-      toc: [{ title: 'Part', anchorId: 'rtf-heading-0', children: [{ title: 'Chapter', anchorId: 'rtf-heading-1' }] }],
+      toc: [
+        {
+          title: 'Part',
+          anchorId: 'rtf-heading-0',
+          children: [{ title: 'Chapter', anchorId: 'rtf-heading-1' }],
+        },
+      ],
     });
-    expect(chapter?.html).toContain('<p data-block="2" style="text-align:center;text-indent:0">* * *</p>');
+    expect(chapter?.html).toContain(
+      '<p data-block="2" style="text-align:center;text-indent:0">* * *</p>'
+    );
   });
 
   it('splits long text at a surrogate boundary without losing its contents', async () => {
@@ -122,8 +148,12 @@ describe('legacy Word formats', () => {
   });
 
   it('rejects damaged DOC containers and unclosed RTF groups', async () => {
-    await expect(new DocParser().ingest(context(new Blob(['not a DOC']), 'broken.doc'))).rejects.toThrow('DOC');
-    await expect(new RtfParser().ingest(context(new Blob(['{\\rtf1 broken']), 'broken.rtf'))).rejects.toThrow('Unclosed RTF');
+    await expect(
+      new DocParser().ingest(context(new Blob(['not a DOC']), 'broken.doc'))
+    ).rejects.toThrow('DOC');
+    await expect(
+      new RtfParser().ingest(context(new Blob(['{\\rtf1 broken']), 'broken.rtf'))
+    ).rejects.toThrow('Unclosed RTF');
   });
 });
 

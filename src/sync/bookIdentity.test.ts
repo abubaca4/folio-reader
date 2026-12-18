@@ -35,7 +35,12 @@ function makeIndexEntry(overrides: Partial<ProgressIndexEntry>): ProgressIndexEn
 
 describe('synced TXT encoding', () => {
   it('uses the newest supported explicit choice for the same bytes', () => {
-    const entry = makeIndexEntry({ format: 'txt', contentHash: 'same-bytes', textEncoding: 'utf-8', textEncodingUpdatedAt: 4 });
+    const entry = makeIndexEntry({
+      format: 'txt',
+      contentHash: 'same-bytes',
+      textEncoding: 'utf-8',
+      textEncodingUpdatedAt: 4,
+    });
     const entries = [
       entry,
       { ...entry, textEncoding: 'cp1251', textEncodingUpdatedAt: 5 },
@@ -50,10 +55,19 @@ describe('synced TXT encoding', () => {
   });
 
   it('requires the large-file fingerprint even when sampled hashes match', () => {
-    const entry = makeIndexEntry({ format: 'txt', contentHash: 'same-samples', textEncoding: 'utf-8',
-      textEncodingUpdatedAt: 4, textEncodingFingerprint: 'all-bytes' });
-    expect(findProgressTextEncoding([entry], 'same-samples', 'all-bytes')?.textEncoding).toBe('utf-8');
-    expect(findProgressTextEncoding([entry], 'same-samples', 'changed-outside-samples')).toBeUndefined();
+    const entry = makeIndexEntry({
+      format: 'txt',
+      contentHash: 'same-samples',
+      textEncoding: 'utf-8',
+      textEncodingUpdatedAt: 4,
+      textEncodingFingerprint: 'all-bytes',
+    });
+    expect(findProgressTextEncoding([entry], 'same-samples', 'all-bytes')?.textEncoding).toBe(
+      'utf-8'
+    );
+    expect(
+      findProgressTextEncoding([entry], 'same-samples', 'changed-outside-samples')
+    ).toBeUndefined();
     expect(findProgressTextEncoding([entry], 'same-samples')).toBeUndefined();
   });
 });
@@ -63,29 +77,46 @@ describe('canonical sourceUri helpers', () => {
     ['dropbox', 'dbid:ABC1234xyz', 'ABC1234xyz'],
     ['dropbox', 'Opaque+value@domain/123%', 'Opaque+value@domain/123%'],
     ['onedrive', 'User123.tenant', 'User123.tenant'],
-  ] as const)('resolves %s by the complete case-sensitive ID %s across devices', (providerType, accountLabel, visible) => {
-    const relativePath = 'Книги/Story.epub';
-    const uri = formatSourceUri({ providerType, accountLabel, relativePath });
-    const parsed = parseSourceUri(uri);
-    expect(parsed).toMatchObject({ accountLabel, relativePath, sourceUri: uri });
-    expect(displaySourcePath(uri)).toContain(` · ${visible} · /Книги/Story.epub`);
-    const provider = (sourceId: string, id: string) => ({
-      sourceId, providerType, displayName: accountLabel, getAccountLabel: () => id,
-    } as BookSourceProvider);
-    const old = provider('device:default', accountLabel.toLowerCase());
-    const correct = provider('device:other', accountLabel);
-    const resolve = (sources: BookSourceProvider[]) => resolveCloudHistorySource(sources, old.sourceId, parsed);
-    expect(resolve([old, correct])).toBe(correct);
-    expect(resolve([old])).toBeUndefined();
-    expect(resolve([correct, provider('duplicate', accountLabel)])).toBeUndefined();
-    expect(resolveCloudHistorySource([correct], correct.sourceId, parseSourceUri(`${providerType}:/Story.epub`))).toBeUndefined();
-  });
+  ] as const)(
+    'resolves %s by the complete case-sensitive ID %s across devices',
+    (providerType, accountLabel, visible) => {
+      const relativePath = 'Книги/Story.epub';
+      const uri = formatSourceUri({ providerType, accountLabel, relativePath });
+      const parsed = parseSourceUri(uri);
+      expect(parsed).toMatchObject({ accountLabel, relativePath, sourceUri: uri });
+      expect(displaySourcePath(uri)).toContain(` · ${visible} · /Книги/Story.epub`);
+      const provider = (sourceId: string, id: string) =>
+        ({
+          sourceId,
+          providerType,
+          displayName: accountLabel,
+          getAccountLabel: () => id,
+        }) as BookSourceProvider;
+      const old = provider('device:default', accountLabel.toLowerCase());
+      const correct = provider('device:other', accountLabel);
+      const resolve = (sources: BookSourceProvider[]) =>
+        resolveCloudHistorySource(sources, old.sourceId, parsed);
+      expect(resolve([old, correct])).toBe(correct);
+      expect(resolve([old])).toBeUndefined();
+      expect(resolve([correct, provider('duplicate', accountLabel)])).toBeUndefined();
+      expect(
+        resolveCloudHistorySource(
+          [correct],
+          correct.sourceId,
+          parseSourceUri(`${providerType}:/Story.epub`)
+        )
+      ).toBeUndefined();
+    }
+  );
 
   it('recovers a legacy Dropbox path without treating the truncated ID as an account match', () => {
     const uri = parseSourceUri('dbid:ABC1234@dropbox:/Story.epub');
     expect(uri?.relativePath).toBe('Story.epub');
-    const provider = { sourceId: 'dropbox:default', providerType: 'dropbox',
-      getAccountLabel: () => 'dbid:ABC1234xyz' } as BookSourceProvider;
+    const provider = {
+      sourceId: 'dropbox:default',
+      providerType: 'dropbox',
+      getAccountLabel: () => 'dbid:ABC1234xyz',
+    } as BookSourceProvider;
     expect(resolveCloudHistorySource([provider], provider.sourceId, uri)).toBeUndefined();
   });
 
@@ -268,15 +299,31 @@ describe('matchBookIdentity (3-tier matcher + providerHash)', () => {
   });
 
   it('does not assign the same identity by path across WebDAV hosts or by container hash across ZIP members', () => {
-    const entry = makeIndexEntry({ sourceUri: 'user~one@webdav:/Books/name.fb2',
-      pathSuffix: 'Books/name.fb2', contentHash: 'one', fileName: 'name.fb2' });
-    expect(matchBookIdentity([entry], { pathOrUri: 'user~two@webdav:/Books/name.fb2',
-      fileName: 'name.fb2', contentHash: 'two' })).toBeNull();
-    expect(matchBookIdentity([entry], { pathOrUri: 'user~two@webdav:/Books/name.fb2',
-      contentHash: 'one' })?.tier).toBe('contentHash');
-    expect(matchBookIdentity([{ ...entry, archiveInnerPath: 'a.fb2' }], {
-      archiveInnerPath: 'b.fb2', contentHash: 'one',
-    })).toBeNull();
+    const entry = makeIndexEntry({
+      sourceUri: 'user~one@webdav:/Books/name.fb2',
+      pathSuffix: 'Books/name.fb2',
+      contentHash: 'one',
+      fileName: 'name.fb2',
+    });
+    expect(
+      matchBookIdentity([entry], {
+        pathOrUri: 'user~two@webdav:/Books/name.fb2',
+        fileName: 'name.fb2',
+        contentHash: 'two',
+      })
+    ).toBeNull();
+    expect(
+      matchBookIdentity([entry], {
+        pathOrUri: 'user~two@webdav:/Books/name.fb2',
+        contentHash: 'one',
+      })?.tier
+    ).toBe('contentHash');
+    expect(
+      matchBookIdentity([{ ...entry, archiveInnerPath: 'a.fb2' }], {
+        archiveInnerPath: 'b.fb2',
+        contentHash: 'one',
+      })
+    ).toBeNull();
   });
 
   it('Tier 2 matches longest pathSuffix (>= 2 segments), strips sourceUri prefix, and handles updated editions', () => {

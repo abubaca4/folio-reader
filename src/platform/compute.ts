@@ -48,7 +48,9 @@ export class WebHeavyComputeAdapter implements HeavyComputeAdapter {
     if (typeof CompressionStream === 'undefined') {
       throw new Error('CompressionStream is not supported in this browser');
     }
-    const stream = new Blob([toArrayBuffer(data)]).stream().pipeThrough(new CompressionStream('gzip'));
+    const stream = new Blob([toArrayBuffer(data)])
+      .stream()
+      .pipeThrough(new CompressionStream('gzip'));
     return readAllChunks(stream);
   }
 
@@ -56,7 +58,9 @@ export class WebHeavyComputeAdapter implements HeavyComputeAdapter {
     if (typeof DecompressionStream === 'undefined') {
       throw new Error('DecompressionStream is not supported in this browser');
     }
-    const stream = new Blob([toArrayBuffer(data)]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const stream = new Blob([toArrayBuffer(data)])
+      .stream()
+      .pipeThrough(new DecompressionStream('gzip'));
     return readAllChunks(stream);
   }
 }

@@ -14,11 +14,18 @@ function isWordCharacter(ch: string): boolean {
  * Selects the word located under `(clientX, clientY)` inside `container` using
  * standard cross-browser caret hit-testing (`caretPositionFromPoint` / `caretRangeFromPoint`).
  */
-export function selectWordAtPoint(clientX: number, clientY: number, container: HTMLElement): boolean {
+export function selectWordAtPoint(
+  clientX: number,
+  clientY: number,
+  container: HTMLElement
+): boolean {
   if (typeof document === 'undefined' || typeof window === 'undefined') return false;
 
   const doc = document as Document & {
-    caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node; offset: number } | null;
+    caretPositionFromPoint?: (
+      px: number,
+      py: number
+    ) => { offsetNode: Node; offset: number } | null;
     caretRangeFromPoint?: (px: number, py: number) => Range | null;
   };
 
@@ -92,7 +99,11 @@ export function useTouchLongPressSelection(
 ) {
   const [selectionActive, setSelectionActive] = useState(false);
   const timerRef = useRef<number | null>(null);
-  const touchPointRef = useRef<{ x: number; y: number; active: boolean }>({ x: 0, y: 0, active: false });
+  const touchPointRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
   const suppressTapUntilRef = useRef(0);
   const longPressJustSelectedAtRef = useRef(0);
 
@@ -138,7 +149,9 @@ export function useTouchLongPressSelection(
       }
 
       const sel = typeof window !== 'undefined' ? window.getSelection() : null;
-      const hasExistingSelection = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+      const hasExistingSelection = Boolean(
+        sel && !sel.isCollapsed && sel.toString().trim().length > 0
+      );
       if (hasExistingSelection) {
         // Keep tap click suppressed briefly so tapping to dismiss selection does not turn a page.
         suppressTapUntilRef.current = Date.now() + 450;

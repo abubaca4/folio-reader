@@ -78,16 +78,19 @@ function mount() {
   const onDeleteBookmark = vi.fn();
   const onClose = vi.fn();
   act(() => {
-    render(h(TocModal, {
-      book,
-      metrics: buildChapterMetrics(book),
-      currentChapterIndex: 0,
-      bookmarks: [bookmark],
-      onSelectChapter,
-      onSelectBookmark,
-      onDeleteBookmark,
-      onClose,
-    }), host);
+    render(
+      h(TocModal, {
+        book,
+        metrics: buildChapterMetrics(book),
+        currentChapterIndex: 0,
+        bookmarks: [bookmark],
+        onSelectChapter,
+        onSelectBookmark,
+        onDeleteBookmark,
+        onClose,
+      }),
+      host
+    );
   });
   return { onSelectChapter, onSelectBookmark, onDeleteBookmark, onClose };
 }

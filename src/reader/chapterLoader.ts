@@ -6,9 +6,18 @@ const inFlight = new Map<string, Promise<ChapterRecord | undefined>>();
 
 function chapterKey(book: BookMetadata, index: number): string {
   return JSON.stringify([
-    book.pathHash, book.opfsKey, book.archiveInnerPath, book.parserVersion, book.contentHash,
-    book.providerHash, book.remoteRev, book.remoteEtag, book.remoteMtime, book.remoteLastModified,
-    book.fileSize, index,
+    book.pathHash,
+    book.opfsKey,
+    book.archiveInnerPath,
+    book.parserVersion,
+    book.contentHash,
+    book.providerHash,
+    book.remoteRev,
+    book.remoteEtag,
+    book.remoteMtime,
+    book.remoteLastModified,
+    book.fileSize,
+    index,
   ]);
 }
 
@@ -23,7 +32,10 @@ export function loadBookChapter(
   const pending = inFlight.get(key);
   if (pending) return pending;
   const request = getChapter(book.pathHash, chapterIndex)
-    .then((cached) => cached ?? (book.format === 'epub' ? runWorkerChapter(book, chapterIndex) : undefined))
+    .then(
+      (cached) =>
+        cached ?? (book.format === 'epub' ? runWorkerChapter(book, chapterIndex) : undefined)
+    )
     .finally(() => inFlight.delete(key));
   inFlight.set(key, request);
   return request;

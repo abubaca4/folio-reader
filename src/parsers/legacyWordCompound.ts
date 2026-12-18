@@ -11,12 +11,22 @@ function invalidCompoundFile(): never {
   throw new Error('Invalid Word compound file');
 }
 
-function chainSectors(start: number, fat: Uint32Array, capacity: number, expectedLength?: number): number[] {
+function chainSectors(
+  start: number,
+  fat: Uint32Array,
+  capacity: number,
+  expectedLength?: number
+): number[] {
   const sectors: number[] = [];
   const seen = new Set<number>();
   let sector = start;
   while (sector !== END_OF_CHAIN) {
-    if (sector >= capacity || sector >= fat.length || seen.has(sector) || sectors.length === expectedLength) {
+    if (
+      sector >= capacity ||
+      sector >= fat.length ||
+      seen.has(sector) ||
+      sectors.length === expectedLength
+    ) {
       invalidCompoundFile();
     }
     seen.add(sector);
@@ -54,8 +64,12 @@ export class WordCompoundFile {
     const version = header.getUint16(26, true);
     const sectorShift = header.getUint16(30, true);
     const miniSectorShift = header.getUint16(32, true);
-    if (!((version === 3 && sectorShift === 9) || (version === 4 && sectorShift === 12)) ||
-        header.getUint16(28, true) !== 0xfffe || miniSectorShift !== 6) invalidCompoundFile();
+    if (
+      !((version === 3 && sectorShift === 9) || (version === 4 && sectorShift === 12)) ||
+      header.getUint16(28, true) !== 0xfffe ||
+      miniSectorShift !== 6
+    )
+      invalidCompoundFile();
 
     this.sectorSize = 2 ** sectorShift;
     this.miniSectorSize = 2 ** miniSectorShift;
@@ -63,11 +77,13 @@ export class WordCompoundFile {
     this.sectorCount = Math.floor(file.length / this.sectorSize) - 1;
     const fatCount = header.getUint32(44, true);
     const difatCount = header.getUint32(72, true);
-    if (this.miniCutoff !== 4096 || !fatCount || fatCount + difatCount > this.sectorCount) invalidCompoundFile();
+    if (this.miniCutoff !== 4096 || !fatCount || fatCount + difatCount > this.sectorCount)
+      invalidCompoundFile();
     const fatSectors = new Set<number>();
     const addFat = (sector: number) => {
       if (sector === FREE_SECTOR) return;
-      if (sector >= this.sectorCount || fatSectors.has(sector) || fatSectors.size >= fatCount) invalidCompoundFile();
+      if (sector >= this.sectorCount || fatSectors.has(sector) || fatSectors.size >= fatCount)
+        invalidCompoundFile();
       fatSectors.add(sector);
     };
     for (let offset = 76; offset < 512; offset += 4) addFat(header.getUint32(offset, true));
@@ -78,16 +94,19 @@ export class WordCompoundFile {
       if (difatSectors.has(difat)) invalidCompoundFile();
       difatSectors.add(difat);
       const sector = wordView(this.sector(difat));
-      for (let offset = 0; offset < this.sectorSize - 4; offset += 4) addFat(sector.getUint32(offset, true));
+      for (let offset = 0; offset < this.sectorSize - 4; offset += 4)
+        addFat(sector.getUint32(offset, true));
       difat = sector.getUint32(this.sectorSize - 4, true);
     }
-    if (fatSectors.size !== fatCount || (difatCount && difat !== END_OF_CHAIN)) invalidCompoundFile();
+    if (fatSectors.size !== fatCount || (difatCount && difat !== END_OF_CHAIN))
+      invalidCompoundFile();
 
-    this.fat = new Uint32Array(fatCount * this.sectorSize / 4);
+    this.fat = new Uint32Array((fatCount * this.sectorSize) / 4);
     let fatIndex = 0;
     for (const sector of fatSectors) {
       const bytes = wordView(this.sector(sector));
-      for (let offset = 0; offset < this.sectorSize; offset += 4) this.fat[fatIndex++] = bytes.getUint32(offset, true);
+      for (let offset = 0; offset < this.sectorSize; offset += 4)
+        this.fat[fatIndex++] = bytes.getUint32(offset, true);
     }
     this.miniFatStart = header.getUint32(60, true);
     this.miniFatLength = header.getUint32(64, true) * this.sectorSize;
@@ -97,8 +116,10 @@ export class WordCompoundFile {
 
     const directoryView = wordView(directory);
     const entryAt = (offset: number): DirectoryEntry => {
-      const size = version === 3 ? directoryView.getUint32(offset + 120, true)
-        : Number(directoryView.getBigUint64(offset + 120, true));
+      const size =
+        version === 3
+          ? directoryView.getUint32(offset + 120, true)
+          : Number(directoryView.getBigUint64(offset + 120, true));
       return { start: directoryView.getUint32(offset + 116, true), size };
     };
     this.miniStreamEntry = entryAt(0);
@@ -111,7 +132,10 @@ export class WordCompoundFile {
       const offset = index * DIRECTORY_ENTRY_BYTES;
       if (index === 0 || offset >= directory.length || seen.has(index)) invalidCompoundFile();
       seen.add(index);
-      pending.push(directoryView.getUint32(offset + 68, true), directoryView.getUint32(offset + 72, true));
+      pending.push(
+        directoryView.getUint32(offset + 68, true),
+        directoryView.getUint32(offset + 72, true)
+      );
       if (directory[offset + 66] !== 2) continue;
       const nameLength = directoryView.getUint16(offset + 64, true);
       if (nameLength < 2 || nameLength > 64 || nameLength % 2) invalidCompoundFile();
@@ -127,12 +151,16 @@ export class WordCompoundFile {
     if (entry.size >= this.miniCutoff) return this.regularStream(entry.start, entry.size);
     if (!this.miniFat || !this.miniStream) {
       const rawFat = wordView(this.regularStream(this.miniFatStart, this.miniFatLength));
-      this.miniFat = Uint32Array.from({ length: rawFat.byteLength / 4 }, (_, index) => rawFat.getUint32(index * 4, true));
+      this.miniFat = Uint32Array.from({ length: rawFat.byteLength / 4 }, (_, index) =>
+        rawFat.getUint32(index * 4, true)
+      );
       this.miniStream = this.regularStream(this.miniStreamEntry.start, this.miniStreamEntry.size);
     }
     const sectors = chainSectors(
-      entry.start, this.miniFat, Math.floor(this.miniStream.length / this.miniSectorSize),
-      Math.ceil(entry.size / this.miniSectorSize),
+      entry.start,
+      this.miniFat,
+      Math.floor(this.miniStream.length / this.miniSectorSize),
+      Math.ceil(entry.size / this.miniSectorSize)
     );
     return this.readSectors(sectors, this.miniSectorSize, entry.size, (sector) => {
       const start = sector * this.miniSectorSize;
@@ -150,10 +178,20 @@ export class WordCompoundFile {
     if (size !== undefined && size > this.file.length) invalidCompoundFile();
     const expected = size === undefined ? undefined : Math.ceil(size / this.sectorSize);
     const sectors = chainSectors(start, this.fat, this.sectorCount, expected);
-    return this.readSectors(sectors, this.sectorSize, size ?? sectors.length * this.sectorSize, (id) => this.sector(id));
+    return this.readSectors(
+      sectors,
+      this.sectorSize,
+      size ?? sectors.length * this.sectorSize,
+      (id) => this.sector(id)
+    );
   }
 
-  private readSectors(sectors: number[], sectorSize: number, size: number, read: (sector: number) => Uint8Array): Uint8Array {
+  private readSectors(
+    sectors: number[],
+    sectorSize: number,
+    size: number,
+    read: (sector: number) => Uint8Array
+  ): Uint8Array {
     const bytes = new Uint8Array(size);
     for (const [index, sector] of sectors.entries()) {
       const offset = index * sectorSize;

@@ -113,9 +113,7 @@ function isSupportedBookFile(name) {
 
 function isIndexableFile(name) {
   const low = name.toLowerCase();
-  return (
-    isSupportedBookFile(low) || STUB_BOOK_EXTENSIONS.some((ext) => low.endsWith(ext))
-  );
+  return isSupportedBookFile(low) || STUB_BOOK_EXTENSIONS.some((ext) => low.endsWith(ext));
 }
 
 function inferFormatExt(fileName) {
@@ -293,7 +291,11 @@ async function indexBooksDirectory(booksDir) {
   for (const item of candidates) {
     byRelPathLower.set(item.relPosix.toLowerCase(), item);
     const outerSan = sanitizeAlReaderName(item.fileName);
-    addMapping(bySanitizedExact, outerSan, { ...item, matchSize: item.fileSize, archiveInnerPath: undefined });
+    addMapping(bySanitizedExact, outerSan, {
+      ...item,
+      matchSize: item.fileSize,
+      archiveInnerPath: undefined,
+    });
     addMapping(bySanitizedCollapsed, collapseUnderscores(outerSan), {
       ...item,
       matchSize: item.fileSize,
@@ -303,7 +305,11 @@ async function indexBooksDirectory(booksDir) {
     const strippedFb2 = stripArchiveExtensionForFb2(item.fileName);
     if (strippedFb2) {
       const strippedSan = sanitizeAlReaderName(strippedFb2);
-      addMapping(bySanitizedExact, strippedSan, { ...item, matchSize: item.fileSize, archiveInnerPath: undefined });
+      addMapping(bySanitizedExact, strippedSan, {
+        ...item,
+        matchSize: item.fileSize,
+        archiveInnerPath: undefined,
+      });
       addMapping(bySanitizedCollapsed, collapseUnderscores(strippedSan), {
         ...item,
         matchSize: item.fileSize,
@@ -351,7 +357,14 @@ async function indexBooksDirectory(booksDir) {
 function resolveAlReaderDbPath(alreaderDir, explicitDbPath) {
   const candidates = [
     explicitDbPath ? path.resolve(explicitDbPath) : null,
-    path.join(path.resolve(alreaderDir), 'adb-extracted', 'apps', 'com.neverland.alreader', 'db', 'alreader.db'),
+    path.join(
+      path.resolve(alreaderDir),
+      'adb-extracted',
+      'apps',
+      'com.neverland.alreader',
+      'db',
+      'alreader.db'
+    ),
     path.join(path.resolve(alreaderDir), 'alreader.db'),
   ].filter(Boolean);
 
@@ -396,9 +409,7 @@ function readAlReaderHistoryDb(alreaderDir, explicitDbPath) {
 
   const db = new DatabaseSync(dbPath, { open: true, readOnly: true });
   try {
-    const rows = db
-      .prepare('SELECT _ID, FNAME, POS, SZ, DF, R2 FROM RLIST ORDER BY DF DESC')
-      .all();
+    const rows = db.prepare('SELECT _ID, FNAME, POS, SZ, DF, R2 FROM RLIST ORDER BY DF DESC').all();
     const entries = [];
     for (const row of rows) {
       const df = Number(row.DF ?? 0);
@@ -545,7 +556,10 @@ function readAlReaderBookmarks(alreaderDir) {
       const fname = String(row.FNAME ?? '');
       // Handle archive suffix `/path/file.fb2.zip:/inner.fb2` or plain `/path/file.fb2`
       const archiveSep = fname.indexOf(':/');
-      const relevant = archiveSep >= 0 ? fname.slice(archiveSep + 2) : path.posix.basename(fname.replace(/\\/g, '/'));
+      const relevant =
+        archiveSep >= 0
+          ? fname.slice(archiveSep + 2)
+          : path.posix.basename(fname.replace(/\\/g, '/'));
       const san = sanitizeAlReaderName(path.posix.basename(relevant));
       if (!san) continue;
       let list = bySanBase.get(san);
@@ -667,7 +681,10 @@ function resolveAnchorAtBodyOffset(chapterEntries, folioBodyChars, targetChar, u
           const contextAfter = blk.text.slice(charOffset, Math.min(blkLen, charOffset + 20));
           const globalPercent =
             folioBodyChars > 0
-              ? Math.max(0, Math.min(100, Math.round((clampedTarget / folioBodyChars) * 10000) / 100))
+              ? Math.max(
+                  0,
+                  Math.min(100, Math.round((clampedTarget / folioBodyChars) * 10000) / 100)
+                )
               : 0;
           return {
             anchor: {
@@ -746,16 +763,13 @@ function mapAlReaderPosToFolioChar(alPos, alTotal, folioBodyChars, footnotesChar
   if (relDiff < 0.05) {
     return Math.min(folioBodyChars, alPos);
   }
-  return Math.min(folioBodyChars, Math.round(Math.min(alPos, alBodyEnd) * (folioBodyChars / alBodyEnd)));
+  return Math.min(
+    folioBodyChars,
+    Math.round(Math.min(alPos, alBodyEnd) * (folioBodyChars / alBodyEnd))
+  );
 }
 
-async function processSingleMatchedBook({
-  match,
-  bridge,
-  fileStore,
-  domDoc,
-  bookmarksMap,
-}) {
+async function processSingleMatchedBook({ match, bridge, fileStore, domDoc, bookmarksMap }) {
   const { disk, snapshot } = match;
   await bridge.clearFolioDBDataForTests();
 
@@ -945,7 +959,9 @@ async function buildUnsupportedStubEntry({ rec, diskMatch, bridge }) {
 
   const alTotal = parseAlTotalChars(snapshot.hexToken, snapshot.alPos, disk ? [disk.fileSize] : []);
   const percent =
-    alTotal > 0 ? Math.min(100, Math.max(0, Math.round((snapshot.alPos / alTotal) * 10000) / 100)) : 0;
+    alTotal > 0
+      ? Math.min(100, Math.max(0, Math.round((snapshot.alPos / alTotal) * 10000) / 100))
+      : 0;
 
   const anchor = {
     chapterId: 'stub-0',
@@ -1168,7 +1184,9 @@ async function main() {
 
     const yearCounts = new Map();
     for (const item of exported) {
-      const yr = item.progressEntry.t ? String(new Date(item.progressEntry.t).getFullYear()) : 'unknown';
+      const yr = item.progressEntry.t
+        ? String(new Date(item.progressEntry.t).getFullYear())
+        : 'unknown';
       yearCounts.set(yr, (yearCounts.get(yr) ?? 0) + 1);
     }
     const yearSummary = Array.from(yearCounts.entries())
@@ -1199,14 +1217,16 @@ async function main() {
       '--- Exported Unsupported-Format Stub Entries ---',
       ...(exportedStubsDiagnostics.length > 0
         ? exportedStubsDiagnostics.map(
-            (s) => `${s.relPosix} (.${s.format}, ${s.percent}%, matchedOnDisk=${s.matchedOnDisk}, sync=${s.syncFileName})`
+            (s) =>
+              `${s.relPosix} (.${s.format}, ${s.percent}%, matchedOnDisk=${s.matchedOnDisk}, sync=${s.syncFileName})`
           )
         : ['(none)']),
       '',
       '--- Unmatched FB2/EPUB Sync Entries ---',
       ...(unmatchedBooks.length > 0
         ? unmatchedBooks.map(
-            (u) => `${u.baseName} (sync=${u.syncFileName}, pos=${u.alPos}, lastRead=${formatIsoLocal(u.mtimeMs)})`
+            (u) =>
+              `${u.baseName} (sync=${u.syncFileName}, pos=${u.alPos}, lastRead=${formatIsoLocal(u.mtimeMs)})`
           )
         : ['(none)']),
       ...(parseErrors.length > 0 ? ['', '--- Parse Errors ---', ...parseErrors] : []),

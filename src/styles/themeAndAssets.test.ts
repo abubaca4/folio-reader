@@ -111,7 +111,11 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     };
     const settings = { ...loadReaderSettings(), ...profiles };
 
-    const mobileLimits = [[220, 24, 31, 18], [320, 29, 37, 22], [767, 36, 40, 26]] as const;
+    const mobileLimits = [
+      [220, 24, 31, 18],
+      [320, 29, 37, 22],
+      [767, 36, 40, 26],
+    ] as const;
     for (const [width, body, heading, status] of mobileLimits) {
       expect(resolveReaderFontSizes(settings, width)).toEqual({
         body: { key: 'mobileBodySizePx', min: 12, max: body, size: body },
@@ -141,17 +145,21 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       desktopStatusSizePx: 29,
     };
     const style = document.documentElement.style;
-    const sizes = () => ['font', 'heading', 'status'].map((group) =>
-      style.getPropertyValue(`--reader-${group}-size`)
-    );
+    const sizes = () =>
+      ['font', 'heading', 'status'].map((group) =>
+        style.getPropertyValue(`--reader-${group}-size`)
+      );
     applyReaderVisualTokens(settings, 'light', null, 320);
     expect(sizes()).toEqual(['29px', '37px', '22px']);
     applyReaderVisualTokens(settings, 'light', null, 768);
     expect(sizes()).toEqual(['44px', '51px', '29px']);
 
     const css = ['app.css', 'tokens.css']
-      .map((file) => fs.readFileSync(path.resolve(__dirname, file), 'utf8')).join('\n');
-    expect(css).not.toMatch(/\b(?:clamp|min|max)\([^;{}]*var\(--reader-(?:font|heading|status|mobile-heading)-size\)/);
+      .map((file) => fs.readFileSync(path.resolve(__dirname, file), 'utf8'))
+      .join('\n');
+    expect(css).not.toMatch(
+      /\b(?:clamp|min|max)\([^;{}]*var\(--reader-(?:font|heading|status|mobile-heading)-size\)/
+    );
   });
 
   it.each([
@@ -167,64 +175,76 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       localHeadings: { mobileHeadingSizePx: 24, desktopHeadingSizePx: 43 },
       headingSizes: { mobileHeadingSizePx: 24, desktopHeadingSizePx: 43 },
     },
-  ])('migrates local body and notes sizes: $scenario', ({ legacyBodySize, localHeadings, headingSizes }) => {
-    const synced = loadSyncedSettings();
-    const legacy = {
-      ...synced,
-      fontSize: 24,
-      typography: {
-        ...synced.typography,
-        body: { ...synced.typography.body, sizePx: legacyBodySize, lineHeight: 1.3 },
-        heading: { ...synced.typography.heading, sizePx: 47, italic: false },
-        statusAndNotes: { ...synced.typography.statusAndNotes, sizePx: 16, italic: false },
-      },
-    };
-    const memory = new Map([
-      ['folio-reader-settings-v1', JSON.stringify(legacy)],
-      ['folio-reader-device-settings-v1', JSON.stringify({ ...localHeadings, desktopMaxWidthPx: 900 })],
-    ]);
-    const storage = vi.spyOn(window, 'localStorage', 'get').mockReturnValue({
-      get length() { return memory.size; },
-      getItem: (key: string) => memory.get(key) ?? null,
-      setItem: (key: string, value: string) => { memory.set(key, value); },
-      key: (index: number) => Array.from(memory.keys())[index] ?? null,
-      removeItem: (key: string) => { memory.delete(key); },
-      clear: () => memory.clear(),
-    });
-    const remote = {
-      ...legacy,
-      fontSize: 34,
-      typography: {
-        ...legacy.typography,
-        body: { ...legacy.typography.body, sizePx: 34, lineHeight: 1.6 },
-        heading: { ...legacy.typography.heading, sizePx: 30, italic: true },
-        statusAndNotes: { ...legacy.typography.statusAndNotes, sizePx: 21, italic: true },
-      },
-    };
-    const localSizes = {
-      mobileBodySizePx: 24,
-      desktopBodySizePx: 24,
-      ...headingSizes,
-      mobileStatusSizePx: 16,
-      desktopStatusSizePx: 16,
-    };
-    try {
-      const updated = applyRemoteSyncedSettings(remote);
-      expect(updated).toMatchObject({ ...localSizes, desktopMaxWidthPx: 900 });
-      expect(updated.typography.body.lineHeight).toBe(1.6);
-      expect(updated.typography.heading.italic).toBe(true);
-      expect(updated.typography.statusAndNotes.italic).toBe(true);
-      expect(loadDeviceSettings()).toMatchObject({ ...localSizes, desktopMaxWidthPx: 900 });
-      const syncedAfterPull = loadSyncedSettings();
-      expect(syncedAfterPull).not.toHaveProperty('fontSize');
-      for (const group of ['body', 'heading', 'statusAndNotes'] as const) {
-        expect(syncedAfterPull.typography[group]).not.toHaveProperty('sizePx');
+  ])(
+    'migrates local body and notes sizes: $scenario',
+    ({ legacyBodySize, localHeadings, headingSizes }) => {
+      const synced = loadSyncedSettings();
+      const legacy = {
+        ...synced,
+        fontSize: 24,
+        typography: {
+          ...synced.typography,
+          body: { ...synced.typography.body, sizePx: legacyBodySize, lineHeight: 1.3 },
+          heading: { ...synced.typography.heading, sizePx: 47, italic: false },
+          statusAndNotes: { ...synced.typography.statusAndNotes, sizePx: 16, italic: false },
+        },
+      };
+      const memory = new Map([
+        ['folio-reader-settings-v1', JSON.stringify(legacy)],
+        [
+          'folio-reader-device-settings-v1',
+          JSON.stringify({ ...localHeadings, desktopMaxWidthPx: 900 }),
+        ],
+      ]);
+      const storage = vi.spyOn(window, 'localStorage', 'get').mockReturnValue({
+        get length() {
+          return memory.size;
+        },
+        getItem: (key: string) => memory.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          memory.set(key, value);
+        },
+        key: (index: number) => Array.from(memory.keys())[index] ?? null,
+        removeItem: (key: string) => {
+          memory.delete(key);
+        },
+        clear: () => memory.clear(),
+      });
+      const remote = {
+        ...legacy,
+        fontSize: 34,
+        typography: {
+          ...legacy.typography,
+          body: { ...legacy.typography.body, sizePx: 34, lineHeight: 1.6 },
+          heading: { ...legacy.typography.heading, sizePx: 30, italic: true },
+          statusAndNotes: { ...legacy.typography.statusAndNotes, sizePx: 21, italic: true },
+        },
+      };
+      const localSizes = {
+        mobileBodySizePx: 24,
+        desktopBodySizePx: 24,
+        ...headingSizes,
+        mobileStatusSizePx: 16,
+        desktopStatusSizePx: 16,
+      };
+      try {
+        const updated = applyRemoteSyncedSettings(remote);
+        expect(updated).toMatchObject({ ...localSizes, desktopMaxWidthPx: 900 });
+        expect(updated.typography.body.lineHeight).toBe(1.6);
+        expect(updated.typography.heading.italic).toBe(true);
+        expect(updated.typography.statusAndNotes.italic).toBe(true);
+        expect(loadDeviceSettings()).toMatchObject({ ...localSizes, desktopMaxWidthPx: 900 });
+        const syncedAfterPull = loadSyncedSettings();
+        expect(syncedAfterPull).not.toHaveProperty('fontSize');
+        for (const group of ['body', 'heading', 'statusAndNotes'] as const) {
+          expect(syncedAfterPull.typography[group]).not.toHaveProperty('sizePx');
+        }
+      } finally {
+        storage.mockRestore();
+        resetSettingsMemoryFallbackForTests();
       }
-    } finally {
-      storage.mockRestore();
-      resetSettingsMemoryFallbackForTests();
     }
-  });
+  );
 
   it('does not mark synced settings dirty when only local font sizes change', () => {
     const profiles = {
@@ -255,19 +275,37 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       return new File([new Uint8Array(await zip.close())], 'Inglobal Family.font.zip');
     };
     class TestFace {
-      constructor(readonly family: string, readonly data: ArrayBuffer, readonly descriptors?: FontFaceDescriptors) {}
-      async load() { return this; }
+      constructor(
+        readonly family: string,
+        readonly data: ArrayBuffer,
+        readonly descriptors?: FontFaceDescriptors
+      ) {}
+      async load() {
+        return this;
+      }
     }
     const added = new Set<TestFace>();
     vi.stubGlobal('FontFace', TestFace);
     const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
     Object.defineProperty(document, 'fonts', { configurable: true, value: added });
     try {
-      await expect(importCustomFontFile(await makePackage(['regular', 'italic']))).rejects.toThrow('Expected regular');
+      await expect(importCustomFontFile(await makePackage(['regular', 'italic']))).rejects.toThrow(
+        'Expected regular'
+      );
       expect(await listCustomAssets('font')).toEqual([]);
-      const asset = await importCustomFontFile(await makePackage(['regular', 'bold', 'italic', 'bold-italic']));
-      expect((await listCustomAssets('font')).map((font) => font.name)).toEqual(['Inglobal Family']);
-      expect([...added].map(({ family, data, descriptors }) => [family, new Uint8Array(data)[0], descriptors])).toEqual([
+      const asset = await importCustomFontFile(
+        await makePackage(['regular', 'bold', 'italic', 'bold-italic'])
+      );
+      expect((await listCustomAssets('font')).map((font) => font.name)).toEqual([
+        'Inglobal Family',
+      ]);
+      expect(
+        [...added].map(({ family, data, descriptors }) => [
+          family,
+          new Uint8Array(data)[0],
+          descriptors,
+        ])
+      ).toEqual([
         ['Inglobal Family', 1, { weight: '400', style: 'normal', display: 'swap' }],
         ['Inglobal Family', 2, { weight: '700', style: 'normal', display: 'swap' }],
         ['Inglobal Family', 3, { weight: '400', style: 'italic', display: 'swap' }],
@@ -342,7 +380,9 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
       'min(760px, 65vw)'
     );
     expect(document.documentElement.style.getPropertyValue('--reader-line-height')).toBe('1.3');
-    expect(document.documentElement.style.getPropertyValue('--reader-paragraph-spacing')).toBe('0.20em');
+    expect(document.documentElement.style.getPropertyValue('--reader-paragraph-spacing')).toBe(
+      '0.20em'
+    );
     expect(document.documentElement.style.getPropertyValue('--reader-indent')).toBe('1em');
     expect(document.documentElement.style.getPropertyValue('--reader-text-align')).toBe('justify');
     expect(document.documentElement.style.getPropertyValue('--reader-margin-x')).toBe('12px');
@@ -467,9 +507,15 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(tokensCss).toContain('--reader-safe-left: env(safe-area-inset-left, 0px);');
     expect(tokensCss).toContain('--reader-safe-right: env(safe-area-inset-right, 0px);');
 
-    expect(appCss).toContain('calc(var(--bottom-bar-pad-y, 6px) + env(safe-area-inset-bottom, 0px))');
-    expect(appCss).toContain('calc(var(--bottom-bar-pad-x, 12px) + env(safe-area-inset-left, 0px))');
-    expect(appCss).toContain('calc(var(--bottom-bar-pad-x, 12px) + env(safe-area-inset-right, 0px))');
+    expect(appCss).toContain(
+      'calc(var(--bottom-bar-pad-y, 6px) + env(safe-area-inset-bottom, 0px))'
+    );
+    expect(appCss).toContain(
+      'calc(var(--bottom-bar-pad-x, 12px) + env(safe-area-inset-left, 0px))'
+    );
+    expect(appCss).toContain(
+      'calc(var(--bottom-bar-pad-x, 12px) + env(safe-area-inset-right, 0px))'
+    );
     expect(appCss).toContain('.reader-shell-fullscreen.reader-shell-extended');
     expect(appCss).toContain('--reader-safe-top: 0px;');
     expect(appCss).toContain('--reader-safe-bottom: 0px;');
@@ -485,7 +531,9 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(appCss).toContain('.main-content:not(.main-content-reader)');
     expect(appCss).toContain('overflow-x: clip;');
     expect(appCss).toMatch(/\.settings-columns\s*\{[^}]*touch-action:\s*pan-y;/s);
-    expect(appCss).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.main-content\s*\{[^}]*max-width:\s*100%;/);
+    expect(appCss).toMatch(
+      /@media\s*\(max-width:\s*767px\)[\s\S]*\.main-content\s*\{[^}]*max-width:\s*100%;/
+    );
 
     // Justified prose must not stretch spaces inside a link (a space in the
     // displayed URL text would otherwise expand across the whole line).

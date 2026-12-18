@@ -24,7 +24,11 @@ export interface ParseContext {
   zipCodepage?: ZipCodepage;
   pdfPassword?: string;
   /** Interactive encrypted-PDF prompt; resolves null when the user cancels. */
-  requestPdfPassword?: (incorrect: boolean, fileName: string, pathHash: string) => Promise<string | null>;
+  requestPdfPassword?: (
+    incorrect: boolean,
+    fileName: string,
+    pathHash: string
+  ) => Promise<string | null>;
   textEncoding?: string;
   textEncodingUpdatedAt?: number;
   textEncodingFingerprint?: string;
@@ -89,10 +93,14 @@ class ParserRegistry {
       return parser;
     }
     if (format === 'docx' || format === 'doc' || format === 'rtf' || format === 'pdf') {
-      const Parser = format === 'docx' ? (await import('./docxParser')).DocxParser
-        : format === 'doc' ? (await import('./docParser')).DocParser
-        : format === 'rtf' ? (await import('./rtfParser')).RtfParser
-        : (await import('./pdfParser')).PdfParser;
+      const Parser =
+        format === 'docx'
+          ? (await import('./docxParser')).DocxParser
+          : format === 'doc'
+            ? (await import('./docParser')).DocParser
+            : format === 'rtf'
+              ? (await import('./rtfParser')).RtfParser
+              : (await import('./pdfParser')).PdfParser;
       const parser = new Parser();
       this.register(parser);
       return parser;

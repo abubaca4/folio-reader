@@ -41,7 +41,11 @@ import {
   subscribeCustomAssetsChanged,
   useReaderSettings,
 } from './storage';
-import { applyReaderFontSizeTokens, applyReaderVisualTokens, resolveEffectiveThemeMode } from './styles/themePresets';
+import {
+  applyReaderFontSizeTokens,
+  applyReaderVisualTokens,
+  resolveEffectiveThemeMode,
+} from './styles/themePresets';
 import { configureCloudSyncEngine, subscribeSyncUpdated } from './sync';
 import type { ThemeMode } from './types/reader';
 
@@ -108,11 +112,7 @@ export interface AppProps {
   availableLocales?: readonly LocaleMeta[];
 }
 
-export function App({
-  needRefresh = false,
-  onReloadPwa,
-  availableLocales,
-}: AppProps) {
+export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppProps) {
   const { t, preference, setPreference } = useI18n();
   const [settings, updateSettings] = useReaderSettings();
   const [route, setRoute] = useState<AppRoute>(() =>
@@ -145,8 +145,9 @@ export function App({
   const locales = availableLocales ?? getRegisteredLocales();
   const useLanguageMenu = locales.length > 2;
   useOverlayBackHandler(useLanguageMenu && langMenuOpen, () => setLangMenuOpen(false));
-  const [systemDark, setSystemDark] = useState<boolean>(() =>
-    typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  const [systemDark, setSystemDark] = useState<boolean>(
+    () =>
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
   );
 
   const handleFullscreenChange = useCallback((nextFullscreen: boolean) => {
@@ -164,10 +165,7 @@ export function App({
           // Ignore fullscreen request errors on unsupported hosts.
         }
       }
-    } else if (
-      document.fullscreenElement &&
-      typeof document.exitFullscreen === 'function'
-    ) {
+    } else if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
       try {
         void Promise.resolve(document.exitFullscreen()).catch(() => {});
       } catch {
@@ -197,7 +195,7 @@ export function App({
     let active = true;
     void listBooks()
       .then((books) => {
-        if (active) setHasCachedBook(books.some(book => !book.cachedWithoutReading));
+        if (active) setHasCachedBook(books.some((book) => !book.cachedWithoutReading));
       })
       .catch(() => {
         if (active) setHasCachedBook(false);
@@ -298,7 +296,8 @@ export function App({
       Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files'));
 
     const isInsideWritableCloudDropzone = (e: DragEvent) =>
-      e.target instanceof Element && Boolean(e.target.closest('[data-cloud-writable-dropzone="true"]'));
+      e.target instanceof Element &&
+      Boolean(e.target.closest('[data-cloud-writable-dropzone="true"]'));
 
     const onDragEnter = (e: DragEvent) => {
       if (!isFileDrag(e)) return;
@@ -414,7 +413,10 @@ export function App({
           setCloudConfigNotice(t('library.onedriveConnected'));
         }
         if (store.getActiveSyncProvider()) void engine.syncIfStale(20_000);
-      } else if (oauthOutcome.providerType === 'dropbox' && oauthOutcome.error === 'account_mismatch') {
+      } else if (
+        oauthOutcome.providerType === 'dropbox' &&
+        oauthOutcome.error === 'account_mismatch'
+      ) {
         setCloudConfigNotice(t('library.dropboxAccountMismatch'));
       } else if (oauthOutcome.handled && !oauthOutcome.error) {
         if (oauthOutcome.appliedCloudConfigSubfolder) {
@@ -441,7 +443,7 @@ export function App({
 
       const startupRoute = await resolveStartupRoute(initialHash, async () => {
         const books = await listBooks();
-        return books.find(book => !book.cachedWithoutReading)?.pathHash;
+        return books.find((book) => !book.cachedWithoutReading)?.pathHash;
       });
       if (!active) return;
       if (window.location.hash.replace(/^#\/?/, '').trim()) return;
@@ -480,7 +482,8 @@ export function App({
   }, []);
 
   useLayoutEffect(() => {
-    const syncScrollRestoration = () => setScrollRestorationForRoute(parseHashRoute(window.location.hash));
+    const syncScrollRestoration = () =>
+      setScrollRestorationForRoute(parseHashRoute(window.location.hash));
     const onHashChange = () => {
       const nextRoute = parseHashRoute(window.location.hash);
       setScrollRestorationForRoute(nextRoute);
@@ -532,8 +535,7 @@ export function App({
         : 'light'
       : resolveEffectiveThemeMode(settings.themeMode);
 
-  const activeProfile =
-    resolvedTheme === 'dark' ? settings.darkProfile : settings.lightProfile;
+  const activeProfile = resolvedTheme === 'dark' ? settings.darkProfile : settings.lightProfile;
 
   useLayoutEffect(() => {
     const applySizes = () => applyReaderFontSizeTokens(settings);
@@ -593,11 +595,11 @@ export function App({
   const activeLangShortLabel =
     preference === 'auto'
       ? t('language.auto')
-      : activeLocaleMeta?.shortCode ?? String(preference).toUpperCase();
+      : (activeLocaleMeta?.shortCode ?? String(preference).toUpperCase());
   const activeLangFullName =
     preference === 'auto'
       ? t('language.auto')
-      : activeLocaleMeta?.nativeName ?? String(preference).toUpperCase();
+      : (activeLocaleMeta?.nativeName ?? String(preference).toUpperCase());
 
   const handleTopbarTouchStart = (e: TouchEvent) => {
     if (e.touches.length !== 1) {
@@ -635,7 +637,9 @@ export function App({
         </div>
       )}
 
-      <main class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''} ${isReaderRoute && isReaderFullscreen && settings.extendedReadingArea ? 'main-content-extended' : ''}`}>
+      <main
+        class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''} ${isReaderRoute && isReaderFullscreen && settings.extendedReadingArea ? 'main-content-extended' : ''}`}
+      >
         {cloudConfigNotice && (
           <div class="pwa-banner" role="status" data-testid="cloud-config-toast">
             <span>{cloudConfigNotice}</span>
@@ -699,7 +703,12 @@ export function App({
       )}
 
       {globalArchiveChoice && (
-        <div class="modal-backdrop" role="dialog" aria-modal="true" data-testid="global-archive-picker">
+        <div
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          data-testid="global-archive-picker"
+        >
           <div class="modal-card modal-card-wide card">
             <h3 style={{ marginTop: 0 }}>
               {t('library.archiveMultiTitle', { name: globalArchiveChoice.archiveName })}
@@ -718,11 +727,7 @@ export function App({
                 </li>
               ))}
             </ul>
-            <button
-              type="button"
-              class="nav-btn"
-              onClick={() => setGlobalArchiveChoice(null)}
-            >
+            <button type="button" class="nav-btn" onClick={() => setGlobalArchiveChoice(null)}>
               {t('library.cancelArchive')}
             </button>
           </div>

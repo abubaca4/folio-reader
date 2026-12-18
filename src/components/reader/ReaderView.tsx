@@ -21,7 +21,11 @@ import {
 } from '@/components/icons';
 import { getRegisteredLocales, type LanguagePreference, useI18n } from '@/i18n';
 import { BookParseError } from '@/parsers/bookParseError';
-import { ensureLatestParserVersion, needsParserRefresh, translateTextState } from '@/parsers/parserClient';
+import {
+  ensureLatestParserVersion,
+  needsParserRefresh,
+  translateTextState,
+} from '@/parsers/parserClient';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
 import {
@@ -54,11 +58,7 @@ import {
   updateDeviceSettings,
   useReaderSettings,
 } from '@/storage';
-import {
-  getCloudSyncEngine,
-  resolveStateConflict,
-  upsertLocalProgressIndexForBook,
-} from '@/sync';
+import { getCloudSyncEngine, resolveStateConflict, upsertLocalProgressIndexForBook } from '@/sync';
 import { mergeBookmarks, samePosition } from '@/sync/conflictResolution';
 import { getFolioDB } from '@/storage/db';
 import { getReaderViewportWidth, resolveReaderFontSizes } from '@/styles/themePresets';
@@ -90,7 +90,7 @@ import { ChapterTickProgressBar, ReaderStatusBar } from './ReaderBars';
 import { SearchModal } from './SearchModal';
 import { TocModal } from './TocModal';
 
-const PdfView = lazyView(() => import('./PdfView').then(module => module.PdfView));
+const PdfView = lazyView(() => import('./PdfView').then((module) => module.PdfView));
 
 export const DESKTOP_EXIT_GUTTER_MIN_PX = 190;
 
@@ -133,12 +133,12 @@ export interface ReaderViewProps {
   remoteStateCandidate?: BookStateRecord | null;
 }
 
-function getAnchorSignature(anchor?: Pick<ReadingAnchor, 'chapterIndex' | 'blockIndex' | 'charOffset'>): string | null {
+function getAnchorSignature(
+  anchor?: Pick<ReadingAnchor, 'chapterIndex' | 'blockIndex' | 'charOffset'>
+): string | null {
   if (!anchor) return null;
   return `${anchor.chapterIndex}:${anchor.blockIndex}:${anchor.charOffset}`;
 }
-
-
 
 function findTocTitle(items: TocItem[], targetIndex: number): string | undefined {
   for (const item of items) {
@@ -174,10 +174,11 @@ export function ReaderView({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const changeBodySize = (update: (size: number) => number) => updateDeviceSettings((prev) => {
-    const { key, size, min, max } = resolveReaderFontSizes(prev).body;
-    return { ...prev, [key]: Math.max(min, Math.min(max, update(size))) };
-  });
+  const changeBodySize = (update: (size: number) => number) =>
+    updateDeviceSettings((prev) => {
+      const { key, size, min, max } = resolveReaderFontSizes(prev).body;
+      return { ...prev, [key]: Math.max(min, Math.min(max, update(size))) };
+    });
   const [book, setBook] = useState<BookMetadata | null>(null);
   const [encodingRevision, setEncodingRevision] = useState(0);
   const [metricsChapters, setMetricsChapters] = useState<ChapterRecord[] | undefined>(undefined);
@@ -195,9 +196,11 @@ export function ReaderView({
   const targetRevisionRef = useRef(0);
   const [continuousBaseChapter, setContinuousBaseChapter] = useState(0);
 
-  const [turnRequest, setTurnRequest] = useState<{ direction: 'prev' | 'next'; seq: number; lines?: number } | null>(
-    null
-  );
+  const [turnRequest, setTurnRequest] = useState<{
+    direction: 'prev' | 'next';
+    seq: number;
+    lines?: number;
+  } | null>(null);
   const turnSeqRef = useRef(0);
 
   const [location, setLocation] = useState<ReaderLocationUpdate | null>(null);
@@ -208,15 +211,25 @@ export function ReaderView({
 
   const [showDrawer, setShowDrawer] = useState(false);
   const [showNavigation, setShowNavigation] = useState(false);
-  const [bookmarkRemoval, setBookmarkRemoval] = useState<{ id: string; label: string; pathHash: string } | null>(null);
+  const [bookmarkRemoval, setBookmarkRemoval] = useState<{
+    id: string;
+    label: string;
+    pathHash: string;
+  } | null>(null);
   const isPlainText = book?.format === 'txt';
   const fixedPages = !!book && isFixedPageFormat(book.format);
-  const noSections = isPlainText || (!!book && !book.toc.length && ['doc', 'docx', 'rtf'].includes(book.format));
+  const noSections =
+    isPlainText || (!!book && !book.toc.length && ['doc', 'docx', 'rtf'].includes(book.format));
   const firstTocItem = book?.toc[0];
-  const hasToc = !!book && (fixedPages ? book.toc.length > 0 : !noSections && (
-    book.chapterCount > 1 || book.toc.length > 1 || !!firstTocItem?.children.length ||
-    (book.format !== 'fb2' && !!firstTocItem?.anchorId)
-  ));
+  const hasToc =
+    !!book &&
+    (fixedPages
+      ? book.toc.length > 0
+      : !noSections &&
+        (book.chapterCount > 1 ||
+          book.toc.length > 1 ||
+          !!firstTocItem?.children.length ||
+          (book.format !== 'fb2' && !!firstTocItem?.anchorId)));
   const [showSearch, setShowSearch] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
@@ -241,14 +254,16 @@ export function ReaderView({
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(
     () => getCloudSyncEngine()?.getStatus().lastSyncAt ?? null
   );
-  const [hasCloudSync, setHasCloudSync] = useState<boolean>(
-    () => Boolean(getConnectionStore().getActiveSyncProvider())
+  const [hasCloudSync, setHasCloudSync] = useState<boolean>(() =>
+    Boolean(getConnectionStore().getActiveSyncProvider())
   );
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | undefined>(undefined);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => isTouchOrMobileViewport());
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    isTouchOrMobileViewport()
+  );
   const [desktopExitCompact, setDesktopExitCompact] = useState<boolean>(false);
 
   const articleFrameRef = useRef<HTMLDivElement>(null);
@@ -396,7 +411,13 @@ export function ReaderView({
   useLayoutEffect(() => {
     if (!isMobileCollapsible) return;
     resetMobileChromeOffset();
-  }, [isFullscreen, isMobileCollapsible, chapterIndex, navTarget.revision, resetMobileChromeOffset]);
+  }, [
+    isFullscreen,
+    isMobileCollapsible,
+    chapterIndex,
+    navTarget.revision,
+    resetMobileChromeOffset,
+  ]);
 
   const handleScrollChromeDelta = useCallback(
     (deltaY: number, scrollTop: number) => {
@@ -487,7 +508,7 @@ export function ReaderView({
       };
       const write = getFolioDB().then(async (db) => {
         const tx = db.transaction(['states', 'books'], 'readwrite');
-        if (!await tx.objectStore('books').get(activeBook.pathHash)) return;
+        if (!(await tx.objectStore('books').get(activeBook.pathHash))) return;
         const current = await tx.objectStore('states').get(activeBook.pathHash);
         if (current) {
           Object.assign(nextState, mergeBookmarks(current, nextState));
@@ -543,7 +564,7 @@ export function ReaderView({
           meta = await getBookMetadata(pathHash);
         } else {
           const all = await listBooks();
-          meta = all.find(book => !book.cachedWithoutReading);
+          meta = all.find((book) => !book.cachedWithoutReading);
         }
         if (!active) return;
         if (!meta) {
@@ -554,7 +575,9 @@ export function ReaderView({
 
         if (needsParserRefresh(meta)) {
           const name = meta.fileName;
-          meta = await ensureLatestParserVersion(meta).catch((err: unknown) => { throw new BookParseError(name, err); });
+          meta = await ensureLatestParserVersion(meta).catch((err: unknown) => {
+            throw new BookParseError(name, err);
+          });
           if (!active) return;
         }
 
@@ -566,7 +589,8 @@ export function ReaderView({
         ]);
         if (!active) return;
 
-        const savedState = storedState && (await translateTextState(meta, storedState) ?? storedState);
+        const savedState =
+          storedState && ((await translateTextState(meta, storedState)) ?? storedState);
         if (!active) return;
         setMetricsChapters(legacyChapters);
         bookmarkTombstonesRef.current = savedState?.bookmarkTombstones;
@@ -605,7 +629,6 @@ export function ReaderView({
 
         const syncEngine = getCloudSyncEngine();
         if (syncEngine) {
-
           void syncEngine.pullOpenedBookState(meta, baseUpdatedAt);
           void syncEngine.checkRemoteBookUpdate(meta).catch((err: unknown) => {
             if (active && err instanceof BookParseError) {
@@ -616,7 +639,11 @@ export function ReaderView({
       } catch (err) {
         if (active) {
           setBook(null);
-          setErrorMsg(err instanceof BookParseError ? t('library.unreadableBook', { name: err.fileName }) : String(err));
+          setErrorMsg(
+            err instanceof BookParseError
+              ? t('library.unreadableBook', { name: err.fileName })
+              : String(err)
+          );
           setLoading(false);
         }
       }
@@ -639,8 +666,11 @@ export function ReaderView({
     // Switching views can reuse the same chapter. Inserting a loading row
     // above it during alignment moves the target by the height of that row.
     // A replaced edition gets a new book object even at the same path.
-    if (isFixedPageFormat(book.format) || settings.readingMode === 'continuous-scroll' ||
-        (loadedChapterBookRef.current === book && chapter?.chapterIndex === chapterIndex)) {
+    if (
+      isFixedPageFormat(book.format) ||
+      settings.readingMode === 'continuous-scroll' ||
+      (loadedChapterBookRef.current === book && chapter?.chapterIndex === chapterIndex)
+    ) {
       setLoading(false);
       return;
     }
@@ -699,14 +729,21 @@ export function ReaderView({
   const handleLocationChange = useCallback(
     (loc: ReaderLocationUpdate) => {
       if (book?.format === 'txt') {
-        loc = { ...loc, anchor: {
-          ...loc.anchor, textEncoding: book.textEncoding,
-          textOffset: (metrics.cumulativeStarts[loc.chapterIndex] ?? 0) + loc.anchor.charOffset,
-        } };
+        loc = {
+          ...loc,
+          anchor: {
+            ...loc.anchor,
+            textEncoding: book.textEncoding,
+            textOffset: (metrics.cumulativeStarts[loc.chapterIndex] ?? 0) + loc.anchor.charOffset,
+          },
+        };
       }
       locationRef.current = loc;
       setLocation(loc);
-      if (loc.chapterIndex !== chapterIndexRef.current && settings.readingMode === 'continuous-scroll') {
+      if (
+        loc.chapterIndex !== chapterIndexRef.current &&
+        settings.readingMode === 'continuous-scroll'
+      ) {
         setChapterIndex(loc.chapterIndex);
       }
 
@@ -737,7 +774,9 @@ export function ReaderView({
         saveTimerRef.current = null;
         // Only a rendered location can schedule a chapter flush. The debounce
         // gives the destination time to settle before its anchor is queued.
-        const flushChapter = chapterFlushPendingRef.current ? locationRef.current?.anchor?.chapterIndex : undefined;
+        const flushChapter = chapterFlushPendingRef.current
+          ? locationRef.current?.anchor?.chapterIndex
+          : undefined;
         const write = persistBookStateNow();
         if (flushChapter === undefined) {
           void write;
@@ -746,7 +785,10 @@ export function ReaderView({
         chapterFlushPendingRef.current = false;
         const activePath = bookRef.current?.pathHash;
         void write.then(() => {
-          if (flushChapter === settledChapterRef.current && activePath === bookRef.current?.pathHash) {
+          if (
+            flushChapter === settledChapterRef.current &&
+            activePath === bookRef.current?.pathHash
+          ) {
             return getCloudSyncEngine()?.flushIfDirtyThrottled(30_000);
           }
         });
@@ -783,14 +825,19 @@ export function ReaderView({
   const applyReaderState = useCallback(
     (remote: BookStateRecord, previous?: BookStateRecord) => {
       if (!book) return;
-      const movedDuringSync = unsavedPosition.current && (!previous || localUpdatedAtRef.current > previous.updatedAt);
+      const movedDuringSync =
+        unsavedPosition.current && (!previous || localUpdatedAtRef.current > previous.updatedAt);
       const marks = movedDuringSync
-        ? mergeBookmarks({ bookmarks: bookmarksRef.current, bookmarkTombstones: bookmarkTombstonesRef.current }, remote)
+        ? mergeBookmarks(
+            { bookmarks: bookmarksRef.current, bookmarkTombstones: bookmarkTombstonesRef.current },
+            remote
+          )
         : remote;
       bookmarkTombstonesRef.current = marks.bookmarkTombstones;
       bookmarksRef.current = marks.bookmarks ?? [];
       setBookmarks(bookmarksRef.current);
-      sessionBaseUpdatedAtRef.current = getCloudSyncEngine()?.getSessionBaseUpdatedAt(book.pathHash) ?? remote.updatedAt;
+      sessionBaseUpdatedAtRef.current =
+        getCloudSyncEngine()?.getSessionBaseUpdatedAt(book.pathHash) ?? remote.updatedAt;
       // A turn made during upload may still be waiting for the local save debounce.
       if (movedDuringSync) return;
       localUpdatedAtRef.current = remote.updatedAt;
@@ -805,7 +852,11 @@ export function ReaderView({
         navigateToTarget(idx, { kind: 'anchor', anchor: remote.anchor }, false);
       } else {
         const loc = globalPercentToLocation(metrics, remote.percent);
-        navigateToTarget(loc.chapterIndex, { kind: 'fraction', fraction: loc.chapterFraction }, false);
+        navigateToTarget(
+          loc.chapterIndex,
+          { kind: 'fraction', fraction: loc.chapterFraction },
+          false
+        );
       }
     },
     [book, metrics, navigateToTarget]
@@ -816,12 +867,17 @@ export function ReaderView({
       const translated = book && translateTextState(book, remote);
       if (!translated) return applyReaderState(remote, previous);
       const startedAt = localUpdatedAtRef.current;
-      void translated.then(state => {
-        if (bookRef.current === book && localUpdatedAtRef.current === startedAt) applyReaderState(state, previous);
-      }).catch(() => {
-        if (bookRef.current === book && localUpdatedAtRef.current === startedAt) applyReaderState(remote, previous);
-      });
-    }, [book, applyReaderState]
+      void translated
+        .then((state) => {
+          if (bookRef.current === book && localUpdatedAtRef.current === startedAt)
+            applyReaderState(state, previous);
+        })
+        .catch(() => {
+          if (bookRef.current === book && localUpdatedAtRef.current === startedAt)
+            applyReaderState(remote, previous);
+        });
+    },
+    [book, applyReaderState]
   );
 
   useEffect(() => {
@@ -900,8 +956,12 @@ export function ReaderView({
         setBook(updatedMeta);
         const anchor = updatedState?.anchor;
         if (anchor) {
-          navigateToTarget(resolveChapterIndexForAnchor(updatedMeta, anchor),
-            { kind: 'anchor', anchor }, false, updatedMeta);
+          navigateToTarget(
+            resolveChapterIndexForAnchor(updatedMeta, anchor),
+            { kind: 'anchor', anchor },
+            false,
+            updatedMeta
+          );
         } else if (isFixedPageFormat(updatedMeta.format)) {
           navigateToTarget(chapterIndexRef.current, { kind: 'start' }, false, updatedMeta);
         }
@@ -915,11 +975,7 @@ export function ReaderView({
 
   const handleRequestChapter = useCallback(
     (targetIdx: number, targetEnd: boolean) => {
-      navigateToTarget(
-        targetIdx,
-        { kind: targetEnd ? 'end' : 'start' },
-        false
-      );
+      navigateToTarget(targetIdx, { kind: targetEnd ? 'end' : 'start' }, false);
     },
     [navigateToTarget]
   );
@@ -935,7 +991,7 @@ export function ReaderView({
   const handleOpenFootnote = useCallback(
     async (rawId: string) => {
       if (!book) return;
-      const hashFrag = rawId.includes('#') ? rawId.split('#')[1] ?? rawId : rawId;
+      const hashFrag = rawId.includes('#') ? (rawId.split('#')[1] ?? rawId) : rawId;
       const record =
         (await getFootnote(book.pathHash, rawId)) ??
         (await getFootnote(book.pathHash, hashFrag)) ??
@@ -962,7 +1018,8 @@ export function ReaderView({
       id: crypto.randomUUID(),
       label: isPlainText
         ? book.title
-        : loc.chapterTitle || t('reader.chapterOf', { current: loc.chapterIndex + 1, total: book.chapterCount }),
+        : loc.chapterTitle ||
+          t('reader.chapterOf', { current: loc.chapterIndex + 1, total: book.chapterCount }),
       anchor: loc.anchor,
       createdAt: Date.now(),
     };
@@ -977,7 +1034,7 @@ export function ReaderView({
 
   const handleDeleteBookmark = useCallback(
     (bmId: string) => {
-      if (!bookmarksRef.current.some(bookmark => bookmark.id === bmId)) return;
+      if (!bookmarksRef.current.some((bookmark) => bookmark.id === bmId)) return;
       bookmarkTombstonesRef.current = { ...bookmarkTombstonesRef.current, [bmId]: Date.now() };
       const next = bookmarksRef.current.filter((b) => b.id !== bmId);
       bookmarksRef.current = next;
@@ -1010,9 +1067,11 @@ export function ReaderView({
         const res = await syncEngine.syncNow({ forcePull: true, fullPush: true });
         if (res.outcome === 'synced') {
           if (res.lastSyncAt) setLastSyncAt(res.lastSyncAt);
-          showToast(res.failedBookUpdates
-            ? t('reader.bookUpdatesPending', { count: res.failedBookUpdates })
-            : t('reader.syncCompletedCloud'));
+          showToast(
+            res.failedBookUpdates
+              ? t('reader.bookUpdatesPending', { count: res.failedBookUpdates })
+              : t('reader.syncCompletedCloud')
+          );
         } else if (res.outcome === 'unauthenticated') {
           showToast(t('library.cloudNotConnectedError'));
         } else if (res.outcome === 'error') {
@@ -1048,14 +1107,17 @@ export function ReaderView({
     [book, chapterIndex, settings.readingMode, updateSettings]
   );
 
-  const requestPageTurn = useCallback((direction: 'prev' | 'next', lines?: number) => {
-    if (fixedPages) {
-      navigateToTarget(chapterIndex + (direction === 'next' ? 1 : -1), { kind: 'start' }, false);
-      return;
-    }
-    turnSeqRef.current += 1;
-    setTurnRequest({ direction, seq: turnSeqRef.current, lines });
-  }, [fixedPages, chapterIndex, navigateToTarget]);
+  const requestPageTurn = useCallback(
+    (direction: 'prev' | 'next', lines?: number) => {
+      if (fixedPages) {
+        navigateToTarget(chapterIndex + (direction === 'next' ? 1 : -1), { kind: 'start' }, false);
+        return;
+      }
+      turnSeqRef.current += 1;
+      setTurnRequest({ direction, seq: turnSeqRef.current, lines });
+    },
+    [fixedPages, chapterIndex, navigateToTarget]
+  );
 
   const handleTapZone = useCallback(
     (zone: TapZoneKey) => {
@@ -1126,7 +1188,11 @@ export function ReaderView({
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (!isFixedPageFormat(book.format) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      if (
+        !isFixedPageFormat(book.format) &&
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 'f'
+      ) {
         e.preventDefault();
         setShowSearch(true);
         return;
@@ -1144,7 +1210,11 @@ export function ReaderView({
       }
 
       if (anyModalOpen || inTextInput) return;
-      if (isFixedPageFormat(book.format) && (e.ctrlKey || e.metaKey || (e.key === ' ' && target?.tagName === 'BUTTON'))) return;
+      if (
+        isFixedPageFormat(book.format) &&
+        (e.ctrlKey || e.metaKey || (e.key === ' ' && target?.tagName === 'BUTTON'))
+      )
+        return;
 
       if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
@@ -1152,7 +1222,11 @@ export function ReaderView({
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         requestPageTurn('prev');
-      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !isFixedPageFormat(book.format) && settings.readingMode === 'paginated') {
+      } else if (
+        (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+        !isFixedPageFormat(book.format) &&
+        settings.readingMode === 'paginated'
+      ) {
         // One-line step in paginated mode; native scrolling in scroll modes.
         e.preventDefault();
         requestPageTurn(e.key === 'ArrowDown' ? 'next' : 'prev', 1);
@@ -1190,7 +1264,13 @@ export function ReaderView({
     return (
       <section class="card" data-testid="reader-view">
         <h1>{t('nav.reader')}</h1>
-        {errorMsg ? <div role="alert" class="error-banner">{errorMsg}</div> : <p>{t('reader.noBookSelected')}</p>}
+        {errorMsg ? (
+          <div role="alert" class="error-banner">
+            {errorMsg}
+          </div>
+        ) : (
+          <p>{t('reader.noBookSelected')}</p>
+        )}
         <button type="button" class="primary-btn" onClick={() => navigateTo({ name: 'library' })}>
           {t('reader.backToLibrary')}
         </button>
@@ -1208,15 +1288,22 @@ export function ReaderView({
     location?.chapterTitle ||
     chapter?.title ||
     (book ? findTocTitle(book.toc, chapterIndex) : undefined) ||
-    t('reader.chapterOf', { current: chapterIndex + 1, total: Math.max(1, book?.chapterCount ?? 1) });
+    t('reader.chapterOf', {
+      current: chapterIndex + 1,
+      total: Math.max(1, book?.chapterCount ?? 1),
+    });
 
-  const headerIndicator = noSections || fixedPages
-    ? `[${getVirtualPageNumber(metrics, currentPercent)}/${metrics.totalVirtualPages}] ${book.title}`
-    : settings.readingMode === 'paginated' && location
-      ? `[${location.pageInChapter}/${location.totalPagesInChapter}] ${currentChapterTitle}`
-      : `[${chapterIndex + 1}/${Math.max(1, book?.chapterCount ?? 1)}] ${currentChapterTitle}`;
+  const headerIndicator =
+    noSections || fixedPages
+      ? `[${getVirtualPageNumber(metrics, currentPercent)}/${metrics.totalVirtualPages}] ${book.title}`
+      : settings.readingMode === 'paginated' && location
+        ? `[${location.pageInChapter}/${location.totalPagesInChapter}] ${currentChapterTitle}`
+        : `[${chapterIndex + 1}/${Math.max(1, book?.chapterCount ?? 1)}] ${currentChapterTitle}`;
 
-  const jumpToLocation = ({ chapterIndex: idx, chapterFraction: fraction }: ReturnType<typeof globalPercentToLocation>) => {
+  const jumpToLocation = ({
+    chapterIndex: idx,
+    chapterFraction: fraction,
+  }: ReturnType<typeof globalPercentToLocation>) => {
     pendingJumpChapter.current = idx;
     if (!isPlainText) {
       navigateToTarget(idx, { kind: 'fraction', fraction });
@@ -1270,8 +1357,7 @@ export function ReaderView({
   ].join('|');
 
   const hasFullscreenTapZone =
-    settings.enableTapZones &&
-    Object.values(settings.tapZones).includes('toggleChrome');
+    settings.enableTapZones && Object.values(settings.tapZones).includes('toggleChrome');
   const showFullscreenButton = fixedPages || !(isMobileViewport && hasFullscreenTapZone);
   const showExitFullscreenButton = isFullscreen && showFullscreenButton;
 
@@ -1299,19 +1385,28 @@ export function ReaderView({
         </button>
       )}
 
-      <div ref={articleFrameRef} class="reader-article-frame" data-format={book?.format} onClickCapture={event => {
-        if (book?.format !== 'docx' || !(event.target instanceof Element)) return;
-        const link = event.target.closest<HTMLAnchorElement>('a[data-docx-chapter]');
-        if (!link) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const index = Number(link.dataset.docxChapter);
-        if (Number.isInteger(index) && index >= 0 && index < book.chapterCount) {
-          navigateToTarget(index, { kind: 'fragment', anchorId: link.hash.slice(1) });
-        }
-      }}>
+      <div
+        ref={articleFrameRef}
+        class="reader-article-frame"
+        data-format={book?.format}
+        onClickCapture={(event) => {
+          if (book?.format !== 'docx' || !(event.target instanceof Element)) return;
+          const link = event.target.closest<HTMLAnchorElement>('a[data-docx-chapter]');
+          if (!link) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const index = Number(link.dataset.docxChapter);
+          if (Number.isInteger(index) && index >= 0 && index < book.chapterCount) {
+            navigateToTarget(index, { kind: 'fragment', anchorId: link.hash.slice(1) });
+          }
+        }}
+      >
         {book && (!isFullscreen || settings.showHeaderInFullscreen) && (
-          <div ref={compactHeaderRef} class="reader-compact-header" data-testid="reader-compact-header">
+          <div
+            ref={compactHeaderRef}
+            class="reader-compact-header"
+            data-testid="reader-compact-header"
+          >
             <span class="reader-compact-header-text">{headerIndicator}</span>
           </div>
         )}
@@ -1334,58 +1429,81 @@ export function ReaderView({
           </div>
         )}
 
-        {loading && <p class="reader-loading-state">{t(isPlainText ? 'reader.loadingText' : 'reader.loadingChapter')}</p>}
+        {loading && (
+          <p class="reader-loading-state">
+            {t(isPlainText ? 'reader.loadingText' : 'reader.loadingChapter')}
+          </p>
+        )}
         {errorMsg && <div class="error-banner">{errorMsg}</div>}
 
         {book && !errorMsg && fixedPages && (
-          <PdfView key={[book.pathHash, book.opfsKey, book.contentHash, book.providerHash, book.addedAt].join(':')}
-            book={book} index={chapterIndex}
-            onPage={index => navigateToTarget(index, { kind: 'start' }, false)}
-            onLocationChange={handleLocationChange} />
-        )}
-
-        {book && !fixedPages && !errorMsg && settings.readingMode === 'paginated' && chapter && chapter.chapterIndex === chapterIndex && (
-          <PaginatedView
+          <PdfView
+            key={[
+              book.pathHash,
+              book.opfsKey,
+              book.contentHash,
+              book.providerHash,
+              book.addedAt,
+            ].join(':')}
             book={book}
-            chapter={chapter}
-            metrics={metrics}
-            animation={settings.pageTurnAnimation}
-            fontSize={fontSizes.body.size}
-            layoutSignature={layoutSignature}
-            initialTarget={navTarget}
-            turnRequest={turnRequest}
-            enableTapZones={settings.enableTapZones}
-            enableSwipe={settings.enableSwipe}
-            enablePinchZoom={settings.enablePinchZoom}
-            onRequestChapter={handleRequestChapter}
+            index={chapterIndex}
+            onPage={(index) => navigateToTarget(index, { kind: 'start' }, false)}
             onLocationChange={handleLocationChange}
-            onOpenFootnote={(id) => void handleOpenFootnote(id)}
-            onTapZone={handleTapZone}
-            onFontSizeChange={(nextSize) => changeBodySize(() => nextSize)}
-            anchorCaptureRef={anchorCaptureRef}
           />
         )}
 
-        {book && !fixedPages && !errorMsg && settings.readingMode === 'chapter-scroll' && chapter && chapter.chapterIndex === chapterIndex && (
-          <ChapterScrollView
-            book={book}
-            chapter={chapter}
-            metrics={metrics}
-            fontSize={fontSizes.body.size}
-            animation={settings.pageTurnAnimation}
-            enableTapZones={settings.enableTapZones}
-            initialTarget={navTarget}
-            turnRequest={turnRequest}
-            onRequestChapter={handleRequestChapter}
-            onLocationChange={handleLocationChange}
-            onOpenFootnote={(id) => void handleOpenFootnote(id)}
-            onTapZone={handleTapZone}
-            anchorCaptureRef={anchorCaptureRef}
-            onScrollDelta={handleScrollChromeDelta}
-            getTopChromeInset={getTopChromeInset}
-            getBottomChromeInset={getBottomChromeInset}
-          />
-        )}
+        {book &&
+          !fixedPages &&
+          !errorMsg &&
+          settings.readingMode === 'paginated' &&
+          chapter &&
+          chapter.chapterIndex === chapterIndex && (
+            <PaginatedView
+              book={book}
+              chapter={chapter}
+              metrics={metrics}
+              animation={settings.pageTurnAnimation}
+              fontSize={fontSizes.body.size}
+              layoutSignature={layoutSignature}
+              initialTarget={navTarget}
+              turnRequest={turnRequest}
+              enableTapZones={settings.enableTapZones}
+              enableSwipe={settings.enableSwipe}
+              enablePinchZoom={settings.enablePinchZoom}
+              onRequestChapter={handleRequestChapter}
+              onLocationChange={handleLocationChange}
+              onOpenFootnote={(id) => void handleOpenFootnote(id)}
+              onTapZone={handleTapZone}
+              onFontSizeChange={(nextSize) => changeBodySize(() => nextSize)}
+              anchorCaptureRef={anchorCaptureRef}
+            />
+          )}
+
+        {book &&
+          !fixedPages &&
+          !errorMsg &&
+          settings.readingMode === 'chapter-scroll' &&
+          chapter &&
+          chapter.chapterIndex === chapterIndex && (
+            <ChapterScrollView
+              book={book}
+              chapter={chapter}
+              metrics={metrics}
+              fontSize={fontSizes.body.size}
+              animation={settings.pageTurnAnimation}
+              enableTapZones={settings.enableTapZones}
+              initialTarget={navTarget}
+              turnRequest={turnRequest}
+              onRequestChapter={handleRequestChapter}
+              onLocationChange={handleLocationChange}
+              onOpenFootnote={(id) => void handleOpenFootnote(id)}
+              onTapZone={handleTapZone}
+              anchorCaptureRef={anchorCaptureRef}
+              onScrollDelta={handleScrollChromeDelta}
+              getTopChromeInset={getTopChromeInset}
+              getBottomChromeInset={getBottomChromeInset}
+            />
+          )}
 
         {book && !fixedPages && !errorMsg && settings.readingMode === 'continuous-scroll' && (
           <ContinuousScrollView
@@ -1416,7 +1534,11 @@ export function ReaderView({
               globalPercent={currentPercent}
               showTicks={!noSections && !fixedPages}
               onClick={() => setShowJump(true)}
-              onSeek={isMobileViewport ? undefined : (pct) => jumpToLocation(globalPercentToLocation(metrics, pct))}
+              onSeek={
+                isMobileViewport
+                  ? undefined
+                  : (pct) => jumpToLocation(globalPercentToLocation(metrics, pct))
+              }
             />
           )}
 
@@ -1543,20 +1665,22 @@ export function ReaderView({
                     <span class="bottom-bar-label">{t('reader.tocShort')}</span>
                   </button>
                 )}
-                {!fixedPages && <button
-                  type="button"
-                  class="nav-btn bar-icon-btn"
-                  data-testid="reader-search-btn"
-                  aria-label={t('reader.searchTitle')}
-                  title={t('reader.searchTitle')}
-                  onClick={(e) => {
-                    (e.currentTarget as HTMLButtonElement).blur();
-                    setShowSearch(true);
-                  }}
-                >
-                  <SearchIcon className="bar-icon" />
-                  <span class="bottom-bar-label">{t('reader.searchShort')}</span>
-                </button>}
+                {!fixedPages && (
+                  <button
+                    type="button"
+                    class="nav-btn bar-icon-btn"
+                    data-testid="reader-search-btn"
+                    aria-label={t('reader.searchTitle')}
+                    title={t('reader.searchTitle')}
+                    onClick={(e) => {
+                      (e.currentTarget as HTMLButtonElement).blur();
+                      setShowSearch(true);
+                    }}
+                  >
+                    <SearchIcon className="bar-icon" />
+                    <span class="bottom-bar-label">{t('reader.searchShort')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   class={`nav-btn bar-icon-btn ${activeBookmark ? 'nav-btn-active' : ''}`}
@@ -1635,27 +1759,31 @@ export function ReaderView({
 
               <hr class="drawer-divider" />
 
-              {!fixedPages && <label class="drawer-control-row">
-                <span class="drawer-control-label">
-                  <ReadingModeIcon className="bar-icon" />
-                  <span>{t('reader.modeLabel')}</span>
-                </span>
-                <select
-                  id="reading-mode-select"
-                  class="select-control"
-                  data-testid="reading-mode-select"
-                  value={settings.readingMode}
-                  onChange={(e) => {
-                    const el = e.currentTarget as HTMLSelectElement;
-                    el.blur();
-                    handleModeSwitch(el.value as ReadingMode);
-                  }}
-                >
-                  <option value="paginated">{t('reader.modePaginated')}</option>
-                  <option value="chapter-scroll">{t(isPlainText ? 'reader.modeTextScroll' : 'reader.modeChapterScroll')}</option>
-                  <option value="continuous-scroll">{t('reader.modeContinuousScroll')}</option>
-                </select>
-              </label>}
+              {!fixedPages && (
+                <label class="drawer-control-row">
+                  <span class="drawer-control-label">
+                    <ReadingModeIcon className="bar-icon" />
+                    <span>{t('reader.modeLabel')}</span>
+                  </span>
+                  <select
+                    id="reading-mode-select"
+                    class="select-control"
+                    data-testid="reading-mode-select"
+                    value={settings.readingMode}
+                    onChange={(e) => {
+                      const el = e.currentTarget as HTMLSelectElement;
+                      el.blur();
+                      handleModeSwitch(el.value as ReadingMode);
+                    }}
+                  >
+                    <option value="paginated">{t('reader.modePaginated')}</option>
+                    <option value="chapter-scroll">
+                      {t(isPlainText ? 'reader.modeTextScroll' : 'reader.modeChapterScroll')}
+                    </option>
+                    <option value="continuous-scroll">{t('reader.modeContinuousScroll')}</option>
+                  </select>
+                </label>
+              )}
 
               {!fixedPages && settings.readingMode === 'paginated' && (
                 <label class="drawer-control-row">
@@ -1739,32 +1867,36 @@ export function ReaderView({
                 </div>
               )}
 
-              {!fixedPages && <div class="drawer-inline-row">
-                <span class="drawer-control-label">
-                  <FontSizeIcon className="bar-icon" />
-                  <span>{t('reader.fontSizeLabel')}: {fontSizes.body.size}px</span>
-                </span>
-                <div class="search-nav-btns">
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    data-testid="drawer-font-dec-btn"
-                    disabled={fontSizes.body.size <= fontSizes.body.min}
-                    onClick={() => changeBodySize((size) => size - 1)}
-                  >
-                    A-
-                  </button>
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    data-testid="drawer-font-inc-btn"
-                    disabled={fontSizes.body.size >= fontSizes.body.max}
-                    onClick={() => changeBodySize((size) => size + 1)}
-                  >
-                    A+
-                  </button>
+              {!fixedPages && (
+                <div class="drawer-inline-row">
+                  <span class="drawer-control-label">
+                    <FontSizeIcon className="bar-icon" />
+                    <span>
+                      {t('reader.fontSizeLabel')}: {fontSizes.body.size}px
+                    </span>
+                  </span>
+                  <div class="search-nav-btns">
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      data-testid="drawer-font-dec-btn"
+                      disabled={fontSizes.body.size <= fontSizes.body.min}
+                      onClick={() => changeBodySize((size) => size - 1)}
+                    >
+                      A-
+                    </button>
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      data-testid="drawer-font-inc-btn"
+                      disabled={fontSizes.body.size >= fontSizes.body.max}
+                      onClick={() => changeBodySize((size) => size + 1)}
+                    >
+                      A+
+                    </button>
+                  </div>
                 </div>
-              </div>}
+              )}
             </div>
           </aside>
         </div>
@@ -1777,17 +1909,21 @@ export function ReaderView({
           bookmarksOnly={!hasToc}
           currentChapterIndex={chapterIndex}
           bookmarks={bookmarks}
-          onSelectChapter={(idx, anchorId) => navigateToTarget(idx,
-                      book.format !== 'fb2' && anchorId ? { kind: 'fragment', anchorId } : { kind: 'start' }
-                    )}
+          onSelectChapter={(idx, anchorId) =>
+            navigateToTarget(
+              idx,
+              book.format !== 'fb2' && anchorId ? { kind: 'fragment', anchorId } : { kind: 'start' }
+            )
+          }
           onSelectBookmark={(bm) => {
             const idx = resolveChapterIndexForAnchor(book, bm.anchor);
             navigateToTarget(idx, { kind: 'anchor', anchor: bm.anchor });
           }}
           hasConfirmation={bookmarkRemoval !== null}
           onDeleteBookmark={(id) => {
-            const bookmark = bookmarks.find(item => item.id === id);
-            if (bookmark) setBookmarkRemoval({ id, label: bookmark.label, pathHash: book.pathHash });
+            const bookmark = bookmarks.find((item) => item.id === id);
+            if (bookmark)
+              setBookmarkRemoval({ id, label: bookmark.label, pathHash: book.pathHash });
           }}
           onClose={() => setShowNavigation(false)}
         />
@@ -1848,7 +1984,9 @@ export function ReaderView({
           metrics={metrics}
           currentPercent={currentPercent}
           onJumpToPercent={(pct) => jumpToLocation(globalPercentToLocation(metrics, pct))}
-          onJumpToPage={(pageOneBased) => jumpToLocation(virtualPageToLocation(metrics, pageOneBased))}
+          onJumpToPage={(pageOneBased) =>
+            jumpToLocation(virtualPageToLocation(metrics, pageOneBased))
+          }
           onClose={() => setShowJump(false)}
         />
       )}
@@ -1857,17 +1995,14 @@ export function ReaderView({
         <BookPropertiesModal
           book={book}
           beforeEncodingChange={() => persistBookStateNow()}
-          onEncodingChange={() => setEncodingRevision(value => value + 1)}
+          onEncodingChange={() => setEncodingRevision((value) => value + 1)}
           onTogglePin={() => void handleTogglePin()}
           onClose={() => setShowInfo(false)}
         />
       )}
 
       {activeFootnote && (
-        <FootnoteOverlay
-          footnote={activeFootnote}
-          onClose={() => setActiveFootnote(null)}
-        />
+        <FootnoteOverlay footnote={activeFootnote} onClose={() => setActiveFootnote(null)} />
       )}
     </div>
   );

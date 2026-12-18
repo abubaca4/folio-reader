@@ -82,11 +82,7 @@ function readRawFromStorage(key: string, fallback: string | null): string | null
   return fallback;
 }
 
-function writeRawToStorage(
-  key: string,
-  json: string,
-  setFallback: (v: string) => void
-): void {
+function writeRawToStorage(key: string, json: string, setFallback: (v: string) => void): void {
   setFallback(json);
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
@@ -131,7 +127,10 @@ export const DEFAULT_TAP_ZONES: TapZoneGrid = {
   bottomRight: 'nextPage',
 };
 
-function syncedFont({ sizePx: _sizePx, ...font }: FontStyleSettings): Omit<FontStyleSettings, 'sizePx'> {
+function syncedFont({
+  sizePx: _sizePx,
+  ...font
+}: FontStyleSettings): Omit<FontStyleSettings, 'sizePx'> {
   return font;
 }
 
@@ -201,7 +200,10 @@ export function clampCharsPerPage(
   return Math.max(MIN_CHARS_PER_PAGE, Math.min(MAX_CHARS_PER_PAGE, Math.round(value)));
 }
 
-function sanitizeProfile(raw: Partial<ThemeProfile> | undefined, fallback: ThemeProfile): ThemeProfile {
+function sanitizeProfile(
+  raw: Partial<ThemeProfile> | undefined,
+  fallback: ThemeProfile
+): ThemeProfile {
   if (!raw) return { ...fallback };
   return {
     presetId:
@@ -212,16 +214,23 @@ function sanitizeProfile(raw: Partial<ThemeProfile> | undefined, fallback: Theme
       raw.presetId === 'custom'
         ? raw.presetId
         : fallback.presetId,
-    appBgColor: typeof raw.appBgColor === 'string' && raw.appBgColor ? raw.appBgColor : fallback.appBgColor,
+    appBgColor:
+      typeof raw.appBgColor === 'string' && raw.appBgColor ? raw.appBgColor : fallback.appBgColor,
     bgColor: typeof raw.bgColor === 'string' && raw.bgColor ? raw.bgColor : fallback.bgColor,
     surfaceElevated:
       typeof raw.surfaceElevated === 'string' && raw.surfaceElevated
         ? raw.surfaceElevated
         : fallback.surfaceElevated,
-    borderColor: typeof raw.borderColor === 'string' && raw.borderColor ? raw.borderColor : fallback.borderColor,
-    textColor: typeof raw.textColor === 'string' && raw.textColor ? raw.textColor : fallback.textColor,
-    mutedColor: typeof raw.mutedColor === 'string' && raw.mutedColor ? raw.mutedColor : fallback.mutedColor,
-    linkColor: typeof raw.linkColor === 'string' && raw.linkColor ? raw.linkColor : fallback.linkColor,
+    borderColor:
+      typeof raw.borderColor === 'string' && raw.borderColor
+        ? raw.borderColor
+        : fallback.borderColor,
+    textColor:
+      typeof raw.textColor === 'string' && raw.textColor ? raw.textColor : fallback.textColor,
+    mutedColor:
+      typeof raw.mutedColor === 'string' && raw.mutedColor ? raw.mutedColor : fallback.mutedColor,
+    linkColor:
+      typeof raw.linkColor === 'string' && raw.linkColor ? raw.linkColor : fallback.linkColor,
     statusBgColor:
       typeof raw.statusBgColor === 'string' && raw.statusBgColor
         ? raw.statusBgColor
@@ -230,7 +239,8 @@ function sanitizeProfile(raw: Partial<ThemeProfile> | undefined, fallback: Theme
       typeof raw.statusTextColor === 'string' && raw.statusTextColor
         ? raw.statusTextColor
         : fallback.statusTextColor,
-    backgroundAssetId: typeof raw.backgroundAssetId === 'string' ? raw.backgroundAssetId : undefined,
+    backgroundAssetId:
+      typeof raw.backgroundAssetId === 'string' ? raw.backgroundAssetId : undefined,
     backgroundOpacity:
       typeof raw.backgroundOpacity === 'number' && Number.isFinite(raw.backgroundOpacity)
         ? Math.max(0.05, Math.min(0.75, raw.backgroundOpacity))
@@ -244,7 +254,8 @@ function sanitizeFontStyle(
 ): Omit<FontStyleSettings, 'sizePx'> {
   if (!raw) return syncedFont(fallback);
   return {
-    fontFamily: typeof raw.fontFamily === 'string' && raw.fontFamily ? raw.fontFamily : fallback.fontFamily,
+    fontFamily:
+      typeof raw.fontFamily === 'string' && raw.fontFamily ? raw.fontFamily : fallback.fontFamily,
 
     bold: typeof raw.bold === 'boolean' ? raw.bold : fallback.bold,
     italic: typeof raw.italic === 'boolean' ? raw.italic : fallback.italic,
@@ -274,7 +285,10 @@ function sanitizeSyncedTypography(
       typeof raw?.paragraphSpacing === 'number' && Number.isFinite(raw.paragraphSpacing)
         ? Math.max(0, Math.min(1.2, Math.round(raw.paragraphSpacing * 100) / 100))
         : DEFAULT_TYPOGRAPHY.paragraphSpacing,
-    textAlign: raw?.textAlign === 'justify' || raw?.textAlign === 'left' ? raw.textAlign : DEFAULT_TYPOGRAPHY.textAlign,
+    textAlign:
+      raw?.textAlign === 'justify' || raw?.textAlign === 'left'
+        ? raw.textAlign
+        : DEFAULT_TYPOGRAPHY.textAlign,
     hyphenation:
       typeof raw?.hyphenation === 'boolean' ? raw.hyphenation : DEFAULT_TYPOGRAPHY.hyphenation,
   };
@@ -313,7 +327,9 @@ export function mergeMetadataCatalogSourceFlags(
   return merged;
 }
 
-function sanitizeSyncedSettings(raw: Partial<SyncedReaderSettings> | undefined): SyncedReaderSettings {
+function sanitizeSyncedSettings(
+  raw: Partial<SyncedReaderSettings> | undefined
+): SyncedReaderSettings {
   if (!raw) {
     return {
       ...DEFAULT_SYNCED_SETTINGS,
@@ -404,30 +420,64 @@ function sanitizeDeviceSettings(
   const mode: DesktopMaxWidthMode =
     raw?.desktopMaxWidthMode !== undefined
       ? sanitizeDesktopWidthMode(raw.desktopMaxWidthMode)
-      : typeof legacyTypo?.maxWidthPx === 'number' && legacyTypo.maxWidthPx !== 720 && legacyTypo.maxWidthPx !== 760
+      : typeof legacyTypo?.maxWidthPx === 'number' &&
+          legacyTypo.maxWidthPx !== 720 &&
+          legacyTypo.maxWidthPx !== 760
         ? 'custom'
         : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
 
   return {
-    mobileBodySizePx: sanitizeFontSize(raw?.mobileBodySizePx, DEFAULT_BODY_FONT.sizePx, FONT_SIZE_LIMITS.body.min, FONT_SIZE_LIMITS.body.mobileMax),
-    desktopBodySizePx: sanitizeFontSize(raw?.desktopBodySizePx, DEFAULT_BODY_FONT.sizePx, FONT_SIZE_LIMITS.body.min, FONT_SIZE_LIMITS.body.desktopMax),
-    mobileHeadingSizePx: sanitizeFontSize(raw?.mobileHeadingSizePx, MOBILE_HEADING_DEFAULT_PX, FONT_SIZE_LIMITS.heading.min, FONT_SIZE_LIMITS.heading.mobileMax),
-    desktopHeadingSizePx: sanitizeFontSize(raw?.desktopHeadingSizePx, DEFAULT_HEADING_FONT.sizePx, FONT_SIZE_LIMITS.heading.min, FONT_SIZE_LIMITS.heading.desktopMax),
-    mobileStatusSizePx: sanitizeFontSize(raw?.mobileStatusSizePx, DEFAULT_STATUS_FONT.sizePx, FONT_SIZE_LIMITS.status.min, FONT_SIZE_LIMITS.status.mobileMax),
-    desktopStatusSizePx: sanitizeFontSize(raw?.desktopStatusSizePx, DEFAULT_STATUS_FONT.sizePx, FONT_SIZE_LIMITS.status.min, FONT_SIZE_LIMITS.status.desktopMax),
+    mobileBodySizePx: sanitizeFontSize(
+      raw?.mobileBodySizePx,
+      DEFAULT_BODY_FONT.sizePx,
+      FONT_SIZE_LIMITS.body.min,
+      FONT_SIZE_LIMITS.body.mobileMax
+    ),
+    desktopBodySizePx: sanitizeFontSize(
+      raw?.desktopBodySizePx,
+      DEFAULT_BODY_FONT.sizePx,
+      FONT_SIZE_LIMITS.body.min,
+      FONT_SIZE_LIMITS.body.desktopMax
+    ),
+    mobileHeadingSizePx: sanitizeFontSize(
+      raw?.mobileHeadingSizePx,
+      MOBILE_HEADING_DEFAULT_PX,
+      FONT_SIZE_LIMITS.heading.min,
+      FONT_SIZE_LIMITS.heading.mobileMax
+    ),
+    desktopHeadingSizePx: sanitizeFontSize(
+      raw?.desktopHeadingSizePx,
+      DEFAULT_HEADING_FONT.sizePx,
+      FONT_SIZE_LIMITS.heading.min,
+      FONT_SIZE_LIMITS.heading.desktopMax
+    ),
+    mobileStatusSizePx: sanitizeFontSize(
+      raw?.mobileStatusSizePx,
+      DEFAULT_STATUS_FONT.sizePx,
+      FONT_SIZE_LIMITS.status.min,
+      FONT_SIZE_LIMITS.status.mobileMax
+    ),
+    desktopStatusSizePx: sanitizeFontSize(
+      raw?.desktopStatusSizePx,
+      DEFAULT_STATUS_FONT.sizePx,
+      FONT_SIZE_LIMITS.status.min,
+      FONT_SIZE_LIMITS.status.desktopMax
+    ),
     desktopMaxWidthMode: mode,
     desktopMaxWidthPx: Math.max(400, Math.min(8192, Math.round(rawMaxWidthPx))),
     cacheLimitPreset: sanitizeCacheLimitPreset(raw?.cacheLimitPreset),
     marginHorizontalPx:
       typeof raw?.marginHorizontalPx === 'number' && Number.isFinite(raw.marginHorizontalPx)
         ? Math.max(4, Math.min(72, Math.round(raw.marginHorizontalPx)))
-        : typeof legacyTypo?.marginHorizontalPx === 'number' && Number.isFinite(legacyTypo.marginHorizontalPx)
+        : typeof legacyTypo?.marginHorizontalPx === 'number' &&
+            Number.isFinite(legacyTypo.marginHorizontalPx)
           ? Math.max(4, Math.min(72, Math.round(legacyTypo.marginHorizontalPx)))
           : DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
     marginVerticalPx:
       typeof raw?.marginVerticalPx === 'number' && Number.isFinite(raw.marginVerticalPx)
         ? Math.max(0, Math.min(48, Math.round(raw.marginVerticalPx)))
-        : typeof legacyTypo?.marginVerticalPx === 'number' && Number.isFinite(legacyTypo.marginVerticalPx)
+        : typeof legacyTypo?.marginVerticalPx === 'number' &&
+            Number.isFinite(legacyTypo.marginVerticalPx)
           ? Math.max(0, Math.min(48, Math.round(legacyTypo.marginVerticalPx)))
           : DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
     wakeLock:
@@ -599,25 +649,36 @@ export function applyRemoteSyncedSettings(
 export function loadDeviceSettings(): DeviceLocalSettings {
   try {
     const rawDevice = readRawFromStorage(DEVICE_SETTINGS_STORAGE_KEY, deviceMemoryFallbackJson);
-    const raw = rawDevice ? JSON.parse(rawDevice) as Partial<DeviceLocalSettings> : undefined;
-    if (raw?.desktopHeadingSizePx !== undefined && raw.desktopBodySizePx !== undefined && raw.desktopStatusSizePx !== undefined) {
+    const raw = rawDevice ? (JSON.parse(rawDevice) as Partial<DeviceLocalSettings>) : undefined;
+    if (
+      raw?.desktopHeadingSizePx !== undefined &&
+      raw.desktopBodySizePx !== undefined &&
+      raw.desktopStatusSizePx !== undefined
+    ) {
       return sanitizeDeviceSettings(raw);
     }
 
     const rawLegacy = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
-    const legacy = rawLegacy ? JSON.parse(rawLegacy) as Partial<ReaderSettings> : undefined;
+    const legacy = rawLegacy ? (JSON.parse(rawLegacy) as Partial<ReaderSettings>) : undefined;
     const previousBody = legacy?.typography?.body?.sizePx ?? legacy?.fontSize;
     const previousHeading = legacy?.typography?.heading?.sizePx;
     const previousStatus = legacy?.typography?.statusAndNotes?.sizePx;
-    const device = sanitizeDeviceSettings({
-      ...raw,
-      mobileBodySizePx: raw?.mobileBodySizePx ?? previousBody,
-      desktopBodySizePx: raw?.desktopBodySizePx ?? previousBody,
-      desktopHeadingSizePx: raw?.desktopHeadingSizePx ?? previousHeading,
-      mobileStatusSizePx: raw?.mobileStatusSizePx ?? previousStatus,
-      desktopStatusSizePx: raw?.desktopStatusSizePx ?? previousStatus,
-    }, raw ? undefined : legacy);
-    if (previousBody !== undefined || previousHeading !== undefined || previousStatus !== undefined) {
+    const device = sanitizeDeviceSettings(
+      {
+        ...raw,
+        mobileBodySizePx: raw?.mobileBodySizePx ?? previousBody,
+        desktopBodySizePx: raw?.desktopBodySizePx ?? previousBody,
+        desktopHeadingSizePx: raw?.desktopHeadingSizePx ?? previousHeading,
+        mobileStatusSizePx: raw?.mobileStatusSizePx ?? previousStatus,
+        desktopStatusSizePx: raw?.desktopStatusSizePx ?? previousStatus,
+      },
+      raw ? undefined : legacy
+    );
+    if (
+      previousBody !== undefined ||
+      previousHeading !== undefined ||
+      previousStatus !== undefined
+    ) {
       // Migrate only the pre-existing local copy, before a remote settings pull can replace it.
       writeRawToStorage(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(device), (v) => {
         deviceMemoryFallbackJson = v;
@@ -652,7 +713,6 @@ export function loadReaderSettings(): ReaderSettings {
 export function saveReaderSettings(settings: ReaderSettings): void {
   const prevSynced = loadSyncedSettings();
   const prevDevice = loadDeviceSettings();
-
 
   const nextSynced = sanitizeSyncedSettings({
     readingMode: settings.readingMode,
@@ -696,23 +756,26 @@ export function saveReaderSettings(settings: ReaderSettings): void {
       : settings.typography.marginVerticalPx;
 
   const resolvedWakeLock =
-    settings.wakeLock !== prevDevice.wakeLock
-      ? settings.wakeLock
-      : settings.typography.wakeLock;
+    settings.wakeLock !== prevDevice.wakeLock ? settings.wakeLock : settings.typography.wakeLock;
 
   const nextDevice = sanitizeDeviceSettings({
     mobileBodySizePx: settings.mobileBodySizePx,
-    desktopBodySizePx: settings.desktopBodySizePx !== prevDevice.desktopBodySizePx
-      ? settings.desktopBodySizePx
-      : settings.typography.body.sizePx !== prevDevice.desktopBodySizePx ? settings.typography.body.sizePx : settings.fontSize,
+    desktopBodySizePx:
+      settings.desktopBodySizePx !== prevDevice.desktopBodySizePx
+        ? settings.desktopBodySizePx
+        : settings.typography.body.sizePx !== prevDevice.desktopBodySizePx
+          ? settings.typography.body.sizePx
+          : settings.fontSize,
     mobileStatusSizePx: settings.mobileStatusSizePx,
-    desktopStatusSizePx: settings.desktopStatusSizePx !== prevDevice.desktopStatusSizePx
-      ? settings.desktopStatusSizePx
-      : settings.typography.statusAndNotes.sizePx,
+    desktopStatusSizePx:
+      settings.desktopStatusSizePx !== prevDevice.desktopStatusSizePx
+        ? settings.desktopStatusSizePx
+        : settings.typography.statusAndNotes.sizePx,
     mobileHeadingSizePx: settings.mobileHeadingSizePx,
-    desktopHeadingSizePx: settings.desktopHeadingSizePx !== prevDevice.desktopHeadingSizePx
-      ? settings.desktopHeadingSizePx
-      : settings.typography.heading.sizePx,
+    desktopHeadingSizePx:
+      settings.desktopHeadingSizePx !== prevDevice.desktopHeadingSizePx
+        ? settings.desktopHeadingSizePx
+        : settings.typography.heading.sizePx,
     desktopMaxWidthMode: resolvedWidthMode,
     desktopMaxWidthPx: resolvedWidthPx,
     cacheLimitPreset: settings.cacheLimitPreset,

@@ -7,11 +7,7 @@ import { getPlatform } from '@/platform';
 export function normalizeRelativePath(rawPath: string): string {
   const parts = rawPath.split('::');
   const normalizedParts = parts.map((segment) =>
-    segment
-      .replace(/\\/g, '/')
-      .replace(/^\/+/, '')
-      .replace(/\/+/g, '/')
-      .replace(/\/$/, '')
+    segment.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/').replace(/\/$/, '')
   );
   return normalizedParts.join('::');
 }

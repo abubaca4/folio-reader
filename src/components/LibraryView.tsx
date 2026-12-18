@@ -12,10 +12,7 @@ import {
 import { lazyView } from '@/components/lazyView';
 import { BookContextMenu } from '@/components/library/BookContextMenu';
 import { CachedBooksView } from '@/components/library/CachedBooksView';
-import {
-  type DevTestBookItem,
-  LibrarySideDrawer,
-} from '@/components/library/LibrarySideDrawer';
+import { type DevTestBookItem, LibrarySideDrawer } from '@/components/library/LibrarySideDrawer';
 import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { useI18n } from '@/i18n';
 import type { IngestResult, ParseProgress, ZipBookEntry } from '@/parsers';
@@ -26,7 +23,12 @@ import {
 } from '@/parsers/localImportHelper';
 import { BookParseError } from '@/parsers/bookParseError';
 import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/parserClient';
-import { formatCloudHashRoute, navigateTo, parseCloudHashRoute, parseHashRoute } from '@/router/hashRouter';
+import {
+  formatCloudHashRoute,
+  navigateTo,
+  parseCloudHashRoute,
+  parseHashRoute,
+} from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
@@ -100,16 +102,18 @@ function isSupportedReaderFormat(format: string): boolean {
 export { formatShortDate };
 
 function readCachedPath(): string | null {
-  if (typeof window === 'undefined' || !window.location.hash.startsWith('#/library/cache')) return null;
+  if (typeof window === 'undefined' || !window.location.hash.startsWith('#/library/cache'))
+    return null;
   const route = parseHashRoute(window.location.hash);
-  return route.name === 'library' ? route.cachedPath ?? null : null;
+  return route.name === 'library' ? (route.cachedPath ?? null) : null;
 }
 
 const libraryScrollPositions = new Map<string | null, number>();
 function rememberLibraryScroll(path: string | null) {
   libraryScrollPositions.delete(path);
   libraryScrollPositions.set(path, window.scrollY);
-  if (libraryScrollPositions.size > 32) libraryScrollPositions.delete(libraryScrollPositions.keys().next().value!);
+  if (libraryScrollPositions.size > 32)
+    libraryScrollPositions.delete(libraryScrollPositions.keys().next().value!);
 }
 
 interface UnifiedHistoryItem {
@@ -137,8 +141,11 @@ interface UnifiedHistoryItem {
 
 function historyBookId(item: UnifiedHistoryItem): string | undefined {
   const book = item.localBook;
-  return item.bookId ?? book?.syncBookId
-    ?? (book ? `bk_${(book.contentHash || book.pathHash).slice(0, 24)}` : undefined);
+  return (
+    item.bookId ??
+    book?.syncBookId ??
+    (book ? `bk_${(book.contentHash || book.pathHash).slice(0, 24)}` : undefined)
+  );
 }
 
 function isLocalOriginItem(
@@ -229,7 +236,10 @@ function UncachedBookPromptModal({
             percent: item.percent,
           })}
         </p>
-        <div class="confirm-dialog-actions" style={{ marginTop: '12px', flexWrap: 'wrap', gap: '8px' }}>
+        <div
+          class="confirm-dialog-actions"
+          style={{ marginTop: '12px', flexWrap: 'wrap', gap: '8px' }}
+        >
           <button type="button" class="nav-btn" onClick={onCancel}>
             {t('common.cancel')}
           </button>
@@ -302,8 +312,7 @@ function BookCoverThumb({
   thumbRev?: number;
 }) {
   const [url, setUrl] = useState<string | null>(null);
-  const resolvedBookId =
-    bookId?.trim() || (book ? resolveCanonicalBookThumbnailId(book) : '');
+  const resolvedBookId = bookId?.trim() || (book ? resolveCanonicalBookThumbnailId(book) : '');
 
   useEffect(() => {
     let active = true;
@@ -365,7 +374,9 @@ async function probeCloudMetadata(provider: BookSourceProvider, path: string) {
   try {
     return await Promise.race([
       provider.getFileMeta(path),
-      new Promise<null>((resolve) => { timeout = window.setTimeout(() => resolve(null), 2500); }),
+      new Promise<null>((resolve) => {
+        timeout = window.setTimeout(() => resolve(null), 2500);
+      }),
     ]);
   } catch {
     // Metadata is optional: use the cached copy or the known history path.
@@ -404,7 +415,7 @@ export function LibraryView({
   const [cachedPath, setCachedPath] = useState(readCachedPath);
   const [cachedPropertiesHash, setCachedPropertiesHash] = useState<string | null>(null);
   const lastRestoredPath = useRef<string | null | undefined>(undefined);
-  const cachedProperties = books.find(book => book.pathHash === cachedPropertiesHash);
+  const cachedProperties = books.find((book) => book.pathHash === cachedPropertiesHash);
   const restoreLibraryScroll = useCallback(() => {
     if (lastRestoredPath.current === cachedPath) return;
     lastRestoredPath.current = cachedPath;
@@ -437,10 +448,15 @@ export function LibraryView({
   const [cloudLookupHint, setCloudLookupHint] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [contextItem, setContextItem] = useState<UnifiedHistoryItem | null>(null);
-  const [bookRemoval, setBookRemoval] = useState<{ item: UnifiedHistoryItem; action: "cache" | "history" } | null>(null);
+  const [bookRemoval, setBookRemoval] = useState<{
+    item: UnifiedHistoryItem;
+    action: 'cache' | 'history';
+  } | null>(null);
   const bookRemovalInProgress = useRef(false);
   const [propertiesKey, setPropertiesKey] = useState<string | null>(null);
-  const propertiesItem = propertiesKey ? historyItems.find(item => item.key === propertiesKey) : undefined;
+  const propertiesItem = propertiesKey
+    ? historyItems.find((item) => item.key === propertiesKey)
+    : undefined;
   const [uncachedPromptState, setUncachedPromptState] = useState<{
     item: UnifiedHistoryItem;
     sources: BookSourceProvider[];
@@ -516,24 +532,27 @@ export function LibraryView({
     };
   }, [cancelOpen]);
 
-  const openCloudBrowserForSource = useCallback((sourceId: string, cloudPath = '') => {
-    cancelOpen();
-    if (typeof window !== 'undefined' && typeof window.history?.pushState === 'function') {
-      const targetHash = formatCloudHashRoute(sourceId, cloudPath);
-      if (window.location.hash !== targetHash) {
-        const prevState =
-          window.history.state && typeof window.history.state === 'object'
-            ? (window.history.state as Record<string, unknown>)
-            : {};
-        window.history.pushState(
-          { ...prevState, folioCloudSourceId: sourceId, folioCloudPath: cloudPath },
-          '',
-          targetHash
-        );
+  const openCloudBrowserForSource = useCallback(
+    (sourceId: string, cloudPath = '') => {
+      cancelOpen();
+      if (typeof window !== 'undefined' && typeof window.history?.pushState === 'function') {
+        const targetHash = formatCloudHashRoute(sourceId, cloudPath);
+        if (window.location.hash !== targetHash) {
+          const prevState =
+            window.history.state && typeof window.history.state === 'object'
+              ? (window.history.state as Record<string, unknown>)
+              : {};
+          window.history.pushState(
+            { ...prevState, folioCloudSourceId: sourceId, folioCloudPath: cloudPath },
+            '',
+            targetHash
+          );
+        }
       }
-    }
-    setActiveCloudSourceId(sourceId);
-  }, [cancelOpen]);
+      setActiveCloudSourceId(sourceId);
+    },
+    [cancelOpen]
+  );
 
   const closeCloudBrowser = useCallback(() => {
     cancelOpen();
@@ -582,12 +601,12 @@ export function LibraryView({
     setBooksLoaded(true);
     setProgressIndex(idxList);
 
-    const stateByHash = new Map<string, BookStateRecord>(
-      statesList.map((s) => [s.pathHash, s])
-    );
+    const stateByHash = new Map<string, BookStateRecord>(statesList.map((s) => [s.pathHash, s]));
 
-    const resolveAccount = createHistoryAccountResolver([...cachedList, ...idxList],
-      getConnectionStore().getBookSourceProviders());
+    const resolveAccount = createHistoryAccountResolver(
+      [...cachedList, ...idxList],
+      getConnectionStore().getBookSourceProviders()
+    );
     const canonicalHistoryKey = (item: UnifiedHistoryItem): string | undefined => {
       if (!item.providerType || item.providerType === 'local') return;
       const account = resolveAccount(item.sourceUri) ?? item.sourceId;
@@ -616,21 +635,28 @@ export function LibraryView({
       const bookHash = book.contentHash?.trim().toLowerCase();
       const matched =
         candidateEntries.length > 0
-          ? matchBookIdentity(bookUri?.providerType === 'webdav' && account
-            ? candidateEntries.filter(entry => {
-              if (bookHash && entry.contentHash.trim().toLowerCase() === bookHash) return true;
-              const otherUri = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
-              return otherUri?.providerType !== 'webdav' || account === resolveAccount(entry.sourceUri);
-            })
-            : candidateEntries, {
-              contentHash: book.contentHash,
-              providerHash: book.providerHash,
-              providerHashKey: book.sourceId,
-              pathOrUri: member ? book.relativePath : book.sourceUri ?? book.relativePath,
-              fileName: book.fileName,
-              title: book.title,
-              author: book.authors[0],
-            })
+          ? matchBookIdentity(
+              bookUri?.providerType === 'webdav' && account
+                ? candidateEntries.filter((entry) => {
+                    if (bookHash && entry.contentHash.trim().toLowerCase() === bookHash)
+                      return true;
+                    const otherUri = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
+                    return (
+                      otherUri?.providerType !== 'webdav' ||
+                      account === resolveAccount(entry.sourceUri)
+                    );
+                  })
+                : candidateEntries,
+              {
+                contentHash: book.contentHash,
+                providerHash: book.providerHash,
+                providerHashKey: book.sourceId,
+                pathOrUri: member ? book.relativePath : (book.sourceUri ?? book.relativePath),
+                fileName: book.fileName,
+                title: book.title,
+                author: book.authors[0],
+              }
+            )
           : null;
       const syncedEntry = matched?.entry;
       if (book.cachedWithoutReading && !syncedEntry && !localState) continue;
@@ -687,9 +713,8 @@ export function LibraryView({
         : idx.pathSuffix
           ? stripLocalCloudCachePrefix(idx.pathSuffix)
           : undefined;
-      const cleanRelPath = member && rawRelPath
-        ? `${rawRelPath.split('::')[0]}::${member}`
-        : rawRelPath;
+      const cleanRelPath =
+        member && rawRelPath ? `${rawRelPath.split('::')[0]}::${member}` : rawRelPath;
       const displayFileName = (member ?? cleanRelPath)?.split('/').pop()?.trim() || idx.fileName;
       cloudHistory.push({
         key: `cloud:${idx.bookId}${member ? `::${member}` : ''}`,
@@ -718,9 +743,7 @@ export function LibraryView({
       });
     }
 
-    const combined = [...merged, ...cloudHistory].sort(
-      (a, b) => b.lastReadAt - a.lastReadAt
-    );
+    const combined = [...merged, ...cloudHistory].sort((a, b) => b.lastReadAt - a.lastReadAt);
     // The same book opened from two sources (e.g. WebDAV + OneDrive), or cached
     // again after an edition/source-identity change, can leave two rows. Merge
     // rows sharing a contentHash, a bookId, or the canonical cloud path into a
@@ -745,7 +768,8 @@ export function LibraryView({
       // even the same sync ID. Neither identifies a particular member.
       if (hash) keys.push(JSON.stringify(['hash', hash, item.archiveInnerPath]));
       const account = item.providerType === 'webdav' ? resolveAccount(item.sourceUri) : undefined;
-      if (item.bookId) keys.push(JSON.stringify(['id', item.bookId, item.archiveInnerPath, account]));
+      if (item.bookId)
+        keys.push(JSON.stringify(['id', item.bookId, item.archiveInnerPath, account]));
       const canonical = canonicalHistoryKey(item);
       if (canonical) keys.push(`p:${canonical}`);
       for (const key of keys) {
@@ -773,26 +797,41 @@ export function LibraryView({
         deduped.push(recent);
         continue;
       }
-      const targetHash = copies.find(copy => copy.syncedContentHash)?.syncedContentHash?.trim().toLowerCase();
-      const cached = copies.filter(copy => copy.localBook);
-      let edition = cached.find(copy => targetHash && copy.contentHash?.trim().toLowerCase() === targetHash)
-        ?? cached[0] ?? recent;
+      const targetHash = copies
+        .find((copy) => copy.syncedContentHash)
+        ?.syncedContentHash?.trim()
+        .toLowerCase();
+      const cached = copies.filter((copy) => copy.localBook);
+      let edition =
+        cached.find(
+          (copy) => targetHash && copy.contentHash?.trim().toLowerCase() === targetHash
+        ) ??
+        cached[0] ??
+        recent;
       const editionPath = canonicalHistoryKey(edition);
       // When both editions have their own synced entry, its hash alone says
       // nothing about which file is newer. Check file metadata and the text
       // around the saved position only for cached copies of the same path.
       for (const candidate of cached) {
-        if (!editionPath || canonicalHistoryKey(candidate) !== editionPath || !edition.localBook || !candidate.localBook
-          || edition.contentHash === candidate.contentHash) continue;
+        if (
+          !editionPath ||
+          canonicalHistoryKey(candidate) !== editionPath ||
+          !edition.localBook ||
+          !candidate.localBook ||
+          edition.contentHash === candidate.contentHash
+        )
+          continue;
         const state = stateByHash.get(edition.localBook.pathHash);
-        if (await isNewerBookEdition(edition.localBook, candidate.localBook, state).catch(() => false)) {
+        if (
+          await isNewerBookEdition(edition.localBook, candidate.localBook, state).catch(() => false)
+        ) {
           edition = candidate;
         }
       }
       deduped.push({
         ...recent,
         copies,
-        isPinned: copies.some(copy => copy.isPinned),
+        isPinned: copies.some((copy) => copy.isPinned),
         isCached: cached.length > 0,
         contentHash: edition.contentHash,
         fileSize: edition.fileSize ?? recent.fileSize,
@@ -801,9 +840,14 @@ export function LibraryView({
     }
     if (seq !== refreshSeqRef.current) return;
     setHistoryItems(deduped);
-    void cacheMgr.getStorageBreakdown().then((breakdown) => {
-      if (seq === refreshSeqRef.current) setStorageBreakdown(breakdown);
-    }).catch(() => { /* Quota estimates are best effort and do not gate history. */ });
+    void cacheMgr
+      .getStorageBreakdown()
+      .then((breakdown) => {
+        if (seq === refreshSeqRef.current) setStorageBreakdown(breakdown);
+      })
+      .catch(() => {
+        /* Quota estimates are best effort and do not gate history. */
+      });
   }, []);
 
   useEffect(() => {
@@ -862,12 +906,14 @@ export function LibraryView({
     };
   }, [refreshLibrary]);
 
-  const parseError = (err: unknown) => t('library.parseError', {
-    message: err instanceof Error ? err.message : String(err),
-  });
+  const parseError = (err: unknown) =>
+    t('library.parseError', {
+      message: err instanceof Error ? err.message : String(err),
+    });
 
   const parsingProgress = (intent: OpenIntent, name: string) => (prog: ParseProgress) => {
-    if (intent.current()) setBusyLabel(t('library.parsingProgress', { name, percent: prog.percent }));
+    if (intent.current())
+      setBusyLabel(t('library.parsingProgress', { name, percent: prog.percent }));
   };
 
   const handleIngestResult = async (
@@ -951,7 +997,8 @@ export function LibraryView({
           });
           await handleIngestResult(intent, result, true);
         } catch (err) {
-          if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError')) setErrorMsg(parseError(err));
+          if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError'))
+            setErrorMsg(parseError(err));
         } finally {
           if (intent.current()) setBusyLabel(null);
         }
@@ -980,21 +1027,29 @@ export function LibraryView({
         result.metadata = await archiveChoice.linkSource(result.metadata);
       }
       if (archiveChoice.cacheOnly && result.kind === 'book') {
-        if (archiveChoice.pinAfterCache) await new CacheManager().setPinned(result.metadata.pathHash, true);
+        if (archiveChoice.pinAfterCache)
+          await new CacheManager().setPinned(result.metadata.pathHash, true);
         await refreshLibrary();
       } else {
         await handleIngestResult(intent, result, true);
       }
     } catch (err) {
-      if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError')) setErrorMsg(parseError(err));
+      if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError'))
+        setErrorMsg(parseError(err));
     } finally {
       if (intent.current()) setBusyLabel(null);
     }
   };
 
-  const resolveProviderForCloudItem = async (item: Pick<UnifiedHistoryItem, 'sourceId' | 'sourceUri'>) => {
+  const resolveProviderForCloudItem = async (
+    item: Pick<UnifiedHistoryItem, 'sourceId' | 'sourceUri'>
+  ) => {
     const uri = item.sourceUri ? parseSourceUri(item.sourceUri) : null;
-    const match = resolveCloudHistorySource(getConnectionStore().getBookSourceProviders(), item.sourceId, uri);
+    const match = resolveCloudHistorySource(
+      getConnectionStore().getBookSourceProviders(),
+      item.sourceId,
+      uri
+    );
     return match && (await match.isAuthenticated().catch(() => false)) ? match : null;
   };
 
@@ -1067,11 +1122,20 @@ export function LibraryView({
     intent: OpenIntent,
     sourceProvider: BookSourceProvider,
     entry: CloudFileEntry,
-    options?: { cacheOnly?: boolean; pinAfterCache?: boolean; preferredMember?: BookMetadata; archiveInnerPath?: string }
+    options?: {
+      cacheOnly?: boolean;
+      pinAfterCache?: boolean;
+      preferredMember?: BookMetadata;
+      archiveInnerPath?: string;
+    }
   ) => {
     if (!intent.current()) return;
     try {
-      setBusyLabel(t(options?.cacheOnly ? 'library.downloadingBook' : 'library.downloadAndOpen', { name: entry.name }));
+      setBusyLabel(
+        t(options?.cacheOnly ? 'library.downloadingBook' : 'library.downloadAndOpen', {
+          name: entry.name,
+        })
+      );
       const res = await openOrCacheCloudBook({
         sourceProvider,
         entry,
@@ -1154,7 +1218,7 @@ export function LibraryView({
     intent: OpenIntent,
     item: UnifiedHistoryItem,
     pinAfterImport: boolean,
-    cacheOnly = pinAfterImport,
+    cacheOnly = pinAfterImport
   ) => {
     if (!isSupportedReaderFormat(item.format)) {
       showToast(t('library.unsupportedFormatToast', { format: `.${item.format.toLowerCase()}` }));
@@ -1168,14 +1232,19 @@ export function LibraryView({
         const path = stripLocalCloudCachePrefix(item.relativePath).split('::')[0]!;
         const liveMeta = await probeCloudMetadata(provider, path);
         if (!intent.current()) return;
-        await openCloudEntry(intent, provider, liveMeta ?? {
-          id: item.bookId ?? path,
-          name: item.archiveInnerPath ? path.split('/').pop() || item.fileName : item.fileName,
-          relativePath: path,
-          isFolder: false,
-          size: item.fileSize ?? 0,
-          mtime: item.lastReadAt,
-        }, { cacheOnly, pinAfterCache: pinAfterImport, archiveInnerPath: item.archiveInnerPath });
+        await openCloudEntry(
+          intent,
+          provider,
+          liveMeta ?? {
+            id: item.bookId ?? path,
+            name: item.archiveInnerPath ? path.split('/').pop() || item.fileName : item.fileName,
+            relativePath: path,
+            isFolder: false,
+            size: item.fileSize ?? 0,
+            mtime: item.lastReadAt,
+          },
+          { cacheOnly, pinAfterCache: pinAfterImport, archiveInnerPath: item.archiveInnerPath }
+        );
         return;
       }
     }
@@ -1232,7 +1301,7 @@ export function LibraryView({
     // One pinned copy is enough for offline reading. Unpin all copies represented
     // by the active badge, including an older source that is no longer visible.
     const targets = item.isPinned
-      ? (item.copies ?? [item]).filter(copy => copy.localBook?.isPinned)
+      ? (item.copies ?? [item]).filter((copy) => copy.localBook?.isPinned)
       : [item];
     for (const copy of targets) {
       if (copy.localBook) await cache.setPinned(copy.localBook.pathHash, !item.isPinned);
@@ -1261,7 +1330,7 @@ export function LibraryView({
   const activeCloudProvider = useMemo(
     () =>
       activeCloudSourceId
-        ? getConnectionStore().getBookSourceProvider(activeCloudSourceId) ?? null
+        ? (getConnectionStore().getBookSourceProvider(activeCloudSourceId) ?? null)
         : null,
     [activeCloudSourceId, connState]
   );
@@ -1290,7 +1359,9 @@ export function LibraryView({
     (entry: CloudFileEntry, cachedMeta?: BookMetadata) => {
       const intent = beginOpen();
       if (cachedMeta) {
-        void new CacheManager().setPinned(cachedMeta.pathHash, !cachedMeta.isPinned).then(refreshLibrary);
+        void new CacheManager()
+          .setPinned(cachedMeta.pathHash, !cachedMeta.isPinned)
+          .then(refreshLibrary);
       } else if (activeCloudProvider) {
         void openCloudEntry(intent, activeCloudProvider, entry, {
           cacheOnly: true,
@@ -1313,9 +1384,9 @@ export function LibraryView({
     };
   }, [historyItems]);
 
-  const removeBook = async (item: UnifiedHistoryItem, action: "cache" | "history") => {
+  const removeBook = async (item: UnifiedHistoryItem, action: 'cache' | 'history') => {
     const cache = new CacheManager();
-    if (action === "cache") {
+    if (action === 'cache') {
       if (item.localBook) {
         // Retain progress from the most recently read copy last.
         for (const copy of [...(item.copies ?? [item])].reverse()) {
@@ -1326,10 +1397,12 @@ export function LibraryView({
       return;
     }
     const copies = item.copies ?? [item];
-    const retainedIds = new Set(historyItems
-      .filter(other => other.key !== item.key)
-      .flatMap(item => (item.copies ?? [item]).map(historyBookId))
-      .filter((id): id is string => id !== undefined));
+    const retainedIds = new Set(
+      historyItems
+        .filter((other) => other.key !== item.key)
+        .flatMap((item) => (item.copies ?? [item]).map(historyBookId))
+        .filter((id): id is string => id !== undefined)
+    );
     for (const copy of copies) {
       if (copy.localBook) {
         const id = historyBookId(copy);
@@ -1346,9 +1419,10 @@ export function LibraryView({
       if (effectiveBookId && removed.has(effectiveBookId)) continue;
       if (effectiveBookId) removed.add(effectiveBookId);
       const sourceUri = copy.archiveInnerPath ? undefined : copy.sourceUri;
-      const pathSuffix = isLocalOriginItem(copy) && !sourceUri && copy.relativePath
-        ? normalizePathSuffix(copy.relativePath)
-        : undefined;
+      const pathSuffix =
+        isLocalOriginItem(copy) && !sourceUri && copy.relativePath
+          ? normalizePathSuffix(copy.relativePath)
+          : undefined;
       if (syncEngine) {
         await syncEngine.removeBookFromHistory({
           bookId: effectiveBookId,
@@ -1418,7 +1492,9 @@ export function LibraryView({
         onClick={() => {
           if (!pickerRef.current) pickerRef.current = { intent: beginOpen(), match: null };
         }}
-        onCancel={() => { if (pickerRef.current?.intent.current()) cancelOpen(); }}
+        onCancel={() => {
+          if (pickerRef.current?.intent.current()) cancelOpen();
+        }}
         onChange={(e) => {
           const input = e.target as HTMLInputElement;
           if (input.files?.length) {
@@ -1438,14 +1514,19 @@ export function LibraryView({
               data-testid="library-menu-btn"
               aria-label={t('reader.menu')}
               title={t('reader.menu')}
-              onClick={() => { cancelOpen(); setDrawerOpen(true); }}
+              onClick={() => {
+                cancelOpen();
+                setDrawerOpen(true);
+              }}
             >
               <MenuIcon className="ui-icon" />
             </button>
           )}
           <span class="slim-cache-label">
             <strong>{t('library.storageQuota')}:</strong>{' '}
-            <span data-testid="book-cache-size">{storageBreakdown ? formatBytes(storageBreakdown.bookCacheBytes) : '—'}</span>
+            <span data-testid="book-cache-size">
+              {storageBreakdown ? formatBytes(storageBreakdown.bookCacheBytes) : '—'}
+            </span>
             <span class="muted slim-cache-avail">
               {' '}
               ({storageBreakdown ? formatBytes(storageBreakdown.availableBytes) : '—'})
@@ -1463,12 +1544,23 @@ export function LibraryView({
         </button>
         {!activeCloudSourceId && (
           <div class="cached-view-switch" role="group" aria-label={t('library.cachedBookFolders')}>
-            <button type="button" class="nav-btn" aria-pressed={cachedPath === null}
+            <button
+              type="button"
+              class="nav-btn"
+              aria-pressed={cachedPath === null}
               onClick={() => navigateCachedLibrary(null)}
-            >{t('library.recentView')}</button>
-            <button type="button" class="nav-btn" aria-pressed={cachedPath !== null}
-              data-testid="cached-view-toggle" onClick={() => navigateCachedLibrary('')}
-            >{t('library.cachedBooksView')}</button>
+            >
+              {t('library.recentView')}
+            </button>
+            <button
+              type="button"
+              class="nav-btn"
+              aria-pressed={cachedPath !== null}
+              data-testid="cached-view-toggle"
+              onClick={() => navigateCachedLibrary('')}
+            >
+              {t('library.cachedBooksView')}
+            </button>
           </div>
         )}
       </div>
@@ -1563,20 +1655,24 @@ export function LibraryView({
               rememberLibraryScroll(cachedPath);
               navigateTo({ name: 'reader', pathHash: book.pathHash });
             }}
-            onActions={book => setContextItem({
-              key: book.pathHash,
-              title: book.title,
-              author: book.authors[0],
-              format: book.format,
-              percent: 0,
-              lastReadAt: book.lastOpenedAt,
-              isCached: true,
-              isPinned: book.isPinned,
-              localBook: book,
-              fileName: book.fileName,
-            })}
+            onActions={(book) =>
+              setContextItem({
+                key: book.pathHash,
+                title: book.title,
+                author: book.authors[0],
+                format: book.format,
+                percent: 0,
+                lastReadAt: book.lastOpenedAt,
+                isCached: true,
+                isPinned: book.isPinned,
+                localBook: book,
+                fileName: book.fileName,
+              })
+            }
           />
-        ) : <p role="status">{t('common.loading')}</p>
+        ) : (
+          <p role="status">{t('common.loading')}</p>
+        )
       ) : (
         <>
           <div
@@ -1620,196 +1716,203 @@ export function LibraryView({
           </div>
 
           <section class="card" data-testid="recent-books-section">
-          <div class="library-header-row">
-            <h1 style={{ margin: 0, fontSize: '1.25rem' }}>{t('library.recentTitle')}</h1>
-          </div>
+            <div class="library-header-row">
+              <h1 style={{ margin: 0, fontSize: '1.25rem' }}>{t('library.recentTitle')}</h1>
+            </div>
 
-          {historyItems.length === 0 ? (
-            <p class="muted" data-testid="library-empty-recent" style={{ marginBottom: 0 }}>
-              {t('library.emptyRecent')}
-            </p>
-          ) : (
-            <>
-              <ul class="book-list" data-testid="cached-books-list">
-                {visibleHistoryItems.map((item, index) => {
-                const dateText = formatShortDate(item.lastReadAt);
-                return (
-                  <Fragment key={item.key}>
-                  {pinnedHistoryCount > 0 && (index === 0 || index === pinnedHistoryCount) && (
-                    <li role="presentation">
-                      <h2 class="recent-group-heading">
-                        {index === 0 ? t('library.recentPinned') : t('library.recentOther')}
-                      </h2>
-                    </li>
-                  )}
-                  <li
-                    class="book-row book-row-clickable recent-book-row"
-                    data-testid={
-                      item.localBook ? `book-row-${item.localBook.pathHash}` : `book-row-${item.key}`
-                    }
-                    onClick={(e) => {
-                      if (e.detail !== 0 && suppressNextClickRef.current) {
-                        suppressNextClickRef.current = false;
-                        return;
-                      }
-                      void handleOpenHistoryItem(item);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setContextItem(item);
-                    }}
-                    onTouchStart={(e) => {
-                      suppressNextClickRef.current = false;
-                      if (e.touches.length !== 1) {
-                        clearLongPressTimer();
-                        return;
-                      }
-                      const t0 = e.touches[0]!;
-                      longPressPointRef.current = { x: t0.clientX, y: t0.clientY };
-                      longPressTimerRef.current = window.setTimeout(() => {
-                        suppressNextClickRef.current = true;
-                        setContextItem(item);
-                        clearLongPressTimer();
-                      }, 420);
-                    }}
-                    onTouchMove={(e) => {
-                      if (!longPressPointRef.current || e.touches.length !== 1) {
-                        clearLongPressTimer();
-                        return;
-                      }
-                      const t0 = e.touches[0]!;
-                      if (
-                        Math.hypot(
-                          t0.clientX - longPressPointRef.current.x,
-                          t0.clientY - longPressPointRef.current.y
-                        ) > 10
-                      ) {
-                        clearLongPressTimer();
-                      }
-                    }}
-                    onTouchEnd={() => clearLongPressTimer()}
-                    onTouchCancel={() => clearLongPressTimer()}
-                  >
-                    <BookCoverThumb
-                      book={item.localBook}
-                      bookId={item.bookId}
-                      format={item.format}
-                      thumbRev={thumbRev}
-                    />
-
-                    <div class="book-row-info">
-                      <button
-                        type="button"
-                        class="recent-book-open"
-                        title={item.title}
-                        onKeyDown={(e) => {
-                          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+            {historyItems.length === 0 ? (
+              <p class="muted" data-testid="library-empty-recent" style={{ marginBottom: 0 }}>
+                {t('library.emptyRecent')}
+              </p>
+            ) : (
+              <>
+                <ul class="book-list" data-testid="cached-books-list">
+                  {visibleHistoryItems.map((item, index) => {
+                    const dateText = formatShortDate(item.lastReadAt);
+                    return (
+                      <Fragment key={item.key}>
+                        {pinnedHistoryCount > 0 &&
+                          (index === 0 || index === pinnedHistoryCount) && (
+                            <li role="presentation">
+                              <h2 class="recent-group-heading">
+                                {index === 0 ? t('library.recentPinned') : t('library.recentOther')}
+                              </h2>
+                            </li>
+                          )}
+                        <li
+                          class="book-row book-row-clickable recent-book-row"
+                          data-testid={
+                            item.localBook
+                              ? `book-row-${item.localBook.pathHash}`
+                              : `book-row-${item.key}`
+                          }
+                          onClick={(e) => {
+                            if (e.detail !== 0 && suppressNextClickRef.current) {
+                              suppressNextClickRef.current = false;
+                              return;
+                            }
+                            void handleOpenHistoryItem(item);
+                          }}
+                          onContextMenu={(e) => {
                             e.preventDefault();
                             setContextItem(item);
-                          }
-                        }}
-                      >
-                        <span class="book-row-title">{item.title}</span>
-                      </button>
-                      <div class="book-row-meta recent-book-author">
-                        {item.author || t('reader.authorUnknown')}
-                      </div>
-                      <div class="book-row-meta book-row-status-meta">
-                        <strong>{t('library.percentComplete', { percent: item.percent })}</strong>
-                        {dateText && <span>{t('library.lastReadAt', { date: dateText })}</span>}
-                        {item.fileSize ? (
-                          <span class="recent-book-size">{formatBytes(item.fileSize)}</span>
-                        ) : null}
-                        {item.isCached ? (
-                          <>
-                            <span
-                              class={item.isPinned ? 'badge-pinned' : 'badge-cached-green'}
-                              data-testid="book-status-cached"
-                            >
-                              {item.isPinned ? t('library.pinned') : t('library.cached')}
-                            </span>
-                            <span
-                              class={
-                                isLocalOriginItem(item)
-                                  ? 'badge-local-source'
-                                  : 'badge-cloud-source'
-                              }
-                              title={
-                                isLocalOriginItem(item)
-                                  ? t('library.sourceLocalBadge')
-                                  : item.providerType === 'dropbox'
-                                    ? 'Dropbox'
-                                    : t('library.sourceCloudBadge')
-                              }
-                              data-testid="book-status-source"
-                              data-source-type={item.providerType ?? 'local'}
-                            >
-                              {renderSourceIcon(item.providerType)}
-                            </span>
-                          </>
-                        ) : isLocalOriginItem(item) ? (
-                          <span
-                            class="badge-local-source"
-                            title={t('library.sourceLocalBadge')}
-                            data-testid="book-status-local"
-                            data-source-type="local"
-                          >
-                            <LocalFileIcon className="cloud-source-icon" />
-                          </span>
-                        ) : (
-                          <span
-                            class="badge-cloud-source"
-                            title={
-                              item.providerType === 'dropbox'
-                                ? 'Dropbox'
-                                : t('library.sourceCloudBadge')
+                          }}
+                          onTouchStart={(e) => {
+                            suppressNextClickRef.current = false;
+                            if (e.touches.length !== 1) {
+                              clearLongPressTimer();
+                              return;
                             }
-                            data-testid="book-status-cloud"
-                            data-source-type={item.providerType ?? 'cloud'}
-                          >
-                            {renderSourceIcon(item.providerType)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                            const t0 = e.touches[0]!;
+                            longPressPointRef.current = { x: t0.clientX, y: t0.clientY };
+                            longPressTimerRef.current = window.setTimeout(() => {
+                              suppressNextClickRef.current = true;
+                              setContextItem(item);
+                              clearLongPressTimer();
+                            }, 420);
+                          }}
+                          onTouchMove={(e) => {
+                            if (!longPressPointRef.current || e.touches.length !== 1) {
+                              clearLongPressTimer();
+                              return;
+                            }
+                            const t0 = e.touches[0]!;
+                            if (
+                              Math.hypot(
+                                t0.clientX - longPressPointRef.current.x,
+                                t0.clientY - longPressPointRef.current.y
+                              ) > 10
+                            ) {
+                              clearLongPressTimer();
+                            }
+                          }}
+                          onTouchEnd={() => clearLongPressTimer()}
+                          onTouchCancel={() => clearLongPressTimer()}
+                        >
+                          <BookCoverThumb
+                            book={item.localBook}
+                            bookId={item.bookId}
+                            format={item.format}
+                            thumbRev={thumbRev}
+                          />
 
-                    <div
-                      class="book-row-compact-actions"
-                      onClick={(e) => e.stopPropagation()}
-                      onTouchStart={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        class="nav-btn icon-only-btn"
-                        data-testid={
-                          item.localBook
-                            ? `context-btn-${item.localBook.pathHash}`
-                            : `context-btn-${item.key}`
-                        }
-                        aria-label={t('library.bookActionsMenu')}
-                        aria-haspopup="dialog"
-                        title={t('library.bookActionsMenu')}
-                        onClick={() => setContextItem(item)}
-                      >
-                        <MoreVerticalIcon className="ui-icon" />
-                      </button>
-                    </div>
-                  </li>
-                  </Fragment>
-                );
-              })}
-              </ul>
-              {hasMoreHistoryItems && (
-                <div
-                  ref={loadMoreSentinelRef}
-                  class="library-scroll-sentinel"
-                  data-testid="library-scroll-sentinel"
-                  aria-hidden="true"
-                />
-              )}
-            </>
-          )}
-        </section>
+                          <div class="book-row-info">
+                            <button
+                              type="button"
+                              class="recent-book-open"
+                              title={item.title}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                                  e.preventDefault();
+                                  setContextItem(item);
+                                }
+                              }}
+                            >
+                              <span class="book-row-title">{item.title}</span>
+                            </button>
+                            <div class="book-row-meta recent-book-author">
+                              {item.author || t('reader.authorUnknown')}
+                            </div>
+                            <div class="book-row-meta book-row-status-meta">
+                              <strong>
+                                {t('library.percentComplete', { percent: item.percent })}
+                              </strong>
+                              {dateText && (
+                                <span>{t('library.lastReadAt', { date: dateText })}</span>
+                              )}
+                              {item.fileSize ? (
+                                <span class="recent-book-size">{formatBytes(item.fileSize)}</span>
+                              ) : null}
+                              {item.isCached ? (
+                                <>
+                                  <span
+                                    class={item.isPinned ? 'badge-pinned' : 'badge-cached-green'}
+                                    data-testid="book-status-cached"
+                                  >
+                                    {item.isPinned ? t('library.pinned') : t('library.cached')}
+                                  </span>
+                                  <span
+                                    class={
+                                      isLocalOriginItem(item)
+                                        ? 'badge-local-source'
+                                        : 'badge-cloud-source'
+                                    }
+                                    title={
+                                      isLocalOriginItem(item)
+                                        ? t('library.sourceLocalBadge')
+                                        : item.providerType === 'dropbox'
+                                          ? 'Dropbox'
+                                          : t('library.sourceCloudBadge')
+                                    }
+                                    data-testid="book-status-source"
+                                    data-source-type={item.providerType ?? 'local'}
+                                  >
+                                    {renderSourceIcon(item.providerType)}
+                                  </span>
+                                </>
+                              ) : isLocalOriginItem(item) ? (
+                                <span
+                                  class="badge-local-source"
+                                  title={t('library.sourceLocalBadge')}
+                                  data-testid="book-status-local"
+                                  data-source-type="local"
+                                >
+                                  <LocalFileIcon className="cloud-source-icon" />
+                                </span>
+                              ) : (
+                                <span
+                                  class="badge-cloud-source"
+                                  title={
+                                    item.providerType === 'dropbox'
+                                      ? 'Dropbox'
+                                      : t('library.sourceCloudBadge')
+                                  }
+                                  data-testid="book-status-cloud"
+                                  data-source-type={item.providerType ?? 'cloud'}
+                                >
+                                  {renderSourceIcon(item.providerType)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div
+                            class="book-row-compact-actions"
+                            onClick={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              class="nav-btn icon-only-btn"
+                              data-testid={
+                                item.localBook
+                                  ? `context-btn-${item.localBook.pathHash}`
+                                  : `context-btn-${item.key}`
+                              }
+                              aria-label={t('library.bookActionsMenu')}
+                              aria-haspopup="dialog"
+                              title={t('library.bookActionsMenu')}
+                              onClick={() => setContextItem(item)}
+                            >
+                              <MoreVerticalIcon className="ui-icon" />
+                            </button>
+                          </div>
+                        </li>
+                      </Fragment>
+                    );
+                  })}
+                </ul>
+                {hasMoreHistoryItems && (
+                  <div
+                    ref={loadMoreSentinelRef}
+                    class="library-scroll-sentinel"
+                    data-testid="library-scroll-sentinel"
+                    aria-hidden="true"
+                  />
+                )}
+              </>
+            )}
+          </section>
         </>
       )}
 
@@ -1847,26 +1950,48 @@ export function LibraryView({
           isCached={contextItem.isCached}
           isPinned={contextItem.isPinned}
           onTogglePin={() => void handleTogglePinHistoryItem(contextItem)}
-          onDownloadCache={!contextItem.isCached && !isLocalOriginItem(contextItem) && !!contextItem.relativePath
-            ? () => void openUncachedHistoryItem(beginOpen(), contextItem, false, true) : undefined}
-          onBookProperties={() => cachedPath === null
-            ? setPropertiesKey(contextItem.key) : setCachedPropertiesHash(contextItem.key)}
-          onRemoveFromCache={() => setBookRemoval({ item: contextItem, action: "cache" })}
-          onRemoveFromHistory={cachedPath === null ? () => setBookRemoval({ item: contextItem, action: "history" }) : undefined}
+          onDownloadCache={
+            !contextItem.isCached && !isLocalOriginItem(contextItem) && !!contextItem.relativePath
+              ? () => void openUncachedHistoryItem(beginOpen(), contextItem, false, true)
+              : undefined
+          }
+          onBookProperties={() =>
+            cachedPath === null
+              ? setPropertiesKey(contextItem.key)
+              : setCachedPropertiesHash(contextItem.key)
+          }
+          onRemoveFromCache={() => setBookRemoval({ item: contextItem, action: 'cache' })}
+          onRemoveFromHistory={
+            cachedPath === null
+              ? () => setBookRemoval({ item: contextItem, action: 'history' })
+              : undefined
+          }
           onClose={() => setContextItem(null)}
         />
       )}
 
       {bookRemoval && (
         <ConfirmDialog
-          title={t(bookRemoval.action === "cache" ? "library.removeFromCache" : "library.removeFromHistory")}
+          title={t(
+            bookRemoval.action === 'cache' ? 'library.removeFromCache' : 'library.removeFromHistory'
+          )}
           message={[
-            t(bookRemoval.action === "cache" ? "library.removeCacheBody" : "library.removeHistoryBody", { title: bookRemoval.item.title }),
+            t(
+              bookRemoval.action === 'cache'
+                ? 'library.removeCacheBody'
+                : 'library.removeHistoryBody',
+              { title: bookRemoval.item.title }
+            ),
             (bookRemoval.item.copies?.length ?? 1) > 1
-              ? t("library.removeGroupedCopies", { count: bookRemoval.item.copies!.length }) : "",
-          ].filter(Boolean).join(" ")}
-          confirmLabel={t(bookRemoval.action === "cache" ? "library.removeFromCache" : "library.removeFromHistory")}
-          cancelLabel={t("common.cancel")}
+              ? t('library.removeGroupedCopies', { count: bookRemoval.item.copies!.length })
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          confirmLabel={t(
+            bookRemoval.action === 'cache' ? 'library.removeFromCache' : 'library.removeFromHistory'
+          )}
+          cancelLabel={t('common.cancel')}
           confirmDanger
           onCancel={() => setBookRemoval(null)}
           onConfirm={async () => {
@@ -1887,17 +2012,24 @@ export function LibraryView({
 
       {propertiesItem && (
         <BookPropertiesModal
-          book={propertiesItem.localBook ? { ...propertiesItem.localBook, isPinned: propertiesItem.isPinned } : {
-            pathHash: propertiesItem.key,
-            relativePath: propertiesItem.sourceUri ?? propertiesItem.relativePath ?? propertiesItem.fileName,
-            archiveInnerPath: propertiesItem.archiveInnerPath,
-            title: propertiesItem.title,
-            authors: propertiesItem.author ? [propertiesItem.author] : [],
-            format: propertiesItem.format,
-            fileSize: propertiesItem.fileSize,
-            syncBookId: propertiesItem.bookId,
-            cached: false,
-          }}
+          book={
+            propertiesItem.localBook
+              ? { ...propertiesItem.localBook, isPinned: propertiesItem.isPinned }
+              : {
+                  pathHash: propertiesItem.key,
+                  relativePath:
+                    propertiesItem.sourceUri ??
+                    propertiesItem.relativePath ??
+                    propertiesItem.fileName,
+                  archiveInnerPath: propertiesItem.archiveInnerPath,
+                  title: propertiesItem.title,
+                  authors: propertiesItem.author ? [propertiesItem.author] : [],
+                  format: propertiesItem.format,
+                  fileSize: propertiesItem.fileSize,
+                  syncBookId: propertiesItem.bookId,
+                  cached: false,
+                }
+          }
           onEncodingChange={() => void refreshLibrary()}
           onTogglePin={() => {
             if (!propertiesItem.localBook) setPropertiesKey(null);
@@ -1911,7 +2043,11 @@ export function LibraryView({
         <BookPropertiesModal
           book={cachedProperties}
           onEncodingChange={() => void refreshLibrary()}
-          onTogglePin={() => void cache.setPinned(cachedProperties.pathHash, !cachedProperties.isPinned).then(refreshLibrary)}
+          onTogglePin={() =>
+            void cache
+              .setPinned(cachedProperties.pathHash, !cachedProperties.isPinned)
+              .then(refreshLibrary)
+          }
           onClose={() => setCachedPropertiesHash(null)}
         />
       )}

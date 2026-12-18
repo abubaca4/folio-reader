@@ -41,9 +41,13 @@ afterEach(() => {
 function mount(index = 0) {
   const onPage = vi.fn();
   const onLocationChange = vi.fn();
-  const showPage = (index: number) => act(() => {
-    render(<PdfView book={book} index={index} onPage={onPage} onLocationChange={onLocationChange} />, host);
-  });
+  const showPage = (index: number) =>
+    act(() => {
+      render(
+        <PdfView book={book} index={index} onPage={onPage} onLocationChange={onLocationChange} />,
+        host
+      );
+    });
   showPage(index);
   return { onPage, showPage, viewport: host.querySelector<HTMLDivElement>('.pdf-viewport')! };
 }
@@ -52,7 +56,9 @@ function wheel(viewport: HTMLElement, deltaY: number, options: WheelEventInit = 
   const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, ...options });
   // Happy DOM's WheelEvent does not inherit modifier keys from MouseEvent.
   Object.assign(event, { ctrlKey: options.ctrlKey, metaKey: options.metaKey });
-  act(() => { viewport.dispatchEvent(event); });
+  act(() => {
+    viewport.dispatchEvent(event);
+  });
   return event;
 }
 
@@ -71,12 +77,15 @@ it.each([
   [460, 0.25, 1250, 1200],
   [90, 0.75, 2100, 800],
   [640, 0.8, 600, 800],
-])('keeps the document point at cursor %i through gutter and scroll changes', (pointer, fraction, size, viewport) => {
-  const { before, after, scroll } = pdfZoomAxis(pointer, fraction, size, viewport);
-  expect(before + fraction * size - scroll).toBeCloseTo(pointer);
-  expect(before + size + after - viewport).toBeGreaterThanOrEqual(scroll);
-  expect(Math.min(before, after, scroll)).toBeGreaterThanOrEqual(0);
-});
+])(
+  'keeps the document point at cursor %i through gutter and scroll changes',
+  (pointer, fraction, size, viewport) => {
+    const { before, after, scroll } = pdfZoomAxis(pointer, fraction, size, viewport);
+    expect(before + fraction * size - scroll).toBeCloseTo(pointer);
+    expect(before + size + after - viewport).toBeGreaterThanOrEqual(scroll);
+    expect(Math.min(before, after, scroll)).toBeGreaterThanOrEqual(0);
+  }
+);
 
 it('turns in both directions, throttles repeat wheel input across page changes and respects book ends', () => {
   const { onPage, showPage, viewport } = mount();
@@ -130,8 +139,12 @@ it('zooms with Ctrl or Cmd and ignores horizontal wheel and page clicks', async 
   act(() => viewport.click());
 
   expect(wheel(viewport, -100, { ctrlKey: true }).defaultPrevented).toBe(true);
-  await vi.waitFor(() => expect(host.querySelector('[data-testid="pdf-fit"]')?.textContent).toBe('120%'));
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="pdf-fit"]')?.textContent).toBe('120%')
+  );
   expect(wheel(viewport, -100, { metaKey: true }).defaultPrevented).toBe(true);
-  await vi.waitFor(() => expect(host.querySelector('[data-testid="pdf-fit"]')?.textContent).toBe('144%'));
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="pdf-fit"]')?.textContent).toBe('144%')
+  );
   expect(onPage).not.toHaveBeenCalled();
 });

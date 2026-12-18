@@ -15,7 +15,11 @@ vi.mock('@/parsers/pdfParser', () => ({
 function fixture() {
   const wrapper = document.createElement('div');
   wrapper.append(document.createElement('canvas'));
-  const page = { userUnit: 2, getViewport: vi.fn(), streamTextContent: vi.fn() } as unknown as PDFPageProxy;
+  const page = {
+    userUnit: 2,
+    getViewport: vi.fn(),
+    streamTextContent: vi.fn(),
+  } as unknown as PDFPageProxy;
   return { wrapper, page };
 }
 
@@ -24,7 +28,11 @@ it('uses CSS scale for selection and disposes the layer on a page change', async
   const dispose = renderPdfTextLayer(wrapper, page, 1.25);
   await vi.waitFor(() => expect(wrapper.children).toHaveLength(2));
   expect(page.getViewport).toHaveBeenCalledWith({ scale: 1.25 });
-  expect(wrapper.querySelector<HTMLElement>('.pdf-text-layer')?.style.getPropertyValue('--total-scale-factor')).toBe('2.5');
+  expect(
+    wrapper
+      .querySelector<HTMLElement>('.pdf-text-layer')
+      ?.style.getPropertyValue('--total-scale-factor')
+  ).toBe('2.5');
   dispose();
   expect(cancel).toHaveBeenCalled();
   expect(wrapper.children).toHaveLength(1);
@@ -52,7 +60,8 @@ it('copies selected PDF runs in order with their explicit line breaks and spaces
   try {
     await vi.waitFor(() => expect(wrapper.children).toHaveLength(2));
     const layer = wrapper.querySelector('.pdf-text-layer')!;
-    layer.innerHTML = '<span class="markedContent"><span>Read inter</span><span>national</span></span>' +
+    layer.innerHTML =
+      '<span class="markedContent"><span>Read inter</span><span>national</span></span>' +
       '<span>  edition</span><br><br><span>Next line and more</span>';
     const runs = layer.querySelectorAll('span:not(.markedContent)');
     const range = document.createRange();
@@ -68,13 +77,21 @@ it('copies selected PDF runs in order with their explicit line breaks and spaces
 
     const input = document.createElement('input');
     wrapper.append(input);
-    const inputCopy = new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true });
+    const inputCopy = new ClipboardEvent('copy', {
+      clipboardData,
+      bubbles: true,
+      cancelable: true,
+    });
     input.dispatchEvent(inputCopy);
     expect(inputCopy.defaultPrevented).toBe(false);
 
     selection.removeAllRanges();
     selection.selectAllChildren(wrapper);
-    const mixedCopy = new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true });
+    const mixedCopy = new ClipboardEvent('copy', {
+      clipboardData,
+      bubbles: true,
+      cancelable: true,
+    });
     document.body.dispatchEvent(mixedCopy);
     expect(mixedCopy.defaultPrevented).toBe(false);
   } finally {

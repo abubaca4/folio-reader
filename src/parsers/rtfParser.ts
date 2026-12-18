@@ -1,5 +1,13 @@
 import type { BookMetadata } from '@/types/book';
-import { rasterType, saveWordBook, WordStyle, type WordBlock, type WordDetails, type WordImage, type WordRun } from './legacyWordBook';
+import {
+  rasterType,
+  saveWordBook,
+  WordStyle,
+  type WordBlock,
+  type WordDetails,
+  type WordImage,
+  type WordRun,
+} from './legacyWordBook';
 import type { BookFormatParser, ParseContext } from './registry';
 
 type Destination = 'body' | 'ignore' | 'font' | 'styles' | 'info' | 'title' | 'author' | 'picture';
@@ -31,26 +39,90 @@ interface Group {
 const PICTURE_LIMIT = 32 * 1024 * 1024;
 const DEPTH_LIMIT = 2048;
 const ESCAPED = new Map([
-  ['tab', '\t'], ['emdash', '\u2014'], ['endash', '\u2013'], ['emspace', '\u2003'],
-  ['enspace', '\u2002'], ['qmspace', '\u2005'], ['bullet', '\u2022'], ['lquote', '\u2018'],
-  ['rquote', '\u2019'], ['ldblquote', '\u201c'], ['rdblquote', '\u201d'], ['zwj', '\u200d'], ['zwnj', '\u200c'],
+  ['tab', '\t'],
+  ['emdash', '\u2014'],
+  ['endash', '\u2013'],
+  ['emspace', '\u2003'],
+  ['enspace', '\u2002'],
+  ['qmspace', '\u2005'],
+  ['bullet', '\u2022'],
+  ['lquote', '\u2018'],
+  ['rquote', '\u2019'],
+  ['ldblquote', '\u201c'],
+  ['rdblquote', '\u201d'],
+  ['zwj', '\u200d'],
+  ['zwnj', '\u200c'],
 ]);
 const STYLE_FLAGS = new Map([
-  ['b', WordStyle.Bold], ['i', WordStyle.Italic], ['ul', WordStyle.Underline], ['strike', WordStyle.Strike],
+  ['b', WordStyle.Bold],
+  ['i', WordStyle.Italic],
+  ['ul', WordStyle.Underline],
+  ['strike', WordStyle.Strike],
 ]);
 const IGNORED = new Set([
-  'annotation', 'background', 'colortbl', 'creatim', 'datastore', 'doccomm', 'filetbl', 'fldinst', 'footer',
-  'footerf', 'footerl', 'footerr', 'footnote', 'generator', 'header', 'headerf', 'headerl', 'headerr',
-  'listoverridetable', 'listtable', 'nonshppict', 'objdata', 'object', 'operator', 'pn', 'pntxta',
-  'pntxtb', 'printim', 'revtbl', 'revtim', 'rsidtbl', 'shp', 'themedata', 'xmlnstbl',
+  'annotation',
+  'background',
+  'colortbl',
+  'creatim',
+  'datastore',
+  'doccomm',
+  'filetbl',
+  'fldinst',
+  'footer',
+  'footerf',
+  'footerl',
+  'footerr',
+  'footnote',
+  'generator',
+  'header',
+  'headerf',
+  'headerl',
+  'headerr',
+  'listoverridetable',
+  'listtable',
+  'nonshppict',
+  'objdata',
+  'object',
+  'operator',
+  'pn',
+  'pntxta',
+  'pntxtb',
+  'printim',
+  'revtbl',
+  'revtim',
+  'rsidtbl',
+  'shp',
+  'themedata',
+  'xmlnstbl',
 ]);
 const CHARSET_CODEPAGE = new Map([
-  [77, 10000], [128, 932], [129, 949], [134, 936], [136, 950], [161, 1253], [162, 1254], [163, 1258],
-  [177, 1255], [178, 1256], [186, 1257], [204, 1251], [222, 874], [238, 1250], [255, 866],
+  [77, 10000],
+  [128, 932],
+  [129, 949],
+  [134, 936],
+  [136, 950],
+  [161, 1253],
+  [162, 1254],
+  [163, 1258],
+  [177, 1255],
+  [178, 1256],
+  [186, 1257],
+  [204, 1251],
+  [222, 874],
+  [238, 1250],
+  [255, 866],
 ]);
 const CODEPAGE_LABELS = new Map([
-  [437, 'ibm437'], [866, 'ibm866'], [874, 'windows-874'], [932, 'shift_jis'], [936, 'gbk'],
-  [949, 'euc-kr'], [950, 'big5'], [10000, 'macintosh'], [1361, 'euc-kr'], [65001, 'utf-8'],
+  [437, 'ibm437'],
+  [866, 'ibm866'],
+  [874, 'windows-874'],
+  [932, 'shift_jis'],
+  [936, 'gbk'],
+  [949, 'euc-kr'],
+  [950, 'big5'],
+  [10000, 'macintosh'],
+  [1361, 'euc-kr'],
+  [65001, 'utf-8'],
 ]);
 
 function isLetter(byte: number): boolean {
@@ -93,12 +165,22 @@ function finishPicture(picture: Picture): WordImage | undefined {
   };
 }
 
-function* rtfBlocks(bytes: Uint8Array, details: WordDetails, ctx: ParseContext): Generator<WordBlock> {
+function* rtfBlocks(
+  bytes: Uint8Array,
+  details: WordDetails,
+  ctx: ParseContext
+): Generator<WordBlock> {
   const fonts = new Map<number, number>();
   const styles = new Map<number, { heading?: number; flags: number }>();
   const decoders = new Map<number, TextDecoder>();
   const stack: Group[] = [];
-  let state: Group = { destination: 'body', codepage: 1252, unicodeSkip: 1, style: 0, ignorable: false };
+  let state: Group = {
+    destination: 'body',
+    codepage: 1252,
+    unicodeSkip: 1,
+    style: 0,
+    ignorable: false,
+  };
   let defaultFont: number | undefined;
   let fallback = 0;
   let runs: WordRun[] = [];
@@ -124,7 +206,9 @@ function* rtfBlocks(bytes: Uint8Array, details: WordDetails, ctx: ParseContext):
     let decoder = decoders.get(codepage);
     if (!decoder) {
       try {
-        decoder = new TextDecoder(CODEPAGE_LABELS.get(codepage) ?? `windows-${codepage}`, { ignoreBOM: true });
+        decoder = new TextDecoder(CODEPAGE_LABELS.get(codepage) ?? `windows-${codepage}`, {
+          ignoreBOM: true,
+        });
       } catch {
         decoder = new TextDecoder('windows-1252');
       }
@@ -156,7 +240,7 @@ function* rtfBlocks(bytes: Uint8Array, details: WordDetails, ctx: ParseContext):
 
   for (let pos = 0; pos < bytes.length;) {
     if (pos >= nextProgress) {
-      ctx.onProgress?.({ stage: 'parsing', percent: Math.round(pos / bytes.length * 95) });
+      ctx.onProgress?.({ stage: 'parsing', percent: Math.round((pos / bytes.length) * 95) });
       nextProgress = pos + 65536;
     }
     const byte = bytes[pos++]!;
@@ -179,7 +263,11 @@ function* rtfBlocks(bytes: Uint8Array, details: WordDetails, ctx: ParseContext):
       fallback = 0;
       const parent = stack.pop();
       if (!parent) throw new Error('Invalid RTF group ending');
-      if (state.destination === 'styles' && state.styleDefinition !== parent.styleDefinition && state.styleDefinition !== undefined) {
+      if (
+        state.destination === 'styles' &&
+        state.styleDefinition !== parent.styleDefinition &&
+        state.styleDefinition !== undefined
+      ) {
         styles.set(state.styleDefinition, { heading: state.heading, flags: state.style });
       }
       if (state.metadata && state.metadata !== parent.metadata) {
@@ -187,7 +275,10 @@ function* rtfBlocks(bytes: Uint8Array, details: WordDetails, ctx: ParseContext):
         if (value && state.destination === 'title') details.title = value;
         if (value && state.destination === 'author') details.authors = [value];
       }
-      const image = state.picture && state.picture !== parent.picture ? finishPicture(state.picture) : undefined;
+      const image =
+        state.picture && state.picture !== parent.picture
+          ? finishPicture(state.picture)
+          : undefined;
       if (image) {
         if (runs.length) yield { kind: 'paragraph', runs, heading: state.heading };
         runs = [];
@@ -256,17 +347,20 @@ function* rtfBlocks(bytes: Uint8Array, details: WordDetails, ctx: ParseContext):
     let parameter: number | undefined;
     if (isDigit(bytes[pos]!)) {
       parameter = 0;
-      while (isDigit(bytes[pos]!)) parameter = Math.min(0x7fffffff, parameter * 10 + bytes[pos++]! - 48);
+      while (isDigit(bytes[pos]!))
+        parameter = Math.min(0x7fffffff, parameter * 10 + bytes[pos++]! - 48);
       if (negative) parameter = -parameter;
     }
     if (bytes[pos] === 32) pos++;
 
     if (word === 'bin') {
-      if (parameter === undefined || parameter < 0 || pos + parameter > bytes.length) throw new Error('Invalid RTF binary data');
+      if (parameter === undefined || parameter < 0 || pos + parameter > bytes.length)
+        throw new Error('Invalid RTF binary data');
       if (fallback > 0) fallback--;
       else if (state.destination === 'picture' && state.picture?.type && !state.picture.invalid) {
         const end = pos + parameter;
-        for (let index = pos; index < end && !state.picture.invalid; index++) pushPictureByte(state.picture, bytes[index]!);
+        for (let index = pos; index < end && !state.picture.invalid; index++)
+          pushPictureByte(state.picture, bytes[index]!);
       }
       pos += parameter;
       continue;
@@ -315,7 +409,12 @@ function* rtfBlocks(bytes: Uint8Array, details: WordDetails, ctx: ParseContext):
       continue;
     }
     if (state.destination === 'font' && state.font !== undefined && parameter !== undefined) {
-      const codepage = word === 'cpg' ? parameter : word === 'fcharset' ? CHARSET_CODEPAGE.get(parameter) : undefined;
+      const codepage =
+        word === 'cpg'
+          ? parameter
+          : word === 'fcharset'
+            ? CHARSET_CODEPAGE.get(parameter)
+            : undefined;
       if (codepage) fonts.set(state.font, codepage);
     }
     if (state.destination === 'body' || state.destination === 'styles') {
@@ -349,7 +448,8 @@ function* rtfBlocks(bytes: Uint8Array, details: WordDetails, ctx: ParseContext):
       else if (word === 'pca') state.codepage = 850;
       else if (word === 'line') append('\n');
       else if (word === 'par' || word === 'page' || word === 'sect' || word === 'cell') {
-        if (runs.length || (!imageInParagraph && word === 'par')) yield { kind: 'paragraph', runs, heading: state.heading };
+        if (runs.length || (!imageInParagraph && word === 'par'))
+          yield { kind: 'paragraph', runs, heading: state.heading };
         runs = [];
         imageInParagraph = false;
       }
@@ -374,10 +474,17 @@ export class RtfParser implements BookFormatParser {
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
     const bytes = new Uint8Array(await ctx.blob.arrayBuffer());
     let start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
-    while (bytes[start] === 9 || bytes[start] === 10 || bytes[start] === 13 || bytes[start] === 32) start++;
-    if (bytes[start] !== 123 || bytes[start + 1] !== 92 ||
-        bytes[start + 2] !== 114 || bytes[start + 3] !== 116 || bytes[start + 4] !== 102 ||
-        !isDigit(bytes[start + 5]!)) throw new Error('Expected an RTF document');
+    while (bytes[start] === 9 || bytes[start] === 10 || bytes[start] === 13 || bytes[start] === 32)
+      start++;
+    if (
+      bytes[start] !== 123 ||
+      bytes[start + 1] !== 92 ||
+      bytes[start + 2] !== 114 ||
+      bytes[start + 3] !== 116 ||
+      bytes[start + 4] !== 102 ||
+      !isDigit(bytes[start + 5]!)
+    )
+      throw new Error('Expected an RTF document');
     const details: WordDetails = {};
     return saveWordBook(ctx, this.format, rtfBlocks(bytes.subarray(start), details, ctx), details);
   }

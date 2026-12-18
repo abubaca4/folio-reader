@@ -113,21 +113,45 @@ export function getReaderViewportWidth(): number {
   return typeof window === 'undefined' ? DESKTOP_READER_MIN_WIDTH_PX : window.innerWidth;
 }
 
-export function resolveReaderFontSizes(settings: DeviceLocalSettings, viewportWidth = getReaderViewportWidth()) {
+export function resolveReaderFontSizes(
+  settings: DeviceLocalSettings,
+  viewportWidth = getReaderViewportWidth()
+) {
   const mobile = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
   const resolve = <K extends keyof DeviceLocalSettings>(key: K, min: number, max: number) => ({
-    key, min, max, size: Math.max(min, Math.min(max, Number(settings[key]))),
+    key,
+    min,
+    max,
+    size: Math.max(min, Math.min(max, Number(settings[key]))),
   });
-  const body = resolve(mobile ? 'mobileBodySizePx' : 'desktopBodySizePx', FONT_SIZE_LIMITS.body.min,
-    mobile ? Math.min(FONT_SIZE_LIMITS.body.mobileMax, Math.max(24, Math.floor(viewportWidth / 11))) : FONT_SIZE_LIMITS.body.desktopMax);
-  const heading = resolve(mobile ? 'mobileHeadingSizePx' : 'desktopHeadingSizePx', FONT_SIZE_LIMITS.heading.min,
-    mobile ? Math.min(FONT_SIZE_LIMITS.heading.mobileMax, Math.floor(body.size * 1.3)) : FONT_SIZE_LIMITS.heading.desktopMax);
-  const status = resolve(mobile ? 'mobileStatusSizePx' : 'desktopStatusSizePx', FONT_SIZE_LIMITS.status.min,
-    mobile ? Math.min(FONT_SIZE_LIMITS.status.mobileMax, Math.max(18, Math.floor(viewportWidth / 14))) : FONT_SIZE_LIMITS.status.desktopMax);
+  const body = resolve(
+    mobile ? 'mobileBodySizePx' : 'desktopBodySizePx',
+    FONT_SIZE_LIMITS.body.min,
+    mobile
+      ? Math.min(FONT_SIZE_LIMITS.body.mobileMax, Math.max(24, Math.floor(viewportWidth / 11)))
+      : FONT_SIZE_LIMITS.body.desktopMax
+  );
+  const heading = resolve(
+    mobile ? 'mobileHeadingSizePx' : 'desktopHeadingSizePx',
+    FONT_SIZE_LIMITS.heading.min,
+    mobile
+      ? Math.min(FONT_SIZE_LIMITS.heading.mobileMax, Math.floor(body.size * 1.3))
+      : FONT_SIZE_LIMITS.heading.desktopMax
+  );
+  const status = resolve(
+    mobile ? 'mobileStatusSizePx' : 'desktopStatusSizePx',
+    FONT_SIZE_LIMITS.status.min,
+    mobile
+      ? Math.min(FONT_SIZE_LIMITS.status.mobileMax, Math.max(18, Math.floor(viewportWidth / 14)))
+      : FONT_SIZE_LIMITS.status.desktopMax
+  );
   return { body, heading, status };
 }
 
-export function applyReaderFontSizeTokens(settings: DeviceLocalSettings, viewportWidth = getReaderViewportWidth()): void {
+export function applyReaderFontSizeTokens(
+  settings: DeviceLocalSettings,
+  viewportWidth = getReaderViewportWidth()
+): void {
   if (typeof document === 'undefined') return;
   const sizes = resolveReaderFontSizes(settings, viewportWidth);
   const style = document.documentElement.style;
@@ -217,7 +241,10 @@ export function applyReaderVisualTokens(
   if (backgroundBlobUrl) {
     const scrimAlpha = Math.max(0.25, Math.min(0.95, 1 - profile.backgroundOpacity));
     const scrimColor = hexToRgba(profile.bgColor, scrimAlpha) ?? profile.bgColor;
-    s.setProperty('--reader-bg-image', `linear-gradient(${scrimColor}, ${scrimColor}), url("${backgroundBlobUrl}")`);
+    s.setProperty(
+      '--reader-bg-image',
+      `linear-gradient(${scrimColor}, ${scrimColor}), url("${backgroundBlobUrl}")`
+    );
   } else {
     s.setProperty('--reader-bg-image', 'none');
   }

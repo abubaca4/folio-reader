@@ -285,7 +285,10 @@ describe('parsers & archive pipeline', () => {
     // Multi-book ZIP
     const multiWriter = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
     await multiWriter.add('a.fb2', new TextReader(SAMPLE_FB2));
-    await multiWriter.add('sub/b.fb2', new TextReader(SAMPLE_FB2.replace('Starlight Test', 'Book B')));
+    await multiWriter.add(
+      'sub/b.fb2',
+      new TextReader(SAMPLE_FB2.replace('Starlight Test', 'Book B'))
+    );
     const multiZip = await multiWriter.close();
     await store.writeFromStream('raw_multi_zip', multiZip.stream());
 
@@ -770,7 +773,11 @@ describe('parsers & archive pipeline', () => {
     if (fs.existsSync(realShtirlitzPath)) {
       await store.writeBytes('raw_shtirlitz', new Uint8Array(fs.readFileSync(realShtirlitzPath)));
       const realRes = await ingestFromOpfs(
-        { opfsKey: 'raw_shtirlitz', relativePath: 'local/shtirlitz.fb2', fileName: 'shtirlitz.fb2' },
+        {
+          opfsKey: 'raw_shtirlitz',
+          relativePath: 'local/shtirlitz.fb2',
+          fileName: 'shtirlitz.fb2',
+        },
         store
       );
       expect(realRes.kind).toBe('book');

@@ -43,7 +43,8 @@ const THAI_PAIRS = letterPairs(`
   ใจ ใช ใส คุ คว คร คล งม งน งเ ตา ตร ต่ ตาม อ่ ด้ ส่ สา สุ สั สร หร หา พร
   ปร ประ ฟั ดว นว วน ชอ ่อ ้า ือ ีย เเ
 `);
-const COMMON_HAN = new Set(`
+const COMMON_HAN = new Set(
+  `
   的一是在不了有和人这這中大为為上个個国國我以要他时時来來用们們生到作地于於出就分对對成会會可主发發布年动
   動同工也能下过過子说說产產种種面而方后後多定行学學法所民得经經十之进進着著等部度家电電力里裡如水化高自二
   理起小物现实現實加量都两兩体體制机機当當使点點从從业業本去把性好应應开開它合还還因由其些然前外天政四日社
@@ -51,7 +52,8 @@ const COMMON_HAN = new Set(`
   情结結解问問意建月公无無系很军軍次入最给給名受门門先通位少东東知值并並路长長己几幾口总總别別按世話话常海
   声聲车車光山書书头頭见見手真身走马馬风風友夜听聽边邊空眼城街雨春花树樹房衣食晚早回老遠远近河直笑坐喝茶觉
   覺红紅青黑白橋桥灣湾廣广紙纸龍龙
-`.replace(/\s/g, ''));
+`.replace(/\s/g, '')
+);
 
 interface LegacyProfile {
   encodings: readonly string[];
@@ -61,11 +63,20 @@ interface LegacyProfile {
 }
 
 const LEGACY_PROFILES: readonly LegacyProfile[] = [
-  { encodings: ['windows-1251', 'koi8-r', 'koi8-u', 'ibm866', 'iso-8859-5', 'x-mac-cyrillic'], letter: /[а-яёіїєґ]/u, pairs: CYRILLIC_PAIRS },
+  {
+    encodings: ['windows-1251', 'koi8-r', 'koi8-u', 'ibm866', 'iso-8859-5', 'x-mac-cyrillic'],
+    letter: /[а-яёіїєґ]/u,
+    pairs: CYRILLIC_PAIRS,
+  },
   { encodings: ['windows-1256', 'iso-8859-6'], letter: /[ء-ي]/u, pairs: ARABIC_PAIRS },
   { encodings: ['windows-1253', 'iso-8859-7'], letter: /[άέήίόύώα-ω]/u, pairs: GREEK_PAIRS },
   { encodings: ['windows-1255', 'iso-8859-8'], letter: /[א-ת]/u, pairs: HEBREW_PAIRS },
-  { encodings: ['windows-874'], letter: /[ก-๎]/u, pairs: THAI_PAIRS, commonLetters: /[กขคงจฉชซดตถทนบ]/u },
+  {
+    encodings: ['windows-874'],
+    letter: /[ก-๎]/u,
+    pairs: THAI_PAIRS,
+    commonLetters: /[กขคงจฉชซดตถทนบ]/u,
+  },
   { encodings: ['euc-kr'], letter: /[가-힣]/u },
 ];
 
@@ -129,7 +140,7 @@ const LATIN_PROFILES = [
     distinctive: /[āēīūģķļņ]/u,
     pairs: 'ān nā āj jā lā āk āl ēn ēk lē ēl ēm ēr īg īs īb īn ļa ļo ņe ņa ņš ķe ķi ģi ģē',
   },
-].map(profile => ({ ...profile, pairs: letterPairs(profile.pairs) }));
+].map((profile) => ({ ...profile, pairs: letterPairs(profile.pairs) }));
 
 type LatinProfile = (typeof LATIN_PROFILES)[number];
 
@@ -230,19 +241,21 @@ function detectLegacyEncoding(sample: Uint8Array): string {
 
   // Windows-1258 encodes Vietnamese tone marks separately. Prefer this
   // interpretation only when marks follow vowels, not arbitrary high bytes.
-  consider('windows-1258', text => {
+  consider('windows-1258', (text) => {
     const tones = text.match(/[aeiouyăâêôơư][\u0300\u0301\u0303\u0309\u0323]/giu)?.length ?? 0;
     return tones >= 2 ? tones * 4 : 0;
   });
   for (const profile of LATIN_PROFILES) {
-    for (const encoding of profile.encodings) consider(encoding, text => scoreLatin(text, profile));
+    for (const encoding of profile.encodings)
+      consider(encoding, (text) => scoreLatin(text, profile));
   }
   for (const profile of LEGACY_PROFILES) {
-    for (const encoding of profile.encodings) consider(encoding, text => scoreScript(text, profile));
+    for (const encoding of profile.encodings)
+      consider(encoding, (text) => scoreScript(text, profile));
   }
   for (const encoding of EAST_ASIAN_ENCODINGS) {
     const japanese = encoding === 'euc-jp' || encoding === 'shift_jis';
-    consider(encoding, text => scoreEastAsian(text, japanese));
+    consider(encoding, (text) => scoreEastAsian(text, japanese));
   }
   return best;
 }

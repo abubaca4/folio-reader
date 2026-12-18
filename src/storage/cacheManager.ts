@@ -57,10 +57,7 @@ export function resolveSoftLimitBytes(preset: CacheLimitPreset, quotaBytes: numb
 
 export function isQuotaExceededError(err: unknown): boolean {
   if (err instanceof DOMException) {
-    return (
-      err.name === 'QuotaExceededError' ||
-      err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
-    );
+    return err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED';
   }
   if (err instanceof Error) {
     return err.name === 'QuotaExceededError' || err.message.includes('QuotaExceededError');
@@ -118,7 +115,10 @@ export class CacheManager {
   }
 
   async touchBookOpened(pathHash: string): Promise<void> {
-    await updateCachedBookFields(pathHash, { lastOpenedAt: Date.now(), cachedWithoutReading: undefined });
+    await updateCachedBookFields(pathHash, {
+      lastOpenedAt: Date.now(),
+      cachedWithoutReading: undefined,
+    });
   }
 
   async setPinned(pathHash: string, isPinned: boolean): Promise<BookMetadata | undefined> {
@@ -151,19 +151,24 @@ export class CacheManager {
    * Deletes local cached book bytes/parsed content AND removes the book's local reading state
    * and local history entry. Does not touch any remote cloud files.
    */
-  async removeFromHistory(pathHash: string, options?: { preserveIndexEntry?: boolean }): Promise<number> {
+  async removeFromHistory(
+    pathHash: string,
+    options?: { preserveIndexEntry?: boolean }
+  ): Promise<number> {
     // The device-local PDF password goes with the history entry.
     forgetPdfPassword(pathHash);
     const meta = await removeBookPayload(pathHash, this.fileStore);
     await deleteBookState(pathHash);
     if (meta && !options?.preserveIndexEntry) {
       const canonicalBookId =
-        meta.syncBookId ??
-        `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
-      const cleanRel = meta.relativePath ? stripLocalCloudCachePrefix(meta.relativePath).replace(/^\/+/, '').toLowerCase() : '';
+        meta.syncBookId ?? `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
+      const cleanRel = meta.relativePath
+        ? stripLocalCloudCachePrefix(meta.relativePath).replace(/^\/+/, '').toLowerCase()
+        : '';
       // A cloud URI/path may identify the outer archive rather than the selected entry.
       const entrySpecificPath = !meta.archiveInnerPath || cleanRel.includes('::');
-      const sourcePathKey = meta.sourceId && cleanRel && entrySpecificPath ? `${meta.sourceId}:${cleanRel}` : undefined;
+      const sourcePathKey =
+        meta.sourceId && cleanRel && entrySpecificPath ? `${meta.sourceId}:${cleanRel}` : undefined;
       await deleteCoverThumbnailForBook({
         bookId: canonicalBookId,
         pathHash,
@@ -172,9 +177,10 @@ export class CacheManager {
       await removeLocalProgressIndexEntries({
         bookId: canonicalBookId,
         sourceUri: meta.archiveInnerPath ? undefined : meta.sourceUri,
-        pathSuffix: !meta.sourceUri && !meta.sourceId && meta.relativePath && entrySpecificPath
-          ? normalizePathSuffix(meta.relativePath)
-          : undefined,
+        pathSuffix:
+          !meta.sourceUri && !meta.sourceId && meta.relativePath && entrySpecificPath
+            ? normalizePathSuffix(meta.relativePath)
+            : undefined,
       }).catch(() => {});
     } else {
       await deleteCoverThumbnail(pathHash).catch(() => {});
@@ -372,7 +378,7 @@ export class CacheManager {
       const protectedPaths = new Set(options?.protectedPathHashes);
       if (options?.protectedPathHash) protectedPaths.add(options.protectedPathHash);
       const candidates = (await listBooks())
-        .filter(book => !book.isPinned && !protectedPaths.has(book.pathHash))
+        .filter((book) => !book.isPinned && !protectedPaths.has(book.pathHash))
         .sort((a, b) => (a.lastOpenedAt || a.addedAt) - (b.lastOpenedAt || b.addedAt));
       // A single eviction may already make enough room, particularly for a
       // small metadata transaction. Recheck pins before each eviction.

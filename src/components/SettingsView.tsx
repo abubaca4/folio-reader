@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { mergeSettingsDraft, MobileSettingsPreview, SettingsRange } from '@/components/MobileSettingsEditor';
+import {
+  mergeSettingsDraft,
+  MobileSettingsPreview,
+  SettingsRange,
+} from '@/components/MobileSettingsEditor';
 import { type MobileSettingsGroup, useMobileSettingsMenu } from '@/components/MobileSettingsMenu';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { type LanguagePreference, useI18n } from '@/i18n';
@@ -207,7 +211,9 @@ function FontGroupEditor({
         </div>
 
         <div class="settings-field">
-          <span id={`${testIdPrefix}-line-height-label`}>{t('settings.lineHeight', { value: value.lineHeight.toFixed(2) })}</span>
+          <span id={`${testIdPrefix}-line-height-label`}>
+            {t('settings.lineHeight', { value: value.lineHeight.toFixed(2) })}
+          </span>
           <SettingsRange
             mobile={mobile}
             labelId={`${testIdPrefix}-line-height-label`}
@@ -216,14 +222,14 @@ function FontGroupEditor({
             step={0.05}
             data-testid={`${testIdPrefix}-line-height`}
             value={value.lineHeight}
-            onValue={(nextValue) =>
-              onChange({ ...value, lineHeight: nextValue })
-            }
+            onValue={(nextValue) => onChange({ ...value, lineHeight: nextValue })}
           />
         </div>
 
         <div class="settings-field">
-          <span id={`${testIdPrefix}-letter-spacing-label`}>{t('settings.letterSpacing', { value: value.letterSpacingEm.toFixed(2) })}</span>
+          <span id={`${testIdPrefix}-letter-spacing-label`}>
+            {t('settings.letterSpacing', { value: value.letterSpacingEm.toFixed(2) })}
+          </span>
           <SettingsRange
             mobile={mobile}
             labelId={`${testIdPrefix}-letter-spacing-label`}
@@ -246,9 +252,7 @@ function FontGroupEditor({
           <input
             type="checkbox"
             checked={value.bold}
-            onChange={(e) =>
-              onChange({ ...value, bold: (e.target as HTMLInputElement).checked })
-            }
+            onChange={(e) => onChange({ ...value, bold: (e.target as HTMLInputElement).checked })}
           />
           <span>{t('settings.fontBold')}</span>
         </label>
@@ -256,9 +260,7 @@ function FontGroupEditor({
           <input
             type="checkbox"
             checked={value.italic}
-            onChange={(e) =>
-              onChange({ ...value, italic: (e.target as HTMLInputElement).checked })
-            }
+            onChange={(e) => onChange({ ...value, italic: (e.target as HTMLInputElement).checked })}
           />
           <span>{t('settings.fontItalic')}</span>
         </label>
@@ -299,7 +301,10 @@ export function SettingsView() {
   });
   const [showResetServiceConfirm, setShowResetServiceConfirm] = useState(false);
   const [pendingDestructiveChange, setPendingDestructiveChange] = useState<{
-    title: string; message: string; label: string; apply: () => void;
+    title: string;
+    message: string;
+    label: string;
+    apply: () => void;
   } | null>(null);
   const [showPruneHistoryConfirm, setShowPruneHistoryConfirm] = useState(false);
   const [pruneHistoryMsg, setPruneHistoryMsg] = useState<string | null>(null);
@@ -314,29 +319,40 @@ export function SettingsView() {
   const fontSummary = (font: FontStyleSettings, size: number) =>
     `${font.fontFamily.split(',')[0]?.replaceAll('"', '')} · ${size} px · ${font.lineHeight}`;
   const savedSizes = resolveReaderFontSizes(savedDeviceSettings, viewportWidth);
-  const { group, menu, closeGroup } = useMobileSettingsMenu(isMobileSettings, {
-    body: fontSummary(savedSettings.typography.body, savedSizes.body.size),
-    heading: fontSummary(savedSettings.typography.heading, savedSizes.heading.size),
-    status: fontSummary(savedSettings.typography.statusAndNotes, savedSizes.status.size),
-    margins: `${savedDeviceSettings.marginHorizontalPx} × ${savedDeviceSettings.marginVerticalPx} px`,
-    themeMode: t(`theme.${savedSettings.themeMode}`),
-    reading: t(modeLabels[savedSettings.readingMode]),
-    cache: formatBytes(storageBreakdown.bookCacheBytes),
-    language: t(`language.${preference}`),
-  }, APP_VERSION);
-  const draftGroup = isMobileSettings && group !== 'typographyReset' && group !== 'assets' && group !== 'service'
-    ? group
-    : null;
+  const { group, menu, closeGroup } = useMobileSettingsMenu(
+    isMobileSettings,
+    {
+      body: fontSummary(savedSettings.typography.body, savedSizes.body.size),
+      heading: fontSummary(savedSettings.typography.heading, savedSizes.heading.size),
+      status: fontSummary(savedSettings.typography.statusAndNotes, savedSizes.status.size),
+      margins: `${savedDeviceSettings.marginHorizontalPx} × ${savedDeviceSettings.marginVerticalPx} px`,
+      themeMode: t(`theme.${savedSettings.themeMode}`),
+      reading: t(modeLabels[savedSettings.readingMode]),
+      cache: formatBytes(storageBreakdown.bookCacheBytes),
+      language: t(`language.${preference}`),
+    },
+    APP_VERSION
+  );
+  const draftGroup =
+    isMobileSettings && group !== 'typographyReset' && group !== 'assets' && group !== 'service'
+      ? group
+      : null;
   const [draft, setDraft] = useState<{
-    group: MobileSettingsGroup; baseline: ReaderSettings; current: ReaderSettings;
+    group: MobileSettingsGroup;
+    baseline: ReaderSettings;
+    current: ReaderSettings;
   } | null>(null);
   const [draftLanguage, setDraftLanguage] = useState<LanguagePreference | null>(null);
   const activeDraft = draftGroup && draft?.group === draftGroup ? draft : null;
   const settings = activeDraft?.current ?? savedSettings;
   const deviceSettings = activeDraft?.current ?? savedDeviceSettings;
-  const hasSettingChanges = Boolean(activeDraft &&
-    mergeSettingsDraft(activeDraft.baseline, activeDraft.current, activeDraft.baseline) !== activeDraft.baseline);
-  const hasLanguageChanges = draftGroup === 'language' && draftLanguage !== null && draftLanguage !== preference;
+  const hasSettingChanges = Boolean(
+    activeDraft &&
+    mergeSettingsDraft(activeDraft.baseline, activeDraft.current, activeDraft.baseline) !==
+      activeDraft.baseline
+  );
+  const hasLanguageChanges =
+    draftGroup === 'language' && draftLanguage !== null && draftLanguage !== preference;
   useLayoutEffect(() => {
     setDraft(null);
     setDraftLanguage(null);
@@ -347,19 +363,28 @@ export function SettingsView() {
       return;
     }
     setDraft((previous) => {
-      const base = previous?.group === draftGroup ? previous : {
-        group: draftGroup, baseline: savedSettings, current: savedSettings,
-      };
+      const base =
+        previous?.group === draftGroup
+          ? previous
+          : {
+              group: draftGroup,
+              baseline: savedSettings,
+              current: savedSettings,
+            };
       return { ...base, current: updater(base.current) };
     });
   };
-  const updateDeviceSettings = (updater: (previous: DeviceLocalSettings) => DeviceLocalSettings) => {
+  const updateDeviceSettings = (
+    updater: (previous: DeviceLocalSettings) => DeviceLocalSettings
+  ) => {
     if (!draftGroup) persistDeviceSettings(updater);
     else updateSettings((previous) => ({ ...previous, ...updater(previous) }));
   };
   const applyDraft = () => {
     if (activeDraft && hasSettingChanges) {
-      persistSettings((latest) => mergeSettingsDraft(activeDraft.baseline, activeDraft.current, latest));
+      persistSettings((latest) =>
+        mergeSettingsDraft(activeDraft.baseline, activeDraft.current, latest)
+      );
     }
     if (hasLanguageChanges && draftLanguage) setPreference(draftLanguage);
     closeGroup();
@@ -402,12 +427,18 @@ export function SettingsView() {
   const columnsContainerRef = useRef<HTMLDivElement>(null);
   const isDesktopWide = viewportWidth >= 1024;
   const fontSizes = resolveReaderFontSizes(deviceSettings, viewportWidth);
-  const sizeLabelKey = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX ? 'settings.mobileFontSizePx' : 'settings.desktopFontSizePx';
+  const sizeLabelKey =
+    viewportWidth < DESKTOP_READER_MIN_WIDTH_PX
+      ? 'settings.mobileFontSizePx'
+      : 'settings.desktopFontSizePx';
   const fontSizeControl = (group: keyof typeof fontSizes) => {
     const { key, min, max, size } = fontSizes[group];
     return {
-      minSize: min, maxSize: max, sizeLabelKey,
-      onSizeChange: (sizePx: number) => updateDeviceSettings((prev) => ({ ...prev, [key]: sizePx })),
+      minSize: min,
+      maxSize: max,
+      sizeLabelKey,
+      onSizeChange: (sizePx: number) =>
+        updateDeviceSettings((prev) => ({ ...prev, [key]: sizePx })),
       size,
     } as const;
   };
@@ -529,9 +560,8 @@ export function SettingsView() {
 
   const showGroup = (...groups: MobileSettingsGroup[]) =>
     !isMobileSettings || (group !== null && groups.includes(group));
-  const editingProfile = isMobileSettings && (group === 'light' || group === 'dark')
-    ? group
-    : desktopEditingProfile;
+  const editingProfile =
+    isMobileSettings && (group === 'light' || group === 'dark') ? group : desktopEditingProfile;
 
   const activeEditedProfile: ThemeProfile =
     editingProfile === 'dark' ? settings.darkProfile : settings.lightProfile;
@@ -654,9 +684,12 @@ export function SettingsView() {
       title: t('common.delete'),
       message: t('settings.deleteAssetConfirm', { name: asset.name }),
       label: t('common.delete'),
-      apply: () => void handleDeleteAsset(asset).catch((err: unknown) => {
-        setAssetError(t('settings.assetError', { message: err instanceof Error ? err.message : String(err) }));
-      }),
+      apply: () =>
+        void handleDeleteAsset(asset).catch((err: unknown) => {
+          setAssetError(
+            t('settings.assetError', { message: err instanceof Error ? err.message : String(err) })
+          );
+        }),
     });
   };
 
@@ -699,10 +732,15 @@ export function SettingsView() {
           key={draftGroup}
           group={draftGroup}
           settings={settings}
-          theme={draftGroup === 'dark' || (draftGroup !== 'light' && (
-            settings.themeMode === 'dark' ||
-            (settings.themeMode === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
-          )) ? settings.darkProfile : settings.lightProfile}
+          theme={
+            draftGroup === 'dark' ||
+            (draftGroup !== 'light' &&
+              (settings.themeMode === 'dark' ||
+                (settings.themeMode === 'auto' &&
+                  window.matchMedia?.('(prefers-color-scheme: dark)').matches)))
+              ? settings.darkProfile
+              : settings.lightProfile
+          }
           viewportWidth={viewportWidth}
         />
       )}
@@ -737,7 +775,7 @@ export function SettingsView() {
                 <select
                   class="select-control"
                   data-testid="settings-lang-select"
-                  value={draftGroup === 'language' ? draftLanguage ?? preference : preference}
+                  value={draftGroup === 'language' ? (draftLanguage ?? preference) : preference}
                   onChange={(event) => {
                     const value = event.currentTarget.value as LanguagePreference;
                     if (draftGroup === 'language') setDraftLanguage(value);
@@ -806,7 +844,11 @@ export function SettingsView() {
                       const trimmed = val.trim();
                       if (!trimmed) return;
                       const n = Number(trimmed);
-                      if (Number.isInteger(n) && n >= MIN_CHARS_PER_PAGE && n <= MAX_CHARS_PER_PAGE) {
+                      if (
+                        Number.isInteger(n) &&
+                        n >= MIN_CHARS_PER_PAGE &&
+                        n <= MAX_CHARS_PER_PAGE
+                      ) {
                         updateSettings((prev) => ({ ...prev, charsPerPage: n }));
                       }
                     }}
@@ -832,7 +874,6 @@ export function SettingsView() {
               </div>
             </>
           )}
-
         </div>
 
         {showGroup('advanced') && (
@@ -853,7 +894,6 @@ export function SettingsView() {
             </label>
           </>
         )}
-
       </section>
 
       {/* Typography & Layout Controls */}
@@ -872,36 +912,38 @@ export function SettingsView() {
                 type="button"
                 class="nav-btn"
                 data-testid="reset-all-typography"
-                onClick={() => setPendingDestructiveChange({
-                  title: t('settings.resetAllTypography'),
-                  message: t('settings.resetTypographyConfirm'),
-                  label: t('common.confirm'),
-                  apply: () => {
-                    updateSettings((prev) => ({
-                      ...prev,
-                      fontSize: DEFAULT_BODY_FONT.sizePx,
-                      typography: {
-                        ...DEFAULT_TYPOGRAPHY,
-                        body: { ...DEFAULT_BODY_FONT },
-                        heading: { ...DEFAULT_HEADING_FONT },
-                        statusAndNotes: { ...DEFAULT_STATUS_FONT },
-                      },
-                    }));
-                    updateDeviceSettings((prev) => ({
-                      ...prev,
-                      mobileBodySizePx: DEFAULT_DEVICE_SETTINGS.mobileBodySizePx,
-                      desktopBodySizePx: DEFAULT_DEVICE_SETTINGS.desktopBodySizePx,
-                      mobileStatusSizePx: DEFAULT_DEVICE_SETTINGS.mobileStatusSizePx,
-                      desktopStatusSizePx: DEFAULT_DEVICE_SETTINGS.desktopStatusSizePx,
-                      mobileHeadingSizePx: DEFAULT_DEVICE_SETTINGS.mobileHeadingSizePx,
-                      desktopHeadingSizePx: DEFAULT_DEVICE_SETTINGS.desktopHeadingSizePx,
-                      desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
-                      desktopMaxWidthPx: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx,
-                      marginHorizontalPx: DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
-                      marginVerticalPx: DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
-                    }));
-                  },
-                })}
+                onClick={() =>
+                  setPendingDestructiveChange({
+                    title: t('settings.resetAllTypography'),
+                    message: t('settings.resetTypographyConfirm'),
+                    label: t('common.confirm'),
+                    apply: () => {
+                      updateSettings((prev) => ({
+                        ...prev,
+                        fontSize: DEFAULT_BODY_FONT.sizePx,
+                        typography: {
+                          ...DEFAULT_TYPOGRAPHY,
+                          body: { ...DEFAULT_BODY_FONT },
+                          heading: { ...DEFAULT_HEADING_FONT },
+                          statusAndNotes: { ...DEFAULT_STATUS_FONT },
+                        },
+                      }));
+                      updateDeviceSettings((prev) => ({
+                        ...prev,
+                        mobileBodySizePx: DEFAULT_DEVICE_SETTINGS.mobileBodySizePx,
+                        desktopBodySizePx: DEFAULT_DEVICE_SETTINGS.desktopBodySizePx,
+                        mobileStatusSizePx: DEFAULT_DEVICE_SETTINGS.mobileStatusSizePx,
+                        desktopStatusSizePx: DEFAULT_DEVICE_SETTINGS.desktopStatusSizePx,
+                        mobileHeadingSizePx: DEFAULT_DEVICE_SETTINGS.mobileHeadingSizePx,
+                        desktopHeadingSizePx: DEFAULT_DEVICE_SETTINGS.desktopHeadingSizePx,
+                        desktopMaxWidthMode: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode,
+                        desktopMaxWidthPx: DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx,
+                        marginHorizontalPx: DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
+                        marginVerticalPx: DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
+                      }));
+                    },
+                  })
+                }
               >
                 {t('settings.resetAllTypography')}
               </button>
@@ -921,7 +963,10 @@ export function SettingsView() {
               onChange={(body) =>
                 updateSettings((prev) => ({
                   ...prev,
-                  typography: { ...prev.typography, body: { ...body, sizePx: prev.desktopBodySizePx } },
+                  typography: {
+                    ...prev.typography,
+                    body: { ...body, sizePx: prev.desktopBodySizePx },
+                  },
                 }))
               }
             />
@@ -940,7 +985,10 @@ export function SettingsView() {
               onChange={(heading) =>
                 updateSettings((prev) => ({
                   ...prev,
-                  typography: { ...prev.typography, heading: { ...heading, sizePx: prev.desktopHeadingSizePx } },
+                  typography: {
+                    ...prev.typography,
+                    heading: { ...heading, sizePx: prev.desktopHeadingSizePx },
+                  },
                 }))
               }
             />
@@ -959,7 +1007,10 @@ export function SettingsView() {
               onChange={(statusAndNotes) =>
                 updateSettings((prev) => ({
                   ...prev,
-                  typography: { ...prev.typography, statusAndNotes: { ...statusAndNotes, sizePx: prev.desktopStatusSizePx } },
+                  typography: {
+                    ...prev.typography,
+                    statusAndNotes: { ...statusAndNotes, sizePx: prev.desktopStatusSizePx },
+                  },
                 }))
               }
             />
@@ -1046,7 +1097,6 @@ export function SettingsView() {
               </label>
             </>
           )}
-
         </div>
 
         {showGroup('alignment') && (
@@ -1072,7 +1122,6 @@ export function SettingsView() {
             </div>
           </>
         )}
-
       </section>
       {/* Independent Light & Dark Theme Profiles */}
       <section
@@ -1115,7 +1164,10 @@ export function SettingsView() {
         {showGroup('light', 'dark') && (
           <>
             <div style={{ marginTop: '12px' }}>
-              <span class="muted" style={{ fontSize: '0.85rem', display: 'block', marginBottom: '6px' }}>
+              <span
+                class="muted"
+                style={{ fontSize: '0.85rem', display: 'block', marginBottom: '6px' }}
+              >
                 {t('settings.presetsLabel')}
               </span>
               <div class="settings-preset-bar">
@@ -1234,7 +1286,6 @@ export function SettingsView() {
             </div>
           </>
         )}
-
       </section>
 
       {/* Device-Local Settings (never overwritten by cloud sync) */}
@@ -1263,7 +1314,10 @@ export function SettingsView() {
                     {deviceSettings.desktopMaxWidthMode === 'auto'
                       ? `${t('settings.desktopWidthMode')}: ${t('settings.desktopWidthAuto')}`
                       : t('settings.maxWidthPx', {
-                          value: clampColumnWidthPx(deviceSettings.desktopMaxWidthPx, widthSliderMax),
+                          value: clampColumnWidthPx(
+                            deviceSettings.desktopMaxWidthPx,
+                            widthSliderMax
+                          ),
                         })}
                   </span>
                   <label class="checkbox-row">
@@ -1298,10 +1352,7 @@ export function SettingsView() {
                     updateDeviceSettings((prev) => ({
                       ...prev,
                       desktopMaxWidthMode: 'custom',
-                      desktopMaxWidthPx: clampColumnWidthPx(
-                        nextValue,
-                        widthSliderMax
-                      ),
+                      desktopMaxWidthPx: clampColumnWidthPx(nextValue, widthSliderMax),
                     }))
                   }
                 />
@@ -1377,7 +1428,6 @@ export function SettingsView() {
               </div>
             </>
           )}
-
         </div>
 
         {showGroup('controls') && (
@@ -1574,7 +1624,6 @@ export function SettingsView() {
             )}
           </>
         )}
-
       </section>
 
       {/* Custom Fonts & Background Textures */}
@@ -1647,7 +1696,9 @@ export function SettingsView() {
             <div>
               <strong>{t('settings.fontFamily')}</strong>
               {customFonts.length === 0 ? (
-                <p class="muted" style={{ fontSize: '0.85rem' }}>{t('settings.noCustomFonts')}</p>
+                <p class="muted" style={{ fontSize: '0.85rem' }}>
+                  {t('settings.noCustomFonts')}
+                </p>
               ) : (
                 <ul class="custom-asset-list">
                   {customFonts.map((cf) => (
@@ -1663,11 +1714,7 @@ export function SettingsView() {
                           </>
                         )}
                       </span>
-                      <button
-                        type="button"
-                        class="nav-btn"
-                        onClick={() => requestDeleteAsset(cf)}
-                      >
+                      <button type="button" class="nav-btn" onClick={() => requestDeleteAsset(cf)}>
                         {t('common.delete')}
                       </button>
                     </li>
@@ -1679,7 +1726,9 @@ export function SettingsView() {
             <div>
               <strong>{t('settings.backgroundImageLabel')}</strong>
               {customBgs.length === 0 ? (
-                <p class="muted" style={{ fontSize: '0.85rem' }}>{t('settings.noCustomBackgrounds')}</p>
+                <p class="muted" style={{ fontSize: '0.85rem' }}>
+                  {t('settings.noCustomBackgrounds')}
+                </p>
               ) : (
                 <ul class="custom-asset-list">
                   {customBgs.map((bg) => (
@@ -1735,7 +1784,6 @@ export function SettingsView() {
             </div>
           </div>
         </section>
-
       )}
 
       {/* Reader Interactions & 9-Zone Tap Grid */}
@@ -1764,7 +1812,9 @@ export function SettingsView() {
               }}
             >
               {Object.entries(modeLabels).map(([id, label]) => (
-                <option key={id} value={id}>{t(label)}</option>
+                <option key={id} value={id}>
+                  {t(label)}
+                </option>
               ))}
             </select>
           </label>
@@ -1811,12 +1861,15 @@ export function SettingsView() {
                 type="button"
                 class="nav-btn"
                 data-testid="reset-tap-zones"
-                onClick={() => setPendingDestructiveChange({
-                  title: t('settings.resetTapZones'),
-                  message: t('settings.resetTapZonesConfirm'),
-                  label: t('common.confirm'),
-                  apply: () => updateSettings((p) => ({ ...p, tapZones: { ...DEFAULT_TAP_ZONES } })),
-                })}
+                onClick={() =>
+                  setPendingDestructiveChange({
+                    title: t('settings.resetTapZones'),
+                    message: t('settings.resetTapZonesConfirm'),
+                    label: t('common.confirm'),
+                    apply: () =>
+                      updateSettings((p) => ({ ...p, tapZones: { ...DEFAULT_TAP_ZONES } })),
+                  })
+                }
               >
                 {t('settings.resetTapZones')}
               </button>
@@ -1848,11 +1901,15 @@ export function SettingsView() {
             </div>
           </>
         )}
-
       </section>
       {draftGroup && (
         <div class="settings-draft-actions">
-          <button type="button" class="nav-btn" data-testid="settings-draft-cancel" onClick={closeGroup}>
+          <button
+            type="button"
+            class="nav-btn"
+            data-testid="settings-draft-cancel"
+            onClick={closeGroup}
+          >
             {t('common.cancel')}
           </button>
           <button

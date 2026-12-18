@@ -10,15 +10,29 @@ import type { BookMetadata, BookStateRecord, ChapterRecord, ZipCodepage } from '
 import type { SearchMatch } from '@/types/reader';
 
 export interface ParserJobs {
-  translateAnchors: { payload: { book: BookMetadata; state: BookStateRecord }; result: BookStateRecord };
-  cover: { payload: { file: Blob; fileName: string; zipCodepage: ZipCodepage }; result: Blob | null };
-  catalog: { payload: { info: HeaderInfo } & ({ port: MessagePort } | { blob: Blob }); result: ExtractedCloudBookMetadata };
+  translateAnchors: {
+    payload: { book: BookMetadata; state: BookStateRecord };
+    result: BookStateRecord;
+  };
+  cover: {
+    payload: { file: Blob; fileName: string; zipCodepage: ZipCodepage };
+    result: Blob | null;
+  };
+  catalog: {
+    payload: { info: HeaderInfo } & ({ port: MessagePort } | { blob: Blob });
+    result: ExtractedCloudBookMetadata;
+  };
   ingest: { payload: Omit<IngestRequest, 'onProgress'>; result: IngestResult };
   chapter: { payload: EpubChapterRequest; result: ChapterRecord };
   search: { payload: Omit<SearchBookOptions, 'signal' | 'onProgress'>; result: SearchMatch[] };
 }
-export type ParserRequest<K extends keyof ParserJobs> = { id: string; type: K; payload: ParserJobs[K]['payload'] };
-export type WorkerInboundMessage = { [K in keyof ParserJobs]: ParserRequest<K> }[keyof ParserJobs]
+export type ParserRequest<K extends keyof ParserJobs> = {
+  id: string;
+  type: K;
+  payload: ParserJobs[K]['payload'];
+};
+export type WorkerInboundMessage =
+  | { [K in keyof ParserJobs]: ParserRequest<K> }[keyof ParserJobs]
   | { id: string; type: 'cancel-search' };
 export type WorkerOutboundMessage<K extends keyof ParserJobs = keyof ParserJobs> =
   | { id: string; type: 'progress'; progress: ParseProgress }
@@ -38,7 +52,11 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
       case 'translateAnchors': {
         const { translateSyncedAnchors } = await import('@/parsers/textEncodingAnchors');
         const { book, state } = job.payload;
-        send({ id, type: 'result', result: await translateSyncedAnchors(book, state, workerFileStore) });
+        send({
+          id,
+          type: 'result',
+          result: await translateSyncedAnchors(book, state, workerFileStore),
+        });
         return;
       }
       case 'cancel-search':
@@ -72,10 +90,14 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
         searches.set(id, controller);
         try {
           const { scanBook } = await import('@/reader/bookSearchScan');
-          const result = await scanBook({
-            ...job.payload, signal: controller.signal,
-            onProgress: (done, total) => send({ id, type: 'search-progress', done, total }),
-          }, workerFileStore);
+          const result = await scanBook(
+            {
+              ...job.payload,
+              signal: controller.signal,
+              onProgress: (done, total) => send({ id, type: 'search-progress', done, total }),
+            },
+            workerFileStore
+          );
           send({ id, type: 'result', result });
         } finally {
           searches.delete(id);
@@ -84,14 +106,22 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
       }
       case 'ingest': {
         const { ingestFromOpfs } = await import('@/parsers/ingestService');
-        const result = await ingestFromOpfs({
-          ...job.payload,
-          onProgress: (progress) => send({ id, type: 'progress', progress }),
-        }, workerFileStore);
+        const result = await ingestFromOpfs(
+          {
+            ...job.payload,
+            onProgress: (progress) => send({ id, type: 'progress', progress }),
+          },
+          workerFileStore
+        );
         send({ id, type: 'result', result });
       }
     }
   } catch (err) {
-    send({ id, type: 'error', name: err instanceof Error || err instanceof DOMException ? err.name : undefined, message: err instanceof Error ? err.message : String(err) });
+    send({
+      id,
+      type: 'error',
+      name: err instanceof Error || err instanceof DOMException ? err.name : undefined,
+      message: err instanceof Error ? err.message : String(err),
+    });
   }
 };

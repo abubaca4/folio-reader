@@ -28,8 +28,11 @@ export function getCloudFileCacheSourceId(provider: BookSourceProvider): string 
   if (!provider.getAccountLabel) return provider.sourceId;
   const accountLabel = provider.getAccountLabel();
   if (accountLabel) {
-    if (provider.providerType !== 'webdav' && provider.sourceId === `${provider.providerType}:${accountLabel}` &&
-        !/[\\/]|::/.test(provider.sourceId)) {
+    if (
+      provider.providerType !== 'webdav' &&
+      provider.sourceId === `${provider.providerType}:${accountLabel}` &&
+      !/[\\/]|::/.test(provider.sourceId)
+    ) {
       return provider.sourceId;
     }
     return `${provider.sourceId}@${encodeURIComponent(accountLabel)}`;
@@ -123,9 +126,7 @@ export function isTransientDownloadError(err: unknown): boolean {
       return true;
     }
     return (
-      err.code === 'NETWORK_ERROR' ||
-      err.code === 'RATE_LIMITED' ||
-      err.code === 'SERVER_ERROR'
+      err.code === 'NETWORK_ERROR' || err.code === 'RATE_LIMITED' || err.code === 'SERVER_ERROR'
     );
   }
   if (err instanceof TypeError) return true;
@@ -136,7 +137,12 @@ function isPartialCompatible(
   partial: PartialDownloadRecord,
   remote: { size?: number; eTag?: string; rev?: string; mtime?: number }
 ): boolean {
-  if (remote.size && remote.size > 0 && partial.totalSize > 0 && remote.size !== partial.totalSize) {
+  if (
+    remote.size &&
+    remote.size > 0 &&
+    partial.totalSize > 0 &&
+    remote.size !== partial.totalSize
+  ) {
     return false;
   }
   if (remote.rev && partial.rev && remote.rev !== partial.rev) {
@@ -158,8 +164,11 @@ function isPartialCompatible(
 }
 
 function isTransportFailure(err: unknown): boolean {
-  return err instanceof TypeError || (err instanceof CloudStorageError &&
-    (err.code === 'NETWORK_ERROR' || err.status === 408 || err.status === 504));
+  return (
+    err instanceof TypeError ||
+    (err instanceof CloudStorageError &&
+      (err.code === 'NETWORK_ERROR' || err.status === 408 || err.status === 504))
+  );
 }
 
 async function readStreamToBytes(
@@ -211,7 +220,9 @@ async function writeStreamChunkWithFallback(
   const incoming = await readStreamToBytes(stream, options.onChunkBytes);
   const safeOffset = options.truncate ? 0 : Math.max(0, offset);
   const existingBlob = safeOffset > 0 ? await fileStore.getFile(key) : null;
-  const existingBytes = existingBlob ? new Uint8Array(await existingBlob.arrayBuffer()) : new Uint8Array(0);
+  const existingBytes = existingBlob
+    ? new Uint8Array(await existingBlob.arrayBuffer())
+    : new Uint8Array(0);
   const nextLen = Math.max(
     safeOffset > 0 ? existingBytes.byteLength : 0,
     safeOffset + incoming.byteLength
@@ -274,7 +285,10 @@ export async function downloadCloudFileResumable(
   });
 }
 
-async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheManager): Promise<ResumableDownloadResult> {
+async function downloadAttempt(
+  options: ResumableDownloadOptions,
+  cache: CacheManager
+): Promise<ResumableDownloadResult> {
   const {
     sourceProvider,
     entry,
@@ -348,8 +362,7 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
   };
 
   const emitProg = (bytesDone: number) => {
-    const pct =
-      totalSize > 0 ? Math.min(100, Math.round((bytesDone / totalSize) * 100)) : 0;
+    const pct = totalSize > 0 ? Math.min(100, Math.round((bytesDone / totalSize) * 100)) : 0;
     onProgress?.({
       downloadedBytes: bytesDone,
       totalBytes: totalSize,
@@ -366,7 +379,10 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
   };
 
   const supportsRange = typeof sourceProvider.downloadFileRange === 'function';
-  const chunkThresholdBytes = Math.min(CHUNKED_DOWNLOAD_THRESHOLD_BYTES, chunkSizeBytes ?? Infinity);
+  const chunkThresholdBytes = Math.min(
+    CHUNKED_DOWNLOAD_THRESHOLD_BYTES,
+    chunkSizeBytes ?? Infinity
+  );
   let rangeSize = chunkSizeBytes ?? MIN_RANGE_BYTES;
   let restarts = 0;
 
@@ -375,7 +391,6 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
       if (signal?.aborted) {
         throw new DOMException('Aborted', 'AbortError');
       }
-
 
       let chunkSucceeded = false;
       let restartFromZeroNeeded = false;
@@ -406,7 +421,8 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
             await discardPartialState();
             if (restarts >= 1) {
               throw new CloudStorageError({
-                code: 'CONFLICT', providerType: sourceProvider.providerType,
+                code: 'CONFLICT',
+                providerType: sourceProvider.providerType,
                 message: 'File changed repeatedly during download',
               });
             }
@@ -431,7 +447,11 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
           const serverIgnoredRange = resp.status === 200 && offset > 0;
           if (serverIgnoredRange) await discardPartialState();
 
-          if (resp.status === 206 && resp.contentRangeStart !== undefined && resp.contentRangeStart !== offset) {
+          if (
+            resp.status === 206 &&
+            resp.contentRangeStart !== undefined &&
+            resp.contentRangeStart !== offset
+          ) {
             await resp.stream.cancel().catch(() => {});
             throw new TypeError('Unexpected start of partial response');
           }
@@ -454,7 +474,8 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
             written = await write(resp.stream);
           }
           if (resp.status === 200) {
-            if (totalSize > 0 && totalSize !== written) throw new TypeError('Incomplete full response');
+            if (totalSize > 0 && totalSize !== written)
+              throw new TypeError('Incomplete full response');
             totalSize = written;
           } else if (written === 0) {
             throw new TypeError('Empty partial response');
@@ -464,7 +485,6 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
           offset = committed;
           emitProg(offset);
           chunkSucceeded = true;
-
 
           break;
         } catch (err) {
@@ -510,8 +530,6 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
         }
         throw lastErr;
       }
-
-
     }
   } else {
     // Small or unknown size, or no Range support: stream the full response.
@@ -523,16 +541,14 @@ async function downloadAttempt(options: ResumableDownloadOptions, cache: CacheMa
       }
       try {
         const stream = supportsRange
-          ? (
-              await (async () => {
-                const resp = await sourceProvider.downloadFileRange!(cleanRemotePath, { signal });
-                if (resp.totalSize && resp.totalSize > 0) totalSize = resp.totalSize;
-                expectedEtag = resp.eTag ?? expectedEtag;
-                expectedRev = resp.rev ?? expectedRev;
-                expectedMtime = resp.lastModified ?? expectedMtime;
-                return resp.stream;
-              })()
-            )
+          ? await (async () => {
+              const resp = await sourceProvider.downloadFileRange!(cleanRemotePath, { signal });
+              if (resp.totalSize && resp.totalSize > 0) totalSize = resp.totalSize;
+              expectedEtag = resp.eTag ?? expectedEtag;
+              expectedRev = resp.rev ?? expectedRev;
+              expectedMtime = resp.lastModified ?? expectedMtime;
+              return resp.stream;
+            })()
           : await sourceProvider.downloadFileStream(cleanRemotePath, signal);
 
         let streamDelta = 0;

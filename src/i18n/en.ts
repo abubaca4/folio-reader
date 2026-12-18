@@ -42,7 +42,8 @@ export const en = {
   'theme.auto': 'Auto',
   'library.title': 'Library',
   'library.dropzoneTitle': 'Open local books',
-  'library.dropzoneSubtitle': 'Drop FB2, EPUB, TXT, DOCX, DOC, RTF, PDF, DjVu or ZIP files here, or choose files on your device',
+  'library.dropzoneSubtitle':
+    'Drop FB2, EPUB, TXT, DOCX, DOC, RTF, PDF, DjVu or ZIP files here, or choose files on your device',
   'library.chooseFiles': 'Choose Files',
   'library.devTestBooks': 'Dev Test Books (test-books/)',
   'library.devLoadBook': 'Import & Parse',
@@ -60,8 +61,10 @@ export const en = {
   'reader.sizeUnknown': 'Unknown',
   'library.evictOld': 'Clear unpinned book cache',
   'library.clearUnpinnedConfirmTitle': 'Clear unpinned book cache?',
-  'library.clearUnpinnedConfirmBody': 'This will delete {count} unpinned book(s) ({size}) from local storage. Pinned books, reading progress, bookmarks, settings, and custom fonts/backgrounds will be preserved.',
-  'library.clearUnpinnedNone': 'There are no unpinned cached books to clear. Pinned books, reading progress, bookmarks, settings, and custom fonts/backgrounds will remain untouched.',
+  'library.clearUnpinnedConfirmBody':
+    'This will delete {count} unpinned book(s) ({size}) from local storage. Pinned books, reading progress, bookmarks, settings, and custom fonts/backgrounds will be preserved.',
+  'library.clearUnpinnedNone':
+    'There are no unpinned cached books to clear. Pinned books, reading progress, bookmarks, settings, and custom fonts/backgrounds will remain untouched.',
   'library.chaptersCount': '{count} chapters',
   'library.footnotesCount': '{count} footnotes',
   'library.codepageLabel': 'ZIP Filename Encoding',
@@ -72,9 +75,12 @@ export const en = {
   'library.archiveMultiTitle': 'Select book from archive: {name}',
   'library.parsingProgress': 'Parsing {name} ({percent}%)...',
   'library.parseError': 'Failed to open book: {message}',
-    'library.unreadableBook': 'Could not read “{name}”. Check the file or try another copy. Your reading history has not been removed.',
-    'reader.bookUpdateUnreadable': 'Could not read the new edition of “{name}”. The cached edition is still available.',
-    'library.unreadableUpload': '“{name}” was uploaded, but could not be read as a book. Upload a corrected copy. Your reading history has not been removed.',
+  'library.unreadableBook':
+    'Could not read “{name}”. Check the file or try another copy. Your reading history has not been removed.',
+  'reader.bookUpdateUnreadable':
+    'Could not read the new edition of “{name}”. The cached edition is still available.',
+  'library.unreadableUpload':
+    '“{name}” was uploaded, but could not be read as a book. Upload a corrected copy. Your reading history has not been removed.',
   'library.openSelected': 'Open selected',
   'library.cancelArchive': 'Cancel',
   'library.recentTitle': 'Recent Books',
@@ -86,7 +92,8 @@ export const en = {
   'library.cachedShowMore': 'Show more',
   'library.recentPinned': 'Pinned',
   'library.recentOther': 'Other books',
-  'library.emptyRecent': 'No books in history yet. Open Menu to choose a local file or cloud folder, or drag & drop files here.',
+  'library.emptyRecent':
+    'No books in history yet. Open Menu to choose a local file or cloud folder, or drag & drop files here.',
   'library.clearShort': 'Clear',
   'library.openFromFile': 'Open from file',
   'library.openFromCloud': 'Open from cloud',
@@ -111,22 +118,32 @@ export const en = {
   'library.onedriveBooksRoot': 'Book location',
   'library.onedriveBooksRootApp': 'App folder',
   'library.onedriveBooksRootDrive': 'OneDrive',
-  'library.onedriveBooksRootAppHint': 'You can add and manage books without granting access to the rest of your OneDrive. Folio Reader creates a Books folder inside its app folder the first time you browse and stores books there.',
-  'library.onedriveBooksRootDriveHint': 'Browse books across your OneDrive, or limit browsing to a subfolder relative to the drive root. Files are read-only unless you allow changes below.',
+  'library.onedriveBooksRootAppHint':
+    'You can add and manage books without granting access to the rest of your OneDrive. Folio Reader creates a Books folder inside its app folder the first time you browse and stores books there.',
+  'library.onedriveBooksRootDriveHint':
+    'Browse books across your OneDrive, or limit browsing to a subfolder relative to the drive root. Files are read-only unless you allow changes below.',
   'library.onedriveSaveFailed': 'Could not save OneDrive connection changes{code}. Try again.',
   'library.onedriveClientId': 'OneDrive Client ID',
   'library.onedriveClientIdRequired': 'Enter the Application (client) ID from Microsoft Entra.',
-  'library.onedriveClientIdLength': 'The Client ID has {length} characters; it must have 36, including hyphens. Copy the full Application (client) ID from Microsoft Entra.',
-  'library.onedriveClientIdFormat': 'Use the Application (client) ID from Microsoft Entra: five groups of hexadecimal characters (8-4-4-4-12) separated by hyphens.',
-  'library.onedriveConnected': 'OneDrive connected. You can select it as a sync backend in Cloud Connections.',
-  'library.onedriveLoginFailed': 'Could not sign in to OneDrive{code}. Try again in Cloud Connections.',
-  'library.dropboxAccountMismatch': 'To reconnect Dropbox, choose the same account or add the other account as a new connection.',
-  'library.onedriveAccountMismatch': 'To reconnect OneDrive, choose the same Microsoft account or add the other account as a new connection.',
-  'library.onedriveWriteNotGranted': 'Microsoft did not grant write access. Reconnect and approve the permission to change OneDrive files.',
+  'library.onedriveClientIdLength':
+    'The Client ID has {length} characters; it must have 36, including hyphens. Copy the full Application (client) ID from Microsoft Entra.',
+  'library.onedriveClientIdFormat':
+    'Use the Application (client) ID from Microsoft Entra: five groups of hexadecimal characters (8-4-4-4-12) separated by hyphens.',
+  'library.onedriveConnected':
+    'OneDrive connected. You can select it as a sync backend in Cloud Connections.',
+  'library.onedriveLoginFailed':
+    'Could not sign in to OneDrive{code}. Try again in Cloud Connections.',
+  'library.dropboxAccountMismatch':
+    'To reconnect Dropbox, choose the same account or add the other account as a new connection.',
+  'library.onedriveAccountMismatch':
+    'To reconnect OneDrive, choose the same Microsoft account or add the other account as a new connection.',
+  'library.onedriveWriteNotGranted':
+    'Microsoft did not grant write access. Reconnect and approve the permission to change OneDrive files.',
   'library.onedriveBooksReadOnly': 'Books read-only',
   'library.onedriveAllowWriteAccess': 'Allow changes to OneDrive files',
   'library.onedriveReconnectWithWriteAccess': 'Reconnect with write access',
-  'library.onedriveWritePermissionHint': 'Uploading, renaming, deleting files, and creating folders requires Microsoft’s Files.ReadWrite permission. It applies to files across your OneDrive, not just the books folder. You can browse books and sync reading progress without it.',
+  'library.onedriveWritePermissionHint':
+    'Uploading, renaming, deleting files, and creating folders requires Microsoft’s Files.ReadWrite permission. It applies to files across your OneDrive, not just the books folder. You can browse books and sync reading progress without it.',
   'library.editWebdav': 'Edit WebDAV Server',
   'library.webdavName': 'Display Name',
   'library.webdavUrl': 'WebDAV Server URL',
@@ -136,14 +153,17 @@ export const en = {
   'library.webdavTestBtn': 'Test connection',
   'library.webdavTesting': 'Testing...',
   'library.webdavTestOk': 'Connection successful! WebDAV server is reachable.',
-  'library.webdavCorsHint': 'Check URL, credentials, and WebDAV server CORS headers (PROPFIND, MKCOL, PUT, DELETE, Depth, Authorization).',
-  'library.webdavInvalidUrl': 'Enter a valid HTTP/HTTPS WebDAV URL (for example https://nas.example.com/dav).',
+  'library.webdavCorsHint':
+    'Check URL, credentials, and WebDAV server CORS headers (PROPFIND, MKCOL, PUT, DELETE, Depth, Authorization).',
+  'library.webdavInvalidUrl':
+    'Enter a valid HTTP/HTTPS WebDAV URL (for example https://nas.example.com/dav).',
   'library.webdavMixedContent':
     'Blocked insecure HTTP WebDAV URL from an HTTPS page. Use https:// (or localhost for local development).',
   'library.edit': 'Edit',
   'library.save': 'Save',
   'library.dropboxAppKey': 'Dropbox App Key',
-  'library.dropboxAppKeyHint': 'Public PKCE App Key (pre-filled when VITE_DROPBOX_APP_KEY is configured)',
+  'library.dropboxAppKeyHint':
+    'Public PKCE App Key (pre-filled when VITE_DROPBOX_APP_KEY is configured)',
   'library.dropboxSubfolder': 'Books Subfolder (optional)',
   'library.connect': 'Connect',
   'library.connected': 'Connected',
@@ -214,7 +234,8 @@ export const en = {
   'library.downloadAndOpen': 'Downloading {name}...',
   'library.downloadingProgress': 'Downloading {name}: {percent}% ({downloaded} / {total})',
   'library.resumingDownloadProgress': 'Resuming {name}: {percent}% ({downloaded} / {total})',
-  'library.downloadInterrupted': 'Download interrupted at {percent}% ({downloaded} / {total}). Tap again when online to resume.',
+  'library.downloadInterrupted':
+    'Download interrupted at {percent}% ({downloaded} / {total}). Tap again when online to resume.',
   'library.resumeBadge': 'Resume {percent}%',
   'library.cancelDownload': 'Cancel',
   'library.cacheOffline': 'Download to cache',
@@ -223,30 +244,44 @@ export const en = {
   'library.bookProperties': 'Book Properties',
   'library.removeFromCache': 'Remove from cache',
   'library.removeFromHistory': 'Remove from history',
-  'library.removeHistoryBody': 'Remove “{title}” and its reading position, bookmarks, and cached copy? If sync is enabled, the history removal will sync. The original file stays in cloud storage.',
-  'library.removeCacheBody': 'Remove the offline copy of “{title}”? Reading history stays. To read it again, download it from the source or select the original file.',
+  'library.removeHistoryBody':
+    'Remove “{title}” and its reading position, bookmarks, and cached copy? If sync is enabled, the history removal will sync. The original file stays in cloud storage.',
+  'library.removeCacheBody':
+    'Remove the offline copy of “{title}”? Reading history stays. To read it again, download it from the source or select the original file.',
   'library.removeGroupedCopies': 'This affects {count} copies in this group.',
-  'library.disconnectConfirm': 'Disconnect “{name}”? Local reading history and cached books stay. Access to this source requires connecting again.',
-  'library.disconnectSyncConfirm': 'Disconnect “{name}” and stop synchronization? Local reading history and cached books stay. Pending changes will remain on this device until synchronization resumes.',
+  'library.disconnectConfirm':
+    'Disconnect “{name}”? Local reading history and cached books stay. Access to this source requires connecting again.',
+  'library.disconnectSyncConfirm':
+    'Disconnect “{name}” and stop synchronization? Local reading history and cached books stay. Pending changes will remain on this device until synchronization resumes.',
   'library.replaceCloudFiles': 'Replace cloud files',
-  'library.replaceCloudFilesBody': 'Uploading will replace files with the same name in this folder. Files affected: {names}.',
+  'library.replaceCloudFilesBody':
+    'Uploading will replace files with the same name in this folder. Files affected: {names}.',
   'reader.deleteBookmark': 'Delete bookmark',
-  'reader.deleteBookmarkConfirm': 'Delete the bookmark “{label}”? The deletion will sync if synchronization is enabled.',
-  'settings.deleteAssetConfirm': 'Delete “{name}” from your custom assets? This removes it from any profiles that use it.',
-  'settings.resetTypographyConfirm': 'Restore default text size, typography, margins and desktop width? Your current values will be lost.',
-  'settings.resetTapZonesConfirm': 'Restore the default tap grid? Your custom shortcuts will be lost.',
+  'reader.deleteBookmarkConfirm':
+    'Delete the bookmark “{label}”? The deletion will sync if synchronization is enabled.',
+  'settings.deleteAssetConfirm':
+    'Delete “{name}” from your custom assets? This removes it from any profiles that use it.',
+  'settings.resetTypographyConfirm':
+    'Restore default text size, typography, margins and desktop width? Your current values will be lost.',
+  'settings.resetTapZonesConfirm':
+    'Restore the default tap grid? Your custom shortcuts will be lost.',
   'library.folderDownload': 'Download folder “{name}”',
   'library.folderDownloadScope': 'Folders to include',
   'library.folderDownloadNested': 'Include subfolders',
   'library.folderDownloadDirect': 'This folder only',
   'library.folderDownloadProgress': '{index} of {total} · {name}',
-  'library.folderDownloadResult': 'Available offline · {available}. Already cached · {skipped}. Incomplete · {failed}. Open manually · {manual}.',
-  'library.folderDownloadNoSpace': 'There is insufficient cache space. Select a smaller folder or free up space in the library.',
+  'library.folderDownloadResult':
+    'Available offline · {available}. Already cached · {skipped}. Incomplete · {failed}. Open manually · {manual}.',
+  'library.folderDownloadNoSpace':
+    'There is insufficient cache space. Select a smaller folder or free up space in the library.',
   'library.folderDownloadCancelled': 'Download cancelled. Completed books are available offline.',
-  'library.folderDownloadScanFailed': 'Could not read this folder. Check your connection and try again.',
-  'library.folderDownloadPlan': 'Books · {count}. To download · {bytes}. Already cached · {cached}.',
+  'library.folderDownloadScanFailed':
+    'Could not read this folder. Check your connection and try again.',
+  'library.folderDownloadPlan':
+    'Books · {count}. To download · {bytes}. Already cached · {cached}.',
   'library.folderDownloadUnknown': 'Size unknown for {count} books.',
-  'library.folderDownloadLookNested': 'There are no books at this level. Include subfolders to check them.',
+  'library.folderDownloadLookNested':
+    'There are no books at this level. Include subfolders to check them.',
   'library.folderDownloadEmpty': 'No supported books in this selection.',
   'library.folderDownloadScanning': 'Checking for books…',
   'library.folderDownloadRetry': 'Retry',
@@ -262,10 +297,13 @@ export const en = {
   'library.syncOfflineToast': 'Offline — sync postponed',
   'library.dropOverlayHint': 'Drop book file to open',
   'library.localBookPromptTitle': 'Book opened on another device',
-  'library.localBookPromptBody': '"{title}" ({fileName}) was opened from a local file on another device with {percent}% progress saved. Choose the file on this device to continue reading from the synced position.',
+  'library.localBookPromptBody':
+    '"{title}" ({fileName}) was opened from a local file on another device with {percent}% progress saved. Choose the file on this device to continue reading from the synced position.',
   'library.chooseLocalFileBtn': 'Choose file on this device',
-  'library.unsupportedFormatToast': 'Format {format} is not supported yet; reading progress is preserved',
-  'library.cloudNotConnectedError': 'Cloud account is not connected. Reconnect it in Library Menu → Cloud Connections.',
+  'library.unsupportedFormatToast':
+    'Format {format} is not supported yet; reading progress is preserved',
+  'library.cloudNotConnectedError':
+    'Cloud account is not connected. Reconnect it in Library Menu → Cloud Connections.',
   'reader.noBookSelected': 'No book open. Choose a book from the Library.',
   'reader.backToLibrary': 'Back to Library',
   'reader.chapterOf': 'Chapter {current} of {total}',
@@ -349,7 +387,8 @@ export const en = {
   'reader.syncErrorShort': 'Error',
   'reader.syncSavedLocal': 'Reading position saved locally',
   'reader.syncCompletedCloud': 'Synced with cloud',
-  'reader.bookUpdatesPending': 'Sync complete. Book updates to retry: {count}. Cached copies are still available.',
+  'reader.bookUpdatesPending':
+    'Sync complete. Book updates to retry: {count}. Cached copies are still available.',
   'reader.syncCloudError': 'Cloud sync failed: {message}',
   'sync.conflictTitle': 'Reading position conflict',
   'sync.conflictSummary': 'Both this device and cloud have newer reading positions.',
@@ -422,7 +461,8 @@ export const en = {
   'settings.mobilePreview': 'Preview',
   'settings.mobilePreviewHeading': 'A quiet morning',
   'settings.mobilePreviewNote': '12 / 240 · Chapter 2',
-  'settings.mobilePreviewText': 'Early sunlight fell across the page. She turned it and read one more paragraph.',
+  'settings.mobilePreviewText':
+    'Early sunlight fell across the page. She turned it and read one more paragraph.',
   'settings.mobilePreviewSecond': 'Beyond the window, the street was still quiet.',
   'settings.fontGroupBody': 'Body Text',
   'settings.fontGroupHeading': 'Headings',
@@ -457,9 +497,11 @@ export const en = {
   'settings.hyphenation': 'Automatic Hyphenation',
   'settings.wakeLock': 'Keep Screen Awake while reading',
   'settings.wakeLockUnsupported': 'Screen Wake Lock is unavailable in this browser context',
-  'settings.extendedReadingArea': 'Extended reading area — use full edge-to-edge screen under notches and rounded corners in fullscreen',
+  'settings.extendedReadingArea':
+    'Extended reading area — use full edge-to-edge screen under notches and rounded corners in fullscreen',
   'settings.serviceDataTitle': 'App & Service Data',
-  'settings.serviceDataHint': 'Local reading progress, custom assets, and offline app shell storage (separate from cached books).',
+  'settings.serviceDataHint':
+    'Local reading progress, custom assets, and offline app shell storage (separate from cached books).',
   'settings.serviceDataProgress': 'Reading progress & bookmarks: {count} book(s) ({size})',
   'settings.serviceDataAssets': 'Custom fonts & backgrounds: {count} item(s) ({size})',
   'settings.serviceDataThumbnails': 'Cover thumbnails: {count} ({size})',
@@ -467,11 +509,13 @@ export const en = {
   'settings.clearServiceDataBtn': 'Reset App & Service Data',
   'settings.pruneHistoryBtn': 'Prune Old History (>1 year)',
   'settings.pruneHistoryConfirmTitle': 'Prune old reading history?',
-  'settings.pruneHistoryConfirmBody': 'Remove unpinned reading history entries older than 1 year across synced devices? Your cloud book files will not be deleted.',
+  'settings.pruneHistoryConfirmBody':
+    'Remove unpinned reading history entries older than 1 year across synced devices? Your cloud book files will not be deleted.',
   'settings.pruneHistoryResult': 'Removed {count} old history entry(s).',
   'settings.pruneHistoryNone': 'No unpinned history entries older than 1 year found.',
   'settings.clearServiceDataConfirmTitle': 'Reset App & Service Data?',
-  'settings.clearServiceDataConfirmBody': 'This will permanently delete all local reading progress, anchors, bookmarks, custom fonts/backgrounds, and reader/device settings ({size}). Cached books in your Library will NOT be deleted.',
+  'settings.clearServiceDataConfirmBody':
+    'This will permanently delete all local reading progress, anchors, bookmarks, custom fonts/backgrounds, and reader/device settings ({size}). Cached books in your Library will NOT be deleted.',
   'settings.customAssetsSection': 'Custom Fonts & Background Textures',
   'settings.importFontBtn': 'Add Font (.ttf/.otf/.woff2/.font.zip)',
   'settings.importBgBtn': 'Add Background (.jpg/.png/.webp)',
@@ -480,7 +524,8 @@ export const en = {
   'settings.applyLight': 'Use for Light',
   'settings.applyDark': 'Use for Dark',
   'settings.assetError': 'Failed to load asset: {message}',
-  'settings.assetTooLargeNotSynced': '{name} saved locally only (files over 10 MB are not synced to the cloud).',
+  'settings.assetTooLargeNotSynced':
+    '{name} saved locally only (files over 10 MB are not synced to the cloud).',
   'settings.assetLocalOnlyBadge': 'Local only (>10 MB)',
   'settings.assetSyncWarning': 'Some custom fonts or backgrounds could not sync: {message}',
   'settings.resetAllTypography': 'Reset Typography',
@@ -492,8 +537,7 @@ export const en = {
   'pwa.reload': 'Reload',
   'cloudError.INSUFFICIENT_SPACE':
     'Your {provider} storage is full. Free up space in {provider} to continue syncing.',
-  'cloudError.AUTH_EXPIRED':
-    '{provider} session expired. Please reconnect in Cloud Connections.',
+  'cloudError.AUTH_EXPIRED': '{provider} session expired. Please reconnect in Cloud Connections.',
   'cloudError.MISSING_PERMISSIONS':
     '{provider} is missing required access permissions. Reconnect or check app permissions.',
   'cloudError.NOT_FOUND': 'File or folder was not found in {provider}.',
@@ -502,10 +546,8 @@ export const en = {
   'cloudError.CONFLICT': 'Name already exists or file conflict in {provider}.',
   'cloudError.INVALID_PATH': 'Invalid folder or file path for {provider}.',
   'cloudError.RESTRICTED_CONTENT': 'Access to this item is restricted by {provider}.',
-  'cloudError.RATE_LIMITED':
-    'Too many requests to {provider}. Please wait a moment and try again.',
-  'cloudError.PAYLOAD_TOO_LARGE':
-    'File is too large for this {provider} upload operation.',
+  'cloudError.RATE_LIMITED': 'Too many requests to {provider}. Please wait a moment and try again.',
+  'cloudError.PAYLOAD_TOO_LARGE': 'File is too large for this {provider} upload operation.',
   'cloudError.SERVER_ERROR':
     '{provider} server is temporarily unavailable. Please try again later.',
   'cloudError.NETWORK_ERROR': 'Network error. Check your internet connection and try again.',

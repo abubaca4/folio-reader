@@ -61,13 +61,16 @@ export class DjvuTextSource {
     const components = await (this.components ??= this.readComponents());
     while (this.pages.length <= index && this.cursor < components.length) {
       const batch = components.subarray(this.cursor, this.cursor + 16);
-      const pages = await Promise.all(Array.from(batch, async offset => {
-        if (offset < 4 || offset + HEADER_BYTES > this.blob.size) return;
-        const header = await read(this.blob, offset, HEADER_BYTES);
-        if (tag(header) !== 'FORM' || tag(header, 8) !== 'DJVU') return;
-        const end = offset + 8 + new DataView(header.buffer).getUint32(4);
-        if (end >= offset + HEADER_BYTES && end <= this.blob.size) return { offset, type: 'FORM', end };
-      }));
+      const pages = await Promise.all(
+        Array.from(batch, async (offset) => {
+          if (offset < 4 || offset + HEADER_BYTES > this.blob.size) return;
+          const header = await read(this.blob, offset, HEADER_BYTES);
+          if (tag(header) !== 'FORM' || tag(header, 8) !== 'DJVU') return;
+          const end = offset + 8 + new DataView(header.buffer).getUint32(4);
+          if (end >= offset + HEADER_BYTES && end <= this.blob.size)
+            return { offset, type: 'FORM', end };
+        })
+      );
       this.cursor += batch.length;
       for (const page of pages) if (page) this.pages.push(page);
     }

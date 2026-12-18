@@ -18,13 +18,20 @@ export function buildChapterMetrics(
   cachedChapters?: ChapterRecord[],
   charsPerPage: number = VIRTUAL_CHARS_PER_PAGE
 ): BookChapterMetrics {
-  const pageChars = Math.max(256, Math.round(Number.isFinite(charsPerPage) ? charsPerPage : VIRTUAL_CHARS_PER_PAGE));
+  const pageChars = Math.max(
+    256,
+    Math.round(Number.isFinite(charsPerPage) ? charsPerPage : VIRTUAL_CHARS_PER_PAGE)
+  );
   const count = Math.max(1, book.chapterCount);
   if (isFixedPageFormat(book.format)) {
     return {
-      fixedPages: true, chapterCount: count, weights: Array(count).fill(1),
+      fixedPages: true,
+      chapterCount: count,
+      weights: Array(count).fill(1),
       cumulativeStarts: Array.from({ length: count }, (_, i) => i),
-      totalWeight: count, totalVirtualPages: count, charsPerPage: 1,
+      totalWeight: count,
+      totalVirtualPages: count,
+      charsPerPage: 1,
     };
   }
   const weights: number[] = new Array<number>(count);
@@ -75,7 +82,7 @@ export function computeGlobalPercent(
   chapterFraction: number
 ): number {
   const clampedIdx = Math.max(0, Math.min(metrics.chapterCount - 1, chapterIndex));
-  if (metrics.fixedPages) return clampedIdx * 100 / Math.max(1, metrics.chapterCount - 1);
+  if (metrics.fixedPages) return (clampedIdx * 100) / Math.max(1, metrics.chapterCount - 1);
   const clampedFrac = Math.max(0, Math.min(1, chapterFraction));
   const start = metrics.cumulativeStarts[clampedIdx] ?? 0;
   const weight = metrics.weights[clampedIdx] ?? 1;
@@ -88,7 +95,11 @@ export function globalPercentToLocation(
   percent: number
 ): { chapterIndex: number; chapterFraction: number } {
   const clampedPct = Math.max(0, Math.min(100, percent));
-  if (metrics.fixedPages) return { chapterIndex: Math.round(clampedPct * (metrics.chapterCount - 1) / 100), chapterFraction: 0 };
+  if (metrics.fixedPages)
+    return {
+      chapterIndex: Math.round((clampedPct * (metrics.chapterCount - 1)) / 100),
+      chapterFraction: 0,
+    };
   if (clampedPct >= 100) {
     return { chapterIndex: metrics.chapterCount - 1, chapterFraction: 1 };
   }
@@ -106,7 +117,7 @@ export function globalPercentToLocation(
 
 export function getVirtualPageNumber(metrics: BookChapterMetrics, globalPercent: number): number {
   const clamped = Math.max(0, Math.min(100, globalPercent));
-  if (metrics.fixedPages) return Math.round(clamped * (metrics.chapterCount - 1) / 100) + 1;
+  if (metrics.fixedPages) return Math.round((clamped * (metrics.chapterCount - 1)) / 100) + 1;
   const page = Math.floor((clamped / 100) * (metrics.totalVirtualPages - 1)) + 1;
   return Math.max(1, Math.min(metrics.totalVirtualPages, page));
 }
@@ -132,11 +143,16 @@ export function getChapterTocStats(
   chapterIndex: number
 ): { startPercent: number; startPage: number; pageLength: number } {
   const idx = Math.max(0, Math.min(metrics.chapterCount - 1, chapterIndex));
-  if (metrics.fixedPages) return { startPercent: computeGlobalPercent(metrics, idx, 0), startPage: idx + 1, pageLength: 1 };
+  if (metrics.fixedPages)
+    return {
+      startPercent: computeGlobalPercent(metrics, idx, 0),
+      startPage: idx + 1,
+      pageLength: 1,
+    };
   const start = metrics.cumulativeStarts[idx] ?? 0;
   const weight = metrics.weights[idx] ?? 1;
   const pageChars = Math.max(1, metrics.charsPerPage || VIRTUAL_CHARS_PER_PAGE);
-  const startPercent = Math.round(((start / metrics.totalWeight) * 100) * 10) / 10;
+  const startPercent = Math.round((start / metrics.totalWeight) * 100 * 10) / 10;
   const startPage = Math.max(1, Math.floor(start / pageChars) + 1);
   const pageLength = Math.max(1, Math.round(weight / pageChars));
   return { startPercent, startPage, pageLength };

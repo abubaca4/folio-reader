@@ -206,7 +206,9 @@ export function mergeAssetManifests(
 
     if (local.deleted && remote.deleted) {
       mergedEntries.push(
-        local.updatedAt >= remote.updatedAt ? { ...local, deleted: true } : { ...remote, deleted: true }
+        local.updatedAt >= remote.updatedAt
+          ? { ...local, deleted: true }
+          : { ...remote, deleted: true }
       );
       continue;
     }
@@ -248,7 +250,7 @@ export function mergeAssetManifests(
     }
   }
 
-  mergedEntries.sort((a, b) => (b.updatedAt - a.updatedAt) || a.id.localeCompare(b.id));
+  mergedEntries.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 
   const remoteChanged =
     mergedEntries.length !== remoteMap.size ||
@@ -277,7 +279,9 @@ async function buildLocalManifestRecords(): Promise<SyncedAssetManifestEntry[]> 
     if (!rec.deleted) {
       const buffer =
         rec.data ??
-        (typeof rec.blob?.arrayBuffer === 'function' ? await rec.blob.arrayBuffer() : new ArrayBuffer(0));
+        (typeof rec.blob?.arrayBuffer === 'function'
+          ? await rec.blob.arrayBuffer()
+          : new ArrayBuffer(0));
       size = size || buffer.byteLength;
       if (!sha256) {
         sha256 = await computeAssetSha256Hex(buffer);
@@ -360,7 +364,9 @@ export async function syncCustomAssetsWithProvider(
   // Shape effective inputs cleanly by strategy while keeping pure merge helper intact
   const effectiveLocal =
     strategy === 'pull-cloud'
-      ? localEntries.filter((l) => !l.deleted && !remoteEntries.some((r) => r.id === l.id && r.deleted))
+      ? localEntries.filter(
+          (l) => !l.deleted && !remoteEntries.some((r) => r.id === l.id && r.deleted)
+        )
       : localEntries;
   const effectiveRemote =
     strategy === 'push-local'
@@ -507,7 +513,7 @@ export async function syncCustomAssetsWithProvider(
   // 5. Write remote assets-manifest.json ONLY when finalRemoteMap differs from initial remoteEntries
   if (strategy !== 'pull-cloud') {
     const finalRemoteList = Array.from(finalRemoteMap.values()).sort(
-      (a, b) => (b.updatedAt - a.updatedAt) || a.id.localeCompare(b.id)
+      (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)
     );
     const shouldWriteManifest =
       finalRemoteList.length !== remoteMapBefore.size ||

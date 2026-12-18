@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  clearPdfPasswords, forgetPdfPassword, pdfPasswordErrorCode, recallPdfPassword, rememberPdfPassword,
+  clearPdfPasswords,
+  forgetPdfPassword,
+  pdfPasswordErrorCode,
+  recallPdfPassword,
+  rememberPdfPassword,
 } from './pdfPassword';
 
 // The happy-dom window in this suite has no localStorage; install a fake one
@@ -9,11 +13,17 @@ function installFakeStorage() {
   const map = new Map<string, string>();
   const fake = {
     getItem: (k: string) => map.get(k) ?? null,
-    setItem: (k: string, v: string) => { map.set(k, String(v)); },
-    removeItem: (k: string) => { map.delete(k); },
+    setItem: (k: string, v: string) => {
+      map.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
     clear: () => map.clear(),
     key: (i: number) => [...map.keys()][i] ?? null,
-    get length() { return map.size; },
+    get length() {
+      return map.size;
+    },
   } as Storage;
   Object.defineProperty(window, 'localStorage', { value: fake, configurable: true });
   return map;

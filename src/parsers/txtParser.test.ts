@@ -5,7 +5,12 @@ import { resolve } from 'node:path';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import iconv from 'iconv-lite';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { getBookChapters, getBookMetadata, IndexedDBFallbackFileStore, putBookMetadata } from '@/storage/db';
+import {
+  getBookChapters,
+  getBookMetadata,
+  IndexedDBFallbackFileStore,
+  putBookMetadata,
+} from '@/storage/db';
 import { ingestFromOpfs } from './ingestService';
 import { parserRegistry, type ParseContext } from './registry';
 import { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } from './textEncoding';
@@ -46,7 +51,9 @@ describe('TXT encoding detection', () => {
     const fileName = `${fixture}.txt`;
     const bytes = await readFile(resolve('test-books/encodings', fileName));
     expect(detectTextEncoding(bytes)).toBe(label);
-    const book = await new TxtParser().ingest(parseContext(new Blob([new Uint8Array(bytes)]), fileName));
+    const book = await new TxtParser().ingest(
+      parseContext(new Blob([new Uint8Array(bytes)]), fileName)
+    );
     expect(book.textEncoding).toBe(label);
     const chapter = (await getBookChapters(book.pathHash))[0]!;
     const text = parseHtml(chapter.html).textContent;
@@ -71,12 +78,34 @@ describe('TXT encoding detection', () => {
     ['maccyrillic', 'x-mac-cyrillic', 'За окном снег, а дома горит свет. Скоро все сядут ужинать.'],
     ['koi8-u', 'koi8-u', 'Вулицею поволі їхав велосипедист. Він привітався із сусідкою.'],
     ['windows-1252', 'windows-1252', 'El sábado por la mañana escuché una canción de mi niñez.'],
-    ['iso-8859-2', 'iso-8859-2', 'Včelí úly stály v řadě u plotu. Děti je chvíli pozorovaly, než se rozběhly k louce.'],
-    ['windows-1254', 'windows-1254', 'Köyün girişindeki dükkân açıktı. İçeri girip sıcak bir çay ve iki simit aldık.'],
-    ['windows-1254', 'windows-1254', 'İstanbul’da yaşamak çok güzel. Çocuklar okula gidiyorlar ve öğretmenleriyle konuşuyorlar. '.repeat(10)],
-    ['windows-1258', 'windows-1258', 'Tôi đang ho\u0323c tiê\u0301ng Viê\u0323t ơ\u0309 Ha\u0300 Nô\u0323i.'],
+    [
+      'iso-8859-2',
+      'iso-8859-2',
+      'Včelí úly stály v řadě u plotu. Děti je chvíli pozorovaly, než se rozběhly k louce.',
+    ],
+    [
+      'windows-1254',
+      'windows-1254',
+      'Köyün girişindeki dükkân açıktı. İçeri girip sıcak bir çay ve iki simit aldık.',
+    ],
+    [
+      'windows-1254',
+      'windows-1254',
+      'İstanbul’da yaşamak çok güzel. Çocuklar okula gidiyorlar ve öğretmenleriyle konuşuyorlar. '.repeat(
+        10
+      ),
+    ],
+    [
+      'windows-1258',
+      'windows-1258',
+      'Tôi đang ho\u0323c tiê\u0301ng Viê\u0323t ơ\u0309 Ha\u0300 Nô\u0323i.',
+    ],
     ['windows-874', 'windows-874', 'คุณแม่ทำข้าวต้มไว้ให้ทุกคนก่อนออกจากบ้าน พ่อบอกว่าเราจะไปเยี่ยมยายตอนบ่าย'],
-    ['euc-kr', 'euc-kr', '친구가 창문을 열자 시원한 바람이 방 안으로 들어왔다. 우리는 음식을 나누어 먹으며 이야기를 했다.'],
+    [
+      'euc-kr',
+      'euc-kr',
+      '친구가 창문을 열자 시원한 바람이 방 안으로 들어왔다. 우리는 음식을 나누어 먹으며 이야기를 했다.',
+    ],
   ])('detects %s in an independent text sample', (codec, label, text) => {
     const bytes = new Uint8Array(iconv.encode(text, codec));
     const detected = detectTextEncoding(bytes);
@@ -102,7 +131,11 @@ describe('TXT encoding detection', () => {
 describe('TXT parsing', () => {
   it('preserves a pinned TXT after a failed staged batch and can retry the same source', async () => {
     const store = new IndexedDBFallbackFileStore();
-    const request = { fileName: 'staged.txt', relativePath: 'local/staged.txt', opfsKey: 'old-text' };
+    const request = {
+      fileName: 'staged.txt',
+      relativePath: 'local/staged.txt',
+      opfsKey: 'old-text',
+    };
     await store.writeBytes(request.opfsKey, new TextEncoder().encode('original'));
     const first = await ingestFromOpfs(request, store);
     if (first.kind !== 'book') throw new Error('Expected TXT');
@@ -110,12 +143,17 @@ describe('TXT parsing', () => {
     await putBookMetadata(pinned);
     const replacement = { ...request, opfsKey: 'new-text' };
     await store.writeBytes(replacement.opfsKey, new TextEncoder().encode('x'.repeat(500_000)));
-    await expect(ingestFromOpfs({
-      ...replacement,
-      onProgress: p => {
-        if (p.percent === 95) throw new DOMException('Quota exceeded', 'QuotaExceededError');
-      },
-    }, store)).rejects.toMatchObject({ name: 'QuotaExceededError' });
+    await expect(
+      ingestFromOpfs(
+        {
+          ...replacement,
+          onProgress: (p) => {
+            if (p.percent === 95) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+          },
+        },
+        store
+      )
+    ).rejects.toMatchObject({ name: 'QuotaExceededError' });
     expect(await getBookMetadata(pinned.pathHash)).toEqual(pinned);
     expect((await getBookChapters(pinned.pathHash))[0]?.html).toContain('original');
     expect(await store.exists(request.opfsKey)).toBe(true);
@@ -146,7 +184,9 @@ describe('TXT parsing', () => {
     const chapter = (await getBookChapters(book.pathHash))[0]!;
     const rendered = parseHtml(chapter.html);
     expect(rendered.querySelector('b')).toBeNull();
-    expect(rendered.querySelector('[data-block="0"]')?.textContent).toBe('  a\n\n<b>&amp;</b>\n  ص🌉\n');
+    expect(rendered.querySelector('[data-block="0"]')?.textContent).toBe(
+      '  a\n\n<b>&amp;</b>\n  ص🌉\n'
+    );
   });
 
   it('bounds long paragraphs and preserves their text and structural anchors', async () => {
@@ -186,7 +226,11 @@ describe('TXT parsing', () => {
     await writer.add('folder/member.TXT', new TextReader('ASCII entry'));
     const archive = await writer.close();
     const [entry] = await inspectZipArchive(archive);
-    expect(entry).toMatchObject({ decodedPath: 'folder/member.TXT', fileName: 'member.TXT', format: 'txt' });
+    expect(entry).toMatchObject({
+      decodedPath: 'folder/member.TXT',
+      fileName: 'member.TXT',
+      format: 'txt',
+    });
     const blob = await extractZipEntryBlob(archive, entry!.entryIndex);
     const context = parseContext(blob, entry!.fileName);
     const book = await new TxtParser().ingest({ ...context, textEncoding: 'cp1251' });

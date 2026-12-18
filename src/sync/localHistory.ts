@@ -1,12 +1,7 @@
 import { getPlatform } from '@/platform';
 import { buildChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
 import { ensureCoverThumbnailForBook } from '@/storage/coverThumbnails';
-import {
-  getBookMetadata,
-  getBookChapters,
-  getChapter,
-  getFolioDB,
-} from '@/storage/db';
+import { getBookMetadata, getBookChapters, getChapter, getFolioDB } from '@/storage/db';
 import { formatSourceUri, parseSourceUri, stripLocalCloudCachePrefix } from '@/storage/providers';
 import type { BookMetadata, BookStateRecord, ChapterRecord, ReadingAnchor } from '@/types/book';
 import {
@@ -26,10 +21,18 @@ export interface HistorySnapshot {
 }
 
 /** Read/modify/write both halves in one transaction, including across tabs. */
-export async function editLocalHistory(edit: (current: HistorySnapshot) => HistorySnapshot): Promise<HistorySnapshot> {
+export async function editLocalHistory(
+  edit: (current: HistorySnapshot) => HistorySnapshot
+): Promise<HistorySnapshot> {
   const tx = (await getFolioDB()).transaction('syncCache', 'readwrite');
-  const [index, deleted] = await Promise.all([tx.store.get('progressIndex'), tx.store.get('tombstones')]);
-  const next = edit({ entries: (index?.value ?? []) as ProgressIndexEntry[], tombstones: (deleted?.value ?? {}) as Record<string, number> });
+  const [index, deleted] = await Promise.all([
+    tx.store.get('progressIndex'),
+    tx.store.get('tombstones'),
+  ]);
+  const next = edit({
+    entries: (index?.value ?? []) as ProgressIndexEntry[],
+    tombstones: (deleted?.value ?? {}) as Record<string, number>,
+  });
   const updatedAt = Date.now();
   await tx.store.put({ key: 'progressIndex', value: next.entries, updatedAt });
   await tx.store.put({ key: 'tombstones', value: next.tombstones, updatedAt });
@@ -199,35 +202,56 @@ export async function findEditionAnchor(book: BookMetadata, anchor?: ReadingAnch
     const index = i < 0 ? first : i;
     if (index < 0 || index >= book.chapterCount) continue;
     const chapter = await getChapter(book.pathHash, index);
-    if (chapter && resolveAnchorPositionInChapterHtml(chapter.html, anchor, true)?.matchedByContext) return chapter;
+    if (chapter && resolveAnchorPositionInChapterHtml(chapter.html, anchor, true)?.matchedByContext)
+      return chapter;
   }
 }
 
 function chapterTitles(toc: BookMetadata['toc']): string[] {
-  return toc.flatMap(item => [item.title.trim(), ...chapterTitles(item.children)]);
+  return toc.flatMap((item) => [item.title.trim(), ...chapterTitles(item.children)]);
 }
 
-export async function isNewerBookEdition(previous: BookMetadata, candidate: BookMetadata, state?: BookStateRecord) {
+export async function isNewerBookEdition(
+  previous: BookMetadata,
+  candidate: BookMetadata,
+  state?: BookStateRecord
+) {
   if (candidate.contentHash && candidate.contentHash === previous.contentHash) return false;
-  const later = (candidate.remoteMtime ?? candidate.remoteLastModified ?? 0) >
+  const later =
+    (candidate.remoteMtime ?? candidate.remoteLastModified ?? 0) >
     (previous.remoteMtime ?? previous.remoteLastModified ?? 0);
-  if (candidate.totalChars > previous.totalChars && await findEditionAnchor(candidate, state?.anchor)) return true;
-  if (previous.title !== candidate.title || previous.authors.join() !== candidate.authors.join()) return false;
+  if (
+    candidate.totalChars > previous.totalChars &&
+    (await findEditionAnchor(candidate, state?.anchor))
+  )
+    return true;
+  if (previous.title !== candidate.title || previous.authors.join() !== candidate.authors.join())
+    return false;
   const oldTitles = chapterTitles(previous.toc);
-  if (!oldTitles.length || oldTitles.some(title => !title)) return false;
+  if (!oldTitles.length || oldTitles.some((title) => !title)) return false;
   const titles = chapterTitles(candidate.toc);
   let matched = 0;
   for (const title of titles) if (title === oldTitles[matched]) matched++;
   if (matched !== oldTitles.length) return false;
   if (titles.length > oldTitles.length) {
-    return candidate.chapterCount > previous.chapterCount && candidate.totalChars > previous.totalChars;
+    return (
+      candidate.chapterCount > previous.chapterCount && candidate.totalChars > previous.totalChars
+    );
   }
-  return previous.chapterCount === candidate.chapterCount && later && !!(previous.remoteMtime || previous.remoteLastModified);
+  return (
+    previous.chapterCount === candidate.chapterCount &&
+    later &&
+    !!(previous.remoteMtime || previous.remoteLastModified)
+  );
 }
 
-export async function readReplacementChapters(book: BookMetadata, state?: BookStateRecord): Promise<ChapterRecord[]> {
+export async function readReplacementChapters(
+  book: BookMetadata,
+  state?: BookStateRecord
+): Promise<ChapterRecord[]> {
   const anchor = state?.anchor;
-  if (!anchor || (state.positionContentHash && state.positionContentHash === book.contentHash)) return [];
+  if (!anchor || (state.positionContentHash && state.positionContentHash === book.contentHash))
+    return [];
   if (book.format !== 'txt') return getBookChapters(book.pathHash).catch(() => []);
   // TXT ids are positional. Only the segment containing the anchor is needed.
   const segment = await getChapter(book.pathHash, anchor.chapterIndex).catch(() => undefined);
@@ -275,8 +299,10 @@ export function recalculateBookStateAfterReplace(
     // whole saved phrase to a partial hit in an earlier or recycled section.
     let matchedHtmlPos: ReturnType<typeof resolveAnchorPositionInChapterHtml> = null;
     if (chapters && (anchor.contextBefore + anchor.contextAfter).trim().length >= 8) {
-      const preferred = chapters.find(ch => ch.chapterIndex === resolvedCh);
-      for (const ch of preferred ? [preferred, ...chapters.filter(ch => ch !== preferred)] : chapters) {
+      const preferred = chapters.find((ch) => ch.chapterIndex === resolvedCh);
+      for (const ch of preferred
+        ? [preferred, ...chapters.filter((ch) => ch !== preferred)]
+        : chapters) {
         const hit = resolveAnchorPositionInChapterHtml(ch.html, anchor, true);
         if (!hit?.matchedByContext) continue;
         resolvedCh = ch.chapterIndex;
@@ -332,12 +358,14 @@ export function recalculateBookStateAfterReplace(
 
     const clampedFrac =
       matchedHtmlPos && matchedHtmlPos.totalChapterChars > 0
-        ? Math.max(0, Math.min(1, matchedHtmlPos.charPosInChapter / matchedHtmlPos.totalChapterChars))
+        ? Math.max(
+            0,
+            Math.min(1, matchedHtmlPos.charPosInChapter / matchedHtmlPos.totalChapterChars)
+          )
         : Math.max(0, Math.min(1, approxOldOffsetInChapter / Math.max(1, newChWeight)));
 
     const newPercent = computeGlobalPercent(newMetrics, resolvedCh, clampedFrac);
-    const resolvedChapterId =
-      updatedIds?.[resolvedCh] ?? anchor.chapterId;
+    const resolvedChapterId = updatedIds?.[resolvedCh] ?? anchor.chapterId;
 
     return {
       ...savedState,
@@ -389,7 +417,9 @@ export function getProviderTypeFromSourceId(sourceId?: string): string | undefin
   return (idx >= 0 ? sourceId.slice(0, idx) : sourceId).toLowerCase();
 }
 
-export function extractCleanRemotePath(meta: Pick<BookMetadata, 'relativePath' | 'sourceUri'>): string {
+export function extractCleanRemotePath(
+  meta: Pick<BookMetadata, 'relativePath' | 'sourceUri'>
+): string {
   if (meta.sourceUri) {
     const parsed = parseSourceUri(meta.sourceUri);
     if (parsed) {
@@ -442,7 +472,9 @@ export function normalizeProgressIndexEntry(entry: ProgressIndexEntry): Progress
   };
 }
 
-export function sortProgressIndexEntries(entries: readonly ProgressIndexEntry[]): ProgressIndexEntry[] {
+export function sortProgressIndexEntries(
+  entries: readonly ProgressIndexEntry[]
+): ProgressIndexEntry[] {
   return entries.map(normalizeProgressIndexEntry).sort((a, b) => (b.t || 0) - (a.t || 0));
 }
 
@@ -467,11 +499,13 @@ export function buildLocalProgressIndexEntry(
     providerHashes,
     format: meta.format,
     archiveInnerPath: meta.archiveInnerPath,
-    ...(meta.format === 'txt' && contentHash && meta.contentHash === contentHash ? {
-      textEncoding: meta.textEncodingUpdatedAt ? meta.textEncoding : undefined,
-      textEncodingUpdatedAt: meta.textEncodingUpdatedAt,
-      textEncodingFingerprint: meta.textEncodingFingerprint,
-    } : {}),
+    ...(meta.format === 'txt' && contentHash && meta.contentHash === contentHash
+      ? {
+          textEncoding: meta.textEncodingUpdatedAt ? meta.textEncoding : undefined,
+          textEncodingUpdatedAt: meta.textEncodingUpdatedAt,
+          textEncodingFingerprint: meta.textEncodingFingerprint,
+        }
+      : {}),
     fileSize: meta.fileSize > 0 ? meta.fileSize : undefined,
     title: meta.title || undefined,
     author: meta.authors[0] || undefined,
@@ -495,8 +529,7 @@ export async function upsertLocalProgressIndexForBook(
   explicitState?: BookStateRecord,
   options?: { skipMetaWrite?: boolean }
 ): Promise<ProgressIndexEntry | null> {
-  let meta =
-    typeof bookOrHash === 'string' ? await getBookMetadata(bookOrHash) : bookOrHash;
+  let meta = typeof bookOrHash === 'string' ? await getBookMetadata(bookOrHash) : bookOrHash;
   if (!meta) return null;
 
   const db = await getFolioDB();
@@ -515,8 +548,10 @@ export async function upsertLocalProgressIndexForBook(
 
   const tx = db.transaction(['books', 'states', 'syncCache'], 'readwrite');
   const [latest, storedState, index, deletionRow] = await Promise.all([
-    tx.objectStore('books').get(meta.pathHash), tx.objectStore('states').get(meta.pathHash),
-    tx.objectStore('syncCache').get('progressIndex'), tx.objectStore('syncCache').get('tombstones'),
+    tx.objectStore('books').get(meta.pathHash),
+    tx.objectStore('states').get(meta.pathHash),
+    tx.objectStore('syncCache').get('progressIndex'),
+    tx.objectStore('syncCache').get('tombstones'),
   ]);
   if (!latest || latest.cachedWithoutReading) return null;
   meta = latest;
@@ -539,7 +574,12 @@ export async function upsertLocalProgressIndexForBook(
       title: meta.title,
       author: meta.authors[0],
     });
-    if (matched && contentHash && matched.tier === 'contentHash' && matched.entry.bookId !== bookId) {
+    if (
+      matched &&
+      contentHash &&
+      matched.tier === 'contentHash' &&
+      matched.entry.bookId !== bookId
+    ) {
       // A pathHash-derived bookId assigned before the hash was known must not
       // stick: adopt the newest same-hash entry and drop this book's old entry.
       loserEntry = bookId ? existingList.find((e) => e.bookId === bookId) : undefined;
@@ -595,12 +635,26 @@ export async function upsertLocalProgressIndexForBook(
 
   const deletions = (deletionRow?.value ?? {}) as Record<string, number>;
   if (deletions[bookId] !== undefined && nextEntry.t <= deletions[bookId]!) return null;
-  if (prevEntry) Object.assign(nextEntry, mergeBookmarks(prevEntry, nextEntry), mergeProgressTextEncoding(nextEntry, prevEntry));
-  if (loserEntry) Object.assign(nextEntry, mergeBookmarks(loserEntry, nextEntry), mergeProgressTextEncoding(nextEntry, loserEntry));
-  const filtered = existingList.filter((e) => e.bookId !== bookId && e.bookId !== loserEntry?.bookId);
+  if (prevEntry)
+    Object.assign(
+      nextEntry,
+      mergeBookmarks(prevEntry, nextEntry),
+      mergeProgressTextEncoding(nextEntry, prevEntry)
+    );
+  if (loserEntry)
+    Object.assign(
+      nextEntry,
+      mergeBookmarks(loserEntry, nextEntry),
+      mergeProgressTextEncoding(nextEntry, loserEntry)
+    );
+  const filtered = existingList.filter(
+    (e) => e.bookId !== bookId && e.bookId !== loserEntry?.bookId
+  );
   filtered.push(nextEntry);
   const sorted = sortProgressIndexEntries(filtered);
-  await tx.objectStore('syncCache').put({ key: 'progressIndex', value: sorted, updatedAt: Date.now() });
+  await tx
+    .objectStore('syncCache')
+    .put({ key: 'progressIndex', value: sorted, updatedAt: Date.now() });
   await tx.done;
   if (!options?.skipMetaWrite && meta.coverAssetId) {
     await ensureCoverThumbnailForBook(meta, bookId).catch(() => null);
@@ -621,11 +675,17 @@ export async function removeLocalProgressIndexEntries(params: {
 
   let changed = false;
   const { entries } = await editLocalHistory(({ entries, tombstones }) => {
-    const next = entries.filter((entry) => !(
-      (targetBookId && entry.bookId === targetBookId) ||
-      (targetUri && entry.sourceUri === targetUri) ||
-      (!targetBookId && !targetUri && targetSuffix && entry.pathSuffix.toLowerCase() === targetSuffix)
-    ));
+    const next = entries.filter(
+      (entry) =>
+        !(
+          (targetBookId && entry.bookId === targetBookId) ||
+          (targetUri && entry.sourceUri === targetUri) ||
+          (!targetBookId &&
+            !targetUri &&
+            targetSuffix &&
+            entry.pathSuffix.toLowerCase() === targetSuffix)
+        )
+    );
     changed = next.length !== entries.length;
     return { entries: next, tombstones };
   });

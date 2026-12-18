@@ -12,29 +12,41 @@ const MAX_AUXILIARY_XML_BYTES = 8 * 1024 * 1024;
 export const MAX_DOCUMENT_XML_BYTES = 256 * 1024 * 1024;
 
 export function isWordName(uri: string): boolean {
-  return uri === 'http://schemas.openxmlformats.org/wordprocessingml/2006/main' ||
-    uri === 'http://purl.oclc.org/ooxml/wordprocessingml/main';
+  return (
+    uri === 'http://schemas.openxmlformats.org/wordprocessingml/2006/main' ||
+    uri === 'http://purl.oclc.org/ooxml/wordprocessingml/main'
+  );
 }
 
 export function isDrawingName(uri: string): boolean {
-  return uri === 'http://schemas.openxmlformats.org/drawingml/2006/main' ||
-    uri === 'http://purl.oclc.org/ooxml/drawingml/main';
+  return (
+    uri === 'http://schemas.openxmlformats.org/drawingml/2006/main' ||
+    uri === 'http://purl.oclc.org/ooxml/drawingml/main'
+  );
 }
 
 export function wordAttribute(tag: SaxesTagNS, name: string): string | undefined {
-  return Object.values(tag.attributes).find(attribute => attribute.local === name && isWordName(attribute.uri))?.value;
+  return Object.values(tag.attributes).find(
+    (attribute) => attribute.local === name && isWordName(attribute.uri)
+  )?.value;
 }
 
 export function relationshipAttribute(tag: SaxesTagNS, name: string): string | undefined {
   return tag.attributes[`r:${name}`]?.uri === `${OFFICE_NS}relationships`
     ? tag.attributes[`r:${name}`]?.value
-    : Object.values(tag.attributes).find(attribute => attribute.local === name &&
-      (attribute.uri === `${OFFICE_NS}relationships` || attribute.uri === `${STRICT_NS}relationships`))?.value;
+    : Object.values(tag.attributes).find(
+        (attribute) =>
+          attribute.local === name &&
+          (attribute.uri === `${OFFICE_NS}relationships` ||
+            attribute.uri === `${STRICT_NS}relationships`)
+      )?.value;
 }
 
 export function createDocxXmlParser(): SaxesParser<{ xmlns: true }> {
   const parser = new SaxesParser({ xmlns: true, position: false });
-  parser.on('doctype', () => { throw new Error('DOCTYPE is unsupported in DOCX'); });
+  parser.on('doctype', () => {
+    throw new Error('DOCTYPE is unsupported in DOCX');
+  });
   return parser;
 }
 
@@ -42,23 +54,27 @@ export async function readDocxXml(
   entry: FileEntry,
   parser: SaxesParser<{ xmlns: true }>,
   maxBytes = MAX_AUXILIARY_XML_BYTES,
-  onChunk?: (bytesRead: number) => Promise<void>,
+  onChunk?: (bytesRead: number) => Promise<void>
 ): Promise<void> {
-  if (entry.uncompressedSize > maxBytes) throw new Error(`DOCX XML part is too large: ${entry.filename}`);
+  if (entry.uncompressedSize > maxBytes)
+    throw new Error(`DOCX XML part is too large: ${entry.filename}`);
   let decoder: TextDecoder | undefined;
   let bytesRead = 0;
-  await entry.getData(new WritableStream<Uint8Array>({
-    async write(bytes) {
-      if (bytesRead + bytes.byteLength > maxBytes) throw new Error(`DOCX XML part is too large: ${entry.filename}`);
-      decoder ??= new TextDecoder(detectXmlEncoding(bytes), { fatal: true });
-      for (let start = 0; start < bytes.byteLength; start += XML_CHUNK_BYTES) {
-        const chunk = bytes.subarray(start, start + XML_CHUNK_BYTES);
-        parser.write(decoder.decode(chunk, { stream: true }));
-        bytesRead += chunk.byteLength;
-        if (onChunk) await onChunk(bytesRead);
-      }
-    },
-  }));
+  await entry.getData(
+    new WritableStream<Uint8Array>({
+      async write(bytes) {
+        if (bytesRead + bytes.byteLength > maxBytes)
+          throw new Error(`DOCX XML part is too large: ${entry.filename}`);
+        decoder ??= new TextDecoder(detectXmlEncoding(bytes), { fatal: true });
+        for (let start = 0; start < bytes.byteLength; start += XML_CHUNK_BYTES) {
+          const chunk = bytes.subarray(start, start + XML_CHUNK_BYTES);
+          parser.write(decoder.decode(chunk, { stream: true }));
+          bytesRead += chunk.byteLength;
+          if (onChunk) await onChunk(bytesRead);
+        }
+      },
+    })
+  );
   parser.write(decoder?.decode() ?? '').close();
 }
 
@@ -76,18 +92,23 @@ export interface DocxCoreMetadata {
   year?: string;
 }
 
-export async function readDocxRelationships(entry: FileEntry | undefined): Promise<Map<string, DocxRelationship>> {
+export async function readDocxRelationships(
+  entry: FileEntry | undefined
+): Promise<Map<string, DocxRelationship>> {
   const relationships = new Map<string, DocxRelationship>();
   if (!entry) return relationships;
   const parser = createDocxXmlParser();
-  parser.on('opentag', tag => {
+  parser.on('opentag', (tag) => {
     if (tag.uri !== PACKAGE_RELS_NS || tag.local !== 'Relationship') return;
     const id = tag.attributes.Id?.value;
     const type = tag.attributes.Type?.value;
     const target = tag.attributes.Target?.value;
-    if (id && type && target) relationships.set(id, {
-      type: type.slice(type.lastIndexOf('/') + 1), target, external: tag.attributes.TargetMode?.value === 'External',
-    });
+    if (id && type && target)
+      relationships.set(id, {
+        type: type.slice(type.lastIndexOf('/') + 1),
+        target,
+        external: tag.attributes.TargetMode?.value === 'External',
+      });
   });
   await readDocxXml(entry, parser);
   return relationships;
@@ -99,9 +120,14 @@ export function resolveDocxPart(source: string, target: string): string | undefi
 }
 
 export function relatedDocxPart(
-  relationships: Map<string, DocxRelationship>, type: string, source: string, fallback: string,
+  relationships: Map<string, DocxRelationship>,
+  type: string,
+  source: string,
+  fallback: string
 ): string {
-  const relationship = [...relationships.values()].find(item => item.type === type && !item.external);
+  const relationship = [...relationships.values()].find(
+    (item) => item.type === type && !item.external
+  );
   return (relationship && resolveDocxPart(source, relationship.target)) || fallback;
 }
 
@@ -126,23 +152,28 @@ export async function openDocxPackage(blob: Blob) {
   }
 }
 
-export async function readDocxCoreMetadata(entry: FileEntry | undefined): Promise<DocxCoreMetadata> {
+export async function readDocxCoreMetadata(
+  entry: FileEntry | undefined
+): Promise<DocxCoreMetadata> {
   const metadata: DocxCoreMetadata = {};
   if (!entry) return metadata;
   const parser = createDocxXmlParser();
   let field: keyof DocxCoreMetadata | undefined;
   let text = '';
-  parser.on('opentag', tag => {
-    if (tag.uri === CORE_NS && ['title', 'creator', 'description', 'language'].includes(tag.local)) {
+  parser.on('opentag', (tag) => {
+    if (
+      tag.uri === CORE_NS &&
+      ['title', 'creator', 'description', 'language'].includes(tag.local)
+    ) {
       field = tag.local as keyof DocxCoreMetadata;
     } else if (tag.uri === TERMS_NS && tag.local === 'created') {
       field = 'year';
     }
   });
-  parser.on('text', value => {
+  parser.on('text', (value) => {
     if (field) text += value;
   });
-  parser.on('closetag', tag => {
+  parser.on('closetag', (tag) => {
     if (!field || (tag.local !== field && !(field === 'year' && tag.local === 'created'))) return;
     const trimmed = text.trim();
     const value = field === 'year' ? trimmed.match(/^\d{4}(?=-|$)/)?.[0] : trimmed;

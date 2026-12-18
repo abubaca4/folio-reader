@@ -208,7 +208,9 @@ export function LibrarySideDrawer({
             class="select-control"
             data-testid="drawer-zip-codepage"
             value={zipCodepage}
-            onChange={(e) => onChangeZipCodepage((e.target as HTMLSelectElement).value as ZipCodepage)}
+            onChange={(e) =>
+              onChangeZipCodepage((e.target as HTMLSelectElement).value as ZipCodepage)
+            }
           >
             <option value="auto">{t('library.codepageAuto')}</option>
             <option value="utf-8">{t('library.codepageUtf8')}</option>

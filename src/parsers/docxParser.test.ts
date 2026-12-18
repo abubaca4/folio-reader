@@ -13,7 +13,10 @@ async function docx(body: string, extra: Record<string, string | Uint8Array> = {
   const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
   const document = `<w:document xmlns:w="${WORD_NS}" xmlns:r="${REL_NS}" xmlns:a="${DRAW_NS}"><w:body>${body}</w:body></w:document>`;
   for (const [name, value] of Object.entries({ 'word/document.xml': document, ...extra })) {
-    await writer.add(name, typeof value === 'string' ? new TextReader(value) : new Uint8ArrayReader(value));
+    await writer.add(
+      name,
+      typeof value === 'string' ? new TextReader(value) : new Uint8ArrayReader(value)
+    );
   }
   return writer.close();
 }
@@ -33,24 +36,36 @@ function paragraph(text: string, style = ''): string {
 }
 
 function importDocx(blob: Blob, fileName: string) {
-  return new DocxParser().ingest({ blob, pathHash: fileName, relativePath: fileName, fileName, fileSize: blob.size });
+  return new DocxParser().ingest({
+    blob,
+    pathHash: fileName,
+    relativePath: fileName,
+    fileName,
+    fileSize: blob.size,
+  });
 }
 
 describe('DOCX ingestion', () => {
   it('resolves the Word contents hierarchy to bookmarks across chapters and removes printed page numbers from the TOC', async () => {
-    const entry = (title: string, bookmark: string, level: number) => paragraph(
-      `<w:hyperlink w:anchor="${bookmark}">${run(title.slice(0, 3))}${run(title.slice(3))}</w:hyperlink>` +
-      `<w:r><w:tab/></w:r>` +
-      `<w:r><w:fldChar w:fldCharType="begin"/><w:instrText>PAGEREF ${bookmark}</w:instrText>` +
-      `<w:fldChar w:fldCharType="separate"/><w:t>42</w:t><w:fldChar w:fldCharType="end"/></w:r>`,
-      `entry-${level}`,
-    );
+    const entry = (title: string, bookmark: string, level: number) =>
+      paragraph(
+        `<w:hyperlink w:anchor="${bookmark}">${run(title.slice(0, 3))}${run(title.slice(3))}</w:hyperlink>` +
+          `<w:r><w:tab/></w:r>` +
+          `<w:r><w:fldChar w:fldCharType="begin"/><w:instrText>PAGEREF ${bookmark}</w:instrText>` +
+          `<w:fldChar w:fldCharType="separate"/><w:t>42</w:t><w:fldChar w:fldCharType="end"/></w:r>`,
+        `entry-${level}`
+      );
     const heading = (title: string, bookmark: string, style: string) =>
       paragraph(`<w:bookmarkStart w:name="${bookmark}"/>${run(title)}`, style);
-    const body = paragraph(run('Contents')) +
-      entry('Part one', '_TocOne', 1) + entry('Nested section', '_TocTwo', 2) + entry('Other part', '_TocThree', 1) +
-      heading('Part I', '_TocOne', 'first') + paragraph(run('Start here.')) +
-      heading('Nested section', '_TocTwo', 'child') + paragraph(run('Then read this.')) +
+    const body =
+      paragraph(run('Contents')) +
+      entry('Part one', '_TocOne', 1) +
+      entry('Nested section', '_TocTwo', 2) +
+      entry('Other part', '_TocThree', 1) +
+      heading('Part I', '_TocOne', 'first') +
+      paragraph(run('Start here.')) +
+      heading('Nested section', '_TocTwo', 'child') +
+      paragraph(run('Then read this.')) +
       heading('Other part', '_TocThree', 'first');
     const styles = `<w:styles xmlns:w="${WORD_NS}">
       <w:style w:styleId="first"><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
@@ -61,29 +76,43 @@ describe('DOCX ingestion', () => {
     const blob = await docx(body, { 'word/styles.xml': styles });
     const book = await importDocx(blob, 'word-toc.docx');
     expect(book.toc).toMatchObject([
-      { title: 'Part one', chapterIndex: 1, children: [{ title: 'Nested section', chapterIndex: 2, children: [] }] },
+      {
+        title: 'Part one',
+        chapterIndex: 1,
+        children: [{ title: 'Nested section', chapterIndex: 2, children: [] }],
+      },
       { title: 'Other part', chapterIndex: 3, children: [] },
     ]);
     expect(await getBookMetadata(book.pathHash)).toEqual(book);
-    const chapters = (await getBookChapters(book.pathHash)).map(chapter => readHtml(chapter.html));
+    const chapters = (await getBookChapters(book.pathHash)).map((chapter) =>
+      readHtml(chapter.html)
+    );
     for (const entry of [book.toc[0]!, book.toc[0]!.children[0]!, book.toc[1]!]) {
       const selector = `a[data-docx-chapter="${entry.chapterIndex}"][href="#${entry.anchorId}"]`;
       expect(chapters[0]?.querySelector(selector)?.textContent).toBe(entry.title);
-      expect(chapters[entry.chapterIndex]?.querySelector(`h1 > #${entry.anchorId}, h2 > #${entry.anchorId}`)).toBeTruthy();
+      expect(
+        chapters[entry.chapterIndex]?.querySelector(
+          `h1 > #${entry.anchorId}, h2 > #${entry.anchorId}`
+        )
+      ).toBeTruthy();
     }
   });
 
   it('keeps escaped text, run formatting, tables and package images while blocking unsafe links', async () => {
-    const body = paragraph(run('Formatting'), 'Heading1') +
-      paragraph('<w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>&lt;script&gt; &amp; text</w:t></w:r>' +
-        `<w:hyperlink r:id="bad">${run('unsafe')}</w:hyperlink>` +
-        `<w:hyperlink r:id="safe">${run('safe')}</w:hyperlink>` +
-        `<w:del>${run('deleted')}</w:del>` +
-        '<w:r><w:drawing><a:blip r:embed="picture"/></w:drawing></w:r>') +
+    const body =
+      paragraph(run('Formatting'), 'Heading1') +
+      paragraph(
+        '<w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>&lt;script&gt; &amp; text</w:t></w:r>' +
+          `<w:hyperlink r:id="bad">${run('unsafe')}</w:hyperlink>` +
+          `<w:hyperlink r:id="safe">${run('safe')}</w:hyperlink>` +
+          `<w:del>${run('deleted')}</w:del>` +
+          '<w:r><w:drawing><a:blip r:embed="picture"/></w:drawing></w:r>'
+      ) +
       `<w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>` +
       `${paragraph(run('Header'))}</w:tc></w:tr><w:tr><w:tc>${paragraph(run('Cell 1'))}</w:tc>` +
       `<w:tc>${paragraph(run('Cell 2'))}</w:tc></w:tr></w:tbl>`;
-    const core = '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ' +
+    const core =
+      '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ' +
       'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">' +
       '<dc:title>Example title</dc:title><dc:creator>Example author</dc:creator><dc:language>en</dc:language>' +
       '<dc:description>Example &lt;img onerror=&quot;alert(1)&quot;&gt;</dc:description>' +
@@ -94,10 +123,24 @@ describe('DOCX ingestion', () => {
       <Relationship Id="safe" Type="${REL_NS}/hyperlink" Target="https://example.org/" TargetMode="External"/>
     </Relationships>`;
     const image = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-    const blob = await docx(body, { 'docProps/core.xml': core, 'word/_rels/document.xml.rels': relationships, 'word/media/image.png': image });
-    expect(await readDocxMetadata(blob)).toMatchObject({ title: 'Example title', creator: 'Example author', language: 'en', year: '2024' });
+    const blob = await docx(body, {
+      'docProps/core.xml': core,
+      'word/_rels/document.xml.rels': relationships,
+      'word/media/image.png': image,
+    });
+    expect(await readDocxMetadata(blob)).toMatchObject({
+      title: 'Example title',
+      creator: 'Example author',
+      language: 'en',
+      year: '2024',
+    });
     const book = await importDocx(blob, 'word-formatting.docx');
-    expect(book).toMatchObject({ title: 'Example title', authors: ['Example author'], language: 'en', year: '2024' });
+    expect(book).toMatchObject({
+      title: 'Example title',
+      authors: ['Example author'],
+      language: 'en',
+      year: '2024',
+    });
     expect(readHtml(book.annotation!).textContent).toBe('Example <img onerror="alert(1)">');
     expect(readHtml(book.annotation!).querySelector('img')).toBeNull();
     expect(book.toc).toMatchObject([{ title: 'Formatting', chapterIndex: 0 }]);
@@ -106,11 +149,18 @@ describe('DOCX ingestion', () => {
     expect(rendered.querySelector('script')).toBeNull();
     expect(rendered.textContent).toContain('unsafe');
     expect(rendered.textContent).not.toContain('deleted');
-    expect(Array.from(rendered.querySelectorAll('a')).map(link => link.href)).toEqual(['https://example.org/']);
+    expect(Array.from(rendered.querySelectorAll('a')).map((link) => link.href)).toEqual([
+      'https://example.org/',
+    ]);
     expect(rendered.querySelector('table th[colspan="2"]')?.textContent).toBe('Header');
-    expect(Array.from(rendered.querySelectorAll('table td')).map(cell => cell.textContent)).toEqual(['Cell 1', 'Cell 2']);
+    expect(
+      Array.from(rendered.querySelectorAll('table td')).map((cell) => cell.textContent)
+    ).toEqual(['Cell 1', 'Cell 2']);
     const assetId = rendered.querySelector('img')!.getAttribute('data-asset')!;
-    expect(await getAsset(book.pathHash, assetId)).toMatchObject({ mimeType: 'image/png', blob: { size: image.length } });
+    expect(await getAsset(book.pathHash, assetId)).toMatchObject({
+      mimeType: 'image/png',
+      blob: { size: image.length },
+    });
   });
 
   it('bounds chapters even when a document contains a long paragraph in a single table cell', async () => {
@@ -121,24 +171,39 @@ describe('DOCX ingestion', () => {
     expect(chapters.length).toBeGreaterThan(3);
     expect(book.totalChars).toBe(text.length);
     expect(book.toc).toEqual([]);
-    expect(chapters.every(chapter => chapter.charCount <= 40 * 1024)).toBe(true);
-    const content = chapters.map(chapter => readHtml(chapter.html).textContent);
-    expect(content.every(part => !/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(part ?? ''))).toBe(true);
+    expect(chapters.every((chapter) => chapter.charCount <= 40 * 1024)).toBe(true);
+    const content = chapters.map((chapter) => readHtml(chapter.html).textContent);
+    expect(content.every((part) => !/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(part ?? ''))).toBe(
+      true
+    );
     expect(content.join('')).toBe(text);
   });
 
   it('keeps list starts, formats and nested numbering', async () => {
-    const item = (depth: number, text: string) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="${depth}"/>` +
+    const item = (depth: number, text: string) =>
+      `<w:p><w:pPr><w:numPr><w:ilvl w:val="${depth}"/>` +
       `<w:numId w:val="1"/></w:numPr></w:pPr>${run(text)}</w:p>`;
-    const numbering = `<w:numbering xmlns:w="${WORD_NS}"><w:abstractNum w:abstractNumId="1">` +
+    const numbering =
+      `<w:numbering xmlns:w="${WORD_NS}"><w:abstractNum w:abstractNumId="1">` +
       '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl>' +
       '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/></w:lvl></w:abstractNum>' +
       '<w:num w:numId="1"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0">' +
       '<w:startOverride w:val="3"/></w:lvlOverride></w:num></w:numbering>';
-    const blob = await docx(item(0, 'Main') + item(1, 'Nested') + item(0, 'Next'), { 'word/numbering.xml': numbering });
+    const blob = await docx(item(0, 'Main') + item(1, 'Nested') + item(0, 'Next'), {
+      'word/numbering.xml': numbering,
+    });
     const book = await importDocx(blob, 'word-lists.docx');
     const rendered = readHtml((await getBookChapters(book.pathHash))[0]!.html);
-    expect(Array.from(rendered.querySelectorAll('ol')).map(list => [list.start, list.type, list.textContent]))
-      .toEqual([[3, '1', 'Main'], [1, 'a', 'Nested'], [4, '1', 'Next']]);
+    expect(
+      Array.from(rendered.querySelectorAll('ol')).map((list) => [
+        list.start,
+        list.type,
+        list.textContent,
+      ])
+    ).toEqual([
+      [3, '1', 'Main'],
+      [1, 'a', 'Nested'],
+      [4, '1', 'Next'],
+    ]);
   });
 });

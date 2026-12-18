@@ -34,7 +34,9 @@ export function resolveMetadataCatalogSourceIdentity(
   };
 }
 
-export function getMetadataCatalogPathForSource(sourceProvider?: BookSourceProvider | string): string {
+export function getMetadataCatalogPathForSource(
+  sourceProvider?: BookSourceProvider | string
+): string {
   if (!sourceProvider) return METADATA_CATALOG_PATH;
   const sourceKey =
     typeof sourceProvider === 'string'
@@ -82,9 +84,7 @@ export type CatalogPersistenceTarget = 'source' | 'sync-provider' | 'local-only'
 
 export function isReadOnlyPermissionError(err: unknown): boolean {
   if (err instanceof CloudStorageError) {
-    return (
-      err.code === 'MISSING_PERMISSIONS' || err.status === 403 || err.status === 405
-    );
+    return err.code === 'MISSING_PERMISSIONS' || err.status === 403 || err.status === 405;
   }
   if (err && typeof err === 'object' && 'status' in err) {
     const st = (err as { status?: number }).status;
@@ -104,9 +104,7 @@ export interface MetadataCatalogScanResult {
 
 const catalogListeners = new Set<(sourceId: string) => void>();
 
-export function subscribeMetadataCatalogUpdated(
-  listener: (sourceId: string) => void
-): () => void {
+export function subscribeMetadataCatalogUpdated(listener: (sourceId: string) => void): () => void {
   catalogListeners.add(listener);
   return () => {
     catalogListeners.delete(listener);
@@ -135,7 +133,9 @@ export async function getLocalMetadataCatalog(
     return {
       schemaVersion: METADATA_CATALOG_SCHEMA_VERSION,
       updatedAt: typeof val.updatedAt === 'number' ? val.updatedAt : 0,
-      ...(typeof val.remoteEtag === 'string' && val.remoteEtag ? { remoteEtag: val.remoteEtag } : {}),
+      ...(typeof val.remoteEtag === 'string' && val.remoteEtag
+        ? { remoteEtag: val.remoteEtag }
+        : {}),
       ...(typeof val.sourceKey === 'string' && val.sourceKey ? { sourceKey: val.sourceKey } : {}),
       entries: val.entries,
     };
@@ -195,7 +195,8 @@ export async function updateLocalMetadataCatalogOnDeleteOrRename(params: {
     const normItem = normalizeRelativePosixPath(item.path);
     const itemLower = normItem.toLowerCase();
     const isDirect = !isFolder && itemLower === oldLower;
-    const isInsideFolder = isFolder && (itemLower === oldLower || itemLower.startsWith(oldPrefixLower));
+    const isInsideFolder =
+      isFolder && (itemLower === oldLower || itemLower.startsWith(oldPrefixLower));
 
     if (!isDirect && !isInsideFolder) {
       nextEntries.push(item);
@@ -225,10 +226,7 @@ export async function updateLocalMetadataCatalogOnDeleteOrRename(params: {
   notifyMetadataCatalogUpdated(sourceId);
 }
 
-function isCatalogEntryUnchanged(
-  existing: MetadataCatalogEntry,
-  remote: CloudFileEntry
-): boolean {
+function isCatalogEntryUnchanged(existing: MetadataCatalogEntry, remote: CloudFileEntry): boolean {
   if (existing.size !== remote.size) return false;
   if (existing.etagOrRev && remote.eTag) {
     return existing.etagOrRev === remote.eTag;
@@ -342,9 +340,7 @@ export async function readRemoteMetadataCatalogWithFallback(params: {
 }): Promise<MetadataCatalogFile | null> {
   const { sourceProvider, ownSyncProvider, fallbackSyncProvider } = params;
   const distinctFallback =
-    fallbackSyncProvider && fallbackSyncProvider !== ownSyncProvider
-      ? fallbackSyncProvider
-      : null;
+    fallbackSyncProvider && fallbackSyncProvider !== ownSyncProvider ? fallbackSyncProvider : null;
 
   if (sourceProvider.canWrite === false && distinctFallback) {
     try {
@@ -390,9 +386,7 @@ export async function persistMetadataCatalogWithFallback(params: {
 }): Promise<CatalogPersistenceTarget> {
   const { sourceProvider, catalog, ownSyncProvider, fallbackSyncProvider } = params;
   const distinctFallback =
-    fallbackSyncProvider && fallbackSyncProvider !== ownSyncProvider
-      ? fallbackSyncProvider
-      : null;
+    fallbackSyncProvider && fallbackSyncProvider !== ownSyncProvider ? fallbackSyncProvider : null;
 
   if (sourceProvider.canWrite !== false && ownSyncProvider) {
     try {
@@ -441,14 +435,12 @@ export async function syncRemoteMetadataCatalogIfNeeded(params: {
   } = params;
 
   const distinctFallback =
-    fallbackSyncProvider && fallbackSyncProvider !== syncProvider
-      ? fallbackSyncProvider
-      : null;
+    fallbackSyncProvider && fallbackSyncProvider !== syncProvider ? fallbackSyncProvider : null;
 
   const targetSyncProvider =
     sourceProvider.canWrite === false && distinctFallback
       ? distinctFallback
-      : syncProvider ?? distinctFallback;
+      : (syncProvider ?? distinctFallback);
 
   if (!targetSyncProvider) return localCatalog;
 
@@ -464,7 +456,11 @@ export async function syncRemoteMetadataCatalogIfNeeded(params: {
       const remoteMeta = await targetSyncProvider.getSyncFileMeta(scopedPath).catch(() => null);
       if (remoteMeta?.eTag && localCatalog.remoteEtag) {
         shouldDownload = remoteMeta.eTag !== localCatalog.remoteEtag;
-      } else if (remoteMeta?.mtime && localCatalog.updatedAt > 0 && remoteMeta.mtime > localCatalog.updatedAt) {
+      } else if (
+        remoteMeta?.mtime &&
+        localCatalog.updatedAt > 0 &&
+        remoteMeta.mtime > localCatalog.updatedAt
+      ) {
         shouldDownload = true;
       }
     }

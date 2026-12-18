@@ -62,16 +62,13 @@ export function ConfirmDialog({
       <div class="modal-dialog card confirm-modal-dialog">
         <div class="modal-header-row">
           <strong>{title}</strong>
-          <button
-            type="button"
-            class="nav-btn"
-            aria-label={cancelLabel}
-            onClick={onCancel}
-          >
+          <button type="button" class="nav-btn" aria-label={cancelLabel} onClick={onCancel}>
             ×
           </button>
         </div>
-        <p id={messageId} class="confirm-dialog-message">{message}</p>
+        <p id={messageId} class="confirm-dialog-message">
+          {message}
+        </p>
         <div class="jump-actions">
           <button
             type="button"

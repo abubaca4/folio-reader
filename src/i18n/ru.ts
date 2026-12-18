@@ -44,7 +44,8 @@ export const ru: Record<TranslationKey, string> = {
   'theme.auto': 'Авто',
   'library.title': 'Библиотека',
   'library.dropzoneTitle': 'Открыть локальные книги',
-  'library.dropzoneSubtitle': 'Перетащите сюда файлы FB2, EPUB, TXT, DOCX, DOC, RTF, PDF, DjVu или ZIP либо выберите их на устройстве',
+  'library.dropzoneSubtitle':
+    'Перетащите сюда файлы FB2, EPUB, TXT, DOCX, DOC, RTF, PDF, DjVu или ZIP либо выберите их на устройстве',
   'library.chooseFiles': 'Выбрать файлы',
   'library.devTestBooks': 'Тестовые книги (test-books/)',
   'library.devLoadBook': 'Импортировать',
@@ -62,8 +63,10 @@ export const ru: Record<TranslationKey, string> = {
   'reader.sizeUnknown': 'Неизвестен',
   'library.evictOld': 'Очистить незакреплённый кэш книг',
   'library.clearUnpinnedConfirmTitle': 'Очистить незакреплённый кэш книг?',
-  'library.clearUnpinnedConfirmBody': 'Будет удалено незакреплённых книг: {count} ({size}). Закреплённые книги, прогресс чтения, закладки, настройки и пользовательские шрифты/фоны сохранятся.',
-  'library.clearUnpinnedNone': 'Нет незакреплённых кэшированных книг для очистки. Закреплённые книги, прогресс чтения, закладки, настройки и шрифты/фоны останутся нетронутыми.',
+  'library.clearUnpinnedConfirmBody':
+    'Будет удалено незакреплённых книг: {count} ({size}). Закреплённые книги, прогресс чтения, закладки, настройки и пользовательские шрифты/фоны сохранятся.',
+  'library.clearUnpinnedNone':
+    'Нет незакреплённых кэшированных книг для очистки. Закреплённые книги, прогресс чтения, закладки, настройки и шрифты/фоны останутся нетронутыми.',
   'library.chaptersCount': 'Глав: {count}',
   'library.footnotesCount': 'Сносок: {count}',
   'library.codepageLabel': 'Кодировка имён в ZIP',
@@ -74,9 +77,12 @@ export const ru: Record<TranslationKey, string> = {
   'library.archiveMultiTitle': 'Выберите книгу из архива: {name}',
   'library.parsingProgress': 'Обработка {name} ({percent}%)...',
   'library.parseError': 'Не удалось открыть книгу: {message}',
-    'library.unreadableBook': 'Не удалось прочитать «{name}». Проверьте файл или попробуйте другую копию. История чтения сохранена.',
-    'reader.bookUpdateUnreadable': 'Не удалось прочитать новую редакцию «{name}». Сохранённая копия доступна.',
-    'library.unreadableUpload': 'Файл «{name}» загружен, но прочитать его как книгу не удалось. Загрузите исправленную копию. История чтения сохранена.',
+  'library.unreadableBook':
+    'Не удалось прочитать «{name}». Проверьте файл или попробуйте другую копию. История чтения сохранена.',
+  'reader.bookUpdateUnreadable':
+    'Не удалось прочитать новую редакцию «{name}». Сохранённая копия доступна.',
+  'library.unreadableUpload':
+    'Файл «{name}» загружен, но прочитать его как книгу не удалось. Загрузите исправленную копию. История чтения сохранена.',
   'library.openSelected': 'Открыть выбранную',
   'library.cancelArchive': 'Отмена',
   'library.recentTitle': 'Недавние книги',
@@ -88,7 +94,8 @@ export const ru: Record<TranslationKey, string> = {
   'library.cachedShowMore': 'Показать ещё',
   'library.recentPinned': 'Закреплённые',
   'library.recentOther': 'Остальные',
-  'library.emptyRecent': 'История чтения пока пуста. Откройте «Меню» для выбора файла или облака, либо перетащите книги сюда.',
+  'library.emptyRecent':
+    'История чтения пока пуста. Откройте «Меню» для выбора файла или облака, либо перетащите книги сюда.',
   'library.clearShort': 'Очистить',
   'library.openFromFile': 'Открыть с устройства',
   'library.openFromCloud': 'Открыть из облака',
@@ -113,22 +120,34 @@ export const ru: Record<TranslationKey, string> = {
   'library.onedriveBooksRoot': 'Расположение книг',
   'library.onedriveBooksRootApp': 'Папка приложения',
   'library.onedriveBooksRootDrive': 'Диск OneDrive',
-  'library.onedriveBooksRootAppHint': 'Можно добавлять и изменять книги без доступа к остальным файлам OneDrive. При первом открытии Folio Reader создаст папку Books внутри папки приложения и будет хранить в ней книги.',
-  'library.onedriveBooksRootDriveHint': 'Можно просматривать книги на всём диске OneDrive или ограничить просмотр подпапкой относительно корня диска. Файлы доступны только для чтения, если не разрешить изменения ниже.',
-  'library.onedriveSaveFailed': 'Не удалось сохранить изменения подключения OneDrive{code}. Повторите попытку.',
+  'library.onedriveBooksRootAppHint':
+    'Можно добавлять и изменять книги без доступа к остальным файлам OneDrive. При первом открытии Folio Reader создаст папку Books внутри папки приложения и будет хранить в ней книги.',
+  'library.onedriveBooksRootDriveHint':
+    'Можно просматривать книги на всём диске OneDrive или ограничить просмотр подпапкой относительно корня диска. Файлы доступны только для чтения, если не разрешить изменения ниже.',
+  'library.onedriveSaveFailed':
+    'Не удалось сохранить изменения подключения OneDrive{code}. Повторите попытку.',
   'library.onedriveClientId': 'Идентификатор клиента OneDrive',
-  'library.onedriveClientIdRequired': 'Введите идентификатор приложения (Application (client) ID) из Microsoft Entra.',
-  'library.onedriveClientIdLength': 'В идентификаторе {length} симв., а должно быть 36, включая дефисы. Скопируйте полный Application (client) ID из Microsoft Entra.',
-  'library.onedriveClientIdFormat': 'Скопируйте Application (client) ID из Microsoft Entra: пять групп шестнадцатеричных символов (8-4-4-4-12), разделённых дефисами.',
-  'library.onedriveConnected': 'OneDrive подключён. Его можно выбрать для синхронизации в настройках облака.',
-  'library.onedriveLoginFailed': 'Не удалось войти в OneDrive{code}. Повторите попытку в настройках облака.',
-  'library.dropboxAccountMismatch': 'Для повторного подключения выберите ту же учётную запись Dropbox или добавьте другую отдельным подключением.',
-  'library.onedriveAccountMismatch': 'Для повторного подключения выберите ту же учётную запись Microsoft или добавьте другую отдельным подключением.',
-  'library.onedriveWriteNotGranted': 'Microsoft не предоставил право записи. Подключитесь заново и разрешите изменение файлов OneDrive.',
+  'library.onedriveClientIdRequired':
+    'Введите идентификатор приложения (Application (client) ID) из Microsoft Entra.',
+  'library.onedriveClientIdLength':
+    'В идентификаторе {length} симв., а должно быть 36, включая дефисы. Скопируйте полный Application (client) ID из Microsoft Entra.',
+  'library.onedriveClientIdFormat':
+    'Скопируйте Application (client) ID из Microsoft Entra: пять групп шестнадцатеричных символов (8-4-4-4-12), разделённых дефисами.',
+  'library.onedriveConnected':
+    'OneDrive подключён. Его можно выбрать для синхронизации в настройках облака.',
+  'library.onedriveLoginFailed':
+    'Не удалось войти в OneDrive{code}. Повторите попытку в настройках облака.',
+  'library.dropboxAccountMismatch':
+    'Для повторного подключения выберите ту же учётную запись Dropbox или добавьте другую отдельным подключением.',
+  'library.onedriveAccountMismatch':
+    'Для повторного подключения выберите ту же учётную запись Microsoft или добавьте другую отдельным подключением.',
+  'library.onedriveWriteNotGranted':
+    'Microsoft не предоставил право записи. Подключитесь заново и разрешите изменение файлов OneDrive.',
   'library.onedriveBooksReadOnly': 'Книги только для чтения',
   'library.onedriveAllowWriteAccess': 'Разрешить изменение файлов OneDrive',
   'library.onedriveReconnectWithWriteAccess': 'Переподключить с правом записи',
-  'library.onedriveWritePermissionHint': 'Для загрузки, переименования и удаления файлов, а также создания папок требуется разрешение Microsoft Files.ReadWrite. Оно распространяется на весь OneDrive, а не только на папку с книгами. Просматривать книги и синхронизировать прогресс чтения можно и без него.',
+  'library.onedriveWritePermissionHint':
+    'Для загрузки, переименования и удаления файлов, а также создания папок требуется разрешение Microsoft Files.ReadWrite. Оно распространяется на весь OneDrive, а не только на папку с книгами. Просматривать книги и синхронизировать прогресс чтения можно и без него.',
   'library.editWebdav': 'Редактировать WebDAV',
   'library.webdavName': 'Название',
   'library.webdavUrl': 'URL сервера WebDAV',
@@ -138,14 +157,17 @@ export const ru: Record<TranslationKey, string> = {
   'library.webdavTestBtn': 'Проверить подключение',
   'library.webdavTesting': 'Проверка...',
   'library.webdavTestOk': 'Подключение успешно! Сервер WebDAV доступен.',
-  'library.webdavCorsHint': 'Проверьте URL, логин/пароль и CORS-заголовки сервера WebDAV (PROPFIND, MKCOL, PUT, DELETE, Depth, Authorization).',
-  'library.webdavInvalidUrl': 'Введите корректный HTTP/HTTPS URL WebDAV (например, https://nas.example.com/dav).',
+  'library.webdavCorsHint':
+    'Проверьте URL, логин/пароль и CORS-заголовки сервера WebDAV (PROPFIND, MKCOL, PUT, DELETE, Depth, Authorization).',
+  'library.webdavInvalidUrl':
+    'Введите корректный HTTP/HTTPS URL WebDAV (например, https://nas.example.com/dav).',
   'library.webdavMixedContent':
     'Браузер блокирует небезопасный HTTP WebDAV-адрес со страницы HTTPS. Используйте https:// (или localhost для локальной отладки).',
   'library.edit': 'Изменить',
   'library.save': 'Сохранить',
   'library.dropboxAppKey': 'App Key Dropbox',
-  'library.dropboxAppKeyHint': 'Публичный App Key для PKCE (подставляется автоматически из VITE_DROPBOX_APP_KEY)',
+  'library.dropboxAppKeyHint':
+    'Публичный App Key для PKCE (подставляется автоматически из VITE_DROPBOX_APP_KEY)',
   'library.dropboxSubfolder': 'Подпапка для книг (необязательно)',
   'library.connect': 'Подключить',
   'library.connected': 'Подключено',
@@ -218,7 +240,8 @@ export const ru: Record<TranslationKey, string> = {
   'library.downloadAndOpen': 'Загрузка {name}...',
   'library.downloadingProgress': 'Загрузка {name}: {percent}% ({downloaded} / {total})',
   'library.resumingDownloadProgress': 'Возобновление {name}: {percent}% ({downloaded} / {total})',
-  'library.downloadInterrupted': 'Загрузка прервана на {percent}% ({downloaded} / {total}). Нажмите снова при наличии сети для возобновления.',
+  'library.downloadInterrupted':
+    'Загрузка прервана на {percent}% ({downloaded} / {total}). Нажмите снова при наличии сети для возобновления.',
   'library.resumeBadge': 'Докачать {percent}%',
   'library.cancelDownload': 'Отмена',
   'library.cacheOffline': 'Скачать в кеш',
@@ -227,30 +250,43 @@ export const ru: Record<TranslationKey, string> = {
   'library.bookProperties': 'Свойства книги',
   'library.removeFromCache': 'Удалить из кэша',
   'library.removeFromHistory': 'Удалить из истории',
-  'library.removeHistoryBody': 'Удалить «{title}», позицию чтения, закладки и копию из кеша? Если синхронизация включена, удаление из истории синхронизируется. Исходный файл останется в облаке.',
-  'library.removeCacheBody': 'Удалить офлайн-копию «{title}»? История чтения сохранится. Чтобы снова прочитать книгу, скачайте её из источника или укажите исходный файл.',
+  'library.removeHistoryBody':
+    'Удалить «{title}», позицию чтения, закладки и копию из кеша? Если синхронизация включена, удаление из истории синхронизируется. Исходный файл останется в облаке.',
+  'library.removeCacheBody':
+    'Удалить офлайн-копию «{title}»? История чтения сохранится. Чтобы снова прочитать книгу, скачайте её из источника или укажите исходный файл.',
   'library.removeGroupedCopies': 'Действие затронет все копии в группе ({count}).',
-  'library.disconnectConfirm': 'Отключить «{name}»? Локальная история и скачанные книги сохранятся. Для доступа к источнику понадобится подключиться снова.',
-  'library.disconnectSyncConfirm': 'Отключить «{name}» и остановить синхронизацию? Локальная история и скачанные книги сохранятся. Несинхронизированные изменения останутся на устройстве до возобновления синхронизации.',
+  'library.disconnectConfirm':
+    'Отключить «{name}»? Локальная история и скачанные книги сохранятся. Для доступа к источнику понадобится подключиться снова.',
+  'library.disconnectSyncConfirm':
+    'Отключить «{name}» и остановить синхронизацию? Локальная история и скачанные книги сохранятся. Несинхронизированные изменения останутся на устройстве до возобновления синхронизации.',
   'library.replaceCloudFiles': 'Заменить файлы в облаке',
-  'library.replaceCloudFilesBody': 'При загрузке файлы с теми же именами в этой папке будут заменены. Затронутые файлы — {names}.',
+  'library.replaceCloudFilesBody':
+    'При загрузке файлы с теми же именами в этой папке будут заменены. Затронутые файлы — {names}.',
   'reader.deleteBookmark': 'Удалить закладку',
-  'reader.deleteBookmarkConfirm': 'Удалить закладку «{label}»? Если синхронизация включена, удаление синхронизируется.',
-  'settings.deleteAssetConfirm': 'Удалить «{name}» из пользовательских ресурсов? Ресурс будет недоступен в профилях, которые его используют.',
-  'settings.resetTypographyConfirm': 'Восстановить размеры текста, оформление, поля и ширину на ПК по умолчанию? Текущие значения будут потеряны.',
-  'settings.resetTapZonesConfirm': 'Восстановить стандартную сетку касаний? Текущие назначения будут потеряны.',
+  'reader.deleteBookmarkConfirm':
+    'Удалить закладку «{label}»? Если синхронизация включена, удаление синхронизируется.',
+  'settings.deleteAssetConfirm':
+    'Удалить «{name}» из пользовательских ресурсов? Ресурс будет недоступен в профилях, которые его используют.',
+  'settings.resetTypographyConfirm':
+    'Восстановить размеры текста, оформление, поля и ширину на ПК по умолчанию? Текущие значения будут потеряны.',
+  'settings.resetTapZonesConfirm':
+    'Восстановить стандартную сетку касаний? Текущие назначения будут потеряны.',
   'library.folderDownload': 'Скачать папку «{name}»',
   'library.folderDownloadScope': 'Какие папки скачать',
   'library.folderDownloadNested': 'Включая подпапки',
   'library.folderDownloadDirect': 'Только эта папка',
   'library.folderDownloadProgress': '{index} из {total} · {name}',
-  'library.folderDownloadResult': 'Доступно офлайн · {available}. Уже было в кеше · {skipped}. Не завершено · {failed}. Открыть вручную · {manual}.',
-  'library.folderDownloadNoSpace': 'В кеше недостаточно места. Выберите папку поменьше или освободите место в библиотеке.',
+  'library.folderDownloadResult':
+    'Доступно офлайн · {available}. Уже было в кеше · {skipped}. Не завершено · {failed}. Открыть вручную · {manual}.',
+  'library.folderDownloadNoSpace':
+    'В кеше недостаточно места. Выберите папку поменьше или освободите место в библиотеке.',
   'library.folderDownloadCancelled': 'Загрузка отменена. Готовые книги доступны офлайн.',
-  'library.folderDownloadScanFailed': 'Не удалось прочитать папку. Проверьте соединение и повторите попытку.',
+  'library.folderDownloadScanFailed':
+    'Не удалось прочитать папку. Проверьте соединение и повторите попытку.',
   'library.folderDownloadPlan': 'Книг · {count}. К загрузке · {bytes}. Уже в кеше · {cached}.',
   'library.folderDownloadUnknown': 'Размер неизвестен для {count} книг.',
-  'library.folderDownloadLookNested': 'На этом уровне книг нет. Включите подпапки, чтобы проверить их.',
+  'library.folderDownloadLookNested':
+    'На этом уровне книг нет. Включите подпапки, чтобы проверить их.',
   'library.folderDownloadEmpty': 'В выбранных папках нет поддерживаемых книг.',
   'library.folderDownloadScanning': 'Поиск книг…',
   'library.folderDownloadRetry': 'Повторить',
@@ -266,10 +302,13 @@ export const ru: Record<TranslationKey, string> = {
   'library.syncOfflineToast': 'Нет сети — синхронизация отложена',
   'library.dropOverlayHint': 'Отпустите файл книги, чтобы открыть',
   'library.localBookPromptTitle': 'Книга открыта на другом устройстве',
-  'library.localBookPromptBody': '«{title}» ({fileName}) была открыта из локального файла на другом устройстве (прогресс {percent}%). Выберите файл на этом устройстве, чтобы продолжить чтение с синхронизированной позиции.',
+  'library.localBookPromptBody':
+    '«{title}» ({fileName}) была открыта из локального файла на другом устройстве (прогресс {percent}%). Выберите файл на этом устройстве, чтобы продолжить чтение с синхронизированной позиции.',
   'library.chooseLocalFileBtn': 'Выбрать файл на этом устройстве',
-  'library.unsupportedFormatToast': 'Формат {format} пока не поддерживается; прогресс чтения сохранён',
-  'library.cloudNotConnectedError': 'Облачный аккаунт не подключён. Подключите его в Меню библиотеки → Облачные подключения.',
+  'library.unsupportedFormatToast':
+    'Формат {format} пока не поддерживается; прогресс чтения сохранён',
+  'library.cloudNotConnectedError':
+    'Облачный аккаунт не подключён. Подключите его в Меню библиотеки → Облачные подключения.',
   'reader.noBookSelected': 'Книга не открыта. Выберите книгу в библиотеке.',
   'reader.backToLibrary': 'В библиотеку',
   'reader.chapterOf': 'Глава {current} из {total}',
@@ -353,7 +392,8 @@ export const ru: Record<TranslationKey, string> = {
   'reader.syncErrorShort': 'Ошибка',
   'reader.syncSavedLocal': 'Позиция чтения сохранена локально',
   'reader.syncCompletedCloud': 'Синхронизировано с облаком',
-  'reader.bookUpdatesPending': 'Синхронизация завершена. Не удалось обновить книг: {count}. Сохранённые копии доступны.',
+  'reader.bookUpdatesPending':
+    'Синхронизация завершена. Не удалось обновить книг: {count}. Сохранённые копии доступны.',
   'reader.syncCloudError': 'Ошибка синхронизации с облаком: {message}',
   'sync.conflictTitle': 'Конфликт позиции чтения',
   'sync.conflictSummary': 'На этом устройстве и в облаке есть более новые позиции.',
@@ -363,7 +403,8 @@ export const ru: Record<TranslationKey, string> = {
   'sync.conflictKeepLocal': 'Оставить локальную',
   'settings.readerSection': 'Чтение и зоны нажатия',
   'settings.charsPerPage': 'Размер условной страницы ({value} симв./стр.)',
-  'settings.showProgressFullscreen': 'Показывать полосу прогресса с метками глав в полноэкранном режиме',
+  'settings.showProgressFullscreen':
+    'Показывать полосу прогресса с метками глав в полноэкранном режиме',
   'settings.showHeaderFullscreen': 'Показывать заголовок главы в полноэкранном режиме',
   'settings.showCloudAppKeys': 'Показывать поля ключей приложений (Dropbox / OneDrive)',
   'settings.enableTapZones': 'Включить 9-зонную сетку нажатий (мобильный постраничный режим)',
@@ -426,7 +467,8 @@ export const ru: Record<TranslationKey, string> = {
   'settings.mobilePreview': 'Предпросмотр',
   'settings.mobilePreviewHeading': 'Тихое утро',
   'settings.mobilePreviewNote': '12 / 240 · Глава 2',
-  'settings.mobilePreviewText': 'Утренний свет упал на страницу. Она перелистнула её и прочла ещё один абзац.',
+  'settings.mobilePreviewText':
+    'Утренний свет упал на страницу. Она перелистнула её и прочла ещё один абзац.',
   'settings.mobilePreviewSecond': 'За окном улица всё ещё была тихой.',
   'settings.fontGroupBody': 'Основной текст',
   'settings.fontGroupHeading': 'Заголовки',
@@ -445,7 +487,8 @@ export const ru: Record<TranslationKey, string> = {
   'settings.desktopWidthAutoLabel': 'Авто',
   'settings.desktopWidthCustom': 'Вручную ({value} px)',
   'settings.deviceSection': 'Локальные настройки устройства (не синхронизируются)',
-  'settings.deviceSectionHint': 'Хранятся только на этом устройстве и не перезаписываются облачной синхронизацией.',
+  'settings.deviceSectionHint':
+    'Хранятся только на этом устройстве и не перезаписываются облачной синхронизацией.',
   'settings.cacheQuotaLimit': 'Лимит локального кэша',
   'settings.cacheQuotaAuto': 'Авто (50% доступной квоты)',
   'settings.cacheQuota500mb': '500 МБ',
@@ -461,21 +504,26 @@ export const ru: Record<TranslationKey, string> = {
   'settings.hyphenation': 'Автоматические переносы слов',
   'settings.wakeLock': 'Не гасить экран во время чтения',
   'settings.wakeLockUnsupported': 'Блокировка затухания экрана не поддерживается этим браузером',
-  'settings.extendedReadingArea': 'Расширенное поле чтения — использовать всю площадь экрана вплоть до выреза камеры и скруглённых углов в полноэкранном режиме',
+  'settings.extendedReadingArea':
+    'Расширенное поле чтения — использовать всю площадь экрана вплоть до выреза камеры и скруглённых углов в полноэкранном режиме',
   'settings.serviceDataTitle': 'Данные приложения и сервисный кэш',
-  'settings.serviceDataHint': 'Локальный прогресс чтения, пользовательские шрифты/фоны и кэш оболочки PWA (отдельно от кэша книг).',
+  'settings.serviceDataHint':
+    'Локальный прогресс чтения, пользовательские шрифты/фоны и кэш оболочки PWA (отдельно от кэша книг).',
   'settings.serviceDataProgress': 'Прогресс чтения и закладки: {count} кн. ({size})',
   'settings.serviceDataAssets': 'Пользовательские шрифты и фоны: {count} шт. ({size})',
   'settings.serviceDataThumbnails': 'Миниатюры обложек: {count} шт. ({size})',
-  'settings.serviceDataShell': 'Оболочка приложения и кэш браузера: {size} (всего {total} из {quota})',
+  'settings.serviceDataShell':
+    'Оболочка приложения и кэш браузера: {size} (всего {total} из {quota})',
   'settings.clearServiceDataBtn': 'Сбросить данные приложения',
   'settings.pruneHistoryBtn': 'Очистить старую историю (>1 года)',
   'settings.pruneHistoryConfirmTitle': 'Очистить старую историю чтения?',
-  'settings.pruneHistoryConfirmBody': 'Удалить незакреплённые записи истории старше 1 года на всех устройствах? Сами файлы книг в облаке не пострадают.',
+  'settings.pruneHistoryConfirmBody':
+    'Удалить незакреплённые записи истории старше 1 года на всех устройствах? Сами файлы книг в облаке не пострадают.',
   'settings.pruneHistoryResult': 'Удалено старых записей истории: {count}.',
   'settings.pruneHistoryNone': 'Незакреплённых записей истории старше 1 года не найдено.',
   'settings.clearServiceDataConfirmTitle': 'Сбросить данные приложения?',
-  'settings.clearServiceDataConfirmBody': 'Будут безвозвратно удалены весь локальный прогресс чтения, позиции, закладки, пользовательские шрифты/фоны и настройки читалки/устройства ({size}). Кэшированные книги в Библиотеке НЕ будут удалены.',
+  'settings.clearServiceDataConfirmBody':
+    'Будут безвозвратно удалены весь локальный прогресс чтения, позиции, закладки, пользовательские шрифты/фоны и настройки читалки/устройства ({size}). Кэшированные книги в Библиотеке НЕ будут удалены.',
   'settings.customAssetsSection': 'Пользовательские шрифты и фоны',
   'settings.importFontBtn': 'Добавить шрифт (.ttf/.otf/.woff2/.font.zip)',
   'settings.importBgBtn': 'Добавить фон (.jpg/.png/.webp)',
@@ -484,9 +532,11 @@ export const ru: Record<TranslationKey, string> = {
   'settings.applyLight': 'Для светлой',
   'settings.applyDark': 'Для тёмной',
   'settings.assetError': 'Ошибка загрузки ресурса: {message}',
-  'settings.assetTooLargeNotSynced': 'Файл {name} сохранён только локально (файлы больше 10 МБ не синхронизируются с облаком).',
+  'settings.assetTooLargeNotSynced':
+    'Файл {name} сохранён только локально (файлы больше 10 МБ не синхронизируются с облаком).',
   'settings.assetLocalOnlyBadge': 'Только локально (>10 МБ)',
-  'settings.assetSyncWarning': 'Некоторые пользовательские шрифты или фоны не удалось синхронизировать: {message}',
+  'settings.assetSyncWarning':
+    'Некоторые пользовательские шрифты или фоны не удалось синхронизировать: {message}',
   'settings.resetAllTypography': 'Сбросить типографику',
   'font.georgia': 'Georgia с засечками',
   'font.systemSans': 'Системный без засечек',
@@ -496,8 +546,7 @@ export const ru: Record<TranslationKey, string> = {
   'pwa.reload': 'Обновить',
   'cloudError.INSUFFICIENT_SPACE':
     'В вашем {provider} закончилось место. Освободите место в {provider}, чтобы продолжить синхронизацию.',
-  'cloudError.AUTH_EXPIRED':
-    'Сессия {provider} истекла. Подключитесь заново в настройках облака.',
+  'cloudError.AUTH_EXPIRED': 'Сессия {provider} истекла. Подключитесь заново в настройках облака.',
   'cloudError.MISSING_PERMISSIONS':
     'У {provider} недостаточно прав доступа. Переподключите аккаунт или проверьте разрешения.',
   'cloudError.NOT_FOUND': 'Файл или папка не найдены в {provider}.',
@@ -510,8 +559,7 @@ export const ru: Record<TranslationKey, string> = {
     'Слишком много запросов к {provider}. Подождите немного и повторите попытку.',
   'cloudError.PAYLOAD_TOO_LARGE': 'Файл слишком велик для загрузки в {provider}.',
   'cloudError.SERVER_ERROR': 'Сервер {provider} временно недоступен. Попробуйте позже.',
-  'cloudError.NETWORK_ERROR':
-    'Ошибка сети. Проверьте подключение к интернету и повторите попытку.',
+  'cloudError.NETWORK_ERROR': 'Ошибка сети. Проверьте подключение к интернету и повторите попытку.',
   'cloudError.MIXED_CONTENT':
     'Браузер блокирует небезопасный HTTP WebDAV со страницы HTTPS. Используйте адрес https://.',
   'cloudError.SUBFOLDER_CREATE_FAILED':

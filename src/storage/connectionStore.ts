@@ -18,7 +18,12 @@ import {
   DropboxProvider,
   type DropboxProviderOptions,
 } from './dropbox/DropboxProvider';
-import { getOneDriveAuthErrorCodes, isOneDriveClientId, type OneDriveBooksRoot, type OneDriveConnectionConfig } from './onedrive/config';
+import {
+  getOneDriveAuthErrorCodes,
+  isOneDriveClientId,
+  type OneDriveBooksRoot,
+  type OneDriveConnectionConfig,
+} from './onedrive/config';
 import type { OneDriveProvider } from './onedrive/OneDriveProvider';
 import { normalizeRelativePosixPath, webDavAccountLabel } from './providers';
 import { loadSyncedSettings, recordMetadataCatalogSourceFlag } from './settingsStore';
@@ -67,7 +72,10 @@ export interface DropboxConnectionConfig {
   lastConnectedAt?: number;
 }
 
-export type CloudConnectionConfig = DropboxConnectionConfig | WebDavConnectionConfig | OneDriveConnectionConfig;
+export type CloudConnectionConfig =
+  | DropboxConnectionConfig
+  | WebDavConnectionConfig
+  | OneDriveConnectionConfig;
 
 export interface ConnectionRegistryState {
   connections: CloudConnectionConfig[];
@@ -127,8 +135,7 @@ function createMemoryStorage(): DropboxKeyValueStorage {
 
 function resolveBrowserStorage(kind: 'local' | 'session'): DropboxKeyValueStorage {
   try {
-    const candidate =
-      kind === 'session' ? globalThis.sessionStorage : globalThis.localStorage;
+    const candidate = kind === 'session' ? globalThis.sessionStorage : globalThis.localStorage;
     if (
       candidate &&
       typeof candidate.getItem === 'function' &&
@@ -317,7 +324,10 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
   }
 
   async writeVersionedSyncFile(
-    path: string, data: Uint8Array, expectedVersion: string | null, contentType?: string
+    path: string,
+    data: Uint8Array,
+    expectedVersion: string | null,
+    contentType?: string
   ): Promise<void> {
     const impl = await this.load();
     await impl.writeVersionedSyncFile(path, data, expectedVersion, contentType);
@@ -328,11 +338,7 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
     return impl.getSyncFileMeta(relativePath);
   }
 
-  async writeSyncFile(
-    relativePath: string,
-    data: Uint8Array,
-    contentType?: string
-  ): Promise<void> {
+  async writeSyncFile(relativePath: string, data: Uint8Array, contentType?: string): Promise<void> {
     const impl = await this.load();
     await impl.writeSyncFile(relativePath, data, contentType);
   }
@@ -345,38 +351,54 @@ class LazyWebDavProvider implements BookSourceProvider, SyncProvider {
 
 class LazyOneDriveProvider implements BookSourceProvider, SyncProvider {
   readonly providerType = 'onedrive';
-  get canWrite() { return this.config.booksRoot === 'app' || this.config.canWriteBooks === true; }
+  get canWrite() {
+    return this.config.booksRoot === 'app' || this.config.canWriteBooks === true;
+  }
   private impl?: Promise<OneDriveProvider>;
 
   constructor(
     private readonly config: OneDriveConnectionConfig,
     private readonly authorize: () => Promise<void>,
-    private readonly fetchFn?: typeof fetch,
+    private readonly fetchFn?: typeof fetch
   ) {}
 
-  get sourceId() { return this.config.sourceId; }
-  get displayName() { return this.config.displayName; }
-  getAccountLabel() { return this.config.accountId; }
+  get sourceId() {
+    return this.config.sourceId;
+  }
+  get displayName() {
+    return this.config.displayName;
+  }
+  getAccountLabel() {
+    return this.config.accountId;
+  }
 
   private load() {
-    return this.impl ??= import('./onedrive/OneDriveProvider').then(({ OneDriveProvider }) =>
-      new OneDriveProvider({
-        ...this.config,
-        fetchFn: this.fetchFn,
-        isAuthenticated: () => this.isAuthenticated(),
-        authenticate: () => this.authenticate(),
-        logout: () => this.logout(),
-        canWrite: this.canWrite,
-        getAccessToken: (forceRefresh) => this.getAccessToken(forceRefresh),
-      })
-    );
+    return (this.impl ??= import('./onedrive/OneDriveProvider').then(
+      ({ OneDriveProvider }) =>
+        new OneDriveProvider({
+          ...this.config,
+          fetchFn: this.fetchFn,
+          isAuthenticated: () => this.isAuthenticated(),
+          authenticate: () => this.authenticate(),
+          logout: () => this.logout(),
+          canWrite: this.canWrite,
+          getAccessToken: (forceRefresh) => this.getAccessToken(forceRefresh),
+        })
+    ));
   }
 
   private async getAccessToken(forceRefresh = false) {
     const { getOneDriveToken } = await import('./onedrive/oneDriveAuth');
-    return getOneDriveToken(this.config.clientId, computeRuntimeRedirectUri(), this.config.accountId, {
-      booksRoot: this.config.booksRoot ?? 'drive', canWriteBooks: this.config.canWriteBooks === true, forceRefresh,
-    });
+    return getOneDriveToken(
+      this.config.clientId,
+      computeRuntimeRedirectUri(),
+      this.config.accountId,
+      {
+        booksRoot: this.config.booksRoot ?? 'drive',
+        canWriteBooks: this.config.canWriteBooks === true,
+        forceRefresh,
+      }
+    );
   }
 
   async isAuthenticated() {
@@ -388,15 +410,25 @@ class LazyOneDriveProvider implements BookSourceProvider, SyncProvider {
     }
   }
 
-  authenticate() { return this.authorize(); }
+  authenticate() {
+    return this.authorize();
+  }
 
   async logout() {
     const { clearOneDriveAccount } = await import('./onedrive/oneDriveAuth');
-    await clearOneDriveAccount(this.config.clientId, computeRuntimeRedirectUri(), this.config.accountId);
+    await clearOneDriveAccount(
+      this.config.clientId,
+      computeRuntimeRedirectUri(),
+      this.config.accountId
+    );
   }
 
-  async listDirectory(path: string) { return (await this.load()).listDirectory(path); }
-  async getFileMeta(path: string) { return (await this.load()).getFileMeta(path); }
+  async listDirectory(path: string) {
+    return (await this.load()).listDirectory(path);
+  }
+  async getFileMeta(path: string) {
+    return (await this.load()).getFileMeta(path);
+  }
   async downloadFileStream(path: string, signal?: AbortSignal) {
     return (await this.load()).downloadFileStream(path, signal);
   }
@@ -404,23 +436,36 @@ class LazyOneDriveProvider implements BookSourceProvider, SyncProvider {
     return (await this.load()).downloadFileRange(path, options);
   }
 
-  async createFolder(path: string, name: string) { return (await this.load()).createFolder(path, name); }
-  async uploadFile(path: string, file: File, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal) {
+  async createFolder(path: string, name: string) {
+    return (await this.load()).createFolder(path, name);
+  }
+  async uploadFile(
+    path: string,
+    file: File,
+    onProgress?: (loaded: number, total: number) => void,
+    signal?: AbortSignal
+  ) {
     return (await this.load()).uploadFile(path, file, onProgress, signal);
   }
   async renameEntry(path: string, name: string, isFolder: boolean) {
     return (await this.load()).renameEntry(path, name, isFolder);
   }
-  async deleteEntry(path: string, isFolder: boolean) { return (await this.load()).deleteEntry(path, isFolder); }
+  async deleteEntry(path: string, isFolder: boolean) {
+    return (await this.load()).deleteEntry(path, isFolder);
+  }
 
-  async readSyncFile(path: string) { return (await this.load()).readSyncFile(path); }
+  async readSyncFile(path: string) {
+    return (await this.load()).readSyncFile(path);
+  }
   async createSyncFile(path: string, data: Uint8Array, contentType?: string) {
     return (await this.load()).createSyncFile(path, data, contentType);
   }
   async writeSyncFile(path: string, data: Uint8Array, contentType?: string) {
     return (await this.load()).writeSyncFile(path, data, contentType);
   }
-  async deleteSyncFile(path: string) { return (await this.load()).deleteSyncFile(path); }
+  async deleteSyncFile(path: string) {
+    return (await this.load()).deleteSyncFile(path);
+  }
 }
 
 function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
@@ -432,7 +477,8 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
   if (Array.isArray(obj.connections)) {
     for (const item of obj.connections) {
       if (!item || typeof item !== 'object') continue;
-      const sourceId = typeof item.sourceId === 'string' && item.sourceId.trim() ? item.sourceId.trim() : '';
+      const sourceId =
+        typeof item.sourceId === 'string' && item.sourceId.trim() ? item.sourceId.trim() : '';
       if (!sourceId) continue;
 
       if (item.providerType === 'dropbox') {
@@ -453,21 +499,34 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
             typeof item.accountLabel === 'string' && item.accountLabel.trim()
               ? item.accountLabel.trim()
               : undefined,
-          accountId: typeof item.accountId === 'string' ? item.accountId.trim() || undefined : undefined,
+          accountId:
+            typeof item.accountId === 'string' ? item.accountId.trim() || undefined : undefined,
           enabled: item.enabled !== false,
           metadataCatalogEnabled: Boolean(item.metadataCatalogEnabled),
-          lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
+          lastConnectedAt:
+            typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
         });
       } else if (item.providerType === 'onedrive') {
-        if (typeof item.clientId !== 'string' || !isOneDriveClientId(item.clientId) || typeof item.accountId !== 'string' || !item.accountId) continue;
-        const booksSubfolder = typeof item.booksSubfolder === 'string' ? normalizeRelativePosixPath(item.booksSubfolder) : '';
+        if (
+          typeof item.clientId !== 'string' ||
+          !isOneDriveClientId(item.clientId) ||
+          typeof item.accountId !== 'string' ||
+          !item.accountId
+        )
+          continue;
+        const booksSubfolder =
+          typeof item.booksSubfolder === 'string'
+            ? normalizeRelativePosixPath(item.booksSubfolder)
+            : '';
         connections.push({
           sourceId,
           providerType: 'onedrive',
           displayName:
             typeof item.displayName === 'string' && item.displayName.trim()
               ? item.displayName.trim()
-              : booksSubfolder ? `OneDrive (${booksSubfolder})` : 'OneDrive',
+              : booksSubfolder
+                ? `OneDrive (${booksSubfolder})`
+                : 'OneDrive',
           clientId: item.clientId.toLowerCase(),
           accountId: item.accountId,
           booksRoot: item.booksRoot === 'app' ? 'app' : 'drive',
@@ -477,7 +536,8 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
           metadataCatalogEnabled: Boolean(item.metadataCatalogEnabled),
         });
       } else if (item.providerType === 'webdav') {
-        const rawBaseUrl = typeof item.baseUrl === 'string' ? item.baseUrl.trim().replace(/\/+$/, '') : '';
+        const rawBaseUrl =
+          typeof item.baseUrl === 'string' ? item.baseUrl.trim().replace(/\/+$/, '') : '';
         if (!rawBaseUrl) continue;
         connections.push({
           sourceId,
@@ -496,7 +556,8 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
           enabled: item.enabled !== false,
           ...(item.readOnly ? { readOnly: true } : {}),
           metadataCatalogEnabled: Boolean(item.metadataCatalogEnabled),
-          lastConnectedAt: typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
+          lastConnectedAt:
+            typeof item.lastConnectedAt === 'number' ? item.lastConnectedAt : undefined,
         });
       }
     }
@@ -527,7 +588,10 @@ export class ConnectionStore {
   private readonly storage: DropboxKeyValueStorage;
   private readonly sessionStorage: DropboxKeyValueStorage;
   private readonly providerFactoryOptions: ConnectionStoreOptions['providerFactoryOptions'];
-  private readonly providerCache = new Map<string, DropboxProvider | LazyWebDavProvider | LazyOneDriveProvider>();
+  private readonly providerCache = new Map<
+    string,
+    DropboxProvider | LazyWebDavProvider | LazyOneDriveProvider
+  >();
   private readonly listeners = new Set<(state: ConnectionRegistryState) => void>();
   private readonly hydrationPromise: Promise<ConnectionRegistryState>;
 
@@ -693,7 +757,7 @@ export class ConnectionStore {
       syncFolder: input.syncFolder?.trim() || existing?.syncFolder || '.cloudreader',
       auth: input.auth ?? existing?.auth ?? { type: 'none' },
       enabled: input.enabled ?? existing?.enabled ?? true,
-      ...(input.readOnly ?? existing?.readOnly ? { readOnly: true } : {}),
+      ...((input.readOnly ?? existing?.readOnly) ? { readOnly: true } : {}),
       metadataCatalogEnabled:
         input.metadataCatalogEnabled ?? existing?.metadataCatalogEnabled ?? false,
       lastConnectedAt: input.lastConnectedAt ?? existing?.lastConnectedAt,
@@ -734,8 +798,12 @@ export class ConnectionStore {
     if (providerChanged) {
       this.providerCache.delete(sourceId);
     }
-    if (existing && (existing.baseUrl !== nextConfig.baseUrl ||
-        existing.booksRootPath !== nextConfig.booksRootPath || webDavLabel(existing) !== webDavLabel(nextConfig))) {
+    if (
+      existing &&
+      (existing.baseUrl !== nextConfig.baseUrl ||
+        existing.booksRootPath !== nextConfig.booksRootPath ||
+        webDavLabel(existing) !== webDavLabel(nextConfig))
+    ) {
       void clearSourceListings(sourceId);
     }
     this.saveState({ ...state, connections: nextConnections });
@@ -777,14 +845,20 @@ export class ConnectionStore {
     ]);
   }
 
-  private getProviderInstance(sourceId: string): (DropboxProvider | LazyWebDavProvider | LazyOneDriveProvider) | undefined {
+  private getProviderInstance(
+    sourceId: string
+  ): (DropboxProvider | LazyWebDavProvider | LazyOneDriveProvider) | undefined {
     const config = this.getConnection(sourceId);
     if (!config || !config.enabled) return undefined;
 
     if (config.providerType === 'onedrive') {
       const cached = this.providerCache.get(sourceId);
       if (cached instanceof LazyOneDriveProvider) return cached;
-      const provider = new LazyOneDriveProvider(config, () => this.createPendingOneDriveAuth(config), this.providerFactoryOptions?.fetchFn);
+      const provider = new LazyOneDriveProvider(
+        config,
+        () => this.createPendingOneDriveAuth(config),
+        this.providerFactoryOptions?.fetchFn
+      );
       this.providerCache.set(sourceId, provider);
       return provider;
     }
@@ -897,7 +971,10 @@ export class ConnectionStore {
         const nextSub = shouldApplySub ? remoteCfg.booksSubfolder : conn.booksSubfolder;
         const nextDisplayName = shouldApplySub ? `Dropbox (${nextSub})` : conn.displayName;
         const nextCatalogEnabled = this.resolveCatalogFlagFromRemoteConfig(
-          sourceId, nextSub, Boolean(conn.metadataCatalogEnabled), remoteCfg
+          sourceId,
+          nextSub,
+          Boolean(conn.metadataCatalogEnabled),
+          remoteCfg
         );
         if (shouldApplySub) {
           appliedSubfolder = remoteCfg.booksSubfolder;
@@ -921,7 +998,10 @@ export class ConnectionStore {
           Boolean(remoteCfg.booksSubfolder);
         const nextRoot = shouldApplySub ? remoteCfg.booksSubfolder : conn.booksRootPath;
         const nextCatalogEnabled = this.resolveCatalogFlagFromRemoteConfig(
-          sourceId, nextRoot, Boolean(conn.metadataCatalogEnabled), remoteCfg
+          sourceId,
+          nextRoot,
+          Boolean(conn.metadataCatalogEnabled),
+          remoteCfg
         );
         if (shouldApplySub) {
           appliedSubfolder = remoteCfg.booksSubfolder;
@@ -996,7 +1076,11 @@ export class ConnectionStore {
     const conn = this.getConnection(sourceId);
     if (!conn) return;
     if (conn.providerType === 'webdav') {
-      this.upsertWebDavConnection({ sourceId, baseUrl: conn.baseUrl, metadataCatalogEnabled: enabled });
+      this.upsertWebDavConnection({
+        sourceId,
+        baseUrl: conn.baseUrl,
+        metadataCatalogEnabled: enabled,
+      });
     } else if (conn.providerType === 'dropbox') {
       this.upsertDropboxConnection({ sourceId, metadataCatalogEnabled: enabled });
     } else {
@@ -1011,7 +1095,11 @@ export class ConnectionStore {
     }
     const key = this.catalogSourceKeyForConnection(sourceId);
     if (key) {
-      recordMetadataCatalogSourceFlag(key, enabled, (this.providerFactoryOptions?.now ?? Date.now)());
+      recordMetadataCatalogSourceFlag(
+        key,
+        enabled,
+        (this.providerFactoryOptions?.now ?? Date.now)()
+      );
     }
     void this.persistCloudConfigForConnection(sourceId);
   }
@@ -1023,9 +1111,7 @@ export class ConnectionStore {
    * every device sharing the same sync backend — no need to open that
    * source's cloud browser or its cloud-config first.
    */
-  applyMetadataCatalogFlags(
-    flags: Record<string, MetadataCatalogSourceFlag> | undefined
-  ): void {
+  applyMetadataCatalogFlags(flags: Record<string, MetadataCatalogSourceFlag> | undefined): void {
     if (!flags) return;
     for (const conn of [...this.getState().connections]) {
       const key = this.catalogSourceKeyForConnection(conn.sourceId);
@@ -1050,7 +1136,9 @@ export class ConnectionStore {
           booksSubfolder: conn.booksSubfolder,
           canWriteBooks: conn.canWriteBooks === true,
           metadataCatalogEnabled: entry.enabled,
-        }).catch(() => { /* Applied again on the next settings pull. */ });
+        }).catch(() => {
+          /* Applied again on the next settings pull. */
+        });
       }
       void this.persistCloudConfigForConnection(conn.sourceId);
     }
@@ -1078,8 +1166,7 @@ export class ConnectionStore {
     try {
       const bytes = serializeCloudConfigJson({
         schemaVersion: 1,
-        booksSubfolder:
-          conn.providerType === 'dropbox' ? conn.booksSubfolder : conn.booksRootPath,
+        booksSubfolder: conn.providerType === 'dropbox' ? conn.booksSubfolder : conn.booksRootPath,
         metadataCatalog: {
           enabled: Boolean(conn.metadataCatalogEnabled),
           ...(catalogStats?.lastIndexedAt !== undefined
@@ -1129,7 +1216,11 @@ export class ConnectionStore {
       metadataCatalogEnabled: existing?.metadataCatalogEnabled ?? false,
       lastConnectedAt: existing?.lastConnectedAt,
     };
-    const provider = new DropboxProvider({ sourceId, appKey: cfg.appKey, ...this.providerFactoryOptions });
+    const provider = new DropboxProvider({
+      sourceId,
+      appKey: cfg.appKey,
+      ...this.providerFactoryOptions,
+    });
 
     const pending: PendingOAuthSession = {
       sourceId: cfg.sourceId,
@@ -1148,7 +1239,10 @@ export class ConnectionStore {
         options?.redirectUri ?? computeRuntimeRedirectUri()
       );
       this.sessionStorage.removeItem(PENDING_ONEDRIVE_KEY);
-      this.sessionStorage.setItem(PENDING_OAUTH_STORAGE_KEY, JSON.stringify({ ...pending, state: req.state }));
+      this.sessionStorage.setItem(
+        PENDING_OAUTH_STORAGE_KEY,
+        JSON.stringify({ ...pending, state: req.state })
+      );
       return {
         ...req,
         sourceId: cfg.sourceId,
@@ -1159,7 +1253,14 @@ export class ConnectionStore {
     }
   }
 
-  async createPendingOneDriveAuth({ clientId, booksSubfolder, sourceId, booksRoot, canWriteBooks, displayName }: {
+  async createPendingOneDriveAuth({
+    clientId,
+    booksSubfolder,
+    sourceId,
+    booksRoot,
+    canWriteBooks,
+    displayName,
+  }: {
     clientId: string;
     booksSubfolder: string;
     sourceId?: string;
@@ -1168,22 +1269,34 @@ export class ConnectionStore {
     displayName?: string;
   }): Promise<void> {
     const existing = sourceId ? this.getConnection(sourceId) : undefined;
-    if (sourceId && existing?.providerType !== 'onedrive') throw new Error('OneDrive connection not found');
+    if (sourceId && existing?.providerType !== 'onedrive')
+      throw new Error('OneDrive connection not found');
     const current = existing?.providerType === 'onedrive' ? existing : undefined;
     const root = booksRoot ?? current?.booksRoot ?? (current ? 'drive' : 'app');
     const trimmedName = displayName?.trim();
-    return this.startOneDriveAuthorization({
-      clientId: current?.clientId ?? clientId,
-      sourceId,
-      booksRoot: root,
-      booksSubfolder: current?.booksSubfolder ?? normalizeRelativePosixPath(booksSubfolder),
-      canWriteBooks: root === 'drive' && (canWriteBooks ?? current?.canWriteBooks ?? false),
-      displayName: trimmedName ? trimmedName : current?.displayName,
-      startedAt: Date.now(),
-    }, current?.accountId);
+    return this.startOneDriveAuthorization(
+      {
+        clientId: current?.clientId ?? clientId,
+        sourceId,
+        booksRoot: root,
+        booksSubfolder: current?.booksSubfolder ?? normalizeRelativePosixPath(booksSubfolder),
+        canWriteBooks: root === 'drive' && (canWriteBooks ?? current?.canWriteBooks ?? false),
+        displayName: trimmedName ? trimmedName : current?.displayName,
+        startedAt: Date.now(),
+      },
+      current?.accountId
+    );
   }
 
-  async updateOneDriveConnection({ sourceId, booksRoot, booksSubfolder, canWriteBooks, metadataCatalogEnabled, clientId, displayName }: {
+  async updateOneDriveConnection({
+    sourceId,
+    booksRoot,
+    booksSubfolder,
+    canWriteBooks,
+    metadataCatalogEnabled,
+    clientId,
+    displayName,
+  }: {
     sourceId: string;
     booksRoot: OneDriveBooksRoot;
     booksSubfolder: string;
@@ -1206,48 +1319,85 @@ export class ConnectionStore {
     const nextClientId = clientId?.trim().toLowerCase();
     if (nextClientId && nextClientId !== existing.clientId.toLowerCase()) {
       // A different app registration needs a fresh sign-in under that app.
-      await this.startOneDriveAuthorization({
-        clientId: nextClientId, sourceId, booksRoot, booksSubfolder: next.booksSubfolder,
-        canWriteBooks: next.canWriteBooks, displayName: next.displayName, startedAt: Date.now(),
-      }, existing.accountId);
+      await this.startOneDriveAuthorization(
+        {
+          clientId: nextClientId,
+          sourceId,
+          booksRoot,
+          booksSubfolder: next.booksSubfolder,
+          canWriteBooks: next.canWriteBooks,
+          displayName: next.displayName,
+          startedAt: Date.now(),
+        },
+        existing.accountId
+      );
       return 'redirecting';
     }
-    const needsConsent = booksRoot === 'drive' && (existing.booksRoot === 'app' || (next.canWriteBooks && !existing.canWriteBooks));
+    const needsConsent =
+      booksRoot === 'drive' &&
+      (existing.booksRoot === 'app' || (next.canWriteBooks && !existing.canWriteBooks));
     if (needsConsent) {
-      await this.startOneDriveAuthorization({
-        clientId: next.clientId, sourceId, booksRoot, booksSubfolder: next.booksSubfolder,
-        canWriteBooks: next.canWriteBooks, displayName: next.displayName, startedAt: Date.now(),
-      }, existing.accountId);
+      await this.startOneDriveAuthorization(
+        {
+          clientId: next.clientId,
+          sourceId,
+          booksRoot,
+          booksSubfolder: next.booksSubfolder,
+          canWriteBooks: next.canWriteBooks,
+          displayName: next.displayName,
+          startedAt: Date.now(),
+        },
+        existing.accountId
+      );
       return 'redirecting';
     }
     await this.saveOneDriveConnection(next, existing);
     return 'saved';
   }
 
-  private async saveOneDriveConnection(next: OneDriveConnectionConfig, previous?: OneDriveConnectionConfig) {
+  private async saveOneDriveConnection(
+    next: OneDriveConnectionConfig,
+    previous?: OneDriveConnectionConfig
+  ) {
     const { sourceId } = next;
-    if (previous && (previous.booksRoot !== next.booksRoot || previous.booksSubfolder !== next.booksSubfolder)) {
+    if (
+      previous &&
+      (previous.booksRoot !== next.booksRoot || previous.booksSubfolder !== next.booksSubfolder)
+    ) {
       await purgeAccountDirectoryCache(sourceId);
       if (!this.getConnection(sourceId)) throw new Error('OneDrive connection was removed');
     }
     const state = this.getState();
     const found = state.connections.some((conn) => conn.sourceId === sourceId);
     this.providerCache.delete(sourceId);
-    this.saveState({ ...state, connections: found
-      ? state.connections.map((conn) => conn.sourceId === sourceId ? next : conn)
-      : [...state.connections, next] });
+    this.saveState({
+      ...state,
+      connections: found
+        ? state.connections.map((conn) => (conn.sourceId === sourceId ? next : conn))
+        : [...state.connections, next],
+    });
   }
 
-  private async startOneDriveAuthorization(pending: PendingOneDriveLogin, accountId?: string): Promise<void> {
+  private async startOneDriveAuthorization(
+    pending: PendingOneDriveLogin,
+    accountId?: string
+  ): Promise<void> {
     const key = pending.clientId.trim().toLowerCase();
     if (!isOneDriveClientId(key)) throw new Error('Invalid Microsoft application client ID');
     pending.clientId = key;
-    pending.returnHash = typeof window !== 'undefined' ? getAppRouteHash(window.location.hash) : undefined;
+    pending.returnHash =
+      typeof window !== 'undefined' ? getAppRouteHash(window.location.hash) : undefined;
     const { startOneDriveLogin } = await import('./onedrive/oneDriveAuth');
     this.sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
     this.sessionStorage.setItem(PENDING_ONEDRIVE_KEY, JSON.stringify(pending));
     try {
-      await startOneDriveLogin(key, computeRuntimeRedirectUri(), accountId, pending.canWriteBooks, pending.booksRoot);
+      await startOneDriveLogin(
+        key,
+        computeRuntimeRedirectUri(),
+        accountId,
+        pending.canWriteBooks,
+        pending.booksRoot
+      );
     } catch (error) {
       this.sessionStorage.removeItem(PENDING_ONEDRIVE_KEY);
       throw error;
@@ -1258,43 +1408,73 @@ export class ConnectionStore {
     try {
       const pending = JSON.parse(raw) as PendingOneDriveLogin;
       const age = Date.now() - pending.startedAt;
-      return isOneDriveClientId(pending.clientId) && Number.isFinite(age) && age >= 0 && age <= ONEDRIVE_LOGIN_TIMEOUT
-        ? pending : null;
+      return isOneDriveClientId(pending.clientId) &&
+        Number.isFinite(age) &&
+        age >= 0 &&
+        age <= ONEDRIVE_LOGIN_TIMEOUT
+        ? pending
+        : null;
     } catch {
       return null;
     }
   }
 
-  private async completeOneDriveLogin(pending: PendingOneDriveLogin | null, url: URL, response: URLSearchParams): Promise<OAuthCallbackOutcome> {
+  private async completeOneDriveLogin(
+    pending: PendingOneDriveLogin | null,
+    url: URL,
+    response: URLSearchParams
+  ): Promise<OAuthCallbackOutcome> {
     const redirectUri = computeRuntimeRedirectUri(url.href);
     let stage = 'pending_session';
     try {
       if (!pending) throw new Error('Expired Microsoft sign-in');
       stage = 'msal_callback';
       const { finishOneDriveLogin } = await import('./onedrive/oneDriveAuth');
-      const { accountId, canReadDrive, canWriteBooks } = await finishOneDriveLogin(pending.clientId, redirectUri, `#${response}`);
+      const { accountId, canReadDrive, canWriteBooks } = await finishOneDriveLogin(
+        pending.clientId,
+        redirectUri,
+        `#${response}`
+      );
       const booksRoot = pending.booksRoot === 'app' ? 'app' : 'drive';
       stage = 'save_connection';
       const state = this.getState();
-      const previous = pending.sourceId ? this.getConnection(pending.sourceId) : state.connections.find((conn) =>
-        conn.providerType === 'onedrive' && conn.accountId === accountId);
-      if (pending.sourceId && (previous?.providerType !== 'onedrive' || previous.accountId !== accountId)) {
-        console.warn('[OneDrive] Microsoft callback rejected', { reason: 'account_mismatch', redirectUri });
+      const previous = pending.sourceId
+        ? this.getConnection(pending.sourceId)
+        : state.connections.find(
+            (conn) => conn.providerType === 'onedrive' && conn.accountId === accountId
+          );
+      if (
+        pending.sourceId &&
+        (previous?.providerType !== 'onedrive' || previous.accountId !== accountId)
+      ) {
+        console.warn('[OneDrive] Microsoft callback rejected', {
+          reason: 'account_mismatch',
+          redirectUri,
+        });
         return { handled: true, providerType: 'onedrive', error: 'account_mismatch' };
       }
       if (booksRoot === 'drive' && pending.canWriteBooks === true && !canWriteBooks) {
-        console.warn('[OneDrive] Microsoft callback rejected', { reason: 'book_write_scope_not_granted', redirectUri });
+        console.warn('[OneDrive] Microsoft callback rejected', {
+          reason: 'book_write_scope_not_granted',
+          redirectUri,
+        });
         return { handled: true, providerType: 'onedrive', error: 'write_not_granted' };
       }
       if (booksRoot === 'drive' && !canReadDrive) {
-        console.warn('[OneDrive] Microsoft callback rejected', { reason: 'drive_read_scope_not_granted', redirectUri });
+        console.warn('[OneDrive] Microsoft callback rejected', {
+          reason: 'drive_read_scope_not_granted',
+          redirectUri,
+        });
         return { handled: true, providerType: 'onedrive', error: 'login_failed' };
       }
       const sourceId = previous?.sourceId ?? `onedrive:${accountId}`;
       const connection: OneDriveConnectionConfig = {
         sourceId,
         providerType: 'onedrive',
-        displayName: pending.displayName?.trim() || (previous?.providerType === 'onedrive' ? previous.displayName : undefined) || 'OneDrive',
+        displayName:
+          pending.displayName?.trim() ||
+          (previous?.providerType === 'onedrive' ? previous.displayName : undefined) ||
+          'OneDrive',
         clientId: pending.clientId,
         booksSubfolder: pending.booksSubfolder,
         booksRoot,
@@ -1305,12 +1485,19 @@ export class ConnectionStore {
           ? { metadataCatalogEnabled: previous.metadataCatalogEnabled }
           : {}),
       };
-      await this.saveOneDriveConnection(connection, previous?.providerType === 'onedrive' ? previous : undefined);
+      await this.saveOneDriveConnection(
+        connection,
+        previous?.providerType === 'onedrive' ? previous : undefined
+      );
       return { handled: true, providerType: 'onedrive', sourceId };
     } catch (error) {
       const codes = getOneDriveAuthErrorCodes(error);
       console.warn('[OneDrive] Microsoft callback failed', { stage, redirectUri, ...codes });
-      return { handled: true, providerType: 'onedrive', error: codes.microsoftCode ?? 'login_failed' };
+      return {
+        handled: true,
+        providerType: 'onedrive',
+        error: codes.microsoftCode ?? 'login_failed',
+      };
     }
   }
 
@@ -1359,7 +1546,8 @@ export class ConnectionStore {
     const parsedUrl = new URL(href);
     const fragment = new URLSearchParams(parsedUrl.hash.slice(1));
     const pendingOneDrive = this.sessionStorage.getItem(PENDING_ONEDRIVE_KEY);
-    const isMicrosoftFragment = fragment.has('state') && (fragment.has('code') || fragment.has('error'));
+    const isMicrosoftFragment =
+      fragment.has('state') && (fragment.has('code') || fragment.has('error'));
     const hasCode = parsedUrl.searchParams.has('code');
     const hasError = parsedUrl.searchParams.has('error');
     if (!isMicrosoftFragment && !hasCode && !hasError) return { handled: false };
@@ -1375,7 +1563,8 @@ export class ConnectionStore {
     };
     if (isMicrosoftFragment || (pendingOneDrive && isOAuthQuery && !pending)) {
       // MSAL's parent window must read a silent iframe response itself.
-      if (!currentUrl && typeof window !== 'undefined' && window.self !== window.top) return { handled: false };
+      if (!currentUrl && typeof window !== 'undefined' && window.self !== window.top)
+        return { handled: false };
       const response = isMicrosoftFragment ? fragment : parsedUrl.searchParams;
       parsedUrl.searchParams.delete('session_state');
       const login = pendingOneDrive ? this.readPendingOneDriveLogin(pendingOneDrive) : null;
@@ -1420,7 +1609,9 @@ export class ConnectionStore {
     }
 
     const targetSourceId =
-      pending?.sourceId ?? this.getState().connections.find((conn) => conn.providerType === 'dropbox')?.sourceId ?? 'dropbox:default';
+      pending?.sourceId ??
+      this.getState().connections.find((conn) => conn.providerType === 'dropbox')?.sourceId ??
+      'dropbox:default';
     const existingRaw = this.getConnection(targetSourceId);
     const existingConn = existingRaw?.providerType === 'dropbox' ? existingRaw : undefined;
     const pendingCfg = pending?.sourceId === targetSourceId ? pending : undefined;
@@ -1439,22 +1630,43 @@ export class ConnectionStore {
       metadataCatalogEnabled: existingConn?.metadataCatalogEnabled ?? false,
       lastConnectedAt: existingConn?.lastConnectedAt,
     };
-    const provider = new DropboxProvider({ sourceId: cfg.sourceId, appKey: cfg.appKey, ...this.providerFactoryOptions });
+    const provider = new DropboxProvider({
+      sourceId: cfg.sourceId,
+      appKey: cfg.appKey,
+      ...this.providerFactoryOptions,
+    });
 
     try {
       const tokens = await provider.exchangeOAuthCode(href);
       const configuredId = existingConn?.accountId;
       const tokenId = existingConn ? provider.getAccountLabel() : undefined;
-      if ((configuredId && configuredId !== tokens.accountId) || (tokenId && tokenId !== tokens.accountId)) {
-        return { handled: true, providerType: 'dropbox', sourceId: targetSourceId, error: 'account_mismatch' };
+      if (
+        (configuredId && configuredId !== tokens.accountId) ||
+        (tokenId && tokenId !== tokens.accountId)
+      ) {
+        return {
+          handled: true,
+          providerType: 'dropbox',
+          sourceId: targetSourceId,
+          error: 'account_mismatch',
+        };
       }
 
       const knownConnection = configuredId || tokenId ? existingConn : undefined;
-      const previous = knownConnection ?? this.getState().connections.find((conn): conn is DropboxConnectionConfig =>
-        conn.providerType === 'dropbox' &&
-        (conn.accountId ?? this.getOrCreateDropboxProvider(conn).getAccountLabel()) === tokens.accountId);
+      const previous =
+        knownConnection ??
+        this.getState().connections.find(
+          (conn): conn is DropboxConnectionConfig =>
+            conn.providerType === 'dropbox' &&
+            (conn.accountId ?? this.getOrCreateDropboxProvider(conn).getAccountLabel()) ===
+              tokens.accountId
+        );
       const sourceId = previous?.sourceId ?? `dropbox:${tokens.accountId}`;
-      const tokenProvider = new DropboxProvider({ sourceId, appKey: cfg.appKey, ...this.providerFactoryOptions });
+      const tokenProvider = new DropboxProvider({
+        sourceId,
+        appKey: cfg.appKey,
+        ...this.providerFactoryOptions,
+      });
       tokenProvider.saveOAuthTokens(tokens);
       this.providerCache.delete(sourceId);
       this.upsertDropboxConnection({
@@ -1477,7 +1689,9 @@ export class ConnectionStore {
       }
 
       let appliedCloudConfigSubfolder: string | undefined;
-      const allowAutoSub = pending?.applyRemoteConfigIfEmpty ?? !(existingConn?.providerType === 'dropbox' && existingConn.booksSubfolder.trim());
+      const allowAutoSub =
+        pending?.applyRemoteConfigIfEmpty ??
+        !(existingConn?.providerType === 'dropbox' && existingConn.booksSubfolder.trim());
       const remoteApplied = await this.applyRemoteCloudConfig(sourceId, {
         allowAutoApplySubfolder: allowAutoSub,
       });

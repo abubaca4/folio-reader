@@ -24,7 +24,10 @@ export function notifyCustomAssetsChanged(): void {
 
 export function sanitizeFontFamilyName(fileName: string): string {
   const stem = fileName.replace(/\.(font\.zip|ttf|otf|woff2?)$/i, '').trim();
-  const cleaned = stem.replace(/[^a-zA-Z0-9\u0400-\u04FF _-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = stem
+    .replace(/[^a-zA-Z0-9\u0400-\u04FF _-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   return cleaned || 'CustomFont';
 }
 
@@ -36,13 +39,15 @@ export function sanitizeFontFamilyName(fileName: string): string {
  */
 export function sanitizeSfntMaxZones(data: ArrayBuffer | Uint8Array): ArrayBuffer {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-  const unchanged = (): ArrayBuffer => data instanceof Uint8Array
-    ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-    : data;
+  const unchanged = (): ArrayBuffer =>
+    data instanceof Uint8Array
+      ? (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
+      : data;
   if (bytes.byteLength < 28) return unchanged();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const sfntVersion = view.getUint32(0);
-  const isSfnt = sfntVersion === 0x00010000 || // TrueType
+  const isSfnt =
+    sfntVersion === 0x00010000 || // TrueType
     sfntVersion === 0x4f54544f || // OTTO (CFF)
     sfntVersion === 0x74727565 || // 'true'
     sfntVersion === 0x74797031; // 'typ1'
@@ -51,7 +56,12 @@ export function sanitizeSfntMaxZones(data: ArrayBuffer | Uint8Array): ArrayBuffe
   for (let i = 0; i < numTables; i++) {
     const record = 12 + i * 16;
     if (record + 16 > bytes.byteLength) return unchanged();
-    const tag = String.fromCharCode(bytes[record]!, bytes[record + 1]!, bytes[record + 2]!, bytes[record + 3]!);
+    const tag = String.fromCharCode(
+      bytes[record]!,
+      bytes[record + 1]!,
+      bytes[record + 2]!,
+      bytes[record + 3]!
+    );
     if (tag !== 'maxp') continue;
     const offset = view.getUint32(record + 8);
     const length = view.getUint32(record + 12);
@@ -102,7 +112,13 @@ export async function registerFontAssetInBrowser(asset: CustomAssetRecord): Prom
   try {
     const faces = isFontPackage(asset.fileName)
       ? await loadFontPackageFaces(asset)
-      : [await new FontFace(asset.name, sanitizeSfntMaxZones(asset.data ?? (await asset.blob.arrayBuffer())), { display: 'swap' }).load()];
+      : [
+          await new FontFace(
+            asset.name,
+            sanitizeSfntMaxZones(asset.data ?? (await asset.blob.arrayBuffer())),
+            { display: 'swap' }
+          ).load(),
+        ];
     installFontFaces(asset.id, sig, faces);
     return true;
   } catch {
@@ -114,7 +130,15 @@ async function loadFontPackageFaces(asset: CustomAssetRecord) {
   const { readFontFamilyPackage } = await import('./fontFamilyPackage');
   const parts = await readFontFamilyPackage(asset.blob);
   if (typeof FontFace === 'undefined') return [];
-  return Promise.all(parts.map(({ data, weight, style }) => new FontFace(asset.name, sanitizeSfntMaxZones(data), { weight, style, display: 'swap' }).load()));
+  return Promise.all(
+    parts.map(({ data, weight, style }) =>
+      new FontFace(asset.name, sanitizeSfntMaxZones(data), {
+        weight,
+        style,
+        display: 'swap',
+      }).load()
+    )
+  );
 }
 
 function installFontFaces(assetId: string, sig: string, faces: FontFace[]): void {

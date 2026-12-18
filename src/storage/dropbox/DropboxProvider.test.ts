@@ -33,9 +33,9 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe('DropboxProvider', () => {
   it('computes dynamic runtime redirectUri without query or hash on subpaths', () => {
-    expect(computeRuntimeRedirectUri('https://user.github.io/folio-reader/?code=abc&state=1#/settings')).toBe(
-      'https://user.github.io/folio-reader/'
-    );
+    expect(
+      computeRuntimeRedirectUri('https://user.github.io/folio-reader/?code=abc&state=1#/settings')
+    ).toBe('https://user.github.io/folio-reader/');
     expect(computeRuntimeRedirectUri('https://nas.local/apps/reader/index.html#/library')).toBe(
       'https://nas.local/apps/reader/'
     );
@@ -111,7 +111,9 @@ describe('DropboxProvider', () => {
     expect(tokens.expiresAt).toBe(1_000_000 + 14_400_000);
     expect(await provider.isAuthenticated()).toBe(true);
     expect(provider.getAccountLabel()).toBe('dbid:AAA111222');
-    expect(provider.formatSourceUri('SciFi/Dune.epub')).toBe('dbid%3AAAA111222@dropbox:/SciFi/Dune.epub');
+    expect(provider.formatSourceUri('SciFi/Dune.epub')).toBe(
+      'dbid%3AAAA111222@dropbox:/SciFi/Dune.epub'
+    );
   });
 
   it('deduplicates concurrent token refreshes and retries once on 401', async () => {
@@ -150,7 +152,10 @@ describe('DropboxProvider', () => {
     });
 
     // Trigger two simultaneous listDirectory calls while expired -> only ONE refresh call.
-    const [r1, r2] = await Promise.all([provider.listDirectory(''), provider.listDirectory('Books')]);
+    const [r1, r2] = await Promise.all([
+      provider.listDirectory(''),
+      provider.listDirectory('Books'),
+    ]);
     expect(r1).toEqual([]);
     expect(r2).toEqual([]);
     expect(refreshCount).toBe(1);
@@ -397,7 +402,13 @@ describe('DropboxProvider', () => {
             return jsonResponse({
               entries: [
                 { '.tag': 'folder', id: 'f1', name: '.cloudreader', path_display: '/.cloudreader' },
-                { '.tag': 'file', id: 'c1', name: 'cloud-config.json', path_display: '/cloud-config.json', size: legacyBytes.byteLength },
+                {
+                  '.tag': 'file',
+                  id: 'c1',
+                  name: 'cloud-config.json',
+                  path_display: '/cloud-config.json',
+                  size: legacyBytes.byteLength,
+                },
               ],
               has_more: false,
             });
@@ -407,12 +418,16 @@ describe('DropboxProvider', () => {
           }
         }
         if (url === 'https://content.dropboxapi.com/2/files/download') {
-          const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as { path: string };
+          const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as {
+            path: string;
+          };
           expect(arg.path).toBe('/cloud-config.json');
           return new Response(new Uint8Array(legacyBytes), { status: 200 });
         }
         if (url === 'https://content.dropboxapi.com/2/files/upload') {
-          const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as { path: string };
+          const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as {
+            path: string;
+          };
           uploadedPaths.push(arg.path);
           return jsonResponse({ name: arg.path });
         }
@@ -421,7 +436,9 @@ describe('DropboxProvider', () => {
     });
 
     const readLegacy = await legacyProvider.readCloudConfigFile();
-    expect(new TextDecoder().decode(readLegacy!)).toBe('{"schemaVersion":1,"booksSubfolder":"Legacy"}');
+    expect(new TextDecoder().decode(readLegacy!)).toBe(
+      '{"schemaVersion":1,"booksSubfolder":"Legacy"}'
+    );
     const unifiedBytes = new TextEncoder().encode('{"schemaVersion":1,"booksSubfolder":"New"}');
     await legacyProvider.writeCloudConfigFile(unifiedBytes);
     expect(uploadedPaths).toEqual(['/.cloudreader/cloud-config.json']);
@@ -524,30 +541,53 @@ describe('DropboxProvider', () => {
     const bytes = Uint8Array.of(17);
     const fetchFn = vi.fn<typeof fetch>();
     const provider = new DropboxProvider({
-      syncFolder: 'sync', fetchFn,
+      syncFolder: 'sync',
+      fetchFn,
       tokenStorage: createMockStorage({
-        'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({ accessToken: 'token', expiresAt: Date.now() + 3600000 }),
+        'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
+          accessToken: 'token',
+          expiresAt: Date.now() + 3600000,
+        }),
       }),
     });
-    const argAt = (i: number) => JSON.parse(new Headers(fetchFn.mock.calls[i]![1]?.headers).get('Dropbox-API-Arg')!);
+    const argAt = (i: number) =>
+      JSON.parse(new Headers(fetchFn.mock.calls[i]![1]?.headers).get('Dropbox-API-Arg')!);
     fetchFn.mockResolvedValueOnce(jsonResponse({ error_summary: 'path/not_found/...' }, 409));
     expect(await provider.readVersionedSyncFile(path)).toEqual({ data: null, version: null });
     fetchFn.mockResolvedValueOnce(jsonResponse({}));
     await provider.writeVersionedSyncFile(path, bytes, null);
-    expect(argAt(1)).toMatchObject({ path: `/sync/${path}`, mode: 'add', strict_conflict: true, autorename: false });
+    expect(argAt(1)).toMatchObject({
+      path: `/sync/${path}`,
+      mode: 'add',
+      strict_conflict: true,
+      autorename: false,
+    });
 
-    fetchFn.mockResolvedValueOnce(new Response(bytes, { headers: { 'Dropbox-API-Result': '{"rev":"r1"}' } }));
+    fetchFn.mockResolvedValueOnce(
+      new Response(bytes, { headers: { 'Dropbox-API-Result': '{"rev":"r1"}' } })
+    );
     const snapshot = await provider.readVersionedSyncFile(path);
     expect(snapshot).toEqual({ data: bytes, version: 'r1' });
     expect(fetchFn.mock.calls[2]![0]).toBe('https://content.dropboxapi.com/2/files/download');
     expect(argAt(2)).toEqual({ path: `/sync/${path}` });
     fetchFn.mockResolvedValueOnce(jsonResponse({}));
     await provider.writeVersionedSyncFile(path, bytes, snapshot.version, 'application/gzip');
-    expect(argAt(3)).toMatchObject({ path: `/sync/${path}`, mode: { '.tag': 'update', update: 'r1' }, strict_conflict: true, autorename: false });
+    expect(argAt(3)).toMatchObject({
+      path: `/sync/${path}`,
+      mode: { '.tag': 'update', update: 'r1' },
+      strict_conflict: true,
+      autorename: false,
+    });
     expect(fetchFn.mock.calls[3]![0]).toBe('https://content.dropboxapi.com/2/files/upload');
-    for (const [expected, error] of [[null, 'path/conflict/file'], ['old', 'path/conflict/file'], ['deleted', 'path/not_found']] as const) {
+    for (const [expected, error] of [
+      [null, 'path/conflict/file'],
+      ['old', 'path/conflict/file'],
+      ['deleted', 'path/not_found'],
+    ] as const) {
       fetchFn.mockResolvedValueOnce(jsonResponse({ error_summary: error }, 409));
-      await expect(provider.writeVersionedSyncFile(path, bytes, expected)).rejects.toMatchObject({ code: 'CONFLICT' });
+      await expect(provider.writeVersionedSyncFile(path, bytes, expected)).rejects.toMatchObject({
+        code: 'CONFLICT',
+      });
     }
     fetchFn.mockResolvedValueOnce(new Response(bytes));
     await expect(provider.readVersionedSyncFile(path)).rejects.toThrow(/revision/);
@@ -1029,7 +1069,9 @@ describe('DropboxProvider', () => {
           return new Response(JSON.stringify({ name: 'big.epub' }), { status: 200 });
         }
         if (url === 'https://api.dropboxapi.com/2/files/move_v2') {
-          return new Response(JSON.stringify({ metadata: { name: 'Renamed.epub' } }), { status: 200 });
+          return new Response(JSON.stringify({ metadata: { name: 'Renamed.epub' } }), {
+            status: 200,
+          });
         }
         if (url === 'https://api.dropboxapi.com/2/files/delete_v2') {
           return new Response(JSON.stringify({ metadata: { name: 'Old.epub' } }), { status: 200 });
@@ -1054,7 +1096,10 @@ describe('DropboxProvider', () => {
     await provider.uploadFile('Fantasy', smallFile, (loaded) => smallProg.push(loaded));
     expect(smallProg.at(-1)).toBe(4);
     expect(apiCalls.at(-1)?.url).toBe('https://content.dropboxapi.com/2/files/upload');
-    expect(apiCalls.at(-1)?.arg).toMatchObject({ path: '/Books/Fantasy/small.fb2', mode: 'overwrite' });
+    expect(apiCalls.at(-1)?.arg).toMatchObject({
+      path: '/Books/Fantasy/small.fb2',
+      mode: 'overwrite',
+    });
 
     // 3. Chunked upload session (> threshold): 1,250 bytes in 500-byte chunks -> start + append_v2 + finish
     const largeBytes = new Uint8Array(1250);

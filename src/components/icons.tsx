@@ -35,13 +35,7 @@ export function MenuIcon({ className }: IconProps) {
   );
 }
 
-export function ThemeModeIcon({
-  mode,
-  className,
-}: {
-  mode: ThemeMode;
-  className?: string;
-}) {
+export function ThemeModeIcon({ mode, className }: { mode: ThemeMode; className?: string }) {
   if (mode === 'light') {
     return (
       <Svg className={className}>
@@ -218,19 +212,10 @@ export function FontSizeIcon({ className }: IconProps) {
   );
 }
 
-export function PinIcon({
-  pinned = false,
-  className,
-}: {
-  pinned?: boolean;
-  className?: string;
-}) {
+export function PinIcon({ pinned = false, className }: { pinned?: boolean; className?: string }) {
   return (
     <Svg className={className}>
-      <path
-        d="M12 17v5M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z"
-        fill={pinned ? 'currentColor' : 'none'}
-      />
+      <path d="M12 17v5M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" fill={pinned ? 'currentColor' : 'none'} />
     </Svg>
   );
 }

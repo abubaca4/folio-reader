@@ -9,7 +9,10 @@ import { displaySourcePath } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
 
-type HistoryOnlyBook = Pick<BookMetadata, 'pathHash' | 'relativePath' | 'title' | 'authors' | 'syncBookId' | 'archiveInnerPath'> & {
+type HistoryOnlyBook = Pick<
+  BookMetadata,
+  'pathHash' | 'relativePath' | 'title' | 'authors' | 'syncBookId' | 'archiveInnerPath'
+> & {
   cached: false;
   format: string;
   fileSize?: number;
@@ -33,9 +36,9 @@ export function BookPropertiesModal({
   const { t } = useI18n();
   const local = 'cached' in book ? undefined : book;
   const path = local?.sourceId ? buildCleanSourceUri(local) : book.relativePath;
-  const displayPath = displaySourcePath(book.archiveInnerPath && !path.includes('::')
-    ? `${path}::${book.archiveInnerPath}`
-    : path);
+  const displayPath = displaySourcePath(
+    book.archiveInnerPath && !path.includes('::') ? `${path}::${book.archiveInnerPath}` : path
+  );
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [coverExpanded, setCoverExpanded] = useState(false);
   const [thumbRev, setThumbRev] = useState(0);
@@ -43,8 +46,8 @@ export function BookPropertiesModal({
   const [editing, setEditing] = useState(false);
   const [failed, setFailed] = useState(false);
   // Device-local saved PDF password (never synced); shown only when present.
-  const [savedPassword, setSavedPassword] = useState<string | undefined>(
-    () => book.format === 'pdf' ? recallPdfPassword(book.pathHash) : undefined
+  const [savedPassword, setSavedPassword] = useState<string | undefined>(() =>
+    book.format === 'pdf' ? recallPdfPassword(book.pathHash) : undefined
   );
   useEffect(() => () => pending.current?.abort(), [book.pathHash]);
 
@@ -176,101 +179,112 @@ export function BookPropertiesModal({
               </div>
             </div>
 
-          <dl class="properties-dl">
-            <dt>{t('reader.format')}</dt>
-            <dd>{book.format.toUpperCase()}</dd>
+            <dl class="properties-dl">
+              <dt>{t('reader.format')}</dt>
+              <dd>{book.format.toUpperCase()}</dd>
 
-            {local?.format === 'txt' && local.opfsKey && local.textEncoding && (
-              <>
-                <dt>{t('encoding.title')}</dt>
-                <dd>
-                  <button type="button" class="nav-btn" data-testid="properties-encoding-btn"
-                    disabled={editing} onClick={changeEncoding}>
-                    {local.textEncoding.toUpperCase()} · {t('encoding.change')}
-                  </button>
-                  {failed && <p role="alert">{t('encoding.failed')}</p>}
-                </dd>
-              </>
+              {local?.format === 'txt' && local.opfsKey && local.textEncoding && (
+                <>
+                  <dt>{t('encoding.title')}</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      data-testid="properties-encoding-btn"
+                      disabled={editing}
+                      onClick={changeEncoding}
+                    >
+                      {local.textEncoding.toUpperCase()} · {t('encoding.change')}
+                    </button>
+                    {failed && <p role="alert">{t('encoding.failed')}</p>}
+                  </dd>
+                </>
+              )}
+
+              {book.format === 'pdf' && savedPassword !== undefined && (
+                <>
+                  <dt>{t('pdf.passwordSaved')}</dt>
+                  <dd>
+                    <input
+                      type="text"
+                      class="text-input"
+                      readOnly
+                      value={savedPassword}
+                      aria-label={t('pdf.passwordSaved')}
+                      data-testid="properties-pdf-password"
+                    />{' '}
+                    <button
+                      type="button"
+                      class="nav-btn"
+                      data-testid="properties-pdf-password-forget"
+                      onClick={() => {
+                        forgetPdfPassword(book.pathHash);
+                        setSavedPassword(undefined);
+                      }}
+                    >
+                      {t('pdf.passwordForget')}
+                    </button>
+                  </dd>
+                </>
+              )}
+
+              <dt>{t('reader.fileSize')}</dt>
+              <dd data-testid="properties-file-size">
+                {book.fileSize && book.fileSize > 0
+                  ? formatBytes(book.fileSize)
+                  : t('reader.sizeUnknown')}
+              </dd>
+
+              <dt>{t('reader.filePath')}</dt>
+              <dd data-testid="properties-file-path">{displayPath}</dd>
+
+              <dt>{t('reader.cacheStatus')}</dt>
+              <dd data-testid="properties-cache-status">
+                {!local
+                  ? t('library.notCached')
+                  : local.isPinned
+                    ? t('library.pinned')
+                    : t('library.cached')}
+              </dd>
+
+              {local?.language && (
+                <>
+                  <dt>{t('reader.language')}</dt>
+                  <dd>{local.language}</dd>
+                </>
+              )}
+
+              {local?.year && (
+                <>
+                  <dt>{t('reader.year')}</dt>
+                  <dd>{local.year}</dd>
+                </>
+              )}
+
+              {local?.series && (
+                <>
+                  <dt>{t('reader.series')}</dt>
+                  <dd>
+                    {local.series}
+                    {local.seriesNumber ? ` #${local.seriesNumber}` : ''}
+                  </dd>
+                </>
+              )}
+
+              {local && local.genres.length > 0 && (
+                <>
+                  <dt>{t('reader.genres')}</dt>
+                  <dd>{local.genres.join(', ')}</dd>
+                </>
+              )}
+            </dl>
+
+            {local?.annotation && (
+              <div class="properties-annotation">
+                <strong>{t('reader.annotation')}</strong>
+                <div dangerouslySetInnerHTML={{ __html: local.annotation }} />
+              </div>
             )}
-
-            {book.format === 'pdf' && savedPassword !== undefined && (
-              <>
-                <dt>{t('pdf.passwordSaved')}</dt>
-                <dd>
-                  <input
-                    type="text"
-                    class="text-input"
-                    readOnly
-                    value={savedPassword}
-                    aria-label={t('pdf.passwordSaved')}
-                    data-testid="properties-pdf-password"
-                  />{' '}
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    data-testid="properties-pdf-password-forget"
-                    onClick={() => {
-                      forgetPdfPassword(book.pathHash);
-                      setSavedPassword(undefined);
-                    }}
-                  >
-                    {t('pdf.passwordForget')}
-                  </button>
-                </dd>
-              </>
-            )}
-
-            <dt>{t('reader.fileSize')}</dt>
-            <dd data-testid="properties-file-size">
-              {book.fileSize && book.fileSize > 0 ? formatBytes(book.fileSize) : t('reader.sizeUnknown')}
-            </dd>
-
-            <dt>{t('reader.filePath')}</dt>
-            <dd data-testid="properties-file-path">{displayPath}</dd>
-
-            <dt>{t('reader.cacheStatus')}</dt>
-            <dd data-testid="properties-cache-status">
-              {!local ? t('library.notCached') : local.isPinned ? t('library.pinned') : t('library.cached')}
-            </dd>
-
-            {local?.language && (
-              <>
-                <dt>{t('reader.language')}</dt>
-                <dd>{local.language}</dd>
-              </>
-            )}
-
-            {local?.year && (
-              <>
-                <dt>{t('reader.year')}</dt>
-                <dd>{local.year}</dd>
-              </>
-            )}
-
-            {local?.series && (
-              <>
-                <dt>{t('reader.series')}</dt>
-                <dd>
-                  {local.series}
-                  {local.seriesNumber ? ` #${local.seriesNumber}` : ''}
-                </dd>
-              </>
-            )}
-
-            {local && local.genres.length > 0 && (
-              <>
-                <dt>{t('reader.genres')}</dt>
-                <dd>{local.genres.join(', ')}</dd>
-              </>
-            )}
-          </dl>
-
-          {local?.annotation && (
-            <div class="properties-annotation">
-              <strong>{t('reader.annotation')}</strong>
-              <div dangerouslySetInnerHTML={{ __html: local.annotation }} />
-            </div>
-          )}
           </div>
         </div>
       </div>

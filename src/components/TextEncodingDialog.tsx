@@ -11,47 +11,98 @@ interface EncodingSample {
 }
 
 const labels = [
-  'utf-8', 'utf-16le', 'utf-16be', 'windows-1251', 'koi8-r', 'koi8-u', 'ibm866',
-  'shift_jis', 'euc-jp', 'iso-2022-jp', 'gb18030', 'gbk', 'big5', 'euc-kr',
-  'windows-1256', 'windows-874', 'windows-1250', 'windows-1252', 'windows-1253',
-  'windows-1254', 'windows-1255', 'windows-1257', 'windows-1258', 'macintosh',
-  'x-mac-cyrillic', 'iso-8859-8-i',
-  ...[2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16].map(n => 'iso-8859-' + n),
-].filter(label => {
-  try { return new TextDecoder(label).encoding === label; } catch { return false; }
+  'utf-8',
+  'utf-16le',
+  'utf-16be',
+  'windows-1251',
+  'koi8-r',
+  'koi8-u',
+  'ibm866',
+  'shift_jis',
+  'euc-jp',
+  'iso-2022-jp',
+  'gb18030',
+  'gbk',
+  'big5',
+  'euc-kr',
+  'windows-1256',
+  'windows-874',
+  'windows-1250',
+  'windows-1252',
+  'windows-1253',
+  'windows-1254',
+  'windows-1255',
+  'windows-1257',
+  'windows-1258',
+  'macintosh',
+  'x-mac-cyrillic',
+  'iso-8859-8-i',
+  ...[2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16].map((n) => 'iso-8859-' + n),
+].filter((label) => {
+  try {
+    return new TextDecoder(label).encoding === label;
+  } catch {
+    return false;
+  }
 });
 
 const normalize = (s: string) => s.toLowerCase().replace(/[-_ ]/g, '');
 
-function EncodingPicker({ fileName, detected, sample, editing, finish }: EncodingSample & {
+function EncodingPicker({
+  fileName,
+  detected,
+  sample,
+  editing,
+  finish,
+}: EncodingSample & {
   finish: (label?: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [choice, setChoice] = useState(detected);
-  const matches = [detected, ...labels.filter(label => label !== detected)].filter(label => {
+  const matches = [detected, ...labels.filter((label) => label !== detected)].filter((label) => {
     const alias = label.replace(/^(windows-|ibm)/, 'cp');
-    return normalize(label).includes(normalize(query)) || normalize(alias).includes(normalize(query));
+    return (
+      normalize(label).includes(normalize(query)) || normalize(alias).includes(normalize(query))
+    );
   });
   const preview = new TextDecoder(choice).decode(sample.subarray(0, 2048), { stream: true });
   return (
     <>
-      <strong id="encoding-title">{t('encoding.title')} · {fileName}</strong>
-      <span>{t(editing ? 'encoding.current' : 'encoding.detected', { encoding: detected.toUpperCase() })}</span>
+      <strong id="encoding-title">
+        {t('encoding.title')} · {fileName}
+      </strong>
+      <span>
+        {t(editing ? 'encoding.current' : 'encoding.detected', {
+          encoding: detected.toUpperCase(),
+        })}
+      </span>
       <pre dir="auto">{preview}</pre>
-      <input type="search" aria-label={t('encoding.search')} placeholder={t('encoding.search')}
-        value={query} onInput={event => setQuery(event.currentTarget.value)} />
+      <input
+        type="search"
+        aria-label={t('encoding.search')}
+        placeholder={t('encoding.search')}
+        value={query}
+        onInput={(event) => setQuery(event.currentTarget.value)}
+      />
       <div class="encoding-list">
         {matches.length === 0 && t('encoding.empty')}
-        {matches.map(label => (
+        {matches.map((label) => (
           <label key={label}>
-            <input type="radio" name="encoding" checked={choice === label} value={label}
-              onChange={() => setChoice(label)} />
+            <input
+              type="radio"
+              name="encoding"
+              checked={choice === label}
+              value={label}
+              onChange={() => setChoice(label)}
+            />
             {label.toUpperCase()}
           </label>
         ))}
       </div>
       <footer>
-        <button class="nav-btn" onClick={() => finish()}>{t('common.cancel')}</button>
+        <button class="nav-btn" onClick={() => finish()}>
+          {t('common.cancel')}
+        </button>
         <button class="nav-btn active" data-testid="encoding-open" onClick={() => finish(choice)}>
           {t(editing ? 'library.save' : 'common.open')} · {choice.toUpperCase()}
         </button>
