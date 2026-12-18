@@ -18,7 +18,7 @@
     "Q101|src/parsers/fb2Parser.ts|lines": 1018,
     "Q101|src/reader/reader.test.ts|lines": 3544,
     "Q101|src/storage/connectionStore.ts|lines": 1560,
-    "Q101|src/storage/db.ts|lines": 1202,
+    "Q101|src/storage/db.ts|lines": 1138,
     "Q101|src/storage/dropbox/DropboxProvider.test.ts|lines": 1029,
     "Q101|src/storage/dropbox/DropboxProvider.ts|lines": 1549,
     "Q101|src/storage/onedrive/OneDriveProvider.test.ts|lines": 1339,

@@ -32,6 +32,8 @@ export interface BookMetadata {
   totalChars: number;
   fileSize: number;
   parserVersion?: number;
+  /** Local publication token. Never part of the synced identity. */
+  cacheGeneration?: string;
   isPinned: boolean;
   lastOpenedAt: number;
   /** Downloaded for offline use and never opened locally. */

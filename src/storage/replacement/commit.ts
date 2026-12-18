@@ -1,0 +1,129 @@
+import type { BookMetadata, BookStateRecord } from '@/types/book';
+import { getFolioDB } from '../db';
+
+interface StateChange {
+  expected: BookStateRecord | undefined;
+  next: BookStateRecord | undefined;
+}
+
+const editionFields = [
+  'cacheGeneration',
+  'parserVersion',
+  'format',
+  'opfsKey',
+  'contentHash',
+  'archiveInnerPath',
+  'zipCodepage',
+  'relativePath',
+  'fileSize',
+  'addedAt',
+  'chapterCount',
+  'textEncoding',
+  'textEncodingFingerprint',
+  'textEncodingUpdatedAt',
+  'sourceId',
+  'sourceUri',
+  'syncBookId',
+  'remoteEtag',
+  'remoteRev',
+  'remoteSize',
+  'remoteMtime',
+  'remoteLastModified',
+  'providerHash',
+] as const satisfies readonly (keyof BookMetadata)[];
+
+function conflict(): never {
+  throw new DOMException('Cached book changed', 'AbortError');
+}
+
+function verifyTarget(
+  original: BookMetadata,
+  saved: BookMetadata | undefined,
+  create: boolean,
+  parsed: BookMetadata
+) {
+  if (create) {
+    if (saved) conflict();
+    return original;
+  }
+  if (!saved || editionFields.some((key) => saved[key] !== original[key])) conflict();
+  if ((parsed.parserVersion ?? -1) < (saved.parserVersion ?? -1)) conflict();
+  return saved;
+}
+
+/** Re-key staged records and publish the winning edition in one transaction. */
+export async function commitBookReplacement(
+  original: BookMetadata,
+  parsed: BookMetadata,
+  update: (parsed: BookMetadata, current: BookMetadata) => BookMetadata,
+  signal?: AbortSignal,
+  createIfMissing = false,
+  state?: StateChange
+) {
+  const db = await getFolioDB();
+  const pathHash = original.pathHash;
+  if (pathHash === parsed.pathHash) throw Error('Replacement requires a separate staging key');
+  signal?.throwIfAborted();
+  const tx = db.transaction(['books', 'chapters', 'footnotes', 'assets', 'states'], 'readwrite');
+  const books = tx.objectStore('books');
+  const range = IDBKeyRange.bound([pathHash], [pathHash, []], false, true);
+  async function moveRecords(storeName: 'chapters' | 'footnotes' | 'assets') {
+    const store = tx.objectStore(storeName);
+    await store.delete(range);
+    let cursor = await store.index('by-pathHash').openCursor(parsed.pathHash);
+    while (cursor) {
+      await store.put({ ...cursor.value, pathHash });
+      await cursor.delete();
+      cursor = await cursor.continue();
+    }
+  }
+
+  async function applyState(change: StateChange) {
+    const states = tx.objectStore('states');
+    const current = await states.get(pathHash);
+    if (JSON.stringify(current) !== JSON.stringify(change.expected)) conflict();
+    if (change.next) await states.put({ ...change.next, pathHash });
+  }
+
+  const abort = () => {
+    try {
+      tx.abort();
+    } catch {
+      /* Already committed or aborted by IndexedDB. */
+    }
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const current = verifyTarget(original, await books.get(pathHash), createIfMissing, parsed);
+    const metadata = {
+      ...update(parsed, current),
+      pathHash,
+      cacheGeneration: crypto.randomUUID(),
+      parserVersion: parsed.parserVersion,
+      relativePath: original.relativePath,
+      opfsKey: parsed.opfsKey,
+      lastOpenedAt: current.lastOpenedAt,
+      cachedWithoutReading: current.cachedWithoutReading,
+      addedAt: current.addedAt,
+      isPinned: current.isPinned,
+    };
+    if (state) await applyState(state);
+    await Promise.all([moveRecords('chapters'), moveRecords('footnotes'), moveRecords('assets')]);
+    signal?.throwIfAborted();
+    await books.delete(parsed.pathHash);
+    await books.put(metadata);
+    const releasedKey =
+      original.opfsKey && !(await books.index('by-opfsKey').count(original.opfsKey))
+        ? original.opfsKey
+        : undefined;
+    await tx.done;
+    return { metadata, releasedKey };
+  } catch (error) {
+    abort();
+    await tx.done.catch(() => {});
+    signal?.throwIfAborted();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
+}

@@ -156,6 +156,17 @@ the book percentage and a timestamp. A visual page number changes with layout.
    a partial match in a section whose ID was reused. If the chapter and
    its text are missing, preserve the original anchor for a later edition.
 
+## Replacement transaction
+
+[Publication](../src/storage/replacement/commit.ts) checks the live edition
+inside the write transaction. A successful swap assigns a new local
+`cacheGeneration` even for identical bytes at the same parser version.
+Capture the original metadata before staging. A missing generation is valid
+for an older record. Preserve concurrent pin and access changes. If remapping
+positions, pass the unmodified state snapshot and the prepared result together.
+A mismatch or cancellation aborts the swap. Only release the returned raw key
+after the transaction completes.
+
 ## Cache ownership and eviction
 
 - Use [the platform storage API](../src/platform/types.ts) for quota estimates

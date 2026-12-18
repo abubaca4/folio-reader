@@ -10,7 +10,8 @@ import {
 import type { ParseProgress } from '@/parsers/registry';
 import { CacheManager, isQuotaExceededError } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
-import { commitBookReplacement, deleteBookContentData } from '@/storage/db';
+import { commitBookReplacement } from '@/storage/replacement/commit';
+import { deleteBookContentData } from '@/storage/db';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { computeSampledContentHash } from './bookIdentity';
