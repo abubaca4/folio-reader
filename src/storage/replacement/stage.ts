@@ -1,6 +1,6 @@
 import type { LocalFileStore } from '@/platform/types';
 import type { BookMetadata } from '@/types/book';
-import { deleteBookContentData, getFolioDB } from '../db';
+import { deleteBookContentData, getFolioDB, listBooks } from '../db';
 
 const prefix = 'stage:locked:';
 
@@ -94,8 +94,22 @@ export async function beginStage(
 }
 
 export async function protectedOwners(book: BookMetadata) {
-  if (!book.opfsKey) return [book.pathHash];
+  const outerPath = book.relativePath.split('::')[0];
+  const related = (await listBooks()).filter(
+    (candidate) => candidate.relativePath.split('::')[0] === outerPath
+  );
   const db = await getFolioDB();
-  const owners = await db.getAllKeysFromIndex('books', 'by-opfsKey', book.opfsKey);
-  return [...new Set([book.pathHash, ...owners])];
+  const keys = related.map((candidate) => candidate.opfsKey).concat(book.opfsKey);
+  const owners = await Promise.all(
+    [...new Set(keys)].flatMap((key) =>
+      key ? [db.getAllKeysFromIndex('books', 'by-opfsKey', key)] : []
+    )
+  );
+  return [
+    ...new Set([
+      book.pathHash,
+      ...related.map((candidate) => candidate.pathHash),
+      ...owners.flat(),
+    ]),
+  ];
 }

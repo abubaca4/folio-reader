@@ -18,6 +18,9 @@ import {
 import { computePathHash } from '@/utils/pathHash';
 import { MIN_RANGE_BYTES, writeAdaptiveRange } from './adaptiveDownloadRange';
 
+import { blobToReadableStream, writeStreamChunkWithFallback } from './download/stream';
+export { blobToReadableStream } from './download/stream';
+
 export const CHUNKED_DOWNLOAD_THRESHOLD_BYTES = 256 * 1024;
 export const TRANSIENT_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 
@@ -84,6 +87,8 @@ export class DownloadInterruptedError extends CloudStorageError {
 
 export interface ResumableDownloadOptions {
   protectedPathHash?: string;
+  protectedPathHashes?: readonly string[];
+  validateSource?: () => boolean;
   sourceProvider: BookSourceProvider;
   entry: CloudFileEntry;
   finalOpfsKey: string;
@@ -171,88 +176,6 @@ function isTransportFailure(err: unknown): boolean {
   );
 }
 
-async function readStreamToBytes(
-  stream: ReadableStream<Uint8Array>,
-  onDelta?: (deltaBytes: number) => void
-): Promise<Uint8Array> {
-  const reader = stream.getReader();
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        parts.push(new Uint8Array(value));
-        total += value.byteLength;
-        onDelta?.(value.byteLength);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const merged = new Uint8Array(total);
-  let pos = 0;
-  for (const part of parts) {
-    merged.set(part, pos);
-    pos += part.byteLength;
-  }
-  return merged;
-}
-
-async function writeStreamChunkWithFallback(
-  fileStore: LocalFileStore,
-  key: string,
-  offset: number,
-  stream: ReadableStream<Uint8Array>,
-  options: { truncate?: boolean; onChunkBytes?: (delta: number) => void }
-): Promise<number> {
-  if (typeof fileStore.writeChunkAtOffset === 'function') {
-    return fileStore.writeChunkAtOffset(key, offset, stream, options);
-  }
-  if (offset === 0 || options.truncate) {
-    let previous = 0;
-    return fileStore.writeFromStream(key, stream, (total) => {
-      options.onChunkBytes?.(total - previous);
-      previous = total;
-    });
-  }
-  const incoming = await readStreamToBytes(stream, options.onChunkBytes);
-  const safeOffset = options.truncate ? 0 : Math.max(0, offset);
-  const existingBlob = safeOffset > 0 ? await fileStore.getFile(key) : null;
-  const existingBytes = existingBlob
-    ? new Uint8Array(await existingBlob.arrayBuffer())
-    : new Uint8Array(0);
-  const nextLen = Math.max(
-    safeOffset > 0 ? existingBytes.byteLength : 0,
-    safeOffset + incoming.byteLength
-  );
-  const nextBuf = new Uint8Array(nextLen);
-  if (safeOffset > 0 && existingBytes.byteLength > 0) {
-    nextBuf.set(existingBytes.subarray(0, Math.min(existingBytes.byteLength, safeOffset)), 0);
-  }
-  nextBuf.set(incoming, safeOffset);
-  await fileStore.writeBytes(key, nextBuf);
-  return incoming.byteLength;
-}
-
-export function blobToReadableStream(blob: Blob): ReadableStream<Uint8Array> {
-  if (typeof blob.stream === 'function') {
-    return blob.stream() as unknown as ReadableStream<Uint8Array>;
-  }
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        const buf = await blob.arrayBuffer();
-        controller.enqueue(new Uint8Array(buf));
-        controller.close();
-      } catch (err) {
-        controller.error(err);
-      }
-    },
-  });
-}
-
 async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return;
   if (signal?.aborted) {
@@ -280,14 +203,23 @@ export async function downloadCloudFileResumable(
   options: ResumableDownloadOptions
 ): Promise<ResumableDownloadResult> {
   const cache = new CacheManager(options.fileStore);
-  return cache.runWithQuotaRecovery(() => downloadAttempt(options, cache), {
-    protectedPathHash: options.protectedPathHash,
-  });
+  const accountId = getCloudFileCacheSourceId(options.sourceProvider);
+  const validateSource = () =>
+    accountId === getCloudFileCacheSourceId(options.sourceProvider) &&
+    options.validateSource?.() !== false;
+  return cache.runWithQuotaRecovery(
+    () => downloadAttempt({ ...options, validateSource }, cache, accountId),
+    {
+      protectedPathHash: options.protectedPathHash,
+      protectedPathHashes: options.protectedPathHashes,
+    }
+  );
 }
 
 async function downloadAttempt(
   options: ResumableDownloadOptions,
-  cache: CacheManager
+  cache: CacheManager,
+  accountId: string
 ): Promise<ResumableDownloadResult> {
   const {
     sourceProvider,
@@ -303,7 +235,6 @@ async function downloadAttempt(
   } = options;
 
   const cleanRemotePath = normalizeRelativePosixPath(entry.relativePath);
-  const accountId = getCloudFileCacheSourceId(sourceProvider);
   const partialKey = makePartialDownloadKey(accountId, cleanRemotePath);
   const defaultPartOpfsKey = sourceProvider.getAccountLabel
     ? `downloads/${await computePathHash(partialKey)}.part`
@@ -314,7 +245,10 @@ async function downloadAttempt(
   let existingPartial = await getPartialDownload(accountId, cleanRemotePath);
   const partOpfsKey = existingPartial?.partOpfsKey ?? defaultPartOpfsKey;
 
+  const guardSource = makeDownloadSourceGuard(options, partOpfsKey, partialKey);
+  await guardSource();
   const liveMeta = await sourceProvider.getFileMeta(cleanRemotePath).catch(() => null);
+  await guardSource();
   const refMeta = {
     size: liveMeta?.size ?? entry.size,
     eTag: liveMeta?.eTag ?? entry.eTag,
@@ -388,18 +322,13 @@ async function downloadAttempt(
 
   if (supportsRange && totalSize > 0 && (totalSize > chunkThresholdBytes || offset > 0)) {
     while (offset < totalSize) {
-      if (signal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
-
       let chunkSucceeded = false;
       let restartFromZeroNeeded = false;
       let lastErr: unknown;
 
       for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
-        if (signal?.aborted) {
-          throw new DOMException('Aborted', 'AbortError');
-        }
+        signal?.throwIfAborted();
+        await guardSource();
         const requested = Math.min(rangeSize, totalSize - offset);
         const endByte = offset + requested - 1;
         try {
@@ -409,6 +338,7 @@ async function downloadAttempt(
             signal,
           });
 
+          await guardSource(resp.stream);
           const versionMismatch =
             offset > 0 &&
             ((resp.totalSize && totalSize > 0 && resp.totalSize !== totalSize) ||
@@ -480,6 +410,7 @@ async function downloadAttempt(
           } else if (written === 0) {
             throw new TypeError('Empty partial response');
           }
+          await guardSource();
           const committed = offset + written;
           if (committed > 0) await persistCheckpoint(committed);
           offset = committed;
@@ -488,10 +419,9 @@ async function downloadAttempt(
 
           break;
         } catch (err) {
+          await guardSource();
           lastErr = err;
-          if (isAbortError(err)) {
-            throw err;
-          }
+          if (isAbortError(err)) throw err;
           if (
             err instanceof CloudStorageError &&
             err.code === 'RANGE_NOT_SATISFIABLE' &&
@@ -536,9 +466,8 @@ async function downloadAttempt(
     let singleDone = false;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
-      if (signal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
+      signal?.throwIfAborted();
+      await guardSource();
       try {
         const stream = supportsRange
           ? await (async () => {
@@ -551,6 +480,7 @@ async function downloadAttempt(
             })()
           : await sourceProvider.downloadFileStream(cleanRemotePath, signal);
 
+        await guardSource(stream);
         let streamDelta = 0;
         const written = await writeStreamChunkWithFallback(fileStore, partOpfsKey, 0, stream, {
           truncate: true,
@@ -559,12 +489,14 @@ async function downloadAttempt(
             emitProg(streamDelta);
           },
         });
+        await guardSource();
         offset = written;
         if (totalSize === 0) totalSize = written;
         emitProg(offset);
         singleDone = true;
         break;
       } catch (err) {
+        await guardSource();
         lastErr = err;
         if (isAbortError(err)) throw err;
         if (!isTransientDownloadError(err) || attempt >= retryDelaysMs.length) {
@@ -578,26 +510,69 @@ async function downloadAttempt(
     }
   }
 
+  const totalBytes = await promoteCompletedDownload(options, {
+    partOpfsKey,
+    partialKey,
+    offset,
+    totalSize,
+    guardSource,
+  });
+  return {
+    opfsKey: finalOpfsKey,
+    totalBytes,
+    resumed,
+    eTag: expectedEtag,
+    rev: expectedRev,
+    lastModified: expectedMtime,
+  };
+}
+
+async function promoteCompletedDownload(
+  options: ResumableDownloadOptions,
+  {
+    partOpfsKey,
+    partialKey,
+    offset,
+    totalSize,
+    guardSource,
+  }: {
+    partOpfsKey: string;
+    partialKey: string;
+    offset: number;
+    totalSize: number;
+    guardSource: () => Promise<void>;
+  }
+) {
+  const { fileStore, finalOpfsKey, signal } = options;
+  signal?.throwIfAborted();
   const finalPartBlob = await fileStore.getFile(partOpfsKey);
   if (!finalPartBlob || (totalSize > 0 && finalPartBlob.size !== totalSize)) {
     throw new DownloadInterruptedError({
-      providerType: sourceProvider.providerType,
+      providerType: options.sourceProvider.providerType,
       downloadedBytes: finalPartBlob?.size ?? offset,
       totalSize,
     });
   }
 
+  await guardSource();
   await fileStore.writeFromStream(finalOpfsKey, blobToReadableStream(finalPartBlob));
 
   await fileStore.deleteFile(partOpfsKey).catch(() => {});
   await deletePartialDownload(partialKey).catch(() => {});
 
-  return {
-    opfsKey: finalOpfsKey,
-    totalBytes: finalPartBlob.size,
-    resumed,
-    eTag: expectedEtag,
-    rev: expectedRev,
-    lastModified: expectedMtime,
+  return finalPartBlob.size;
+}
+
+function makeDownloadSourceGuard(
+  options: ResumableDownloadOptions,
+  partKey: string,
+  partialKey: string
+) {
+  return async (stream?: ReadableStream<Uint8Array>) => {
+    if (options.validateSource?.() !== false) return;
+    await stream?.cancel().catch(() => {});
+    await options.fileStore.deleteFile(partKey).catch(() => {});
+    await deletePartialDownload(partialKey).catch(() => {});
+    throw new DOMException('Cloud account changed', 'AbortError');
   };
 }

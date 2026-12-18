@@ -1,6 +1,8 @@
 import { getLanguagePreference, type LanguagePreference, setLanguagePreference } from '@/i18n';
 import { getCloudSyncEngine, setCloudSyncEngine } from './currentEngine';
 import { stageBookReplacement } from './bookReplacement';
+import { hasRemoteBookVersionChanged } from './replacement/remoteVersion';
+import { matchesHistoryEdition, readCachedEdition } from './replacement/openedEdition';
 import { createHistoryAccountResolver, historyArchiveMember } from './historySource';
 import { forgetPdfPassword } from '@/parsers/pdfPassword';
 import { getPlatform } from '@/platform';
@@ -21,7 +23,6 @@ import {
   listBooks,
   listBookStates,
   listSyncQueue,
-  putBookState,
   putSyncBackendBaseline,
   readPersistedLastSyncAt,
   writePersistedLastSyncAt,
@@ -33,6 +34,7 @@ import {
 } from '@/storage/coverThumbnails';
 import { CacheManager, removeBookPayload } from '@/storage/cacheManager';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
+import { isSameCachedEdition } from '@/storage/replacement/commit';
 import {
   parseSourceUri,
   resolveCloudHistorySource,
@@ -67,7 +69,6 @@ import {
   isNewerBookEdition,
   getProviderTypeFromSourceId,
   recalculateBookStateAfterReplace,
-  prepareReplacementState,
   sortProgressIndexEntries,
   upsertLocalProgressIndexForBook,
 } from './localHistory';
@@ -586,7 +587,7 @@ export class CloudSyncEngine {
       // that happened while background sync was awaiting I/O are never clobbered or resurrected.
       const tx = (await getFolioDB()).transaction('books', 'readwrite');
       const latestMeta = await tx.store.get(meta.pathHash);
-      if (!latestMeta) {
+      if (!isSameCachedEdition(meta, latestMeta)) {
         return { bookId, contentHash, updatedMeta: meta };
       }
       if (latestMeta.format === 'txt' && latestMeta.contentHash)
@@ -600,7 +601,7 @@ export class CloudSyncEngine {
             ? latestMeta.syncBookId
             : bookId,
         contentHash: contentHash || latestMeta.contentHash,
-        sourceUri,
+        sourceUri: buildCleanSourceUri(latestMeta),
       };
       await tx.store.put(updatedMeta);
       await tx.done;
@@ -903,7 +904,7 @@ export class CloudSyncEngine {
         const tx = db.transaction(['states', 'books'], 'readwrite');
         const current = await tx.objectStore('states').get(path);
         const latest = await tx.objectStore('books').get(path);
-        if (!latest || latest.contentHash !== meta.contentHash) continue;
+        if (!matchesHistoryEdition(meta, latest)) continue;
         if (!ack || ts !== undefined) {
           if (ts !== undefined && Math.max(latest.lastOpenedAt, current?.updatedAt ?? 0) <= ts) {
             await tx.objectStore('states').delete(path);
@@ -1551,7 +1552,7 @@ export class CloudSyncEngine {
             const tx = (await getFolioDB()).transaction(['states', 'books'], 'readwrite');
             const current = await tx.objectStore('states').get(meta.pathHash);
             if (
-              (await tx.objectStore('books').get(meta.pathHash)) &&
+              isSameCachedEdition(meta, await tx.objectStore('books').get(meta.pathHash)) &&
               JSON.stringify(current) === JSON.stringify(st)
             ) {
               await tx.objectStore('states').put(adopted);
@@ -2361,6 +2362,7 @@ export class CloudSyncEngine {
     if (!sourceProvider) {
       return { status: 'skipped', reason: 'account-mismatch' };
     }
+    const account = sourceProvider.getAccountLabel?.();
     if (!(await sourceProvider.isAuthenticated())) {
       return { status: 'skipped', reason: 'unauthenticated' };
     }
@@ -2375,11 +2377,7 @@ export class CloudSyncEngine {
       return { status: 'skipped', reason: 'not-found' };
     }
 
-    const unchanged =
-      remoteMeta.eTag === book.remoteEtag &&
-      remoteMeta.size === book.remoteSize &&
-      remoteMeta.mtime === book.remoteMtime;
-    if (unchanged) {
+    if (!hasRemoteBookVersionChanged(book, remoteMeta)) {
       return { status: 'up-to-date' };
     }
 
@@ -2387,6 +2385,8 @@ export class CloudSyncEngine {
       book,
       fileStore: this.fileStore,
       signal,
+      now: this.now,
+      validateSource: () => sourceProvider.getAccountLabel?.() === account,
       reparse: this.reparseBookOverride,
       write: async (key) =>
         this.fileStore.writeFromStream(
@@ -2394,9 +2394,9 @@ export class CloudSyncEngine {
           await sourceProvider.downloadFileStream(outerRelativePath, signal)
         ),
     });
-    let updatedMeta: BookMetadata;
+    let replacement: Awaited<ReturnType<typeof staged.commit>>;
     try {
-      updatedMeta = await staged.commit((parsed, current) => ({
+      replacement = await staged.commit((parsed, current) => ({
         ...parsed,
         sourceId: current.sourceId,
         sourceUri: current.sourceUri,
@@ -2415,13 +2415,8 @@ export class CloudSyncEngine {
       await staged.discard();
     }
 
-    const savedState = await getBookState(updatedMeta.pathHash);
-    const updatedState = await prepareReplacementState(book, updatedMeta, savedState, this.now());
-    if (updatedState) {
-      await putBookState(updatedState);
-    }
-
-    await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});
+    const { metadata: updatedMeta } = replacement;
+    await upsertLocalProgressIndexForBook(updatedMeta).catch(() => {});
     await syncUpdatedBookCoverThumbnail({
       meta: updatedMeta,
       prevMeta: book,
@@ -2431,9 +2426,11 @@ export class CloudSyncEngine {
         sourceUri: updatedMeta.sourceUri,
       }),
     }).catch(() => {});
-    await this.markBookStateDirty(updatedMeta.pathHash);
-    this.emitRemoteBookUpdated(updatedMeta, updatedState);
-    return { status: 'updated', metadata: updatedMeta, state: updatedState };
+    await this.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
+    const live = await readCachedEdition(updatedMeta.pathHash, updatedMeta);
+    if (!live) return { status: 'skipped', reason: 'edition-changed' };
+    this.emitRemoteBookUpdated(live.metadata, live.state);
+    return { status: 'updated', ...live };
   }
 
   /**

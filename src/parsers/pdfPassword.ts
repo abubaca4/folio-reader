@@ -68,6 +68,14 @@ export function forgetPdfPassword(pathHash: string) {
   writeStore(store);
 }
 
+export function movePdfPassword(stageHash: string, targetHash: string) {
+  const store = readStore();
+  if (!(stageHash in store)) return;
+  store[targetHash] = store[stageHash]!;
+  delete store[stageHash];
+  writeStore(store);
+}
+
 export function clearPdfPasswords() {
   writeStore({});
 }

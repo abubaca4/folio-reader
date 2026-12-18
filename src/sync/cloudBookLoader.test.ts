@@ -1,3 +1,9 @@
+import {
+  createMemoryFileStore,
+  makeFb2Doc,
+  remoteFixture,
+  valid,
+} from './replacement/cloudFixture';
 import '@/components/parserPrompts';
 import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
@@ -13,7 +19,6 @@ import { computeSampledContentHash } from './bookIdentity';
 import { CloudSyncEngine, PROGRESS_INDEX_PATH } from './syncEngine';
 import { upsertLocalProgressIndexForBook } from './localHistory';
 import { getPlatform, setPlatformFileStore } from '@/platform';
-import type { LocalFileStore } from '@/platform/types';
 import {
   CacheManager,
   clearFolioDBDataForTests,
@@ -45,74 +50,6 @@ import {
   refreshCachedCloudBookFromFile,
 } from './cloudBookLoader';
 
-function createMemoryFileStore(): LocalFileStore {
-  const files = new Map<string, Uint8Array>();
-  return {
-    async writeFromStream(key, stream) {
-      const reader = stream.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(new Uint8Array(value));
-          total += value.byteLength;
-        }
-      }
-      const merged = new Uint8Array(total);
-      let offset = 0;
-      for (const c of chunks) {
-        merged.set(c, offset);
-        offset += c.byteLength;
-      }
-      files.set(key, merged);
-      return total;
-    },
-    async writeBytes(key, data) {
-      files.set(key, new Uint8Array(data));
-    },
-    async getFile(key) {
-      const val = files.get(key);
-      if (!val) return null;
-      const copy = new Uint8Array(val.byteLength);
-      copy.set(val);
-      return new Blob([copy.buffer]);
-    },
-    async exists(key) {
-      return files.has(key);
-    },
-    async getSize(key) {
-      return files.get(key)?.byteLength ?? 0;
-    },
-    async deleteFile(key) {
-      files.delete(key);
-    },
-    async listKeys() {
-      return Array.from(files.keys());
-    },
-  };
-}
-
-function makeFb2Doc(chapters: Array<{ title: string; body: string }>): string {
-  const sections = chapters
-    .map((ch) => `<section><title><p>${ch.title}</p></title><p>${ch.body}</p></section>`)
-    .join('\n');
-  return `<?xml version="1.0" encoding="utf-8"?>
-<FictionBook xmlns="http://www.gfib2.org/ns/1.0">
-  <description>
-    <title-info>
-      <author><first-name>Test</first-name><last-name>Author</last-name></author>
-      <book-title>Evolving Novel</book-title>
-      <lang>en</lang>
-    </title-info>
-  </description>
-  <body>
-${sections}
-  </body>
-</FictionBook>`;
-}
-
 describe('cloudBookLoader remote version tracking & cache refresh', () => {
   beforeEach(async () => {
     setPlatformFileStore(createMemoryFileStore());
@@ -125,7 +62,6 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     resetFolioDBForTests();
   });
 
-  const valid = makeFb2Doc([{ title: 'Chapter One', body: 'Readable paragraph' }]);
   const invalid = '<html><body><p>Sign in to download</p></body></html>';
   const anchor = {
     chapterId: 'sec-0',
@@ -144,47 +80,6 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     bookmarks: [{ id: 'keep', label: 'Here', createdAt: 550, anchor }],
     bookmarkTombstones: { removed: 554 },
   };
-
-  function remoteFixture(
-    name = 'Novel.fb2',
-    identity: Partial<
-      Pick<BookSourceProvider, 'sourceId' | 'providerType' | 'getAccountLabel'>
-    > = {}
-  ) {
-    let file = new File([valid], name);
-    let revision = 1;
-    const entry = (): CloudFileEntry => ({
-      id: name,
-      name,
-      relativePath: `Books/${name}`,
-      isFolder: false,
-      size: file.size,
-      mtime: revision,
-      eTag: String(revision),
-    });
-    const provider: BookSourceProvider = {
-      sourceId: 'webdav:nas',
-      providerType: 'webdav',
-      displayName: 'NAS',
-      getAccountLabel: () => 'reader',
-      isAuthenticated: async () => true,
-      authenticate: async () => {},
-      logout: async () => {},
-      getFileMeta: async () => entry(),
-      listDirectory: async () => [entry()],
-      downloadFileStream: async () => file.stream(),
-      ...identity,
-    };
-    return {
-      provider,
-      entry,
-      replace(text: BlobPart) {
-        revision++;
-        return (file = new File([text], name));
-      },
-      open: () => openOrCacheCloudBook({ sourceProvider: provider, entry: entry() }),
-    };
-  }
 
   it('keeps the previous edition and removes staging data when a folder download exceeds capacity', async () => {
     const remote = remoteFixture();
@@ -593,11 +488,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       });
       expect((await getBookChapters(pathHash))[0]?.html).toContain('Readable paragraph');
       expect(await getPlatform().fileStore.exists(first.metadata.opfsKey!)).toBe(true);
-      expect(
-        (await getPlatform().fileStore.listKeys()).filter((key) =>
-          key.startsWith('raw_replacement_')
-        )
-      ).toEqual([]);
+      expect(await getPlatform().fileStore.listKeys()).toEqual([first.metadata.opfsKey]);
       expect(await getBookState(pathHash)).toMatchObject(progress);
       expect(await getPersistedProgressIndex()).toEqual(before);
       remote.replace(valid.replace('Readable paragraph', 'Readable paragraph, corrected.'));

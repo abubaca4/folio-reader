@@ -1,3 +1,4 @@
+import { readStreamToBytes } from '@/utils/streams/readStreamToBytes';
 import { type DBSchema, type IDBPDatabase, openDB } from 'idb';
 import type { LocalFileStore } from '@/platform/types';
 import type {
@@ -845,28 +846,7 @@ export class IndexedDBFallbackFileStore implements LocalFileStore {
       incoming = data;
       options?.onChunkBytes?.(data.byteLength);
     } else {
-      const reader = data.getReader();
-      const parts: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value && value.byteLength > 0) {
-            parts.push(new Uint8Array(value));
-            total += value.byteLength;
-            options?.onChunkBytes?.(value.byteLength);
-          }
-        }
-      } finally {
-        reader.releaseLock();
-      }
-      incoming = new Uint8Array(total);
-      let pos = 0;
-      for (const p of parts) {
-        incoming.set(p, pos);
-        pos += p.byteLength;
-      }
+      incoming = await readStreamToBytes(data, options?.onChunkBytes);
     }
 
     const db = await getFolioDB();

@@ -38,6 +38,19 @@ function conflict(): never {
   throw new DOMException('Cached book changed', 'AbortError');
 }
 
+export function isSameCachedEdition(
+  expected: BookMetadata,
+  current?: BookMetadata
+): current is BookMetadata {
+  return (
+    current !== undefined &&
+    current.cacheGeneration === expected.cacheGeneration &&
+    current.opfsKey === expected.opfsKey &&
+    current.parserVersion === expected.parserVersion &&
+    current.addedAt === expected.addedAt
+  );
+}
+
 function verifyTarget(
   original: BookMetadata,
   saved: BookMetadata | undefined,
@@ -105,6 +118,9 @@ export async function commitBookReplacement(
   signal?.addEventListener('abort', abort, { once: true });
   try {
     const current = verifyTarget(original, await books.get(pathHash), createIfMissing, parsed);
+    if (state) await applyState(state);
+    await Promise.all([moveRecords('chapters'), moveRecords('footnotes'), moveRecords('assets')]);
+    signal?.throwIfAborted();
     const metadata = {
       ...update(parsed, current),
       pathHash,
@@ -117,11 +133,8 @@ export async function commitBookReplacement(
       addedAt: current.addedAt,
       isPinned: current.isPinned,
     };
-    if (state) await applyState(state);
-    await Promise.all([moveRecords('chapters'), moveRecords('footnotes'), moveRecords('assets')]);
-    signal?.throwIfAborted();
-    await books.delete(parsed.pathHash);
     await books.put(metadata);
+    await books.delete(parsed.pathHash);
     const releasedKey =
       original.opfsKey && !(await books.index('by-opfsKey').count(original.opfsKey))
         ? original.opfsKey

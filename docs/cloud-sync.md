@@ -172,11 +172,13 @@ retry when connectivity returns.
   bookmarks, deletion records, pin and duplicate removal together, then release
   the unused file and password. The shared index entry is never tombstoned.
 - [Stage cloud replacements](../src/sync/bookReplacement.ts) under separate
-  storage keys. Publish the parsed data only after successful validation.
-  Recalculate positions from the previous edition against the replacement,
-  preserving a received position already expressed in the new edition.
-  Report failed updates and retain the readable cached file. A failed first
-  open must leave no history entry.
+  storage keys. Capture reading state before transferring bytes, then prepare
+  positions and bookmarks against staged chapters. Publish the parsed edition
+  and prepared state together if the cached edition, reading state and cloud
+  account still match. Preserve a received position already expressed in the
+  new edition. Keep PDF passwords on the device and remember a replacement
+  password only for the edition that publishes. Report failed updates and
+  retain the readable cached file. A failed first open leaves no history entry.
 
 ## TXT encoding handoff
 

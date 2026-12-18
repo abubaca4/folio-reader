@@ -1,3 +1,4 @@
+import { transferCloudUploads } from './cloudUpload';
 import { getFileExtensionLabel } from './fileExtensionLabel';
 import { bookAccept } from '@/parsers/core/formats';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -1363,50 +1364,26 @@ export function CloudBrowserView({
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
+    const account = sourceProvider.getAccountLabel?.();
+    const isUploadAccount = () =>
+      sourceProviderRef.current === sourceProvider &&
+      sourceProvider.getAccountLabel?.() === account;
     uploadAbortRef.current?.abort();
     const controller = new AbortController();
     uploadAbortRef.current = controller;
     setErrorMsg(null);
     setCatalogStatusMsg(null);
-    const uploadedFiles: File[] = [];
-    const failures: string[] = [];
-
+    const { uploadedFiles, failures } = await transferCloudUploads({
+      files,
+      currentPath,
+      upload: sourceProvider.uploadFile.bind(sourceProvider),
+      signal: controller.signal,
+      isUploadAccount,
+      setUploadProgress,
+      formatError: (error) => formatCloudError(error, t),
+    });
     try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i]!;
-        if (controller.signal.aborted) break;
-        setUploadProgress({
-          index: i + 1,
-          total: files.length,
-          fileName: file.name,
-          percent: 0,
-        });
-        await sourceProvider
-          .uploadFile(
-            currentPath,
-            file,
-            (loaded, total) => {
-              const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100;
-              setUploadProgress({
-                index: i + 1,
-                total: files.length,
-                fileName: file.name,
-                percent: pct,
-              });
-            },
-            controller.signal
-          )
-          .catch((error: unknown) => {
-            if (!controller.signal.aborted) failures.push(formatCloudError(error, t));
-            throw error;
-          });
-        uploadedFiles.push(file);
-      }
-    } catch {
-      // A later transfer can fail or be cancelled after earlier files were replaced.
-    }
-    try {
-      if (uploadedFiles.length > 0) {
+      if (uploadedFiles.length > 0 && isUploadAccount()) {
         const refreshedEntries = await loadDirectory(currentPath, {
           explicitRefresh: true,
           historyMode: 'none',
@@ -1437,6 +1414,7 @@ export function CloudBrowserView({
             progressIndex,
             zipCodepage: loadSavedZipCodepage(),
             syncEngine: getCloudSyncEngine(),
+            validateSource: isUploadAccount,
           }).catch((error: unknown) => {
             failures.push(
               error instanceof BookParseError

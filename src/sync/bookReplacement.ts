@@ -3,18 +3,41 @@ import { importBookFromOpfsFile } from '@/parsers/parserClient';
 import { BookParseError } from '@/parsers/bookParseError';
 import {
   forgetPdfPassword,
+  movePdfPassword,
   pdfPasswordErrorCode,
   recallPdfPassword,
-  rememberPdfPassword,
 } from '@/parsers/pdfPassword';
+import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import type { ParseProgress } from '@/parsers/registry';
 import { CacheManager, isQuotaExceededError } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
-import { commitBookReplacement } from '@/storage/replacement/commit';
+import { getBookState, getFolioDB } from '@/storage/db';
+import { commitBookReplacement, isSameCachedEdition } from '@/storage/replacement/commit';
 import { beginStage, protectedOwners } from '@/storage/replacement/stage';
-import type { BookMetadata, ZipCodepage } from '@/types/book';
+import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
-import { computeSampledContentHash } from './bookIdentity';
+import {
+  computeSampledContentHash,
+  findProgressTextEncoding,
+  type ProgressIndexEntry,
+} from './bookIdentity';
+import { prepareReplacementState } from './replacement/positions';
+
+type MetadataUpdate = (metadata: BookMetadata, current: BookMetadata) => BookMetadata;
+
+function validateEncoding(parsed: BookMetadata, entries: ProgressIndexEntry[]) {
+  const saved = findProgressTextEncoding(
+    entries,
+    parsed.contentHash,
+    parsed.textEncodingFingerprint
+  );
+  const updatedAt = parsed.textEncodingUpdatedAt ?? 0;
+  return (
+    !saved ||
+    saved.textEncodingUpdatedAt < updatedAt ||
+    (saved.textEncodingUpdatedAt === updatedAt && saved.textEncoding === parsed.textEncoding)
+  );
+}
 
 function parseFailure(error: unknown, outerName: string, batch?: boolean) {
   if (batch && pdfPasswordErrorCode(error)) return new Error('ManualBookOpenRequired');
@@ -26,22 +49,10 @@ function parseFailure(error: unknown, outerName: string, batch?: boolean) {
   return new BookParseError(outerName, error);
 }
 
-export async function stageBookReplacement({
-  book,
-  fileStore,
-  write,
-  signal,
-  reparse,
-  fileName,
-  zipCodepage,
-  interactiveText,
-  onProgress,
-  createIfMissing,
-  batch,
-}: {
+interface ReplacementOptions {
   book: BookMetadata;
   fileStore: LocalFileStore;
-  write: (opfsKey: string) => Promise<unknown>;
+  write: (opfsKey: string, protectedPathHashes: readonly string[]) => Promise<unknown>;
   signal?: AbortSignal;
   reparse?: (target: BookMetadata) => Promise<BookMetadata>;
   fileName?: string;
@@ -50,7 +61,62 @@ export async function stageBookReplacement({
   onProgress?: (progress: ParseProgress) => void;
   createIfMissing?: boolean;
   batch?: boolean;
-}) {
+  fallbackProgressEntry?: ProgressIndexEntry;
+  now?: () => number;
+  validateSource?: () => boolean;
+  archiveInnerPath?: string;
+  allowArchiveDirectory?: boolean;
+}
+
+type Stage = Awaited<ReturnType<typeof beginStage>>;
+type QuotaRecovery = <T>(operation: () => Promise<T>) => Promise<T>;
+
+async function parseStage(
+  options: ReplacementOptions,
+  stage: Stage,
+  outerName: string,
+  recover: QuotaRecovery
+) {
+  const { book, reparse, signal, onProgress, interactiveText, zipCodepage, batch } = options;
+  const { pathHash: stageHash, relativePath, opfsKey } = stage;
+  try {
+    if (reparse) {
+      const metadata = await recover(() =>
+        reparse({ ...book, pathHash: stageHash, relativePath, opfsKey })
+      );
+      return { kind: 'book' as const, metadata };
+    }
+    return await recover(() =>
+      importBookFromOpfsFile({
+        opfsKey,
+        relativePath,
+        fileName: outerName,
+        signal,
+        onProgress: (progress) =>
+          onProgress?.({ ...progress, percent: Math.min(99, progress.percent) }),
+        staged: true,
+        stageHash,
+        archiveInnerPath: options.archiveInnerPath ?? book.archiveInnerPath,
+        zipCodepage: zipCodepage ?? book.zipCodepage,
+        interactive: !batch && (/\.pdf$/i.test(outerName) || interactiveText),
+        requireSavedTextEncoding: batch,
+        pdfPassword: recallPdfPassword(book.pathHash),
+      })
+    );
+  } catch (error) {
+    throw parseFailure(error, outerName, batch);
+  }
+}
+
+export async function stageBookReplacement(options: ReplacementOptions) {
+  const staged = await stageCloudBook(options);
+  if (staged.kind !== 'book') throw new Error('Unexpected archive directory');
+  return staged;
+}
+
+export async function stageCloudBook(options: ReplacementOptions) {
+  const { book, fileStore, write, signal, fileName, batch, validateSource } = options;
+  const expected = batch ? undefined : await getBookState(book.pathHash);
   const cache = new CacheManager(fileStore);
   const protectedPathHashes = await protectedOwners(book);
   const recover = <T>(operation: () => Promise<T>) =>
@@ -59,7 +125,7 @@ export async function stageBookReplacement({
   const outerName =
     fileName ?? (book.archiveInnerPath ? originalOuterPath.split('/').pop()! : book.fileName);
   const stage = await recover(() => beginStage(fileStore, book, { fileName: outerName }));
-  const { relativePath, opfsKey, pathHash: stageHash } = stage;
+  const { opfsKey, pathHash: stageHash } = stage;
   let committed = false;
   const discard = async () => {
     if (committed) return;
@@ -68,70 +134,47 @@ export async function stageBookReplacement({
   };
   try {
     // A resumable writer owns its own incomplete download and may throw.
-    await recover(() => write(opfsKey));
+    await recover(() => {
+      assertSource(validateSource);
+      signal?.throwIfAborted();
+      return write(opfsKey, protectedPathHashes);
+    });
+    assertSource(validateSource);
     signal?.throwIfAborted();
-    let metadata: BookMetadata;
-    try {
-      if (reparse) {
-        metadata = await recover(() =>
-          reparse({ ...book, pathHash: stageHash, relativePath, opfsKey })
+    const parsed = await parseStage(options, stage, outerName, recover);
+    if (parsed.kind === 'archive-directory') {
+      signal?.throwIfAborted();
+      if (!options.allowArchiveDirectory)
+        throw new BookParseError(
+          outerName,
+          new Error(batch ? 'ManualBookOpenRequired' : 'Expected one book in replacement')
         );
-      } else {
-        const result = await recover(() =>
-          importBookFromOpfsFile({
-            opfsKey,
-            relativePath,
-            fileName: outerName,
-            signal,
-            onProgress: (progress) =>
-              onProgress?.({ ...progress, percent: Math.min(99, progress.percent) }),
-            staged: true,
-            stageHash,
-            archiveInnerPath: book.archiveInnerPath,
-            zipCodepage: zipCodepage ?? book.zipCodepage,
-            interactive: !batch && (/\.pdf$/i.test(outerName) || interactiveText),
-            requireSavedTextEncoding: batch,
-            pdfPassword: recallPdfPassword(book.pathHash),
-          })
-        );
-        if (result.kind !== 'book') {
-          if (batch) throw new Error('ManualBookOpenRequired');
-          throw new Error('Expected one book in replacement');
-        }
-        metadata = result.metadata;
-      }
-    } catch (error) {
-      throw parseFailure(error, outerName, batch);
+      assertSource(validateSource);
+      await (await getFolioDB()).delete('books', stageHash);
+      stage.release();
+      return { ...parsed, archivePath: originalOuterPath };
     }
+    const { metadata } = parsed;
     if (metadata.pathHash !== stageHash) throw Error('Unexpected stage identity');
     signal?.throwIfAborted();
-    const parsedHash = reparse ? undefined : metadata.contentHash;
-    const blob = parsedHash ? null : await fileStore.getFile(opfsKey);
-    const contentHash =
-      parsedHash ?? (blob ? await computeSampledContentHash(blob) : book.contentHash);
+    const contentHash = await hashStage(options, metadata, opfsKey);
     return {
+      kind: 'book' as const,
       metadata,
       contentHash,
       discard,
-      async commit(update: (metadata: BookMetadata, current: BookMetadata) => BookMetadata) {
-        let target = book;
-        if (createIfMissing && metadata.archiveInnerPath) {
-          const relativePath = `${originalOuterPath}::${metadata.archiveInnerPath}`;
-          target = { ...book, relativePath, pathHash: await computePathHash(relativePath) };
-        }
-        const result = await recover(() =>
-          commitBookReplacement(target, metadata, update, signal, createIfMissing)
-        );
-        committed = true;
-        stage.release();
-        finishStage(stageHash, target.pathHash, onProgress);
-        if (result.releasedKey) await fileStore.deleteFile(result.releasedKey).catch(() => {});
-        if (!batch)
-          await cache
-            .enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, target.pathHash)
-            .catch(() => {});
-        return result.metadata;
-      },
+      commit: bindPublication(options, {
+        stage,
+        cache,
+        recover,
+        expected,
+        metadata,
+        contentHash,
+        protectedPathHashes,
+        published: () => {
+          committed = true;
+        },
+      }),
     };
   } catch (error) {
     await discard();
@@ -139,17 +182,170 @@ export async function stageBookReplacement({
   }
 }
 
-function finishStage(
-  stageHash: string,
-  targetHash: string,
-  onProgress?: (progress: ParseProgress) => void
+async function hashStage(options: ReplacementOptions, metadata: BookMetadata, opfsKey: string) {
+  if (!options.reparse && metadata.contentHash) return metadata.contentHash;
+  const blob = await options.fileStore.getFile(opfsKey);
+  return blob ? computeSampledContentHash(blob) : options.book.contentHash;
+}
+
+function bindPublication(
+  {
+    book,
+    fileStore,
+    signal,
+    onProgress,
+    createIfMissing,
+    batch,
+    fallbackProgressEntry,
+    now = Date.now,
+    validateSource,
+  }: ReplacementOptions,
+  {
+    stage,
+    cache,
+    recover,
+    expected,
+    metadata,
+    contentHash,
+    protectedPathHashes,
+    published,
+  }: {
+    stage: Stage;
+    cache: CacheManager;
+    recover: QuotaRecovery;
+    expected?: BookStateRecord;
+    metadata: BookMetadata;
+    contentHash?: string;
+    protectedPathHashes: readonly string[];
+    published: () => void;
+  }
 ) {
+  const stageHash = stage.pathHash;
+  return async (update: MetadataUpdate, initialHistory?: ProgressIndexEntry) => {
+    let target = book;
+    if (createIfMissing && metadata.archiveInnerPath) {
+      const relativePath = `${book.relativePath.split('::')[0]}::${metadata.archiveInnerPath}`;
+      target = { ...book, relativePath, pathHash: await computePathHash(relativePath) };
+    }
+    const parsed = { ...metadata, contentHash };
+    const targetState =
+      target.pathHash === book.pathHash || batch ? expected : await getBookState(target.pathHash);
+    const fallback = stateFromHistory(target.pathHash, initialHistory ?? fallbackProgressEntry);
+    const next = await prepareState({
+      batch,
+      book,
+      parsed,
+      expected: targetState,
+      fallback,
+      initialHistory,
+      now,
+    });
+    const state = next && { ...next, pathHash: target.pathHash };
+    const result = await recover(() =>
+      commitBookReplacement(
+        target,
+        parsed,
+        (candidate, current) => {
+          assertSource(validateSource);
+          return update(candidate, current);
+        },
+        signal,
+        createIfMissing,
+        batch
+          ? undefined
+          : {
+              expected: targetState,
+              next: state,
+              validateIndex:
+                parsed.format === 'txt'
+                  ? (entries) => validateEncoding(parsed, entries)
+                  : undefined,
+            }
+      )
+    );
+    published();
+    stage.release();
+    if (metadata.format === 'pdf')
+      await publishStagePassword(stageHash, result.metadata).catch(() =>
+        forgetPdfPassword(stageHash)
+      );
+    notifyPublished(onProgress);
+    if (result.releasedKey) await fileStore.deleteFile(result.releasedKey).catch(() => {});
+    if (!batch)
+      await cache
+        .enforceSoftLimit(
+          loadDeviceSettings().cacheLimitPreset,
+          target.pathHash,
+          protectedPathHashes
+        )
+        .catch(() => {});
+    return { metadata: result.metadata, state };
+  };
+}
+
+function assertSource(validateSource?: () => boolean) {
+  if (validateSource?.() === false) throw new DOMException('Cloud account changed', 'AbortError');
+}
+
+function stateFromHistory(
+  pathHash: string,
+  entry?: ProgressIndexEntry
+): BookStateRecord | undefined {
+  if (!entry) return;
+  return {
+    pathHash,
+    updatedAt: entry.stateUpdatedAt ?? entry.t,
+    percent: entry.p,
+    anchor: entry.anchor,
+    bookmarks: entry.bookmarks,
+    bookmarkTombstones: entry.bookmarkTombstones,
+    syncBookId: entry.bookId,
+    perBookOverrides: entry.perBookOverrides,
+    positionContentHash: entry.contentHash,
+  };
+}
+
+async function prepareState({
+  batch,
+  book,
+  parsed,
+  expected,
+  fallback,
+  initialHistory,
+  now,
+}: {
+  batch?: boolean;
+  book: BookMetadata;
+  parsed: BookMetadata;
+  expected?: BookStateRecord;
+  fallback?: BookStateRecord;
+  initialHistory?: ProgressIndexEntry;
+  now: () => number;
+}) {
+  if (batch) return;
+  if (!initialHistory) return prepareReplacementState(book, parsed, expected ?? fallback, now());
+  if (!fallback || (expected && expected.updatedAt >= fallback.updatedAt)) return expected;
+  if (fallback.anchor)
+    fallback.anchor = {
+      ...fallback.anchor,
+      chapterIndex: resolveChapterIndexForAnchor(parsed, fallback.anchor),
+    };
+  delete fallback.positionContentHash;
+  return fallback;
+}
+
+function notifyPublished(onProgress?: (progress: ParseProgress) => void) {
   try {
     onProgress?.({ stage: 'saving', percent: 100 });
   } catch {
     /* Publication has completed. */
   }
-  const password = recallPdfPassword(stageHash);
-  if (password !== undefined) rememberPdfPassword(targetHash, password);
-  forgetPdfPassword(stageHash);
+}
+
+async function publishStagePassword(stageHash: string, metadata: BookMetadata) {
+  const tx = (await getFolioDB()).transaction('books');
+  const live = await tx.store.get(metadata.pathHash);
+  if (isSameCachedEdition(metadata, live)) movePdfPassword(stageHash, metadata.pathHash);
+  else forgetPdfPassword(stageHash);
+  await tx.done;
 }

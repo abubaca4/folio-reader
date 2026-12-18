@@ -6,6 +6,7 @@ import {
 export { recalculateBookStateAfterReplace, prepareReplacementState } from './replacement/positions';
 import { ensureCoverThumbnailForBook } from '@/storage/coverThumbnails';
 import { getBookMetadata, getChapter, getFolioDB } from '@/storage/db';
+import { isSameCachedEdition } from '@/storage/replacement/commit';
 import { formatSourceUri, parseSourceUri, stripLocalCloudCachePrefix } from '@/storage/providers';
 import type { BookMetadata, BookStateRecord, ReadingAnchor } from '@/types/book';
 import {
@@ -261,7 +262,7 @@ export async function upsertLocalProgressIndexForBook(
     tx.objectStore('syncCache').get('progressIndex'),
     tx.objectStore('syncCache').get('tombstones'),
   ]);
-  if (!latest || latest.cachedWithoutReading) return null;
+  if (!isSameCachedEdition(meta, latest) || latest.cachedWithoutReading) return null;
   meta = latest;
   contentHash = latest.contentHash || contentHash;
   const state = storedState ?? explicitState;

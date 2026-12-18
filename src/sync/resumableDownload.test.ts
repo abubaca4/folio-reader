@@ -47,6 +47,25 @@ describe('resumable chunked cloud downloads', () => {
     await clearFolioDBDataForTests();
   });
 
+  it('removes a checkpoint when the account changes during a ranged transfer', async () => {
+    let account = 'first';
+    const { options } = adaptiveFixture(new Uint8Array(512), (bytes, start) => {
+      if (start > 0) account = 'second';
+      return bytesStream(bytes);
+    });
+    const { sourceProvider, entry, fileStore } = options;
+    sourceProvider.getAccountLabel = () => account;
+    const firstAccount = getCloudFileCacheSourceId(sourceProvider);
+    await expect(
+      downloadCloudFileResumable({
+        ...options,
+        chunkSizeBytes: 256,
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await getPartialDownload(firstAccount, entry.relativePath)).toBeUndefined();
+    expect(await fileStore.listKeys()).toEqual([]);
+  });
+
   function makePayload(size: number, seed = 17): Uint8Array {
     const buf = new Uint8Array(size);
     for (let i = 0; i < size; i++) {
