@@ -1,3 +1,4 @@
+import { bookExtensions } from '@/parsers/core/formats';
 export type KnownBookProviderType = 'local' | 'dropbox' | 'webdav' | 'onedrive';
 export type KnownSyncProviderType = 'dropbox' | 'gdrive-appdata' | 'webdav' | 'onedrive';
 export type ProviderType = KnownBookProviderType | KnownSyncProviderType | (string & {});
@@ -19,21 +20,7 @@ export interface CloudFileEntry {
 
 export type CloudEntry = CloudFileEntry;
 
-export const SUPPORTED_CLOUD_BOOK_EXTENSIONS = [
-  '.fb2.zip',
-  '.fb2',
-  '.epub',
-  '.txt',
-  '.docx',
-  '.doc',
-  '.rtf',
-  '.pdf',
-  '.djvu',
-  '.djv',
-  '.zip',
-  '.7z',
-  '.rar',
-] as const;
+const SUPPORTED_CLOUD_BOOK_EXTENSIONS = [...bookExtensions, '.7z', '.rar'] as const;
 
 export function isSupportedCloudBookFileName(name: string): boolean {
   const lower = name.trim().toLowerCase();

@@ -57,6 +57,12 @@ out of their dependency graph and concrete parsers out of the public index. Keep
 chunks available offline. [Book types](../src/types/book.ts) and the
 [IndexedDB schema](../src/storage/db.ts) define the stored records.
 
+[Format descriptors](../src/parsers/core/formats.ts) supply picker suffixes,
+archive eligibility and worker routing before any parser loads. Keep provider
+filters separate for .7z and .rar. Add each implementation to the exhaustive
+[lazy loader map](../src/parsers/registry/loaders.ts). Concurrent callers share
+a load and can retry after failure.
+
 ## Opening a book
 
 - Stream the source to OPFS through `LocalFileStore`. Keep large files as

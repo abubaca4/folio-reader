@@ -1,3 +1,4 @@
+import { usesDedicatedWorker } from './core/formats';
 import { getPlatform } from '@/platform';
 import { CacheManager } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
@@ -107,7 +108,7 @@ async function runWorkerIngest(
   signal?: AbortSignal
 ) {
   // PDF and DjVu have dedicated workers.
-  const worker = /\.(pdf|djvu?)$/i.test(payload.fileName) ? null : getParserWorker();
+  const worker = usesDedicatedWorker(payload.fileName) ? null : getParserWorker();
   const channel =
     interactive && /\.(txt|zip)$/i.test(payload.fileName) ? new MessageChannel() : null;
   // Encrypted PDFs prompt from inside ingest only when PDF.js requires a password.

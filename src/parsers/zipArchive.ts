@@ -1,3 +1,4 @@
+import { archiveMemberFormat } from './core/formats';
 import { BlobReader, BlobWriter, configure, type Entry, ZipReader } from '@zip.js/zip.js';
 import type { BookFormat, ZipCodepage } from '@/types/book';
 
@@ -124,14 +125,6 @@ export function decodeZipFilename(
   }
 }
 
-export function detectBookFormatFromName(fileName: string): BookFormat | null {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.fb2')) return 'fb2';
-  if (lower.endsWith('.epub')) return 'epub';
-  if (lower.endsWith('.txt')) return 'txt';
-  return null;
-}
-
 function isIgnoredArchiveEntry(path: string): boolean {
   const normalized = path.replace(/\\/g, '/');
   return (
@@ -161,7 +154,7 @@ export async function inspectZipArchive(
         entry.filename
       ).replace(/\\/g, '/');
       if (isIgnoredArchiveEntry(decodedPath)) continue;
-      const format = detectBookFormatFromName(decodedPath);
+      const format = archiveMemberFormat(decodedPath);
       if (!format) continue;
       const parts = decodedPath.split('/');
       const fileName = parts[parts.length - 1] ?? decodedPath;

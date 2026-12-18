@@ -1,0 +1,13 @@
+import type { BookFormat } from '@/types/book';
+import type { BookFormatParser } from '../core/contracts';
+
+export const loaders = {
+  fb2: async () => new (await import('../fb2Parser')).Fb2Parser(),
+  epub: async () => new (await import('../epubParser')).EpubParser(),
+  txt: async () => new (await import('../txtParser')).TxtParser(),
+  docx: async () => new (await import('../docxParser')).DocxParser(),
+  doc: async () => new (await import('../docParser')).DocParser(),
+  rtf: async () => new (await import('../rtfParser')).RtfParser(),
+  pdf: async () => new (await import('../pdfParser')).PdfParser(),
+  djvu: async () => new (await import('../djvuParser')).DjvuParser(),
+} satisfies { [K in BookFormat]: () => Promise<BookFormatParser & { format: K }> };

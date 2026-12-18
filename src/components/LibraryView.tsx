@@ -1,3 +1,4 @@
+import { bookAccept, formats, inferBookFormatFromFileName } from '@/parsers/core/formats';
 import { Fragment, type ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -84,19 +85,18 @@ const LazyCloudConnectionsModal = lazyView(() =>
 
 function inferFormatFromName(fileName: string, explicitFormat?: string): string {
   const explicit = explicitFormat?.trim().toLowerCase();
-  if (explicit === 'djv' || (!explicit && /\.djv$/i.test(fileName))) return 'djvu';
+  if (explicit === 'djv') return 'djvu';
   if (explicit) return explicit;
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.fb2.zip') || lower.endsWith('.fb2')) return 'fb2';
-  if (lower.endsWith('.epub')) return 'epub';
-  const extMatch = /\.([a-z0-9]{1,8})$/i.exec(lower);
+  const known = inferBookFormatFromFileName(fileName);
+  if (known) return known;
+  const extMatch = /\.([a-z0-9]{1,8})$/i.exec(fileName);
   if (extMatch?.[1]) return extMatch[1].toLowerCase();
   return 'file';
 }
 
 function isSupportedReaderFormat(format: string): boolean {
   const lower = format.trim().toLowerCase();
-  return ['fb2', 'epub', 'txt', 'docx', 'doc', 'rtf', 'pdf', 'djvu'].includes(lower);
+  return Object.prototype.hasOwnProperty.call(formats, lower);
 }
 
 export { formatShortDate };
@@ -1482,7 +1482,7 @@ export function LibraryView({
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".fb2,.epub,.txt,.docx,.doc,.rtf,.pdf,.djvu,.djv,.zip,.fb2.zip"
+        accept={bookAccept}
         class="sr-only"
         data-testid="file-input"
         onClick={() => {

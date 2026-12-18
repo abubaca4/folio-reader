@@ -3,18 +3,9 @@ import type { BookFormatParser } from './core/contracts';
 export type * from './core/contracts';
 export { PARSER_VERSION } from './core/version';
 
-export function inferBookFormatFromFileName(fileName: string): BookFormat | undefined {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.fb2') || lower.endsWith('.fb2.zip')) return 'fb2';
-  if (lower.endsWith('.epub')) return 'epub';
-  if (lower.endsWith('.txt')) return 'txt';
-  if (lower.endsWith('.docx')) return 'docx';
-  if (lower.endsWith('.doc')) return 'doc';
-  if (lower.endsWith('.rtf')) return 'rtf';
-  if (/\.djvu?$/.test(lower)) return 'djvu';
-  if (lower.endsWith('.pdf')) return 'pdf';
-  return undefined;
-}
+import { bookExtensions, inferBookFormatFromFileName } from './core/formats';
+import { loaders } from './registry/loaders';
+export { inferBookFormatFromFileName };
 
 class ParserRegistry {
   private readonly parsers = new Map<BookFormat, BookFormatParser>();
@@ -27,48 +18,24 @@ class ParserRegistry {
     return this.parsers.get(format);
   }
 
+  private readonly loading = new Map<BookFormat, Promise<BookFormatParser>>();
+
   async getOrLoadByFormat(format: BookFormat): Promise<BookFormatParser | undefined> {
     const existing = this.parsers.get(format);
     if (existing) return existing;
-
-    if (format === 'djvu') {
-      const { DjvuParser } = await import('./djvuParser');
-      const parser = new DjvuParser();
-      this.register(parser);
-      return parser;
+    let pending = this.loading.get(format);
+    if (!pending) {
+      pending = loaders[format]()
+        .then((parser) => {
+          const override = this.parsers.get(format);
+          if (override) return override;
+          this.register(parser);
+          return parser;
+        })
+        .finally(() => this.loading.delete(format));
+      this.loading.set(format, pending);
     }
-    if (format === 'docx' || format === 'doc' || format === 'rtf' || format === 'pdf') {
-      const Parser =
-        format === 'docx'
-          ? (await import('./docxParser')).DocxParser
-          : format === 'doc'
-            ? (await import('./docParser')).DocParser
-            : format === 'rtf'
-              ? (await import('./rtfParser')).RtfParser
-              : (await import('./pdfParser')).PdfParser;
-      const parser = new Parser();
-      this.register(parser);
-      return parser;
-    }
-    if (format === 'fb2') {
-      const { Fb2Parser } = await import('./fb2Parser');
-      const parser = new Fb2Parser();
-      this.register(parser);
-      return parser;
-    }
-    if (format === 'epub') {
-      const { EpubParser } = await import('./epubParser');
-      const parser = new EpubParser();
-      this.register(parser);
-      return parser;
-    }
-    if (format === 'txt') {
-      const { TxtParser } = await import('./txtParser');
-      const parser = new TxtParser();
-      this.register(parser);
-      return parser;
-    }
-    return undefined;
+    return pending;
   }
 
   findForFileName(fileName: string): BookFormatParser | undefined {
@@ -89,11 +56,11 @@ class ParserRegistry {
   }
 
   listSupportedExtensions(): string[] {
-    const exts: string[] = [];
+    const extensions = new Set<string>(bookExtensions);
     for (const parser of this.parsers.values()) {
-      exts.push(...parser.extensions);
+      for (const suffix of parser.extensions) extensions.add(suffix);
     }
-    return exts;
+    return [...extensions];
   }
 }
 

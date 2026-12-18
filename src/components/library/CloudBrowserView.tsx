@@ -1,3 +1,5 @@
+import { getFileExtensionLabel } from './fileExtensionLabel';
+import { bookAccept } from '@/parsers/core/formats';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
@@ -259,16 +261,6 @@ function isNotFoundCloudError(err: unknown): boolean {
     return (err as { status?: number }).status === 404;
   }
   return false;
-}
-
-function getFileExtensionLabel(name: string): string {
-  const lower = name.trim().toLowerCase();
-  if (lower.endsWith('.fb2.zip')) return 'FB2.ZIP';
-  const dotIdx = lower.lastIndexOf('.');
-  if (dotIdx > 0 && dotIdx < lower.length - 1) {
-    return lower.slice(dotIdx + 1).toUpperCase();
-  }
-  return 'FILE';
 }
 
 function getParentCloudPath(rawPath: string): string {
@@ -1749,7 +1741,7 @@ export function CloudBrowserView({
           ref={uploadFileInputRef}
           type="file"
           multiple
-          accept=".fb2,.epub,.txt,.docx,.doc,.rtf,.pdf,.djvu,.djv,.zip,.fb2.zip"
+          accept={bookAccept}
           class="sr-only"
           data-testid="cloud-upload-file-input"
           onChange={(e) => {
