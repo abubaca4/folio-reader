@@ -295,6 +295,7 @@ export async function importBookFromOpfsFile(options: {
   fileName: string;
   zipCodepage?: ZipCodepage;
   archiveInnerPath?: string;
+  requireExactArchiveMember?: boolean;
   archiveEntryIndex?: number;
   onProgress?: (progress: ParseProgress) => void;
   staged?: boolean;
@@ -315,6 +316,7 @@ export async function importBookFromOpfsFile(options: {
         zipCodepage: options.zipCodepage,
         archiveEntryIndex: options.archiveEntryIndex,
         archiveInnerPath: options.archiveInnerPath,
+        requireExactArchiveMember: options.requireExactArchiveMember,
         pdfPassword: options.pdfPassword,
         requireSavedTextEncoding: options.requireSavedTextEncoding,
         stageHash: options.stageHash,

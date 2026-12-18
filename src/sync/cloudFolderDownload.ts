@@ -2,6 +2,7 @@ import { inferBookFormatFromFileName } from '@/parsers/registry';
 import { normalizeCachedDirectoryPath } from '@/storage/db';
 import { isQuotaExceededError } from '@/storage/cacheManager';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
+import { getCloudFileCacheSourceId } from './resumableDownload';
 
 export async function listCloudFolderBooks(
   provider: BookSourceProvider,
@@ -9,6 +10,8 @@ export async function listCloudFolderBooks(
   includeSubfolders: boolean,
   signal: AbortSignal
 ) {
+  const account = getCloudFileCacheSourceId(provider);
+  const validateAccount = () => account === getCloudFileCacheSourceId(provider);
   const directories = [normalizeCachedDirectoryPath(root)];
   const visited = new Set(directories);
   const books = new Map<string, CloudFileEntry>();
@@ -16,6 +19,7 @@ export async function listCloudFolderBooks(
     signal.throwIfAborted();
     const entries = await provider.listDirectory(directory);
     signal.throwIfAborted();
+    if (!validateAccount()) throw new DOMException('Cloud account changed', 'AbortError');
     for (const entry of entries) {
       const path = normalizeCachedDirectoryPath(entry.relativePath);
       const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
@@ -29,7 +33,7 @@ export async function listCloudFolderBooks(
       }
     }
   }
-  return { hasSubfolders: visited.size > 1, entries: [...books.values()] };
+  return { hasSubfolders: visited.size > 1, entries: [...books.values()], validateAccount };
 }
 
 type FolderOutcome = 'downloaded' | 'cached' | 'manual' | 'failed';

@@ -3,7 +3,7 @@ import {
   extractBlocksFromChapterHtml,
   resolveAnchorPositionInChapterHtml,
 } from './replacement/context';
-export { recalculateBookStateAfterReplace, prepareReplacementState } from './replacement/positions';
+export { recalculateBookStateAfterReplace } from './replacement/positions';
 import { ensureCoverThumbnailForBook } from '@/storage/coverThumbnails';
 import { getBookMetadata, getChapter, getFolioDB } from '@/storage/db';
 import { isSameCachedEdition } from '@/storage/replacement/commit';

@@ -38,6 +38,28 @@ describe('folder downloads', () => {
     ]);
   });
 
+  it('binds the scan to the managed account across directory requests and later downloads', async () => {
+    let account = 'reader';
+    const provider = {
+      providerType: 'webdav',
+      sourceId: 'webdav:nas',
+      getAccountLabel: () => account,
+      listDirectory: vi.fn(async () => [makeEntry('Books/Novel.fb2')]),
+    } as unknown as BookSourceProvider;
+    const { signal } = new AbortController();
+    const plan = await listCloudFolderBooks(provider, 'Books', false, signal);
+    expect(plan.validateAccount()).toBe(true);
+    account = 'other';
+    expect(plan.validateAccount()).toBe(false);
+    vi.mocked(provider.listDirectory).mockImplementationOnce(async () => {
+      account = 'reader';
+      return [makeEntry('Books/Novel.fb2')];
+    });
+    await expect(listCloudFolderBooks(provider, 'Books', false, signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+  });
+
   it('isolates errors, reports interactive books, and stops at quota', async () => {
     const books = ['done', 'cached', 'network', 'password', 'quota', 'pending'].map((name) =>
       makeEntry(name)

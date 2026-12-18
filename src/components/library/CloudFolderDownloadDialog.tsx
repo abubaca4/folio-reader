@@ -24,6 +24,27 @@ async function remainingCacheBytes() {
   return Math.max(0, Math.min(cacheRemaining, browserRemaining));
 }
 
+async function scanFolder(
+  provider: BookSourceProvider,
+  path: string,
+  includeSubfolders: boolean,
+  signal: AbortSignal
+) {
+  const listing = await listCloudFolderBooks(provider, path, includeSubfolders, signal);
+  let cached = 0;
+  let bytes = 0;
+  let unknown = 0;
+  for (const entry of listing.entries) {
+    signal.throwIfAborted();
+    if (await isCloudFolderBookCached(provider, entry)) cached++;
+    else if (entry.size > 0) bytes += entry.size;
+    else unknown++;
+  }
+  const available = await remainingCacheBytes();
+  if (!listing.validateAccount()) throw new DOMException('Cloud account changed', 'AbortError');
+  return { ...listing, cached, bytes, unknown, available };
+}
+
 export function CloudFolderDownloadDialog({
   provider,
   folder,
@@ -38,13 +59,7 @@ export function CloudFolderDownloadDialog({
   const { t } = useI18n();
   const [includeSubfolders, setIncludeSubfolders] = useState(false);
   const [hasSubfolders, setHasSubfolders] = useState(false);
-  const [plan, setPlan] = useState<{
-    entries: CloudFileEntry[];
-    cached: number;
-    bytes: number;
-    unknown: number;
-    available: number;
-  } | null>(null);
+  const [plan, setPlan] = useState<Awaited<ReturnType<typeof scanFolder>> | null>(null);
   const [error, setError] = useState(false);
   const [scanAttempt, setScanAttempt] = useState(0);
   const [progress, setProgress] = useState<{ name: string; index: number; total: number } | null>(
@@ -86,25 +101,15 @@ export function CloudFolderDownloadDialog({
     setPlan(null);
     setError(false);
     void (async () => {
-      const listing = await listCloudFolderBooks(
+      const next = await scanFolder(
         provider,
         folder.relativePath,
         includeSubfolders,
         controller.signal
       );
-      let cached = 0;
-      let bytes = 0;
-      let unknown = 0;
-      for (const entry of listing.entries) {
-        controller.signal.throwIfAborted();
-        if (await isCloudFolderBookCached(provider, entry)) cached++;
-        else if (entry.size > 0) bytes += entry.size;
-        else unknown++;
-      }
-      const available = await remainingCacheBytes();
       if (controller.signal.aborted) return;
-      setHasSubfolders(listing.hasSubfolders);
-      setPlan({ entries: listing.entries, cached, bytes, unknown, available });
+      setHasSubfolders(next.hasSubfolders);
+      setPlan(next);
     })().catch(() => {
       if (!controller.signal.aborted) setError(true);
     });
@@ -112,11 +117,15 @@ export function CloudFolderDownloadDialog({
   }, [provider, folder.relativePath, includeSubfolders, scanAttempt]);
 
   const start = async (entries: CloudFileEntry[]) => {
-    if (active.current) return;
+    if (active.current || !plan) return;
     const controller = new AbortController();
     active.current = controller;
     setResult(null);
     const zipCodepage = loadSavedZipCodepage();
+    const validateAccount = () => {
+      if (!plan.validateAccount()) controller.abort();
+      return !controller.signal.aborted;
+    };
     const next = await downloadCloudFolderBooks(
       entries,
       async (entry) =>
@@ -125,7 +134,8 @@ export function CloudFolderDownloadDialog({
           entry,
           zipCodepage,
           controller.signal,
-          await remainingCacheBytes()
+          await remainingCacheBytes(),
+          validateAccount
         ),
       (entry, index) => setProgress({ name: entry.name, index: index + 1, total: entries.length }),
       controller.signal

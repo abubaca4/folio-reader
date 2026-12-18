@@ -131,12 +131,20 @@ retry when connectivity returns.
   archives, password-protected PDFs without a saved password, and TXT files
   without a saved encoding manually. The queue stops when it runs out of cache
   space without evicting any books. Replacements remain staged until parsing
-  succeeds, and the queue adds no new reading history.
+  succeeds. A scan and its queue stay bound to the original cloud account.
 
 - An explicit download to cache leaves the file unpinned unless selected
   separately. Keep a new download out of reading history and sync until
-  it is opened. Keep existing history, progress, bookmarks and pinning
-  when downloading a copy of a book that already has a reading record.
+  it is opened. Single and folder downloads can attach matching history without
+  changing the progress index or queuing sync. Verify the matching history
+  entry when publishing the cache. Publish existing reading state and a
+  replacement edition together, preserving progress, bookmarks and pins.
+  A cloud archive selection commits only the chosen member and checks the
+  account again at publication. Cached members can share the downloaded archive.
+  Evicting a member releases the raw file when its last owner leaves.
+  When a single member is renamed and its original name later returns, keep the
+  renamed member's cache key and reading state. Give the returning member its
+  own key.
 
 - [Resumable downloads](../src/sync/resumableDownload.ts) use sequential ranges
   for known sizes over 256 KiB. Start at 64 KiB and [adapt](../src/sync/adaptiveDownloadRange.ts)

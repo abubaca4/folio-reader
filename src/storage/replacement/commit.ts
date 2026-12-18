@@ -121,12 +121,18 @@ export async function commitBookReplacement(
     if (state) await applyState(state);
     await Promise.all([moveRecords('chapters'), moveRecords('footnotes'), moveRecords('assets')]);
     signal?.throwIfAborted();
+    const renamedMember =
+      current.archiveInnerPath && parsed.archiveInnerPath !== current.archiveInnerPath
+        ? parsed.archiveInnerPath
+        : undefined;
     const metadata = {
       ...update(parsed, current),
       pathHash,
       cacheGeneration: crypto.randomUUID(),
       parserVersion: parsed.parserVersion,
-      relativePath: original.relativePath,
+      relativePath: renamedMember
+        ? `${original.relativePath.split('::')[0]}::${renamedMember}`
+        : original.relativePath,
       opfsKey: parsed.opfsKey,
       lastOpenedAt: current.lastOpenedAt,
       cachedWithoutReading: current.cachedWithoutReading,

@@ -1,4 +1,4 @@
-import { useArchiveChoice } from './archive/useArchiveChoice';
+import { offerCloudArchive, useArchiveChoice } from './archive/useArchiveChoice';
 import { bookAccept, formats, inferBookFormatFromFileName } from '@/parsers/core/formats';
 import { Fragment, type ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -1008,25 +1008,25 @@ export function LibraryView({
     const onProgress = parsingProgress(intent, entry.fileName);
     onProgress({ stage: 'reading', percent: 0 });
     try {
-      const result = await importArchiveEntryFromOpfs({
-        opfsKey: archiveChoice.opfsKey,
-        relativePath: archiveChoice.archivePath,
-        fileName: archiveChoice.archiveName,
-        zipCodepage,
-        archiveEntryIndex: entry.entryIndex,
-        cachedWithoutReading: archiveChoice.cacheOnly,
-        signal: intent.signal,
-        onProgress,
-      });
+      const result = archiveChoice.selectMember
+        ? await archiveChoice.selectMember({ entry, signal: intent.signal, onProgress })
+        : await importArchiveEntryFromOpfs({
+            opfsKey: archiveChoice.opfsKey,
+            relativePath: archiveChoice.archivePath,
+            fileName: archiveChoice.archiveName,
+            zipCodepage,
+            archiveEntryIndex: entry.entryIndex,
+            signal: intent.signal,
+            onProgress,
+          });
       if (!intent.current()) return;
       setArchiveChoice(null);
-      if (result.kind === 'book' && archiveChoice.linkSource) {
-        result.metadata = await archiveChoice.linkSource(result.metadata);
-      }
-      if (archiveChoice.cacheOnly && result.kind === 'book') {
-        if (archiveChoice.pinAfterCache)
-          await new CacheManager().setPinned(result.metadata.pathHash, true);
+      if (archiveChoice.selectMember && result.kind === 'book') {
         await refreshLibrary();
+        if (intent.current() && !archiveChoice.cacheOnly) {
+          setCloudLookupHint(null);
+          navigateTo({ name: 'reader', pathHash: result.metadata.pathHash });
+        }
       } else {
         await handleIngestResult(intent, result, true);
       }
@@ -1160,19 +1160,11 @@ export function LibraryView({
           }
         },
       });
-      if (!intent.current()) return;
       if (res.kind === 'archive-directory') {
-        setArchiveChoice({
-          opfsKey: res.opfsKey,
-          archivePath: res.archivePath,
-          archiveName: res.archiveName,
-          entries: res.entries,
-          linkSource: res.linkSource,
-          cacheOnly: options?.cacheOnly,
-          pinAfterCache: options?.pinAfterCache,
-        });
+        offerCloudArchive(res, setArchiveChoice, intent.current(), options?.cacheOnly);
         return;
       }
+      if (!intent.current()) return;
       await refreshLibrary();
       if (!intent.current()) return;
       if (res.kind === 'book' && res.updatedFromCloud) {

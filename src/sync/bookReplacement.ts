@@ -49,10 +49,9 @@ function parseFailure(error: unknown, outerName: string, batch?: boolean) {
   return new BookParseError(outerName, error);
 }
 
-interface ReplacementOptions {
+interface ReplacementOptionsBase {
   book: BookMetadata;
   fileStore: LocalFileStore;
-  write: (opfsKey: string, protectedPathHashes: readonly string[]) => Promise<unknown>;
   signal?: AbortSignal;
   reparse?: (target: BookMetadata) => Promise<BookMetadata>;
   fileName?: string;
@@ -65,8 +64,18 @@ interface ReplacementOptions {
   now?: () => number;
   validateSource?: () => boolean;
   archiveInnerPath?: string;
+  archiveEntryIndex?: number;
   allowArchiveDirectory?: boolean;
 }
+
+type ReplacementOptions = ReplacementOptionsBase &
+  (
+    | {
+        write: (opfsKey: string, protectedPathHashes: readonly string[]) => Promise<unknown>;
+        borrowedKey?: never;
+      }
+    | { borrowedKey: string; write?: never }
+  );
 
 type Stage = Awaited<ReturnType<typeof beginStage>>;
 type QuotaRecovery = <T>(operation: () => Promise<T>) => Promise<T>;
@@ -97,6 +106,8 @@ async function parseStage(
         staged: true,
         stageHash,
         archiveInnerPath: options.archiveInnerPath ?? book.archiveInnerPath,
+        requireExactArchiveMember: Boolean(options.archiveInnerPath),
+        archiveEntryIndex: options.archiveEntryIndex,
         zipCodepage: zipCodepage ?? book.zipCodepage,
         interactive: !batch && (/\.pdf$/i.test(outerName) || interactiveText),
         requireSavedTextEncoding: batch,
@@ -116,7 +127,7 @@ export async function stageBookReplacement(options: ReplacementOptions) {
 
 export async function stageCloudBook(options: ReplacementOptions) {
   const { book, fileStore, write, signal, fileName, batch, validateSource } = options;
-  const expected = batch ? undefined : await getBookState(book.pathHash);
+  const expected = await getBookState(book.pathHash);
   const cache = new CacheManager(fileStore);
   const protectedPathHashes = await protectedOwners(book);
   const recover = <T>(operation: () => Promise<T>) =>
@@ -124,7 +135,9 @@ export async function stageCloudBook(options: ReplacementOptions) {
   const originalOuterPath = book.relativePath.split('::')[0]!;
   const outerName =
     fileName ?? (book.archiveInnerPath ? originalOuterPath.split('/').pop()! : book.fileName);
-  const stage = await recover(() => beginStage(fileStore, book, { fileName: outerName }));
+  const stage = await recover(() =>
+    beginStage(fileStore, book, { fileName: outerName, borrowedKey: options.borrowedKey })
+  );
   const { opfsKey, pathHash: stageHash } = stage;
   let committed = false;
   const discard = async () => {
@@ -137,7 +150,7 @@ export async function stageCloudBook(options: ReplacementOptions) {
     await recover(() => {
       assertSource(validateSource);
       signal?.throwIfAborted();
-      return write(opfsKey, protectedPathHashes);
+      return write?.(opfsKey, protectedPathHashes) ?? Promise.resolve();
     });
     assertSource(validateSource);
     signal?.throwIfAborted();
@@ -196,6 +209,7 @@ function bindPublication(
     onProgress,
     createIfMissing,
     batch,
+    archiveInnerPath,
     fallbackProgressEntry,
     now = Date.now,
     validateSource,
@@ -223,16 +237,15 @@ function bindPublication(
   const stageHash = stage.pathHash;
   return async (update: MetadataUpdate, initialHistory?: ProgressIndexEntry) => {
     let target = book;
-    if (createIfMissing && metadata.archiveInnerPath) {
+    if (createIfMissing && metadata.archiveInnerPath && !archiveInnerPath) {
       const relativePath = `${book.relativePath.split('::')[0]}::${metadata.archiveInnerPath}`;
       target = { ...book, relativePath, pathHash: await computePathHash(relativePath) };
     }
     const parsed = { ...metadata, contentHash };
     const targetState =
-      target.pathHash === book.pathHash || batch ? expected : await getBookState(target.pathHash);
+      target.pathHash === book.pathHash ? expected : await getBookState(target.pathHash);
     const fallback = stateFromHistory(target.pathHash, initialHistory ?? fallbackProgressEntry);
     const next = await prepareState({
-      batch,
       book,
       parsed,
       expected: targetState,
@@ -241,6 +254,7 @@ function bindPublication(
       now,
     });
     const state = next && { ...next, pathHash: target.pathHash };
+    const history = book.cachedWithoutReading || batch ? initialHistory : undefined;
     const result = await recover(() =>
       commitBookReplacement(
         target,
@@ -251,16 +265,11 @@ function bindPublication(
         },
         signal,
         createIfMissing,
-        batch
-          ? undefined
-          : {
-              expected: targetState,
-              next: state,
-              validateIndex:
-                parsed.format === 'txt'
-                  ? (entries) => validateEncoding(parsed, entries)
-                  : undefined,
-            }
+        {
+          expected: targetState,
+          next: state,
+          validateIndex: validateDownloadIndex(parsed, history),
+        }
       )
     );
     published();
@@ -281,6 +290,15 @@ function bindPublication(
         .catch(() => {});
     return { metadata: result.metadata, state };
   };
+}
+
+function validateDownloadIndex(parsed: BookMetadata, history?: ProgressIndexEntry) {
+  if (!history && parsed.format !== 'txt') return;
+  const expected = JSON.stringify(history);
+  return (entries: ProgressIndexEntry[]) =>
+    (!history ||
+      JSON.stringify(entries.find((entry) => entry.bookId === history.bookId)) === expected) &&
+    (parsed.format !== 'txt' || validateEncoding(parsed, entries));
 }
 
 function assertSource(validateSource?: () => boolean) {
@@ -306,7 +324,6 @@ function stateFromHistory(
 }
 
 async function prepareState({
-  batch,
   book,
   parsed,
   expected,
@@ -314,7 +331,6 @@ async function prepareState({
   initialHistory,
   now,
 }: {
-  batch?: boolean;
   book: BookMetadata;
   parsed: BookMetadata;
   expected?: BookStateRecord;
@@ -322,7 +338,6 @@ async function prepareState({
   initialHistory?: ProgressIndexEntry;
   now: () => number;
 }) {
-  if (batch) return;
   if (!initialHistory) return prepareReplacementState(book, parsed, expected ?? fallback, now());
   if (!fallback || (expected && expected.updatedAt >= fallback.updatedAt)) return expected;
   if (fallback.anchor)

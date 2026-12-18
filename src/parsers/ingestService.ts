@@ -22,6 +22,7 @@ export interface IngestRequest {
   archiveEntryIndex?: number;
   cachedWithoutReading?: boolean;
   archiveInnerPath?: string;
+  requireExactArchiveMember?: boolean;
   encodingPort?: MessagePort;
   pdfPassword?: string;
   pdfPasswordPort?: MessagePort;
@@ -202,6 +203,8 @@ function selectMember(req: IngestRequest, entries: import('./zipArchive').ZipBoo
     ? entries.find((e) => e.entryIndex === req.archiveEntryIndex)
     : req.archiveInnerPath
       ? (entries.find((e) => e.decodedPath === req.archiveInnerPath) ??
-        (req.stageHash && entries.length === 1 ? entries[0] : undefined))
+        (req.stageHash && !req.requireExactArchiveMember && entries.length === 1
+          ? entries[0]
+          : undefined))
       : entries[0];
 }

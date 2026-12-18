@@ -243,14 +243,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     remote.replace(await writer.close());
     const archive = await remote.open();
     if (archive.kind !== 'archive-directory') throw new Error('Expected archive');
-    const selected = await parserClient.importBookFromOpfsFile({
-      opfsKey: archive.opfsKey,
-      relativePath: archive.archivePath,
-      fileName: archive.archiveName,
-      archiveInnerPath: 'two.fb2',
-    });
-    if (selected.kind !== 'book') throw new Error('Expected selected book');
-    await linkImportedLocalBook(await archive.linkSource(selected.metadata));
+    const selected = await archive.selectMember({ entry: archive.entries[1]! });
     expect((await getPersistedProgressIndex())[0]).toMatchObject({
       sourceId: 'webdav:nas',
       sourceUri: 'reader~nas.example@webdav:/Books/collection.zip',
