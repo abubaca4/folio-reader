@@ -16,6 +16,7 @@ on:
       - 'index.html'
       - 'package.json'
       - 'package-lock.json'
+      - 'quality-baseline.json'
       - 'vite.config.*'
       - 'vitest.config.*'
       - 'tsconfig*.json'
@@ -39,6 +40,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -57,6 +60,11 @@ jobs:
 
       - name: Check formatting
         run: npm run format:check
+
+      - name: Check architecture and prevent new debt
+        env:
+          QUALITY_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD' }}
+        run: npm run quality
 
       - name: Typecheck
         run: npm run typecheck

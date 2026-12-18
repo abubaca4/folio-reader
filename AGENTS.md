@@ -52,6 +52,8 @@ Check its relative links and keep it below 32,768 bytes on disk.
 ## Verification and commits
 
 - For documentation alone, check accuracy, links and `git diff --check`.
+- Run `npm run quality` for code and follow the [quality guide](docs/quality.md).
+  Never increase the baseline to pass a check.
 - For code, run `npm run typecheck`, `npm test` and `npm run build`. Run tests
   only through the watchdog (`npm test -- <file>` for targeted runs). Check
   the bundle budget and run `npm run build:analyze` for chunk changes.

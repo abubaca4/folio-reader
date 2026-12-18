@@ -11,6 +11,26 @@ No open cards. The field checks above remain separate follow-up work.
 
 ## Completed Work
 
+### Architecture checks and incremental cleanup
+
+Goal: implement the proposed checks and a workflow for raising standards, diagnosing debt, planning and executing fixes later. Baseline a88e853 clean. Development tooling only, no reader refactor. Only A1/A2 run in parallel.
+
+| ID | Depends on | State | Scope and acceptance |
+| --- | --- | --- | --- |
+| A0 | — | done | PROGRESS.md records goal, baseline, sequence and acceptance. |
+| A1 | A0 | done | Independently review this plan for completeness, report gaps read-only. |
+| A2 | A0 | done | Independently review this plan for consistency, report conflicts read-only. |
+| A3 | A1, A2 | done | package files, scripts/quality and tool configs. Scan app, tests, scripts and configs. Report file, folder, function, parameters, nesting, classic complexity and mean, token and normalized AST clones, cycles, layer violations and unused code/dependencies. Use existing TS/Oxlint plus jscpd, dependency-cruiser and Knip or equivalent if incompatible. Verify real findings, deterministic paths, scope and tool errors. |
+| A4 | A3 | done | scripts/quality, package scripts, vitest.config.ts, quality-baseline.json. Aggregate and focused commands, full text and JSON with locations, metrics and remedies. Reject new or worse debt, stale allowances and raised baseline against Git base. Safe reductions only. Watchdog regression tests and real negative probes. |
+| A5 | A4 | done | Pages CI, AGENTS.md, README, docs/quality.md and PROGRESS.md. Gate PRs and builds, document limits and staged task examples. Verify clean install, audit, quality, lint, formatting, types, watchdog, production budget, links and diff. Record remaining debt and commit. |
+
+A0 done. A1/A2 pending → active. Next resolve both reviews before implementation.
+A1/A2 active → done. Both asked to record exact acceptance. A3 code/test/CSS nonblank noncomment lines 500/1000/700, direct files 15, function/test callback lines 100/150, complexity 15 and non-test mean 6, depth 4, parameters 6. Token clones 8 lines / 70 tokens, AST clones, cycles and unused findings. A4 block new and increased over-limit values, require lowering/removal after improvements, compare to HEAD locally and explicit base in CI, fail unavailable refs and allow initial adoption. Version JSON schema. A5 document separate prompts for tightening, triage, planning and execution. A3 pending → active for analyzers.
+A3 active → done. Exact pinned development tools, npm audit zero. Verified Oxlint peak 137, four overfull directories and oversized CSS, AST matches including handleClick and getAttrIgnoreCase, token and similarity reports, runtime cycles and Knip findings. Analyzer failures propagate. A4 pending → active for CLI, baseline and watchdog tests.
+A4 active → done. 513 allowances, 7 review suggestions, no new diagnostics. Eight focused watchdog tests passed. An ephemeral oversized function produced Q101/103/104/201/403, failed the gate and failed pruning without altering the baseline. Strict mode exited 1 on existing debt. Nested script line endings pinned for Windows. A5 pending → active to wire CI, guide and verify clean tree.
+
+A5 active → done. Clean strict install, zero audit findings, lint, formatting, typecheck, quality including all four focused JSON reports and unchanged prune, 526 watchdog tests and production build passed. Startup unchanged at 286.12 kB / 81.62 kB gzip. Relative links and diff checked. No shipped changes. CI configured for the next PR or push. Next triage 174 structural, 163 complexity, 69 duplicate and 107 dependency findings, plus 7 similarity suggestions. See the [quality workflow](docs/quality.md). Counts include overlapping findings.
+
 ### Development quality checks
 
 Goal: add complementary, repeatable checks and fix their findings without changing reader behavior. Clean baseline 1d41fce. Keep strict tsc, watchdog, Dependabot and bundle budget. Only Q1 and Q2 run in parallel.

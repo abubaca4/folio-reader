@@ -1,3 +1,4 @@
 src/** text=auto eol=lf
-scripts/*.mjs text eol=lf
+scripts/** text=auto eol=lf
+quality-baseline.json text eol=lf
 *.config.ts text eol=lf

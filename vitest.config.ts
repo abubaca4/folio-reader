@@ -24,6 +24,6 @@ export default defineConfig({
     execArgv: ['--no-experimental-webstorage'],
     environment: 'happy-dom',
     globals: true,
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'scripts/quality/**/*.test.mjs'],
   },
 });

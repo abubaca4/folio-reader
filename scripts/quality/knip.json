@@ -1,0 +1,11 @@
+{
+  "entry": [
+    "src/main.tsx",
+    "src/sw.ts",
+    "src/workers/*.worker.ts",
+    "scripts/*.mjs",
+    "scripts/quality/check.mjs"
+  ],
+  "project": ["src/**/*.{ts,tsx,js,jsx}", "scripts/**/*.{mjs,js,ts}", "*.config.ts"],
+  "ignoreDependencies": ["knip"]
+}

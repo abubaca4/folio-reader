@@ -1,0 +1,103 @@
+# Architecture checks
+
+Run `npm run quality` from the repository root. It analyzes the working tree
+without editing it. A passing run can still have known debt. The [Pages
+workflow](../.github/workflows/deploy-pages.yml) enforces the same gate.
+Keep running lint, formatting, audit, typecheck, watchdog tests and build.
+
+| Command | Purpose |
+| --- | --- |
+| `npm run quality:report` | Show every finding, including previous debt and advisory matches. |
+| `npm run quality:structure` | Review size, folders, nesting and parameters (Q1). |
+| `npm run quality:complexity` | Review complexity and project statistics (Q2). |
+| `npm run quality:duplicates` | Compare clone locations and matching functions (Q3). |
+| `npm run quality:dependencies` | Inspect dependencies, cycles and unused items (Q4). |
+| `npm run quality -- --strict` | Fail on all mandatory findings, including known ones. |
+| `npm run --silent quality:report -- --json` | Print a versioned JSON report to stdout. |
+| `npm run quality:prune` | After verified improvements, reduce or delete outdated allowances. |
+
+Focused commands filter the full analysis and apply the gate to the selected
+group. Use the complete gate before committing. Exit 0 means the selected
+gate passed, 1 means violations and 2 means the check could not complete.
+Do not commit generated reports. Use the ignored `test-results/` directory
+for local comparisons.
+
+## Policy
+
+[Configuration](../scripts/quality/config.mjs) defines the limits. The scan
+covers JS/TS source and tests under `src/` and `scripts/`, plus the Vite
+and Vitest configs. CSS participates in file and folder limits. Keep local
+books, generated artifacts and personal data outside the source tree.
+
+| Rule | Threshold and interpretation |
+| --- | --- |
+| Q101 | 500 code lines, 1000 in tests, 700 in CSS. Exclude blank and comment-only lines. |
+| Q102 | 15 direct source files including tests and CSS. Group by responsibility. |
+| Q103 | 100 lines per function, 150 in test files. Test suite containers are exempt. |
+| Q104 / Q105 | 6 parameters, 4 levels of block nesting. |
+| Q106 / Q107 | Review folders over 5 levels or 15 subdirectories and generic or numbered names. Advisory. |
+| Q201 / Q202 | Oxlint classic cyclomatic complexity at most 15 per function. Non-test mean at most 6, including scripts. |
+| Q301 | jscpd exact token blocks from 8 lines and 70 tokens, ignoring comments. |
+| Q302 | TypeScript syntax tree comparison of function bodies from 8 lines and 70 tokens. Normalizes simple local bindings and parameters, retaining literals, operators and property access names. |
+| Q303 | jscpd AST similarity from 90% with at least 70 nodes. Advisory. |
+| Q401 / Q402 | No runtime cycle edges or imports from lower layers to components or App. Shared types and utilities must also avoid storage, sync, parsers and workers. |
+| Q403 / Q404 | Knip reports unused files, exports, types, dependencies and undeclared packages. Verify dynamic and worker entry points before deleting anything. |
+
+The [metrics adapter](../scripts/quality/metrics.mjs) runs a separate Oxlint
+pass so the existing lint gate stays strict. The dependency graph includes
+dynamic imports and excludes test modules. See [boundary rules](../scripts/quality/dependencies.mjs)
+and [Knip entry points](../scripts/quality/knip.json). A cycle can produce
+several edge findings. Clone checks compare application/tooling code and
+tests separately. One pair can be reported by multiple detectors. Structural
+similarity cannot prove equivalence. Check scope, side effects, cancellation
+and error behavior before sharing an implementation.
+
+## Reading and reducing debt
+
+The [baseline](../quality-baseline.json) stores only existing mandatory
+violations and their measured values. IDs use the rule, relative file and
+subject. Repeated findings receive an ordinal and clones include the other
+file and a fingerprint. Moving lines alone usually preserves IDs. Renaming,
+moving code or changing clone boundaries may produce new IDs. Reduce the
+moved code below the limit or remove the duplication before committing.
+
+- `new` and `worse` block the gate. Fix the code and rerun the checks.
+- `known` records an existing finding within its allowance.
+- `review` is advisory and never receives an allowance.
+- `stale` requires `npm run quality:prune`. Review the baseline diff and
+  commit the reductions with the fix. Pruning refuses regressions.
+- `raised` means an allowance was added or increased against Git. Restore
+  the previous allowance and resolve the code issue.
+
+Local comparison uses HEAD. CI uses the PR base commit or previous push SHA.
+Manual runs and newly created branches use HEAD. Set `QUALITY_BASE` to a
+full Git commit SHA to reproduce a comparison. Missing commits are errors.
+Only a base predating both the check and baseline permits initial adoption.
+Do not regenerate the baseline or relax checks to make a change pass.
+
+JSON version 1 includes `group`, `limits`, `stats`, `summary`, rule `counts`,
+`findings`, baseline `changes` and `failed`. Each finding includes `id`,
+`rule`, `file`, `line`, `subject`, `value`, `limit`, `allowance`, `status` and
+`action`. Clones and edges include `related` locations. Tool failures return
+`version`, `failed` and `error`. Compare IDs across reports, not line numbers.
+
+## Requests for staged work
+
+Give the agent one stage, a scope and a stopping point. Replace the examples
+with the relevant rule, directory and plan IDs.
+
+1. **Tighten control.** “Measure the impact of reducing Q201 from 15 to 12.
+   Show newly affected functions and propose regression fixtures. Keep the
+   active threshold and baseline unchanged until the new violations are fixed.”
+2. **Triage.** “Generate the JSON report. Review Q301–Q303 in the reader.
+   Group overlapping reports, inspect both callers, identify false positives
+   and rank fixes by risk and benefit. Do not change files.”
+3. **Plan.** “Prepare a reviewed plan in PROGRESS.md for confirmed reader
+   duplicates. Include IDs, file boundaries, prerequisites, regression
+   tests and measurable acceptance. Stop after independent plan reviews.”
+4. **Execute.** “Resume that plan, complete the next eligible card, verify
+   both reading modes, prune only proven reductions, run all repository
+   checks, record evidence and commit. Stop after that card.”
+5. **Enforce.** “Once the preview shows no new blockers, enable the agreed
+   threshold, test both sides of the limit, update this guide and verify CI
+   commands without increasing any allowance.”

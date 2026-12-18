@@ -44,6 +44,8 @@ Use Node.js 26 with npm 11.21.3 or later to match the install policy.
 npm ci --strict-allow-scripts --no-audit
 npm run dev         # Start Vite dev server
 npm run lint        # Oxlint, including hooks and Vitest assertions
+npm run quality     # Block new or increased architecture findings
+npm run quality:report # Include known debt and suggestions
 npm run format      # Apply Oxfmt in place
 npm run format:check # Verify formatting without writing
 npm run audit       # Check runtime and development dependencies online
@@ -55,7 +57,7 @@ npm run gen:test-books # Generate synthetic large test books into test-books/ (g
 ```
 
 The [Pages workflow](.github/workflows/deploy-pages.yml) runs audit, lint,
-format verification, typecheck, watchdog tests and the production build on
+format verification, architecture checks, typecheck, watchdog tests and the production build on
 pull requests and before deployment. Oxlint and Oxfmt cover `src/` (including
 tests), `scripts/` and both Vite and Vitest configs. Oxfmt also formats CSS.
 Local books, credentials, build output and generated fixtures stay outside
@@ -192,7 +194,10 @@ share the precache. Unchanged files are reused. All four must finish before
 activation and automatic reload. Only the full manifest controls cleanup and
 routing. Keep the worker URL at `sw.js` relative to the deployment directory.
 
-This repository includes [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml), which runs `npm run typecheck`, `npm test`, and `npm run build` on pull requests (checks only, no deploy) and on pushes to `main`/`master` that modify app files (publishing `dist/`), or when triggered manually via **workflow_dispatch**. Docs-only and script-only changes (`*.md`, `docs/**`, `scripts/**`) do not trigger push deployments.
+The [Pages workflow](.github/workflows/deploy-pages.yml) runs the development
+checks on pull requests to `main` and `master`. It also publishes `dist/` on
+manual runs and on matching pushes to those branches, including changes to
+scripts and the quality baseline. Documentation-only pushes skip deployment.
 
 1. In your GitHub repository, open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**.
 2. *(Optional)* To bake in a default public Dropbox App key, add a repository variable named `VITE_DROPBOX_APP_KEY` under **Settings → Secrets and variables → Actions → Variables** (users can also enter or override the App key at runtime in the Cloud Connections form).
@@ -200,6 +205,9 @@ This repository includes [`.github/workflows/deploy-pages.yml`](.github/workflow
    `https://<username>.github.io/<repo-name>/`
 
 ## Project documentation
+
+The [quality guide](docs/quality.md) covers architectural limits, reports,
+baseline reductions and the workflow for planning and verifying fixes.
 
 The engineering guides cover [book ingestion and storage](docs/books.md),
 [reader and library behavior](docs/reader.md), and [cloud sync](docs/cloud-sync.md).
