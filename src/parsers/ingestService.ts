@@ -1,21 +1,18 @@
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
-import { isQuotaExceededError } from '@/storage/cacheManager';
-import {
-  deleteBookContentData,
-  deleteChaptersFrom,
-  getBookMetadata,
-  getFolioDB,
-  putBookMetadata,
-} from '@/storage/db';
+import { getBookMetadata, putBookMetadata } from '@/storage/db';
 import { computeSampledContentHash } from '@/sync/bookIdentity';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { type IngestResult, type ParseProgress, parserRegistry } from './registry';
-import { beginTextReplacement, preserveSource } from './import/textReplacement';
+import { beginLocalReplacement } from './import/localReplacement';
 import { chooseEncoding } from './textEncodingChoice';
 
 export interface IngestRequest {
+  expectedEdition?: Pick<
+    BookMetadata,
+    'cacheGeneration' | 'pathHash' | 'parserVersion' | 'opfsKey'
+  >;
   stageHash?: string;
   signal?: AbortSignal;
   opfsKey: string;
@@ -33,100 +30,6 @@ export interface IngestRequest {
   onProgress?: (progress: ParseProgress) => void;
 }
 
-async function preserveExistingMetadataAndCleanChapters(
-  metadata: BookMetadata,
-  existing: BookMetadata | undefined,
-  fileStore: LocalFileStore,
-  source: Blob,
-  replacement?: Awaited<ReturnType<typeof beginTextReplacement>>
-): Promise<BookMetadata> {
-  if (replacement) return replacement.publish(metadata, source);
-  if (!existing) {
-    return metadata;
-  }
-
-  if (existing.format === 'epub') {
-    await deleteChaptersFrom(metadata.pathHash, 0);
-  } else if (existing.chapterCount > metadata.chapterCount) {
-    await deleteChaptersFrom(metadata.pathHash, metadata.chapterCount);
-  }
-
-  const merged = {
-    ...preserveSource(metadata, existing),
-    isPinned: existing.isPinned,
-    addedAt: existing.addedAt,
-    cachedWithoutReading: existing.cachedWithoutReading,
-    ...(existing.cachedWithoutReading && { lastOpenedAt: existing.lastOpenedAt }),
-  };
-  await putBookMetadata(merged);
-  if (existing.opfsKey && existing.opfsKey !== merged.opfsKey) {
-    const db = await getFolioDB();
-    if (!(await db.countFromIndex('books', 'by-opfsKey', existing.opfsKey))) {
-      await fileStore.deleteFile(existing.opfsKey).catch(() => {});
-    }
-  }
-  return merged;
-}
-
-export async function ingestFromOpfs(
-  req: IngestRequest,
-  fileStore: LocalFileStore = getPlatform().fileStore
-): Promise<IngestResult> {
-  req.signal?.throwIfAborted();
-  const progress = req.onProgress;
-  req = {
-    ...req,
-    onProgress: (event) => {
-      req.signal?.throwIfAborted();
-      progress?.(event);
-    },
-  };
-  let parsedPath = req.relativePath;
-  let replacement: Awaited<ReturnType<typeof beginTextReplacement>> | undefined;
-  let replacingText = false;
-  try {
-    const result = await ingest(
-      req,
-      fileStore,
-      (path) => {
-        parsedPath = path;
-      },
-      async (existing) => {
-        if (
-          req.encodingAction &&
-          (!existing || existing.opfsKey !== req.opfsKey || existing.format !== 'txt')
-        ) {
-          throw new DOMException('Cached book changed', 'AbortError');
-        }
-        if (existing?.format === 'txt') {
-          replacingText = true;
-          replacement = await beginTextReplacement(req, fileStore, existing);
-        }
-        return replacement;
-      }
-    );
-    if (!replacement) req.signal?.throwIfAborted();
-    return result;
-  } catch (error) {
-    await replacement?.discard();
-    if (req.stageHash || req.encodingAction || replacingText) throw error;
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    // The source has already been written. Never serve old metadata or partial chapters
-    // against those bytes. Leave states, progressIndex and coverThumbnails alone.
-    const pathHash = await computePathHash(parsedPath);
-    await deleteBookContentData(pathHash);
-    if (req.archiveEntryIndex === undefined && !req.archiveInnerPath) {
-      const db = await getFolioDB();
-      const owners = await db.getAllKeysFromIndex('books', 'by-opfsKey', req.opfsKey);
-      await Promise.all(owners.map(deleteBookContentData));
-      // A quota retry still needs the source; corrupt standalone payloads have no owner.
-      if (!isQuotaExceededError(error)) await fileStore.deleteFile(req.opfsKey);
-    }
-    // A selected member can fail independently of other books in the same archive.
-    throw error;
-  }
-}
-
 function pdfPasswordRequester(
   req: IngestRequest
 ):
@@ -141,37 +44,7 @@ function pdfPasswordRequester(
     });
 }
 
-async function resolveDestination(req: IngestRequest, relativePath: string) {
-  if (req.stageHash) return { pathHash: req.stageHash, existing: undefined };
-  const pathHash = await computePathHash(relativePath);
-  return { pathHash, existing: await getBookMetadata(pathHash) };
-}
-
-function destination(
-  pathHash: string,
-  relativePath: string,
-  replacement?: { pathHash: string; relativePath: string }
-) {
-  return {
-    pathHash: replacement?.pathHash ?? pathHash,
-    relativePath: replacement?.relativePath ?? relativePath,
-  };
-}
-
-async function ingest(
-  req: IngestRequest,
-  fileStore: LocalFileStore,
-  selectPath: (path: string) => void,
-  stageText: (
-    existing?: BookMetadata
-  ) => Promise<Awaited<ReturnType<typeof beginTextReplacement>> | undefined>
-): Promise<IngestResult> {
-  const requestPdfPassword = pdfPasswordRequester(req);
-  const rawBlob = await fileStore.getFile(req.opfsKey);
-  if (!rawBlob) {
-    throw new Error(`Source file not found in local store: ${req.opfsKey}`);
-  }
-
+async function resolveSource(req: IngestRequest, rawBlob: Blob) {
   const lower = req.fileName.toLowerCase();
   const isZip = lower.endsWith('.zip') || Boolean(req.archiveInnerPath);
 
@@ -184,13 +57,11 @@ async function ingest(
       throw new Error(`Archive "${req.fileName}" contains no supported books`);
     }
 
-    const baseArchivePath = req.relativePath.includes('::')
-      ? req.relativePath.slice(0, req.relativePath.indexOf('::'))
-      : req.relativePath;
+    const baseArchivePath = req.relativePath.split('::')[0]!;
 
     if (entries.length > 1 && req.archiveEntryIndex === undefined && !req.archiveInnerPath) {
       return {
-        kind: 'archive-directory',
+        kind: 'archive-directory' as const,
         opfsKey: req.opfsKey,
         archivePath: baseArchivePath,
         archiveName: req.fileName,
@@ -198,92 +69,139 @@ async function ingest(
       };
     }
 
-    const chosen =
-      req.archiveEntryIndex !== undefined
-        ? entries.find((e) => e.entryIndex === req.archiveEntryIndex)
-        : req.archiveInnerPath
-          ? (entries.find((e) => e.decodedPath === req.archiveInnerPath) ??
-            (entries.length === 1 ? entries[0] : undefined))
-          : entries[0];
-
+    const chosen = selectMember(req, entries);
     if (!chosen) {
       throw new Error(
         `Requested archive entry ${req.archiveInnerPath ?? req.archiveEntryIndex} not found`
       );
     }
 
+    const blob = await extractZipEntryBlob(rawBlob, chosen.entryIndex);
     const virtualPath = `${baseArchivePath}::${chosen.decodedPath}`;
-    selectPath(virtualPath);
-    const { pathHash, existing } = await resolveDestination(req, virtualPath);
-    const replacement = await stageText(existing);
-    const parser = await parserRegistry.getOrLoadByFormat(chosen.format);
-    if (!parser) {
-      throw new Error(`No parser registered for format: ${chosen.format}`);
-    }
 
-    const extractedBlob = await extractZipEntryBlob(rawBlob, chosen.entryIndex);
-    const isSingleBookArchive = entries.length === 1;
-    let metadata = await parser.ingest({
-      blob: extractedBlob,
-      cachedWithoutReading: req.cachedWithoutReading,
-      pdfPassword: req.pdfPassword,
-      requestPdfPassword,
-      ...(chosen.format === 'txt' &&
-        (await chooseEncoding(req, extractedBlob, chosen.fileName, existing))),
-      ...destination(pathHash, virtualPath, replacement),
-      fileName: chosen.fileName,
-      // Single-book archives display/match the outer archive container size (`file.size`), matching OS & cloud listings.
-      fileSize: isSingleBookArchive ? rawBlob.size : extractedBlob.size,
-      opfsKey: req.opfsKey,
-      archiveInnerPath: chosen.decodedPath,
-      zipCodepage: codepage,
-      onProgress: req.onProgress,
-    });
-    if (!isSingleBookArchive && !metadata.contentHash) {
-      metadata = { ...metadata, contentHash: await computeSampledContentHash(extractedBlob) };
-      await putBookMetadata(metadata);
-    }
     return {
-      kind: 'book',
-      metadata: await preserveExistingMetadataAndCleanChapters(
-        metadata,
-        existing,
-        fileStore,
-        extractedBlob,
-        replacement
-      ),
+      kind: 'source' as const,
+      relativePath: virtualPath,
+      fileName: chosen.fileName,
+      fileSize: entries.length === 1 ? rawBlob.size : blob.size,
+      archiveInnerPath: chosen.decodedPath,
+      multiple: entries.length > 1,
+      blob,
     };
   }
-
-  const parser = await parserRegistry.findOrLoadForFileName(req.fileName);
-  if (!parser) {
-    throw new Error(`Unsupported book format: ${req.fileName}`);
-  }
-
-  const { pathHash, existing } = await resolveDestination(req, req.relativePath);
-  const replacement = await stageText(existing);
-  const metadata = await parser.ingest({
-    blob: rawBlob,
-    cachedWithoutReading: req.cachedWithoutReading,
-    pdfPassword: req.pdfPassword,
-    requestPdfPassword,
-    ...(parser.format === 'txt' && (await chooseEncoding(req, rawBlob, req.fileName, existing))),
-    ...destination(pathHash, req.relativePath, replacement),
+  return {
+    kind: 'source' as const,
+    relativePath: req.relativePath,
     fileName: req.fileName,
     fileSize: rawBlob.size,
+    archiveInnerPath: undefined,
+    multiple: false,
+    blob: rawBlob,
+  };
+}
+
+function checkTarget(req: IngestRequest, existing?: BookMetadata) {
+  const expected = req.expectedEdition;
+  if (
+    expected &&
+    (!existing ||
+      expected.pathHash !== existing.pathHash ||
+      expected.cacheGeneration !== existing.cacheGeneration ||
+      expected.parserVersion !== existing.parserVersion ||
+      expected.opfsKey !== existing.opfsKey)
+  )
+    throw new DOMException('Edition changed', 'AbortError');
+  if (
+    req.encodingAction &&
+    (!existing || existing.opfsKey !== req.opfsKey || existing.format !== 'txt')
+  )
+    throw new DOMException('Cached book changed', 'AbortError');
+}
+
+export async function ingestFromOpfs(
+  req: IngestRequest,
+  fileStore: LocalFileStore = getPlatform().fileStore
+): Promise<IngestResult> {
+  req.signal?.throwIfAborted();
+  const raw = await fileStore.getFile(req.opfsKey);
+  if (!raw) throw Error('Source file not found in local store: ' + req.opfsKey);
+  const source = await resolveSource(req, raw);
+  if (source.kind === 'archive-directory') return source;
+  const { relativePath, fileName, blob } = source;
+  const pathHash = req.stageHash ?? (await computePathHash(relativePath));
+  const existing = req.stageHash ? undefined : await getBookMetadata(pathHash);
+  checkTarget(req, existing);
+  const parser = await parserRegistry.findOrLoadForFileName(fileName);
+  if (!parser) throw Error('Unsupported book format: ' + fileName);
+  const replacement = req.stageHash
+    ? undefined
+    : await beginLocalReplacement(req, fileStore, existing, {
+        pathHash,
+        relativePath,
+        format: parser.format,
+      });
+  try {
+    const metadata = await parseSource(
+      req,
+      source,
+      parser,
+      existing,
+      replacement ?? { pathHash, relativePath }
+    );
+    req.signal?.throwIfAborted();
+    if (!replacement) return { kind: 'book', metadata };
+    const published = await replacement.publish(metadata, blob);
+    notifyPublished(req);
+    return { kind: 'book', metadata: published };
+  } catch (error) {
+    await replacement?.discard();
+    throw error;
+  }
+}
+
+async function parseSource(
+  req: IngestRequest,
+  source: Extract<Awaited<ReturnType<typeof resolveSource>>, { kind: 'source' }>,
+  parser: import('./core/contracts').BookFormatParser,
+  existing: BookMetadata | undefined,
+  destination: Pick<BookMetadata, 'pathHash' | 'relativePath'>
+) {
+  const { blob, fileName } = source;
+  const metadata = await parser.ingest({
+    ...source,
+    pathHash: destination.pathHash,
+    relativePath: destination.relativePath,
     opfsKey: req.opfsKey,
-    zipCodepage: req.zipCodepage,
-    onProgress: req.onProgress,
+    zipCodepage: source.archiveInnerPath ? (req.zipCodepage ?? 'auto') : req.zipCodepage,
+    cachedWithoutReading: req.cachedWithoutReading,
+    pdfPassword: req.pdfPassword,
+    requestPdfPassword: pdfPasswordRequester(req),
+    ...(parser.format === 'txt' && (await chooseEncoding(req, blob, fileName, existing))),
+    onProgress(event) {
+      req.signal?.throwIfAborted();
+      if (event.percent < 100) req.onProgress?.(event);
+    },
   });
 
-  return {
-    kind: 'book',
-    metadata: await preserveExistingMetadataAndCleanChapters(
-      metadata,
-      existing,
-      fileStore,
-      rawBlob,
-      replacement
-    ),
-  };
+  if (source.multiple && !metadata.contentHash) {
+    metadata.contentHash = await computeSampledContentHash(blob);
+    await putBookMetadata(metadata);
+  }
+  return metadata;
+}
+function notifyPublished(req: IngestRequest) {
+  try {
+    req.onProgress?.({ stage: 'saving', percent: 100 });
+  } catch {
+    /* already committed */
+  }
+}
+
+function selectMember(req: IngestRequest, entries: import('./zipArchive').ZipBookEntry[]) {
+  return req.archiveEntryIndex !== undefined
+    ? entries.find((e) => e.entryIndex === req.archiveEntryIndex)
+    : req.archiveInnerPath
+      ? (entries.find((e) => e.decodedPath === req.archiveInnerPath) ??
+        (req.stageHash && entries.length === 1 ? entries[0] : undefined))
+      : entries[0];
 }

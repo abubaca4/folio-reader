@@ -1,3 +1,4 @@
+import { useArchiveChoice } from './components/archive/useArchiveChoice';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   GlobeIcon,
@@ -17,7 +18,6 @@ import {
 } from './i18n';
 import {
   importSingleLocalFile,
-  type ImportedArchiveChoice,
   linkImportedLocalBook,
   loadSavedZipCodepage,
 } from './parsers/localImportHelper';
@@ -133,9 +133,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
   const [globalDropBusyLabel, setGlobalDropBusyLabel] = useState<string | null>(null);
   const [globalDropError, setGlobalDropError] = useState<string | null>(null);
   const [cloudConfigNotice, setCloudConfigNotice] = useState<string | null>(null);
-  const [globalArchiveChoice, setGlobalArchiveChoice] = useState<ImportedArchiveChoice | null>(
-    null
-  );
+  const [globalArchiveChoice, setGlobalArchiveChoice] = useArchiveChoice();
   const dragDepthRef = useRef(0);
   const appShellRef = useRef<HTMLDivElement>(null);
   const langPickerRef = useRef<HTMLDivElement>(null);
@@ -244,7 +242,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
         navigateTo({ name: 'reader', pathHash: lastOpenedPathHash });
       }
     },
-    [t]
+    [t, setGlobalArchiveChoice]
   );
 
   const handlePickGlobalArchiveBook = async (entry: ZipBookEntry) => {

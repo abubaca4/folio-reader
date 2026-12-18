@@ -1,3 +1,4 @@
+import { linkCurrentEdition } from './import/localSource';
 import type { IngestResult, ParseProgress, ZipBookEntry } from '@/parsers';
 import { importBookStream } from '@/parsers/parserClient';
 import { getPlatform } from '@/platform';
@@ -7,7 +8,6 @@ import {
   formatSourceUri,
   getBookState,
   getPersistedProgressIndex,
-  putBookMetadata,
   putBookState,
   syncUpdatedBookCoverThumbnail,
 } from '@/storage';
@@ -112,7 +112,7 @@ export async function linkImportedLocalBook(
       contentHash: contentHash || meta.contentHash,
       sourceUri,
     };
-    await putBookMetadata(meta);
+    meta = await linkCurrentEdition(meta);
   }
 
   const restoreOfflineFromEntry = async () => {

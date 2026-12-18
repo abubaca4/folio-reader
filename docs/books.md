@@ -103,7 +103,7 @@ ignores results delivered after the page is disposed.
   segments. [Map anchors](../src/parsers/textEncodingAnchors.ts) by decoding
   the same byte prefixes with both decoders. Swap segments, metadata and
   position together. If progress changes while staging, preserve the newer
-  state and leave the old book intact. The [TXT replacement](../src/parsers/import/textReplacement.ts)
+  state and leave the old book intact. The [TXT replacement](../src/parsers/import/localReplacement.ts)
   also checks the matching synchronized decoder inside the publication
   transaction. Parser upgrades alone preserve the confirmation timestamp.
 - [FB2](../src/parsers/fb2Parser.ts) uses a tolerant SAX stream. Never build a
@@ -120,8 +120,10 @@ ignores results delivered after the page is disposed.
 - Increment `PARSER_VERSION` when changing cached output, including generated
   HTML or TOC structure. On version mismatch, reparse from the raw file when
   available and restore the saved position. Remove obsolete chapter records.
-  On parse failure, report the error and discard invalid content. Protect other
-  archive members and preserve prior reading state for a corrected file.
+  A local stream is written once to a unique key. Only completed files are
+  eligible for quota retries. [Publication](../src/parsers/import/localReplacement.ts)
+  keeps the old source, chapters and history on failure. Protect all members of
+  either archive during eviction. Dismissing the picker releases an unowned file.
 
 ### Planned parser version cutover
 

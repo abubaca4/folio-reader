@@ -326,7 +326,8 @@ export class CacheManager {
    */
   async enforceSoftLimit(
     preset: CacheLimitPreset = 'auto',
-    protectedPathHash?: string
+    protectedPathHash?: string,
+    protectedPaths: readonly string[] = []
   ): Promise<EvictionResult> {
     const estimate = await getPlatform().estimateStorage();
     const limitBytes = resolveSoftLimitBytes(preset, estimate.quota);
@@ -338,7 +339,10 @@ export class CacheManager {
     }
 
     const candidates = books
-      .filter((b) => !b.isPinned && b.pathHash !== protectedPathHash)
+      .filter(
+        (b) =>
+          !b.isPinned && b.pathHash !== protectedPathHash && !protectedPaths.includes(b.pathHash)
+      )
       .sort((a, b) => (a.lastOpenedAt || a.addedAt) - (b.lastOpenedAt || b.addedAt));
 
     let currentBytes = totalBookBytes;

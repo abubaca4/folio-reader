@@ -42,7 +42,7 @@ export async function recoverStages(store: LocalFileStore, locks: LockManager) {
 
 export async function beginStage(
   store: LocalFileStore,
-  target: BookMetadata,
+  target: Pick<BookMetadata, 'format'>,
   source: { fileName: string; borrowedKey?: string },
   locks = globalThis.navigator?.locks
 ) {

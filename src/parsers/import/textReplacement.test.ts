@@ -10,7 +10,7 @@ import {
 } from '@/storage/db';
 import { ingestFromOpfs } from '../ingestService';
 import { chooseEncoding } from '../textEncodingChoice';
-import { beginTextReplacement } from './textReplacement';
+import { beginLocalReplacement } from './localReplacement';
 
 const store = new IndexedDBFallbackFileStore();
 const req = { fileName: 'a.txt', relativePath: 'local/a.txt', opfsKey: 'a' };
@@ -66,7 +66,7 @@ it('rejects a newer synchronized preference arriving before publication', async 
   const first = await ingestFromOpfs(req, store);
   if (first.kind !== 'book') throw Error('Expected book');
   const original = first.metadata;
-  const stage = await beginTextReplacement(req, store, original);
+  const stage = await beginLocalReplacement(req, store, original, original);
   try {
     await putPersistedProgressIndex([
       {

@@ -2,7 +2,7 @@ import { parserPrompts } from './core/prompts';
 import { usesDedicatedWorker } from './core/formats';
 import { getPlatform } from '@/platform';
 import { CacheManager } from '@/storage/cacheManager';
-import { loadDeviceSettings } from '@/storage/settingsStore';
+import { importStoredSource, releaseUnownedSource } from './import/localSource';
 import { getPersistedProgressIndex } from '@/storage/db';
 import { findProgressTextEncoding } from '@/sync/bookIdentity';
 import { getCloudSyncEngine } from '@/sync/currentEngine';
@@ -106,15 +106,6 @@ function dispatch<K extends keyof ParserJobs>(
   });
 }
 
-function ownsPromptSource(payload: ParserJobs['ingest']['payload']) {
-  return (
-    !payload.stageHash &&
-    !payload.encodingAction &&
-    payload.archiveEntryIndex === undefined &&
-    !payload.archiveInnerPath
-  );
-}
-
 async function runWorkerIngest(
   payload: ParserJobs['ingest']['payload'],
   onProgress?: (progress: ParseProgress) => void,
@@ -162,7 +153,7 @@ async function runWorkerIngest(
   }
   try {
     const transfer = channel ? [channel.port2] : [];
-    const cancellation = payload.stageHash ? signal : undefined;
+    const cancellation = signal;
     if (worker)
       return await dispatch(worker, 'ingest', payload, {
         onProgress,
@@ -172,11 +163,6 @@ async function runWorkerIngest(
     const { ingestFromOpfs } = await import('./ingestService');
     return await ingestFromOpfs({ ...payload, onProgress, signal: cancellation });
   } catch (error) {
-    if (promptError && ownsPromptSource(payload)) {
-      await getPlatform()
-        .fileStore.deleteFile(payload.opfsKey)
-        .catch(() => {});
-    }
     throw promptError ?? error;
   } finally {
     channel?.port1.close();
@@ -262,44 +248,38 @@ export async function importBookStream(options: {
   const cache = new CacheManager(platform.fileStore);
   void cache.ensurePersistentStorage();
 
-  const baseHash = await computePathHash(options.relativePath);
-  let opfsKey = `raw_${baseHash}_${options.fileName}`;
-  // Keep the previous bytes intact until the user accepts the encoding.
-  if (/\.(txt|zip)$/i.test(options.fileName) && (await platform.fileStore.exists(opfsKey))) {
-    opfsKey = `raw_${baseHash}_${Date.now()}_${options.fileName}`;
-  }
-
-  await cache.runWithQuotaRecovery(async () => {
+  const opfsKey = 'raw_local_' + crypto.randomUUID() + '_' + options.fileName;
+  try {
+    options.signal?.throwIfAborted();
+    // A consumed stream cannot be retried. Only retry parsing the completed file.
     await platform.fileStore.writeFromStream(opfsKey, options.stream, (written) => {
+      options.signal?.throwIfAborted();
       if (options.totalSizeHint && options.totalSizeHint > 0) {
         const pct = Math.min(20, Math.round((written / options.totalSizeHint) * 20));
         options.onProgress?.({ stage: 'reading', percent: pct });
       }
     });
-  });
-
-  const result = await cache.runWithQuotaRecovery(() =>
-    runWorkerIngest(
-      {
-        opfsKey,
-        relativePath: options.relativePath,
-        fileName: options.fileName,
-        zipCodepage: options.zipCodepage,
-        archiveEntryIndex: options.archiveEntryIndex,
-      },
-      (prog) => {
-        const scaled = 20 + Math.round(prog.percent * 0.8);
-        options.onProgress?.({ stage: prog.stage, percent: Math.min(100, scaled) });
-      },
-      true,
-      options.signal
-    )
-  );
-
-  if (result.kind === 'book') {
-    await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, result.metadata.pathHash);
+    return await importStoredSource({ ...options, opfsKey }, () =>
+      runWorkerIngest(
+        {
+          opfsKey,
+          relativePath: options.relativePath,
+          fileName: options.fileName,
+          zipCodepage: options.zipCodepage,
+          archiveEntryIndex: options.archiveEntryIndex,
+        },
+        (prog) => {
+          const scaled = 20 + Math.round(prog.percent * 0.8);
+          options.onProgress?.({ stage: prog.stage, percent: Math.min(100, scaled) });
+        },
+        true,
+        options.signal
+      )
+    );
+  } catch (error) {
+    await releaseUnownedSource(opfsKey).catch(() => {});
+    throw error;
   }
-  return result;
 }
 
 /**
@@ -347,12 +327,12 @@ export async function importBookFromOpfsFile(options: {
       options.signal
     );
   if (options.staged) return ingest();
-  const result = await cache.runWithQuotaRecovery(ingest);
-
-  if (result.kind === 'book') {
-    await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, result.metadata.pathHash);
+  try {
+    return await importStoredSource(options, ingest);
+  } catch (error) {
+    await releaseUnownedSource(options.opfsKey).catch(() => {});
+    throw error;
   }
-  return result;
 }
 
 /**
@@ -368,8 +348,7 @@ export async function importArchiveEntryFromOpfs(options: {
   archiveEntryIndex: number;
   onProgress?: (progress: ParseProgress) => void;
 }): Promise<IngestResult> {
-  const cache = new CacheManager(getPlatform().fileStore);
-  const result = await cache.runWithQuotaRecovery(() =>
+  return importStoredSource(options, () =>
     runWorkerIngest(
       {
         opfsKey: options.opfsKey,
@@ -384,10 +363,6 @@ export async function importArchiveEntryFromOpfs(options: {
       options.signal
     )
   );
-  if (result.kind === 'book') {
-    await cache.enforceSoftLimit(loadDeviceSettings().cacheLimitPreset, result.metadata.pathHash);
-  }
-  return result;
 }
 
 /**
@@ -458,6 +433,12 @@ async function reparseCachedBook(
 
   const result = await runWorkerIngest(
     {
+      expectedEdition: {
+        pathHash: meta.pathHash,
+        opfsKey: meta.opfsKey,
+        parserVersion: meta.parserVersion,
+        cacheGeneration: meta.cacheGeneration,
+      },
       opfsKey: meta.opfsKey,
       relativePath: archiveBasePath,
       fileName,

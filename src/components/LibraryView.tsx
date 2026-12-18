@@ -1,3 +1,4 @@
+import { useArchiveChoice } from './archive/useArchiveChoice';
 import { bookAccept, formats, inferBookFormatFromFileName } from '@/parsers/core/formats';
 import { Fragment, type ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -473,24 +474,19 @@ export function LibraryView({
   const [isSyncingDrawer, setIsSyncingDrawer] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const [archiveChoice, setArchiveChoice] = useState<{
-    opfsKey: string;
-    archivePath: string;
-    archiveName: string;
-    entries: ZipBookEntry[];
-    cacheOnly?: boolean;
-    pinAfterCache?: boolean;
-    linkSource?: (member: BookMetadata) => Promise<BookMetadata>;
-  } | null>(null);
+  const [archiveChoice, setArchiveChoice] = useArchiveChoice();
 
-  const resetOpen = useCallback((keepArchive: boolean) => {
-    activeOpen.current?.controller.abort();
-    activeOpen.current = null;
-    pickerRef.current = null;
-    setBusyLabel(null);
-    setUncachedPromptState(null);
-    if (!keepArchive) setArchiveChoice(null);
-  }, []);
+  const resetOpen = useCallback(
+    (keepArchive: boolean) => {
+      activeOpen.current?.controller.abort();
+      activeOpen.current = null;
+      pickerRef.current = null;
+      setBusyLabel(null);
+      setUncachedPromptState(null);
+      if (!keepArchive) setArchiveChoice(null);
+    },
+    [setArchiveChoice]
+  );
   const cancelOpen = useCallback(() => resetOpen(false), [resetOpen]);
 
   const beginOpen = (keepArchive = false): OpenIntent => {

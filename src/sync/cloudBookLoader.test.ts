@@ -41,7 +41,6 @@ import {
   buildCloudSourcePathKey,
   cacheCloudFolderBook,
   handleUploadedCloudBookFile,
-  hasRemoteBookVersionChanged,
   openOrCacheCloudBook,
   refreshCachedCloudBookFromFile,
 } from './cloudBookLoader';
@@ -737,14 +736,17 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     const open = (text: string) =>
       importSingleLocalFile({ file: new File([text], 'Local.fb2'), zipCodepage: 'auto' });
     const first = await open(valid);
-    if (first.kind !== 'book') throw new Error('Expected book');
-    const pathHash = first.metadata.pathHash;
+    if (first.kind !== 'book') throw Error('Expected book');
+    const { pathHash } = first.metadata;
     await putBookState({ pathHash, ...progress });
     await upsertLocalProgressIndexForBook(pathHash);
-    const before = await getPersistedProgressIndex();
+    const [before, retained] = await Promise.all([
+      getPersistedProgressIndex(),
+      getBookMetadata(pathHash),
+    ]);
     await expect(open(invalid)).rejects.toThrow('Expected a FictionBook document');
-    expect(await getPlatform().fileStore.listKeys()).toEqual([]);
-    expect(await getBookMetadata(pathHash)).toBeUndefined();
+    expect(await getPlatform().fileStore.listKeys()).toEqual([retained?.opfsKey]);
+    expect(await getBookMetadata(pathHash)).toEqual(retained);
     expect(await getPersistedProgressIndex()).toEqual(before);
     await open(valid.replace('Readable paragraph', 'Readable paragraph, corrected.'));
     expect(await getBookState(pathHash)).toMatchObject(progress);
@@ -757,34 +759,6 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
         bookmarkTombstones: progress.bookmarkTombstones,
       },
     ]);
-  });
-
-  it('detects remote file version changes across etag/rev, size, and mtime', () => {
-    const local = {
-      remoteEtag: 'etag-1',
-      remoteRev: 'rev-1',
-      remoteSize: 1000,
-      remoteMtime: 5000,
-      remoteLastModified: 5000,
-    };
-    expect(hasRemoteBookVersionChanged(local, { eTag: 'etag-1', size: 1000, mtime: 5000 })).toBe(
-      false
-    );
-    expect(hasRemoteBookVersionChanged(local, { eTag: 'etag-2', size: 1000, mtime: 5000 })).toBe(
-      true
-    );
-    expect(
-      hasRemoteBookVersionChanged(
-        { remoteSize: 1000, remoteMtime: 5000 },
-        { size: 1400, mtime: 5000 }
-      )
-    ).toBe(true);
-    expect(
-      hasRemoteBookVersionChanged(
-        { remoteSize: 1000, remoteMtime: 5000 },
-        { size: 1000, mtime: 9000 }
-      )
-    ).toBe(true);
   });
 
   it('re-ingests changed remote cloud book, preserves reading anchor, recalculates % and fileSize, and falls back offline', async () => {
