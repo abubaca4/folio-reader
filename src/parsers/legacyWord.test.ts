@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { persistedOutput } from './tests/output';
 import { describe, expect, it } from 'vitest';
 import { getAsset, getBookChapters } from '@/storage/db';
 import { DocParser } from './docParser';
@@ -93,6 +94,23 @@ function syntheticDoc(): Blob {
 describe('legacy Word formats', () => {
   it('reads compressed and Unicode DOC pieces and excludes the other document stories', async () => {
     const book = await new DocParser().ingest(context(syntheticDoc(), 'Synthetic.DOC'));
+    expect(await persistedOutput(book)).toMatchInlineSnapshot(`
+      {
+        "blocks": [
+          2,
+        ],
+        "chapterCount": 1,
+        "chapterIds": [
+          "doc-0",
+        ],
+        "chapterWeights": [
+          18,
+        ],
+        "format": "doc",
+        "navigation": [],
+        "totalChars": 18,
+      }
+    `);
     const chapters = await getBookChapters(book.pathHash);
     expect(book).toMatchObject({ format: 'doc', title: 'Synthetic', chapterCount: 1, toc: [] });
     expect(chapters[0]?.html).toBe(
@@ -103,6 +121,28 @@ describe('legacy Word formats', () => {
   it('reads RTF codepages and Unicode, supports styled headings and skips non-body destinations', async () => {
     const rtf = String.raw`{\rtf1\ansi\ansicpg1251{\stylesheet{\s1\outlinelevel0\b Heading;}}{\info{\title \'c3\'eb\'e0\'e2\'e0}{\author Author}}{\header Ignored}\pard\s1 \'c3\'eb\'e0\'e2\'e0\par\pard\plain \uc2\u1046?? {\i italic} \{<&>\} {\field{\*\fldinst OMIT}{\fldrslt Visible}} {\upr{alternative}{\*\ud Unicode}}\par}`;
     const book = await new RtfParser().ingest(context(new Blob([rtf]), 'Synthetic.RTF'));
+    expect(await persistedOutput(book)).toMatchInlineSnapshot(`
+      {
+        "blocks": [
+          2,
+        ],
+        "chapterCount": 1,
+        "chapterIds": [
+          "rtf-0",
+        ],
+        "chapterWeights": [
+          35,
+        ],
+        "format": "rtf",
+        "navigation": [
+          [
+            "rtf-heading-0",
+            0,
+          ],
+        ],
+        "totalChars": 35,
+      }
+    `);
     const [chapter] = await getBookChapters(book.pathHash);
     expect(book).toMatchObject({
       format: 'rtf',

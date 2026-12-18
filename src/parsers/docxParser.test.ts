@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { persistedOutput } from './tests/output';
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { describe, expect, it } from 'vitest';
 import { getAsset, getBookChapters, getBookMetadata } from '@/storage/db';
@@ -75,6 +76,41 @@ describe('DOCX ingestion', () => {
       <w:style w:styleId="entry-2"><w:name w:val="toc 2"/></w:style></w:styles>`;
     const blob = await docx(body, { 'word/styles.xml': styles });
     const book = await importDocx(blob, 'word-toc.docx');
+    expect(await persistedOutput(book)).toMatchInlineSnapshot(`
+      {
+        "blocks": [
+          4,
+          2,
+          2,
+          1,
+        ],
+        "chapterCount": 4,
+        "chapterIds": [
+          "docx-0",
+          "docx-1",
+          "docx-2",
+          "docx-3",
+        ],
+        "chapterWeights": [
+          49,
+          17,
+          29,
+          10,
+        ],
+        "format": "docx",
+        "navigation": [
+          [
+            "docx-bookmark-0",
+            1,
+          ],
+          [
+            "docx-bookmark-2",
+            3,
+          ],
+        ],
+        "totalChars": 105,
+      }
+    `);
     expect(book.toc).toMatchObject([
       {
         title: 'Part one',

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import 'fake-indexeddb/auto';
+import { persistedOutput } from './tests/output';
 import { BlobReader, BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -209,6 +210,38 @@ describe('parsers & archive pipeline', () => {
 
     const meta = result.metadata;
     expect(meta.title).toBe('Starlight Test');
+    expect(await persistedOutput(meta)).toMatchInlineSnapshot(`
+      {
+        "blocks": [
+          5,
+          3,
+          2,
+        ],
+        "chapterCount": 3,
+        "chapterIds": [
+          "front-matter",
+          "ch-1",
+          "ch-2",
+        ],
+        "chapterWeights": [
+          54,
+          66,
+          31,
+        ],
+        "format": "fb2",
+        "navigation": [
+          [
+            "toc-0",
+            0,
+          ],
+          [
+            "toc-3",
+            1,
+          ],
+        ],
+        "totalChars": 151,
+      }
+    `);
     expect(meta.authors).toEqual(['Jane Doe']);
     expect(meta.series).toBe('Chronicles');
     expect(meta.seriesNumber).toBe('1');
@@ -260,6 +293,32 @@ describe('parsers & archive pipeline', () => {
     if (result.kind !== 'book') return;
     const meta = result.metadata;
     expect(meta.title).toBe('Lazy EPUB');
+    expect(await persistedOutput(meta)).toMatchInlineSnapshot(`
+      {
+        "blocks": [],
+        "chapterCount": 2,
+        "chapterIds": [
+          "OEBPS/text/ch1.xhtml",
+          "OEBPS/text/ch2.xhtml",
+        ],
+        "chapterWeights": [
+          400,
+          400,
+        ],
+        "format": "epub",
+        "navigation": [
+          [
+            "epub-toc-0",
+            0,
+          ],
+          [
+            "epub-toc-1",
+            1,
+          ],
+        ],
+        "totalChars": 800,
+      }
+    `);
     expect(meta.authors).toEqual(['Alice Writer']);
     expect(meta.chapterCount).toBe(2);
     expect(meta.toc.map((t) => t.title)).toEqual(['First Chapter', 'Second Chapter']);

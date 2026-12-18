@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { persistedOutput } from './tests/output';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -178,6 +179,23 @@ describe('TXT parsing', () => {
     const parser = await parserRegistry.findOrLoadForFileName('Literal.TXT');
     expect(parser?.format).toBe('txt');
     const book = await parser!.ingest(parseContext(new FragmentedBlob([bytes]), 'Literal.TXT'));
+    expect(await persistedOutput(book)).toMatchInlineSnapshot(`
+      {
+        "blocks": [
+          1,
+        ],
+        "chapterCount": 1,
+        "chapterIds": [
+          "txt-0",
+        ],
+        "chapterWeights": [
+          24,
+        ],
+        "format": "txt",
+        "navigation": [],
+        "totalChars": 24,
+      }
+    `);
     expect(book).toMatchObject({ title: 'Literal', format: 'txt', textEncoding: 'utf-8', toc: [] });
     const saved = await getBookMetadata(book.pathHash);
     expect(saved).toEqual(book);
