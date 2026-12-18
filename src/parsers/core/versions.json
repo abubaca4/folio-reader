@@ -1,0 +1,98 @@
+[
+  {
+    "id": "base",
+    "counter": 5,
+    "uses": [],
+    "format": false
+  },
+  {
+    "id": "html",
+    "counter": 0,
+    "uses": ["base"],
+    "format": false
+  },
+  {
+    "id": "xml",
+    "counter": 0,
+    "uses": ["html"],
+    "format": false
+  },
+  {
+    "id": "xmlProlog",
+    "counter": 0,
+    "uses": ["xml"],
+    "format": false
+  },
+  {
+    "id": "language",
+    "counter": 0,
+    "uses": ["xml"],
+    "format": false
+  },
+  {
+    "id": "xmlPackage",
+    "counter": 0,
+    "uses": ["xml"],
+    "format": false
+  },
+  {
+    "id": "legacyWord",
+    "counter": 0,
+    "uses": ["html"],
+    "format": false
+  },
+  {
+    "id": "fixedPage",
+    "counter": 0,
+    "uses": ["base"],
+    "format": false
+  },
+  {
+    "id": "fb2",
+    "counter": 0,
+    "uses": ["xmlProlog", "language"],
+    "format": true
+  },
+  {
+    "id": "epub",
+    "counter": 0,
+    "uses": ["xmlPackage", "language"],
+    "format": true
+  },
+  {
+    "id": "docx",
+    "counter": 0,
+    "uses": ["xmlPackage", "xmlProlog"],
+    "format": true
+  },
+  {
+    "id": "txt",
+    "counter": 0,
+    "uses": ["html"],
+    "format": true
+  },
+  {
+    "id": "doc",
+    "counter": 0,
+    "uses": ["legacyWord"],
+    "format": true
+  },
+  {
+    "id": "rtf",
+    "counter": 0,
+    "uses": ["legacyWord"],
+    "format": true
+  },
+  {
+    "id": "pdf",
+    "counter": 0,
+    "uses": ["fixedPage"],
+    "format": true
+  },
+  {
+    "id": "djvu",
+    "counter": 1,
+    "uses": ["fixedPage"],
+    "format": true
+  }
+]

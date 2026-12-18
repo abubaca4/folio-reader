@@ -116,6 +116,23 @@ a load and can retry after failure.
   On parse failure, report the error and discard invalid content. Protect other
   archive members and preserve prior reading state for a corrected file.
 
+### Planned parser version cutover
+
+The [counter graph](../src/parsers/core/versions.json) defines the target
+versions. During the staged migration the live writer above still uses 5
+until replacement transactions and the DjVu upgrade are ready. The lightweight
+[resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
+format, even when multiple shared mechanisms use the same ancestor. For example,
+EPUB uses XML through both language handling and XML package processing.
+The base is 5 and the DjVu counter adds 1.
+
+Raise the narrowest counter whose saved output changes. Use the base for
+all formats, a shared counter for a family or composed mechanism, and the
+format counter for an individual change. Never reset a descendant. Leave
+counters unchanged for output-preserving refactors. Keep IDs stable. Add new
+shared nodes at zero and link their consumers. Update the independent expected
+totals and affected format sets in [version tests](../src/parsers/tests/versions.test.ts).
+
 ## Restoring a position
 
 Use [the anchor helpers](../src/reader/anchor.ts) across modes and layout
