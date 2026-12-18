@@ -36,11 +36,7 @@ import {
   matchRemoteEntryProgress,
   type ProgressIndexEntry,
 } from './bookIdentity';
-import {
-  recalculateBookStateAfterReplace,
-  readReplacementChapters,
-  upsertLocalProgressIndexForBook,
-} from './localHistory';
+import { prepareReplacementState, upsertLocalProgressIndexForBook } from './localHistory';
 import {
   blobToReadableStream,
   downloadCloudFileResumable,
@@ -202,13 +198,7 @@ export async function cacheCloudFolderBook(
     // Keep existing reading state associated with the new edition after replacement.
     if (existing) {
       const state = await getBookState(updated.pathHash);
-      const next = recalculateBookStateAfterReplace(
-        existing,
-        updated,
-        state,
-        now,
-        await readReplacementChapters(updated, state)
-      );
+      const next = await prepareReplacementState(existing, updated, state, now);
       if (next) await putBookState(next);
     } else if (matched) {
       const { anchor, bookmarks, bookmarkTombstones, perBookOverrides } = matched;
@@ -480,12 +470,11 @@ export async function refreshCachedCloudBookFromFile(params: {
         }
       : undefined);
 
-  const updatedState = recalculateBookStateAfterReplace(
+  const updatedState = await prepareReplacementState(
     existingMeta,
     updatedMeta,
     prevState,
-    Date.now(),
-    await readReplacementChapters(updatedMeta, prevState)
+    Date.now()
   );
   if (updatedState) {
     await putBookState(updatedState);
@@ -782,12 +771,11 @@ export async function openOrCacheCloudBook(
     }
 
     const currentState = await getBookState(updatedMeta.pathHash);
-    const updatedState = recalculateBookStateAfterReplace(
+    const updatedState = await prepareReplacementState(
       latestMeta,
       updatedMeta,
       currentState,
-      Date.now(),
-      await readReplacementChapters(updatedMeta, currentState)
+      Date.now()
     );
     if (updatedState) await putBookState(updatedState);
     await upsertLocalProgressIndexForBook(updatedMeta, updatedState).catch(() => {});

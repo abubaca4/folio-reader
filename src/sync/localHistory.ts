@@ -1,9 +1,13 @@
 import { getPlatform } from '@/platform';
-import { buildChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
+import {
+  extractBlocksFromChapterHtml,
+  resolveAnchorPositionInChapterHtml,
+} from './replacement/context';
+export { recalculateBookStateAfterReplace, prepareReplacementState } from './replacement/positions';
 import { ensureCoverThumbnailForBook } from '@/storage/coverThumbnails';
-import { getBookMetadata, getBookChapters, getChapter, getFolioDB } from '@/storage/db';
+import { getBookMetadata, getChapter, getFolioDB } from '@/storage/db';
 import { formatSourceUri, parseSourceUri, stripLocalCloudCachePrefix } from '@/storage/providers';
-import type { BookMetadata, BookStateRecord, ChapterRecord, ReadingAnchor } from '@/types/book';
+import type { BookMetadata, BookStateRecord, ReadingAnchor } from '@/types/book';
 import {
   computeSampledContentHash,
   matchBookIdentity,
@@ -42,155 +46,6 @@ export async function editLocalHistory(
 
 const progressIndexListeners = new Set<(entries: ProgressIndexEntry[]) => void>();
 
-interface ExtractedHtmlBlock {
-  blockIndex: number;
-  text: string;
-  startChar: number;
-}
-
-function normalizeAnchorWs(str: string): string {
-  return str.replace(/\s+/g, ' ');
-}
-
-function verifyHtmlBlockContext(text: string, offset: number, anchor: ReadingAnchor): boolean {
-  const beforeLen = anchor.contextBefore.length;
-  const afterLen = anchor.contextAfter.length;
-  if (beforeLen === 0 && afterLen === 0) {
-    return offset <= text.length;
-  }
-  const actualBefore = text.slice(Math.max(0, offset - beforeLen), offset);
-  const actualAfter = text.slice(offset, Math.min(text.length, offset + afterLen));
-  const beforeOk =
-    beforeLen === 0 || normalizeAnchorWs(actualBefore) === normalizeAnchorWs(anchor.contextBefore);
-  const afterOk =
-    afterLen === 0 || normalizeAnchorWs(actualAfter) === normalizeAnchorWs(anchor.contextAfter);
-  return beforeOk && afterOk;
-}
-
-function extractBlocksFromChapterHtml(html: string): {
-  blocks: ExtractedHtmlBlock[];
-  totalChars: number;
-} {
-  const blocks: ExtractedHtmlBlock[] = [];
-  let cursor = 0;
-
-  if (typeof DOMParser !== 'undefined') {
-    try {
-      const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
-      const els = doc.querySelectorAll('[data-block]');
-      if (els.length > 0) {
-        els.forEach((el, fallbackIdx) => {
-          const text = el.textContent ?? '';
-          const idxRaw = el.getAttribute('data-block');
-          const blockIndex = idxRaw !== null ? Number.parseInt(idxRaw, 10) : fallbackIdx;
-          blocks.push({
-            blockIndex: Number.isFinite(blockIndex) ? blockIndex : fallbackIdx,
-            text,
-            startChar: cursor,
-          });
-          cursor += text.length;
-        });
-        return { blocks, totalChars: cursor };
-      }
-    } catch {
-      // Fall through to regex/plain-text fallback cleanly.
-    }
-  }
-
-  const blockRe = /data-block=["'](\d+)["'][^>]*>([\s\S]*?)<\/[a-z0-9-]+>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = blockRe.exec(html)) !== null) {
-    const blockIndex = Number.parseInt(m[1]!, 10) || blocks.length;
-    const text = m[2]!.replace(/<[^>]+>/g, '');
-    blocks.push({ blockIndex, text, startChar: cursor });
-    cursor += text.length;
-  }
-  if (blocks.length === 0 && html) {
-    const plain = html.replace(/<[^>]+>/g, '');
-    blocks.push({ blockIndex: 0, text: plain, startChar: 0 });
-    cursor = plain.length;
-  }
-  return { blocks, totalChars: cursor };
-}
-
-function resolveAnchorPositionInChapterHtml(
-  chapterHtml: string,
-  anchor: ReadingAnchor,
-  requireFullContext = false
-): {
-  blockIndex: number;
-  charOffset: number;
-  charPosInChapter: number;
-  totalChapterChars: number;
-  matchedByContext: boolean;
-} | null {
-  const { blocks, totalChars } = extractBlocksFromChapterHtml(chapterHtml);
-  if (blocks.length === 0) return null;
-
-  const exactBlock = blocks.find((b) => b.blockIndex === anchor.blockIndex);
-  if (exactBlock) {
-    const clamped = Math.max(0, Math.min(exactBlock.text.length, anchor.charOffset));
-    if (verifyHtmlBlockContext(exactBlock.text, clamped, anchor)) {
-      return {
-        blockIndex: exactBlock.blockIndex,
-        charOffset: clamped,
-        charPosInChapter: exactBlock.startChar + clamped,
-        totalChapterChars: totalChars,
-        matchedByContext: anchor.contextBefore.length > 0 || anchor.contextAfter.length > 0,
-      };
-    }
-  }
-
-  const combinedNeedle = `${anchor.contextBefore}${anchor.contextAfter}`;
-  if (combinedNeedle.length >= 4) {
-    for (const block of blocks) {
-      const idx = block.text.indexOf(combinedNeedle);
-      if (idx >= 0) {
-        const offset = idx + anchor.contextBefore.length;
-        return {
-          blockIndex: block.blockIndex,
-          charOffset: offset,
-          charPosInChapter: block.startChar + offset,
-          totalChapterChars: totalChars,
-          matchedByContext: true,
-        };
-      }
-    }
-    if (requireFullContext) return null;
-    const probeAfter = anchor.contextAfter.trim();
-    const probeBefore = anchor.contextBefore.trim();
-    for (const block of blocks) {
-      if (probeAfter.length >= 4) {
-        const idx = block.text.indexOf(probeAfter);
-        if (idx >= 0) {
-          return {
-            blockIndex: block.blockIndex,
-            charOffset: idx,
-            charPosInChapter: block.startChar + idx,
-            totalChapterChars: totalChars,
-            matchedByContext: true,
-          };
-        }
-      }
-      if (probeBefore.length >= 4) {
-        const idx = block.text.indexOf(probeBefore);
-        if (idx >= 0) {
-          const offset = idx + probeBefore.length;
-          return {
-            blockIndex: block.blockIndex,
-            charOffset: offset,
-            charPosInChapter: block.startChar + offset,
-            totalChapterChars: totalChars,
-            matchedByContext: true,
-          };
-        }
-      }
-    }
-  }
-
-  return null;
-}
-
 /** A positional section id or a partial phrase alone cannot establish book identity. */
 export async function findEditionAnchor(book: BookMetadata, anchor?: ReadingAnchor) {
   if (!anchor || (anchor.contextBefore + anchor.contextAfter).trim().length < 8) return;
@@ -202,7 +57,11 @@ export async function findEditionAnchor(book: BookMetadata, anchor?: ReadingAnch
     const index = i < 0 ? first : i;
     if (index < 0 || index >= book.chapterCount) continue;
     const chapter = await getChapter(book.pathHash, index);
-    if (chapter && resolveAnchorPositionInChapterHtml(chapter.html, anchor, true)?.matchedByContext)
+    if (
+      chapter &&
+      resolveAnchorPositionInChapterHtml(extractBlocksFromChapterHtml(chapter.html), anchor, true)
+        ?.matchedByContext
+    )
       return chapter;
   }
 }
@@ -243,157 +102,6 @@ export async function isNewerBookEdition(
     later &&
     !!(previous.remoteMtime || previous.remoteLastModified)
   );
-}
-
-export async function readReplacementChapters(
-  book: BookMetadata,
-  state?: BookStateRecord
-): Promise<ChapterRecord[]> {
-  const anchor = state?.anchor;
-  if (!anchor || (state.positionContentHash && state.positionContentHash === book.contentHash))
-    return [];
-  if (book.format !== 'txt') return getBookChapters(book.pathHash).catch(() => []);
-  // TXT ids are positional. Only the segment containing the anchor is needed.
-  const segment = await getChapter(book.pathHash, anchor.chapterIndex).catch(() => undefined);
-  return segment ? [segment] : [];
-}
-
-export function recalculateBookStateAfterReplace(
-  prevMeta: BookMetadata,
-  updatedMeta: BookMetadata,
-  savedState: BookStateRecord | undefined,
-  nowMs = Date.now(),
-  chapters?: readonly ChapterRecord[]
-): BookStateRecord | undefined {
-  if (!savedState) return undefined;
-  if (savedState.positionContentHash) {
-    const { positionContentHash, ...position } = savedState;
-    if (positionContentHash === updatedMeta.contentHash) return position;
-    savedState = position;
-  }
-  const prevMetrics = buildChapterMetrics(prevMeta);
-  const newMetrics = buildChapterMetrics(updatedMeta);
-
-  if (savedState.anchor) {
-    const anchor = savedState.anchor;
-    const updatedIds = updatedMeta.chapterIds ?? updatedMeta.spineHrefs;
-    let resolvedCh = -1;
-    let chapterFound = false;
-
-    if (anchor.chapterId && updatedIds && updatedIds.length > 0) {
-      const exactIdx = updatedIds.indexOf(anchor.chapterId);
-      if (exactIdx >= 0 && exactIdx < newMetrics.chapterCount) {
-        resolvedCh = exactIdx;
-        chapterFound = true;
-      } else {
-        const lowerTarget = anchor.chapterId.toLowerCase();
-        const ciIdx = updatedIds.findIndex((id) => id.toLowerCase() === lowerTarget);
-        if (ciIdx >= 0 && ciIdx < newMetrics.chapterCount) {
-          resolvedCh = ciIdx;
-          chapterFound = true;
-        }
-      }
-    }
-
-    // A generated id such as sec-3 may now name a different chapter. Prefer the
-    // whole saved phrase to a partial hit in an earlier or recycled section.
-    let matchedHtmlPos: ReturnType<typeof resolveAnchorPositionInChapterHtml> = null;
-    if (chapters && (anchor.contextBefore + anchor.contextAfter).trim().length >= 8) {
-      const preferred = chapters.find((ch) => ch.chapterIndex === resolvedCh);
-      for (const ch of preferred
-        ? [preferred, ...chapters.filter((ch) => ch !== preferred)]
-        : chapters) {
-        const hit = resolveAnchorPositionInChapterHtml(ch.html, anchor, true);
-        if (!hit?.matchedByContext) continue;
-        resolvedCh = ch.chapterIndex;
-        matchedHtmlPos = hit;
-        chapterFound = true;
-        break;
-      }
-    }
-    if (!chapterFound && chapters && chapters.length > 0) {
-      if (!anchor.chapterId || !updatedIds || updatedIds.length === 0) {
-        const candidateIdx = Math.round(anchor.chapterIndex);
-        if (candidateIdx >= 0 && candidateIdx < newMetrics.chapterCount) {
-          resolvedCh = candidateIdx;
-          chapterFound = true;
-        }
-      } else {
-        for (const ch of chapters) {
-          const hit = resolveAnchorPositionInChapterHtml(ch.html, anchor);
-          if (hit?.matchedByContext) {
-            resolvedCh = ch.chapterIndex;
-            matchedHtmlPos = hit;
-            chapterFound = true;
-            break;
-          }
-        }
-      }
-    } else if (!chapterFound && (!anchor.chapterId || !updatedIds || updatedIds.length === 0)) {
-      const candidateIdx = Math.round(anchor.chapterIndex);
-      if (candidateIdx >= 0 && candidateIdx < newMetrics.chapterCount) {
-        resolvedCh = candidateIdx;
-        chapterFound = true;
-      }
-    }
-
-    // Saved chapter is absent in the updated file -> preserve existing anchor & % without corrupting it!
-    if (!chapterFound || resolvedCh < 0) {
-      return savedState;
-    }
-
-    if (!matchedHtmlPos && chapters && chapters.length > 0) {
-      const chRec = chapters.find((c) => c.chapterIndex === resolvedCh);
-      if (chRec?.html) {
-        matchedHtmlPos = resolveAnchorPositionInChapterHtml(chRec.html, anchor);
-      }
-    }
-
-    const oldChIdx = Math.min(Math.max(0, anchor.chapterIndex), prevMetrics.chapterCount - 1);
-    const oldTargetChar =
-      (Math.max(0, Math.min(100, savedState.percent)) / 100) * prevMetrics.totalWeight;
-    const oldChStart = prevMetrics.cumulativeStarts[oldChIdx] ?? 0;
-    const approxOldOffsetInChapter = Math.max(0, oldTargetChar - oldChStart);
-    const newChWeight = newMetrics.weights[resolvedCh] ?? 1;
-
-    const clampedFrac =
-      matchedHtmlPos && matchedHtmlPos.totalChapterChars > 0
-        ? Math.max(
-            0,
-            Math.min(1, matchedHtmlPos.charPosInChapter / matchedHtmlPos.totalChapterChars)
-          )
-        : Math.max(0, Math.min(1, approxOldOffsetInChapter / Math.max(1, newChWeight)));
-
-    const newPercent = computeGlobalPercent(newMetrics, resolvedCh, clampedFrac);
-    const resolvedChapterId = updatedIds?.[resolvedCh] ?? anchor.chapterId;
-
-    return {
-      ...savedState,
-      percent: newPercent,
-      updatedAt: Math.max(savedState.updatedAt, nowMs),
-      anchor: {
-        ...anchor,
-        chapterId: resolvedChapterId,
-        chapterIndex: resolvedCh,
-        blockIndex: matchedHtmlPos?.blockIndex ?? anchor.blockIndex,
-        charOffset: matchedHtmlPos?.charOffset ?? anchor.charOffset,
-        globalPercent: newPercent,
-        updatedAt: nowMs,
-      },
-    };
-  }
-
-  const prevWeight = Math.max(1, prevMetrics.totalWeight);
-  const newWeight = Math.max(1, newMetrics.totalWeight);
-  const scaled = Math.max(
-    0,
-    Math.min(100, Math.round((((savedState.percent / 100) * prevWeight) / newWeight) * 10000) / 100)
-  );
-  return {
-    ...savedState,
-    percent: scaled,
-    updatedAt: Math.max(savedState.updatedAt, nowMs),
-  };
 }
 
 export function subscribeLocalProgressIndexUpdates(

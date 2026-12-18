@@ -156,6 +156,12 @@ the book percentage and a timestamp. A visual page number changes with layout.
    a partial match in a section whose ID was reused. If the chapter and
    its text are missing, preserve the original anchor for a later edition.
 
+[Replacement preparation](../src/sync/replacement/positions.ts) reads cached
+chapters one at a time, without loading missing EPUB bodies. TXT limits reads
+to referenced segments. Physical pages are clamped without opening the file.
+Moving a bookmark preserves its ID, creation time and annotation. An incoming
+position already tagged with the new content hash skips conversion.
+
 ## Temporary editions
 
 [Staging](../src/storage/replacement/stage.ts) starts with a private key before

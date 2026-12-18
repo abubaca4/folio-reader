@@ -326,7 +326,11 @@ function normalizeWs(str: string): string {
   return str.replace(/\s+/g, ' ');
 }
 
-function verifyContextAtOffset(text: string, offset: number, anchor: ReadingAnchor): boolean {
+export function verifyContextAtOffset(
+  text: string,
+  offset: number,
+  anchor: ReadingAnchor
+): boolean {
   const beforeLen = anchor.contextBefore.length;
   const afterLen = anchor.contextAfter.length;
   if (beforeLen === 0 && afterLen === 0) {

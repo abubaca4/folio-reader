@@ -67,7 +67,7 @@ import {
   isNewerBookEdition,
   getProviderTypeFromSourceId,
   recalculateBookStateAfterReplace,
-  readReplacementChapters,
+  prepareReplacementState,
   sortProgressIndexEntries,
   upsertLocalProgressIndexForBook,
 } from './localHistory';
@@ -2416,14 +2416,7 @@ export class CloudSyncEngine {
     }
 
     const savedState = await getBookState(updatedMeta.pathHash);
-    const parsedChapters = await readReplacementChapters(updatedMeta, savedState);
-    const updatedState = recalculateBookStateAfterReplace(
-      book,
-      updatedMeta,
-      savedState,
-      this.now(),
-      parsedChapters
-    );
+    const updatedState = await prepareReplacementState(book, updatedMeta, savedState, this.now());
     if (updatedState) {
       await putBookState(updatedState);
     }
