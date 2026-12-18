@@ -20,6 +20,8 @@ export default defineConfig({
     },
   },
   test: {
+    // Let happy-dom provide per-test storage without Node's file-backed globals.
+    execArgv: ['--no-experimental-webstorage'],
     environment: 'happy-dom',
     globals: true,
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],

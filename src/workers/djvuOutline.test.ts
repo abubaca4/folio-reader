@@ -61,6 +61,6 @@ it('keeps valid numeric links when optional directory names cannot be read', asy
 
 it('returns no contents for books with no NAVM and rejects oversized or truncated BZZ data', async () => {
   expect(await readDjvuOutline(bundled(null), 3)).toEqual([]);
-  expect(() => decodeBzz(Uint8Array.of(0, 0, 0))).toThrow();
-  expect(() => decodeBzz(bookmarks.subarray(0, 10))).toThrow();
+  expect(() => decodeBzz(Uint8Array.of(0, 0, 0))).toThrow(/BZZ/);
+  expect(() => decodeBzz(bookmarks.subarray(0, 10))).toThrow(/BZZ/);
 });

@@ -34,7 +34,7 @@ import {
   CacheManager,
   CloudStorageError,
   deleteCoverThumbnailForBook,
-  ensureCoverThumbnailForBook,
+  ensureCoverThumbnailFromBlob,
   formatCloudError,
   getAsset,
   getConnectionStore,
@@ -335,7 +335,7 @@ function BookCoverThumb({
           objectUrl = URL.createObjectURL(asset.blob);
           setUrl(objectUrl);
           // Lazily backfill persistent lossy thumbnail for books cached prior to 0.29.0.
-          void ensureCoverThumbnailForBook(book, resolvedBookId).catch(() => null);
+          void ensureCoverThumbnailFromBlob(resolvedBookId, asset.blob).catch(() => null);
           return;
         }
       }
@@ -900,6 +900,7 @@ export function LibraryView({
 
     return () => {
       cancelled = true;
+      // oxlint-disable-next-line react-hooks/exhaustive-deps -- Invalidate the latest request, including ones started after mount.
       ++refreshSeqRef.current;
       unsubGlobalSync();
       unsubEngineReady?.();
@@ -1332,6 +1333,7 @@ export function LibraryView({
       activeCloudSourceId
         ? (getConnectionStore().getBookSourceProvider(activeCloudSourceId) ?? null)
         : null,
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Registry changes invalidate the cached provider even for the same ID.
     [activeCloudSourceId, connState]
   );
 
@@ -1346,31 +1348,25 @@ export function LibraryView({
     return () => onCloudExitChange(null);
   }, [canExitCloud, closeCloudBrowser, onCloudExitChange]);
 
-  const handleOpenActiveCloudBook = useCallback(
-    (entry: CloudFileEntry) => {
-      if (activeCloudProvider) {
-        void openCloudEntry(beginOpen(), activeCloudProvider, entry);
-      }
-    },
-    [activeCloudProvider]
-  );
+  const handleOpenActiveCloudBook = (entry: CloudFileEntry) => {
+    if (activeCloudProvider) {
+      void openCloudEntry(beginOpen(), activeCloudProvider, entry);
+    }
+  };
 
-  const handleCacheOrPinActiveCloudBook = useCallback(
-    (entry: CloudFileEntry, cachedMeta?: BookMetadata) => {
-      const intent = beginOpen();
-      if (cachedMeta) {
-        void new CacheManager()
-          .setPinned(cachedMeta.pathHash, !cachedMeta.isPinned)
-          .then(refreshLibrary);
-      } else if (activeCloudProvider) {
-        void openCloudEntry(intent, activeCloudProvider, entry, {
-          cacheOnly: true,
-          pinAfterCache: false,
-        });
-      }
-    },
-    [activeCloudProvider, refreshLibrary]
-  );
+  const handleCacheOrPinActiveCloudBook = (entry: CloudFileEntry, cachedMeta?: BookMetadata) => {
+    const intent = beginOpen();
+    if (cachedMeta) {
+      void new CacheManager()
+        .setPinned(cachedMeta.pathHash, !cachedMeta.isPinned)
+        .then(refreshLibrary);
+    } else if (activeCloudProvider) {
+      void openCloudEntry(intent, activeCloudProvider, entry, {
+        cacheOnly: true,
+        pinAfterCache: false,
+      });
+    }
+  };
 
   const { pinnedHistoryCount, orderedHistoryItems } = useMemo(() => {
     const pinned: UnifiedHistoryItem[] = [];

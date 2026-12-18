@@ -340,7 +340,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
 
     await expect(
       importCustomFontFile(new File(['bad'], 'notes.txt', { type: 'text/plain' }))
-    ).rejects.toThrow();
+    ).rejects.toThrow('Unsupported font file: notes.txt');
 
     await deleteCustomAsset(savedFont.id);
     expect(await listCustomAssets('font')).toHaveLength(0);

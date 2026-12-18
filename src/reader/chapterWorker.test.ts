@@ -35,7 +35,7 @@ const book: BookMetadata = {
 };
 const store = new IndexedDBFallbackFileStore();
 const requests: WorkerInboundMessage[] = [];
-let port: EventTarget;
+let dispatchReply: (event: MessageEvent) => void;
 let receive: (event: { data: WorkerInboundMessage }) => Promise<void>;
 const scope = {
   location: globalThis.location,
@@ -43,13 +43,13 @@ const scope = {
     receive = handler;
   },
   postMessage(data: WorkerOutboundMessage) {
-    port.dispatchEvent(new MessageEvent('message', { data: structuredClone(data) }));
+    dispatchReply(new MessageEvent('message', { data: structuredClone(data) }));
   },
 };
 class WorkerPort extends EventTarget {
   constructor() {
     super();
-    port = this;
+    dispatchReply = (event) => this.dispatchEvent(event);
   }
   postMessage(data: WorkerInboundMessage) {
     requests.push(structuredClone(data));

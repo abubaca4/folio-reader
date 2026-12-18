@@ -374,7 +374,7 @@ function sanitizeSyncedSettings(
 
     tapZones: {
       ...DEFAULT_TAP_ZONES,
-      ...(raw.tapZones ?? {}),
+      ...raw.tapZones,
     },
     themeMode:
       raw.themeMode === 'light' || raw.themeMode === 'dark' || raw.themeMode === 'auto'
@@ -587,7 +587,7 @@ export function recordMetadataCatalogSourceFlag(
   saveSyncedSettings({
     ...current,
     metadataCatalogSources: {
-      ...(current.metadataCatalogSources ?? {}),
+      ...current.metadataCatalogSources,
       [sourceKey]: { enabled, updatedAt: ts },
     },
   });

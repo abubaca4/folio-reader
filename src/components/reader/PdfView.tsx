@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type {
   PDFDocumentProxy,
   PDFDocumentLoadingTask,
@@ -61,15 +61,18 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
         ? limits.widthZoom
         : Math.min(mode, limits.maxZoom);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const changeZoom = (factor: number, atPointer = false) => {
-    if (!atPointer) zoomPoint.current = null;
-    setMode((previous) =>
-      Math.max(
-        1,
-        Math.min(limits.maxZoom, (typeof previous === 'number' ? previous : zoom) * factor)
-      )
-    );
-  };
+  const changeZoom = useCallback(
+    (factor: number, atPointer = false) => {
+      if (!atPointer) zoomPoint.current = null;
+      setMode((previous) =>
+        Math.max(
+          1,
+          Math.min(limits.maxZoom, (typeof previous === 'number' ? previous : zoom) * factor)
+        )
+      );
+    },
+    [limits.maxZoom, zoom]
+  );
 
   useEffect(() => {
     let active = true;
@@ -123,7 +126,7 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
       djvu?.destroy();
       void task?.destroy().catch(() => {});
     };
-  }, [book.opfsKey, book.contentHash, book.pathHash]);
+  }, [book.opfsKey, book.contentHash, book.pathHash, book.format, book.fileName]);
 
   useLayoutEffect(() => {
     const el = viewport.current!;
@@ -195,7 +198,7 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
-  }, [index, book.chapterCount, onPage, zoom, limits]);
+  }, [index, book.chapterCount, onPage, changeZoom]);
 
   useLayoutEffect(() => {
     zoomPoint.current = null;

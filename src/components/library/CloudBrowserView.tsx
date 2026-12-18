@@ -551,7 +551,7 @@ export function CloudBrowserView({
         }
       }
     },
-    [sourceId, onDirectoryNavigate]
+    [onDirectoryNavigate]
   );
 
   useEffect(() => {

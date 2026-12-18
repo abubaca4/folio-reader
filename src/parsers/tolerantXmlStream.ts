@@ -45,6 +45,7 @@ const AUTO_CLOSE_P_BOUNDARIES = new Set([
   'th',
 ]);
 
+// oxlint-disable-next-line no-control-regex -- Remove controls forbidden in XML 1.0.
 const CONTROL_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F]/g;
 
 export function stripInvalidXmlControlChars(str: string): string {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { BackHistoryIcon, CloudIcon, DropboxIcon, WebDavServerIcon } from '@/components/icons';
 import { useI18n } from '@/i18n';
@@ -135,12 +135,12 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     };
   }, []);
 
-  const cancelPendingSwitch = () => {
+  const cancelPendingSwitch = useCallback(() => {
     setPendingSwitch(null);
     if (syncSelectRef.current) {
       syncSelectRef.current.value = connState.activeSyncSourceId ?? '';
     }
-  };
+  }, [connState.activeSyncSourceId]);
 
   useEffect(() => {
     if (!pendingSwitch && syncSelectRef.current) {
@@ -192,7 +192,16 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose, viewMode, pendingSwitch, syncActionBusy, oneDriveAuthBusy, disconnectTarget]);
+  }, [
+    open,
+    onClose,
+    viewMode,
+    pendingSwitch,
+    syncActionBusy,
+    oneDriveAuthBusy,
+    disconnectTarget,
+    cancelPendingSwitch,
+  ]);
 
   useEffect(() => {
     if (!open) return;

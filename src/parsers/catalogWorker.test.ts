@@ -12,7 +12,7 @@ import { sanitizeEpubXhtml } from './epubParser';
 
 // Exercise the real dispatcher with native structured cloning (including port transfer).
 const requests: WorkerInboundMessage[] = [];
-let client: EventTarget;
+let dispatchReply: (event: MessageEvent) => void;
 let receive: (event: { data: WorkerInboundMessage }) => Promise<void>;
 const scope = {
   location: new URL('http://localhost/reader/'),
@@ -20,13 +20,13 @@ const scope = {
     receive = handler;
   },
   postMessage(data: WorkerOutboundMessage) {
-    client.dispatchEvent(new MessageEvent('message', { data: structuredClone(data) }));
+    dispatchReply(new MessageEvent('message', { data: structuredClone(data) }));
   },
 };
 class WorkerPort extends EventTarget {
   constructor() {
     super();
-    client = this;
+    dispatchReply = (event) => this.dispatchEvent(event);
   }
   postMessage(msg: WorkerInboundMessage, transfer: Transferable[]) {
     const data = structuredClone(msg, { transfer });

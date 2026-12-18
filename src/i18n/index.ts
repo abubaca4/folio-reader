@@ -143,6 +143,6 @@ export function useI18n(): {
     locale: getEffectiveLocale(),
     preference: currentPreference,
     setPreference: setLanguagePreference,
-    t: (key, params) => t(key, params),
+    t,
   };
 }

@@ -1113,7 +1113,7 @@ export class ConnectionStore {
    */
   applyMetadataCatalogFlags(flags: Record<string, MetadataCatalogSourceFlag> | undefined): void {
     if (!flags) return;
-    for (const conn of [...this.getState().connections]) {
+    for (const conn of this.getState().connections) {
       const key = this.catalogSourceKeyForConnection(conn.sourceId);
       if (!key) continue;
       const entry = flags[key];

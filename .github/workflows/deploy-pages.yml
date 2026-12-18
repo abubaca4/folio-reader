@@ -7,12 +7,18 @@ on:
       - master
     paths:
       - 'src/**'
+      - 'scripts/**'
+      - '.gitattributes'
+      - '.gitignore'
+      - '.oxfmtrc.json'
+      - '.oxlintrc.json'
       - 'public/**'
       - 'index.html'
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.*'
-      - 'tsconfig.json'
+      - 'vitest.config.*'
+      - 'tsconfig*.json'
       - '.github/workflows/deploy-pages.yml'
   pull_request:
     branches:
@@ -41,7 +47,16 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --strict-allow-scripts --no-audit
+
+      - name: Audit runtime and development dependencies
+        run: npm run audit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
 
       - name: Typecheck
         run: npm run typecheck

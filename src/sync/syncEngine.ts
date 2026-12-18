@@ -1,4 +1,5 @@
 import { getLanguagePreference, type LanguagePreference, setLanguagePreference } from '@/i18n';
+import { getCloudSyncEngine, setCloudSyncEngine } from './currentEngine';
 import { stageBookReplacement } from './bookReplacement';
 import { createHistoryAccountResolver, historyArchiveMember } from './historySource';
 import { forgetPdfPassword } from '@/parsers/pdfPassword';
@@ -308,7 +309,7 @@ function mergeProgressEntry(
   const loser = takeRemote ? base : incoming;
   const mergedHashes =
     base.providerHashes || incoming.providerHashes
-      ? { ...(loser.providerHashes ?? {}), ...(winner.providerHashes ?? {}) }
+      ? { ...loser.providerHashes, ...winner.providerHashes }
       : undefined;
   return {
     ...loser,
@@ -2683,23 +2684,18 @@ export class CloudSyncEngine {
   }
 }
 
-let defaultSyncEngine: CloudSyncEngine | null = null;
+export { getCloudSyncEngine };
 const globalSyncUpdatedListeners = new Set<(event: SyncUpdatedEvent) => void>();
 const globalEngineReadyListeners = new Set<(engine: CloudSyncEngine) => void>();
 
 export function configureCloudSyncEngine(options: CloudSyncEngineOptions): CloudSyncEngine {
-  if (defaultSyncEngine) {
-    defaultSyncEngine.stopLifecycleListeners();
-  }
-  defaultSyncEngine = new CloudSyncEngine(options);
+  getCloudSyncEngine()?.stopLifecycleListeners();
+  const engine = new CloudSyncEngine(options);
+  setCloudSyncEngine(engine);
   for (const listener of globalEngineReadyListeners) {
-    listener(defaultSyncEngine);
+    listener(engine);
   }
-  return defaultSyncEngine;
-}
-
-export function getCloudSyncEngine(): CloudSyncEngine | null {
-  return defaultSyncEngine;
+  return engine;
 }
 
 export function subscribeSyncUpdated(listener: (event: SyncUpdatedEvent) => void): () => void {
@@ -2719,8 +2715,8 @@ export function subscribeSyncEngineConfigured(
 }
 
 export function resetCloudSyncEngineForTests(): void {
-  defaultSyncEngine?.stopLifecycleListeners();
-  defaultSyncEngine = null;
+  getCloudSyncEngine()?.stopLifecycleListeners();
+  setCloudSyncEngine(null);
   globalSyncUpdatedListeners.clear();
   globalEngineReadyListeners.clear();
 }

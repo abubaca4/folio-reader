@@ -7,7 +7,7 @@ import { act } from 'preact/test-utils';
 import * as cloudLoader from '@/sync/cloudBookLoader';
 import * as parserClient from '@/parsers/parserClient';
 import type { IngestResult } from '@/parsers';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getPlatform, setPlatformFileStore } from '@/platform';
 import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
 import {
@@ -245,6 +245,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   };
 
   beforeEach(async () => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    resetSavedCloudViewModeForTests();
     await clearFolioDBDataForTests();
     resetFolioDBForTests();
     resetConnectionStoreForTests();
@@ -3400,7 +3403,14 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
   });
 
+  // Background catalog requests must stay offline even with a real connection store.
+  function mockOfflineWebDav() {
+    const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Offline'));
+    onTestFinished(() => request.mockRestore());
+  }
+
   it('CloudBrowserView separates filename vs "By metadata" search mode and slices results incrementally at 60 items', async () => {
+    mockOfflineWebDav();
     const kv = new Map<string, string>();
     const store = new ConnectionStore({
       storage: {
@@ -3569,6 +3579,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   });
 
   it('CloudConnectionsModal persists WebDAV read-only setting and CloudBrowserView hides write controls when read-only', async () => {
+    mockOfflineWebDav();
     const kv = new Map<string, string>();
     const store = new ConnectionStore({
       storage: {
@@ -3676,6 +3687,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   });
 
   it('CloudBrowserView supports New Folder, Upload, Rename, Delete confirmation, and evicts nested dirCache/catalog entries', async () => {
+    mockOfflineWebDav();
     const kv = new Map<string, string>();
     const store = new ConnectionStore({
       storage: {

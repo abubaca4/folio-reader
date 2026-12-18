@@ -1,4 +1,5 @@
 import type { LocalFileStore } from '@/platform/types';
+import { importBookFromOpfsFile } from '@/parsers/parserClient';
 import { BookParseError } from '@/parsers/bookParseError';
 import {
   forgetPdfPassword,
@@ -69,7 +70,6 @@ export async function stageBookReplacement({
           reparse({ ...book, pathHash: stageHash, relativePath, opfsKey })
         );
       } else {
-        const { importBookFromOpfsFile } = await import('@/parsers/parserClient');
         const result = await recover(() =>
           importBookFromOpfsFile({
             opfsKey,

@@ -303,6 +303,7 @@ function* docBlocks(
       const text = charBytes === 1 ? ANSI.decode(bytes) : decodeUnicode(bytes);
       const { style, picture } = characterProperties(active);
       let start = 0;
+      // oxlint-disable-next-line no-control-regex -- DOC control codes delimit text runs.
       for (const match of text.matchAll(/[\u0000-\u0008\u000a-\u001f]/g)) {
         append(text.slice(start, match.index), style);
         start = match.index + 1;

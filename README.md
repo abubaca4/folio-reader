@@ -38,15 +38,40 @@ encoding, open **Book properties → Text encoding** in the library or reader.
 
 ## Development
 
+Use Node.js 26 with npm 11.21.3 or later to match the install policy.
+
 ```bash
-npm install
+npm ci --strict-allow-scripts --no-audit
 npm run dev         # Start Vite dev server
+npm run lint        # Oxlint, including hooks and Vitest assertions
+npm run format      # Apply Oxfmt in place
+npm run format:check # Verify formatting without writing
+npm run audit       # Check runtime and development dependencies online
 npm run typecheck   # Strict TypeScript check (app + Vite/node config)
 npm test            # Run Vitest unit tests under timeout watchdog
 npm run build       # Build relocatable static bundle + PWA assets to dist/
 npm run build:analyze # Emit a bundle treemap to dist/stats.html (gitignored)
 npm run gen:test-books # Generate synthetic large test books into test-books/ (gitignored)
 ```
+
+The [Pages workflow](.github/workflows/deploy-pages.yml) runs audit, lint,
+format verification, typecheck, watchdog tests and the production build on
+pull requests and before deployment. Oxlint and Oxfmt cover `src/` (including
+tests), `scripts/` and both Vite and Vitest configs. Oxfmt also formats CSS.
+Local books, credentials, build output and generated fixtures stay outside
+those paths. Lint warnings and obsolete suppression comments fail the check.
+The Preact rules check hook order and dependencies. React Compiler restrictions
+on refs and mutation are excluded. Tests can use inferred mock types and
+assertions specific to individual branches of a test matrix.
+
+CI runs the registry audit separately so any advisory, including low severity
+or dev-only findings, fails the build. Review updates and rerun the checks
+before merging. Avoid forced downgrades. The scoped `glob` and `css-what`
+overrides in [package.json](package.json) cover Workbox and the prerender
+selector parser. Recheck them when updating their parents and remove them
+once the upstream ranges resolve cleanly. Verify the precache and offline
+reload after Workbox changes. Review new install scripts with
+`npm install-scripts ls` before granting a version-specific approval.
 
 Drop real `.fb2` / `.epub` files into `test-books/` for local stress testing. The dev server exposes that folder at `__dev-test-books/` only outside production builds — the endpoint and the library picker entry are compiled out of production bundles, so deployed builds never request the manifest.
 

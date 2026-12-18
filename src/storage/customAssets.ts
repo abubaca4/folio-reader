@@ -77,6 +77,7 @@ export function sanitizeSfntMaxZones(data: ArrayBuffer | Uint8Array): ArrayBuffe
 export function sanitizeAssetIdSegment(fileName: string): string {
   const cleaned = fileName
     .trim()
+    // oxlint-disable-next-line no-control-regex -- Strip unsafe filename controls.
     .replace(/[\\/:*?"<>|\x00-\x1f\s]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^_+|_+$/g, '');

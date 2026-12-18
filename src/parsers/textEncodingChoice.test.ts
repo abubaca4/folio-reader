@@ -116,12 +116,10 @@ it('edits a cached TXT without changing raw bytes, follows bookmarks across segm
   expect(await computeSampledContentHash((await store.getFile(request.opfsKey))!)).toBe(
     first.metadata.contentHash
   );
-  const cancelled = expect(editTextEncoding(restored)).rejects.toMatchObject({
-    name: 'AbortError',
-  });
+  const cancelled = editTextEncoding(restored);
   await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeTruthy());
   document.querySelector<HTMLButtonElement>('dialog footer button')!.click();
-  await cancelled;
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
   expect(await getBookMetadata(pathHash)).toEqual(restored);
   expect(await store.exists(request.opfsKey)).toBe(true);
 });

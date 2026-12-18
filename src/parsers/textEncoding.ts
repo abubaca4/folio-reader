@@ -156,7 +156,7 @@ function decodeSample(encoding: string, sample: Uint8Array): string | undefined 
 }
 
 function scoringText(text: string): string {
-  const start = Math.max(0, text.search(/[^\x00-\x7f]/u) - 1);
+  const start = Math.max(0, text.search(/\P{ASCII}/u) - 1);
   const windowSize = 256;
   const windows = 8;
   if (text.length - start <= windowSize * windows) return text.slice(start);

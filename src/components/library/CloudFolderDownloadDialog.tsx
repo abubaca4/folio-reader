@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { loadSavedZipCodepage } from '@/parsers/localImportHelper';
 import { getPlatform } from '@/platform';
@@ -53,13 +53,13 @@ export function CloudFolderDownloadDialog({
   const [result, setResult] = useState<FolderDownloadResult | null>(null);
   const active = useRef<AbortController | null>(null);
   const doneButton = useRef<HTMLButtonElement>(null);
-  const close = () => {
+  const close = useCallback(() => {
     if (active.current) {
       active.current.abort();
       return;
     }
     onClose();
-  };
+  }, [onClose]);
   useOverlayBackHandler(true, () => {
     active.current?.abort();
     onClose();
@@ -72,7 +72,7 @@ export function CloudFolderDownloadDialog({
     };
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
-  }, [onClose]);
+  }, [close]);
   useEffect(() => {
     const previous = document.activeElement;
     doneButton.current?.focus();

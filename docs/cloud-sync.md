@@ -1,5 +1,10 @@
 # Cloud sources and sync
 
+Parser jobs read the active engine through [currentEngine](../src/sync/currentEngine.ts).
+Keep configuration and lifecycle management in [syncEngine](../src/sync/syncEngine.ts)
+so staging a replacement can import the parser without a runtime dependency
+from the parser back to the engine implementation.
+
 Use [the provider interfaces](../src/storage/providers.ts) for capabilities
 and the [setup guide](../README.md) for registration and server configuration.
 Each book source has its own ID and tree. The user can select a single sync

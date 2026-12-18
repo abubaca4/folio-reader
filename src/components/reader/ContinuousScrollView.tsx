@@ -77,6 +77,7 @@ function MountedChapterSection({
       sectionRef.current = el;
       registerRef(el);
     },
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Re-register when the placeholder becomes a measured chapter.
     [registerRef, chapter]
   );
 
@@ -308,16 +309,17 @@ export function ContinuousScrollView({
 
   // Load window chapters [windowStart .. windowEnd] and evict distant chapters from React state.
   useEffect(() => {
+    const loading = loadingSetRef.current;
     let active = true;
     for (let idx = windowStart; idx <= windowEnd; idx++) {
-      if (loadedChaptersRef.current.has(idx) || loadingSetRef.current.has(idx)) {
+      if (loadedChaptersRef.current.has(idx) || loading.has(idx)) {
         continue;
       }
-      loadingSetRef.current.add(idx);
+      loading.add(idx);
       void loadBookChapter(book, idx)
         .then((rec) => {
           if (!active) return;
-          loadingSetRef.current.delete(idx);
+          loading.delete(idx);
           if (!rec) {
             if (pendingScrollTargetRef.current?.chapterIndex === idx) cancelTarget();
             return;
@@ -345,7 +347,7 @@ export function ContinuousScrollView({
         })
         .catch(() => {
           if (!active) return;
-          loadingSetRef.current.delete(idx);
+          loading.delete(idx);
           if (pendingScrollTargetRef.current?.chapterIndex === idx) cancelTarget();
         });
     }
@@ -355,7 +357,7 @@ export function ContinuousScrollView({
     return () => {
       active = false;
       // Clear pending loading flags for unmounted/cancelled requests so retries succeed cleanly.
-      loadingSetRef.current.clear();
+      loading.clear();
     };
   }, [book, effectiveActiveChapter, windowStart, windowEnd, cancelTarget]);
 

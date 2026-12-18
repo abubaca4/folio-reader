@@ -256,10 +256,10 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     const saved = await getBookMetadata(pathHash);
     expect(first.metadata.textEncoding).toBe('utf-8');
     remote.replace(new Uint8Array([207, 240, 232, 226, 229, 242]));
-    const cancelled = expect(remote.open()).rejects.toMatchObject({ name: 'AbortError' });
+    const cancelled = remote.open();
     await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeTruthy());
     document.querySelector<HTMLButtonElement>('dialog footer button')!.click();
-    await cancelled;
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
     expect(await getBookMetadata(pathHash)).toEqual(saved);
     expect(await getPlatform().fileStore.exists(opfsKey!)).toBe(true);
     const replacement = remote.open();
@@ -691,9 +691,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       getSyncProvider: () => null,
       getBookSourceProviders: () => [remote.provider],
     });
-    const update = expect(engine.checkRemoteBookUpdate(cached)).rejects.toMatchObject({
-      name: 'AbortError',
-    });
+    const update = engine.checkRemoteBookUpdate(cached);
     try {
       await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeTruthy());
       expect(await listBooks()).toEqual([cached]);
@@ -701,7 +699,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
         'dialog footer button[type=button]'
       )!;
       cancel.click();
-      await update;
+      await expect(update).rejects.toMatchObject({ name: 'AbortError' });
       expect(await getBookMetadata(cached.pathHash)).toEqual(cached);
       expect(await getPlatform().fileStore.listKeys()).toEqual([opfsKey]);
       expect(await getPlatform().fileStore.getSize(opfsKey)).not.toBe(changed.size);
@@ -744,7 +742,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
     await putBookState({ pathHash, ...progress });
     await upsertLocalProgressIndexForBook(pathHash);
     const before = await getPersistedProgressIndex();
-    await expect(open(invalid)).rejects.toThrow();
+    await expect(open(invalid)).rejects.toThrow('Expected a FictionBook document');
     expect(await getPlatform().fileStore.listKeys()).toEqual([]);
     expect(await getBookMetadata(pathHash)).toBeUndefined();
     expect(await getPersistedProgressIndex()).toEqual(before);

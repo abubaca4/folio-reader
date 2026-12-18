@@ -658,7 +658,7 @@ export function ReaderView({
       }
       void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirty());
     };
-  }, [pathHash, persistBookStateNow, encodingRevision, showToast]);
+  }, [pathHash, persistBookStateNow, encodingRevision, showToast, t]);
 
   // Load current chapter for Paginated and Chapter Scroll modes.
   useEffect(() => {
@@ -700,7 +700,7 @@ export function ReaderView({
     return () => {
       active = false;
     };
-  }, [book, chapterIndex, settings.readingMode]);
+  }, [book, chapterIndex, chapter?.chapterIndex, settings.readingMode]);
 
   // Ensure visibilitychange/pagehide persist the current position
   // and THEN flush it: the engine's own hidden-flush listener is registered
@@ -971,7 +971,7 @@ export function ReaderView({
       unsubConn();
       unsubEngine();
     };
-  }, [book, applyAdoptedRemoteState, navigateToTarget]);
+  }, [book, applyAdoptedRemoteState, navigateToTarget, t]);
 
   const handleRequestChapter = useCallback(
     (targetIdx: number, targetEnd: boolean) => {

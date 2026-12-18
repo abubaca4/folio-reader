@@ -3,7 +3,8 @@ import { CacheManager } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
 import { getPersistedProgressIndex } from '@/storage/db';
 import { findProgressTextEncoding } from '@/sync/bookIdentity';
-import { getCloudSyncEngine } from '@/sync/syncEngine';
+import { getCloudSyncEngine } from '@/sync/currentEngine';
+import { upsertLocalProgressIndexForBook } from '@/sync/localHistory';
 import type { BookMetadata, BookStateRecord, ReadingAnchor, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import type { SearchBookOptions } from '@/reader/bookSearchScan';
@@ -412,7 +413,6 @@ export function needsParserRefresh(meta: BookMetadata): boolean {
 
 export async function editTextEncoding(meta: BookMetadata, signal?: AbortSignal) {
   const updated = await reparseCachedBook(meta, true, undefined, signal);
-  const { upsertLocalProgressIndexForBook } = await import('@/sync/localHistory');
   await upsertLocalProgressIndexForBook(updated.pathHash);
   const engine = getCloudSyncEngine();
   if (engine) {

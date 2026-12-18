@@ -151,6 +151,7 @@ async function graphErrorCode(response: Response): Promise<string | undefined> {
 }
 
 function validateBookName(name: string): void {
+  // oxlint-disable-next-line no-control-regex -- Reject control bytes in OneDrive names.
   if (name !== name.trim() || /["*<>?|\x00-\x1f\x7f]/.test(name)) throw error('INVALID_PATH');
   encodeSegment(name);
 }

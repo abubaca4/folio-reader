@@ -464,7 +464,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
       active = false;
       stopLifecycle();
     };
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;

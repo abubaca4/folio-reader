@@ -44,7 +44,7 @@ describe('DropboxProvider', () => {
 
   it('escapes Cyrillic and Unicode characters cleanly in Dropbox-API-Arg header', () => {
     const encoded = encodeDropboxApiArg({ path: '/Книги/Дорога домой.fb2' });
-    expect(encoded).not.toMatch(/[^\x00-\x7f]/);
+    expect(encoded).not.toMatch(/\P{ASCII}/u);
     expect(JSON.parse(encoded)).toEqual({ path: '/Книги/Дорога домой.fb2' });
   });
 

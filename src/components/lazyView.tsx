@@ -38,7 +38,7 @@ export function lazyView<P extends object>(
       return () => {
         active = false;
       };
-    }, []);
+    }, [Comp]);
 
     if (!Comp) {
       return fallback ? h('div', { class: 'lazy-view-fallback' }, fallback()) : null;

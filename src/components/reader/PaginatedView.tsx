@@ -375,6 +375,7 @@ export function PaginatedView({
         ? { ...initialTarget, kind: 'anchor', anchor }
         : initialTarget
     );
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Revision identifies navigation. A fresh prop object must not reset an in-progress page turn.
   }, [
     chapter,
     layout,

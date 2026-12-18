@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 
@@ -79,16 +79,16 @@ export function useMobileSettingsMenu(
   const sectionScroll = useRef(0);
   const groupScroll = useRef(0);
 
-  const closeGroup = () => {
+  const closeGroup = useCallback(() => {
     if (group) restore.current = { id: `settings-group-${group}`, scrollY: groupScroll.current };
     setGroup(null);
-  };
-  const closeSection = () => {
+  }, [group]);
+  const closeSection = useCallback(() => {
     if (section)
       restore.current = { id: `settings-section-${section}`, scrollY: sectionScroll.current };
     setGroup(null);
     setSection(null);
-  };
+  }, [section]);
 
   useOverlayBackHandler(isMobile && Boolean(section), closeSection);
   useOverlayBackHandler(isMobile && Boolean(group), closeGroup);
@@ -111,7 +111,7 @@ export function useMobileSettingsMenu(
     };
     window.addEventListener('keydown', onEscape);
     return () => window.removeEventListener('keydown', onEscape);
-  }, [isMobile, section, group]);
+  }, [isMobile, section, group, closeSection, closeGroup]);
 
   const menu = !isMobile ? null : (
     <section class="card settings-mobile-menu" data-testid="settings-mobile-menu">

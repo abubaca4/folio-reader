@@ -34,7 +34,7 @@ export function buildChapterMetrics(
       charsPerPage: 1,
     };
   }
-  const weights: number[] = new Array<number>(count);
+  const weights: number[] = [];
 
   if (book.chapterWeights && book.chapterWeights.length === count) {
     for (let i = 0; i < count; i++) {
@@ -56,7 +56,7 @@ export function buildChapterMetrics(
     }
   }
 
-  const cumulativeStarts: number[] = new Array<number>(count);
+  const cumulativeStarts: number[] = [];
   let running = 0;
   for (let i = 0; i < count; i++) {
     cumulativeStarts[i] = running;

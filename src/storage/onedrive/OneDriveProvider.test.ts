@@ -560,8 +560,11 @@ describe('OneDriveProvider book writes', () => {
     });
     expect(new Headers(init(2)?.headers).get('Authorization')).toBe('Bearer graph-token');
     expect(urls().slice(3)).toEqual([UPLOAD_URL, UPLOAD_URL]);
-    expect([3, 4].map((i) => (init(i)?.body as Blob).size)).toEqual([CHUNK_SIZE, 3]);
-    expect([3, 4].map((i) => (init(i)?.body as Blob).type)).toEqual(['', '']);
+    const chunks = [3, 4].map((i) => init(i)?.body);
+    expect(chunks).toMatchObject([
+      { size: CHUNK_SIZE, type: '' },
+      { size: 3, type: '' },
+    ]);
     expect([3, 4].map((i) => new Headers(init(i)?.headers).get('Content-Range'))).toEqual([
       `bytes 0-${CHUNK_SIZE - 1}/${file.size}`,
       `bytes ${CHUNK_SIZE}-${file.size - 1}/${file.size}`,

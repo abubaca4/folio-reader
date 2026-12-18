@@ -2,6 +2,11 @@
 
 ## Document navigation
 
+- In paginated mode, change the target revision for a new navigation request.
+  Recreating the target object with the same revision must not reset a page turn.
+  The translator returned by `useI18n` reads the current locale without changing
+  identity, so switching languages does not restart the book-loading effect.
+
 - DOCX, DOC and RTF use all three text modes. Follow the heading fragment even
   when multiple headings share one chapter. Intercept DOCX bookmark links
   before the browser can replace the hash route. Allow long table cells to

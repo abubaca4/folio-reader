@@ -11,6 +11,26 @@ No open cards. The field checks above remain separate follow-up work.
 
 ## Completed Work
 
+### Development quality checks
+
+Goal: add complementary, repeatable checks and fix their findings without changing reader behavior. Clean baseline 1d41fce. Keep strict tsc, watchdog, Dependabot and bundle budget. Only Q1 and Q2 run in parallel.
+
+| ID | Depends on | State | Scope and acceptance |
+| --- | --- | --- | --- |
+| Q0 | — | done | PROGRESS.md records baseline, choices, dependencies and verification. |
+| Q1 | Q0 | done | Read this plan independently for completeness and report gaps. |
+| Q2 | Q0 | done | Read this plan independently for consistency and report conflicts. |
+| Q3 | Q1, Q2 | done | package files, tool configs, affected test setup. Install pinned dev-only Oxlint and Oxfmt, expose lint, format/write, format/check and full npm audit scripts. Resolve audit findings with compatible updates or narrowly tested overrides. Verify dependency tree, audit and watchdog compatibility. |
+| Q4 | Q3 | done | src, scripts, root configs, lint/format settings. Check correctness and hook usage, fix diagnostics, add regression tests for behavior fixes, format supported code and CSS consistently. Exclude generated and personal files. Require zero warnings, idempotent formatting and check representative bad inputs. |
+| Q5 | Q4 | done | Pages workflow, README and PROGRESS.md. Gate PRs and production builds, document commands and scope. Verify clean install, all checks, typecheck, watchdog, build/budget, analyze for chunk changes, links and diff. Apply repository UI/PWA checks and versioning if shipping behavior changes. Record evidence and commit verified work. |
+
+Q0 done. Q1/Q2 pending → active. Initial npm audit reports 12 findings in dev tooling. Next resolve reviews before installation. Field checks above remain separate.
+Q1/Q2 active → done. Q1 requested explicit CI triggers and audit policy. Run lint, format check and full audit on PRs and deploy builds, include tool and script paths on pushes, fail on any severity including dev, document unresolved blockers instead of suppressing. Q2 confirmed sequencing and requested owning guide updates for any behavior fix in Q4. Accepted both. Q3 pending → active for dependency and tool checks.
+Q3 pending → active → pending after exposing state leakage with happy-dom storage → active → done. Isolated per-test storage and three offline WebDAV fixtures. Vitest 4.1.12, Oxlint 1.98.0, Oxfmt 0.83.0. All 517 tests clean. Two scoped overrides, npm ls valid, audit zero, HTML selector smoke passed and Workbox built 263 entries. Q4 pending → active. Next review diagnostics, including two redundant dynamic imports reported by Vite, then format separately.
+Q4 active → pending on page-turn regression and incorrect error-class assertion → active → done. Preserve target revision semantics, match actual FB2 validation, stabilize translation callbacks with a locale-switch test, avoid redundant cover reads and imports. Lint and format clean on rerun, 197 formatted inputs. An ignored bad fixture failed format, hook, script URL, eval and focused-test checks. Typecheck and all 518 tests passed. Patch 0.60.2 for shipped cleanup. Q5 pending → active. Next verify clean install, CI, production assets and offline browsers.
+
+Q5 active → done. Reviewed and pinned the esbuild 0.25.12 install script. Clean strict npm ci on Node 26, full audit zero, dependency tree and selector smoke passed. Lint, format check, typecheck, 518 watchdog tests, analysis and production build passed without diagnostics. Startup 286.12 kB / 81.62 kB gzip, 263 precache entries. Playwright Firefox and Chromium at /folio/ in en and ru, 390 × 844 and 1280 × 800, reloaded the library and opened lazy Settings offline after activation. No console or asset failures, browsers and server closed, no new browser processes left. Relative links and diff checks passed. Formatting isolated in 5a6d842. CI runs on the next push or PR. Review scoped overrides when upstream packages change.
+
 ### Local PWA update latency
 
 Goal: isolate the reported 15 s reload-to-update after the UI series from network effects, and fix a demonstrated code bottleneck. Clean baseline `265ed76`. Only U1 and U2 run in parallel. Lead records all transitions here.
