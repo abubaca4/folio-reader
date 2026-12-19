@@ -1,4 +1,5 @@
 import type { BookMetadata, BookStateRecord } from '@/types/book';
+import type { LocalFileStore } from '@/platform/types';
 import type { ProgressIndexEntry } from '@/sync/bookIdentity';
 import { getFolioDB, SYNC_CACHE_INDEX_IDB_KEY } from '../db';
 
@@ -70,6 +71,27 @@ function verifyTarget(
   if (!saved || editionFields.some((key) => saved[key] !== original[key])) conflict();
   if ((parsed.parserVersion ?? -1) < (saved.parserVersion ?? -1)) conflict();
   return saved;
+}
+
+export class DjvuOutlineReplacementError extends Error {
+  constructor() {
+    super('DjVu outline could not be read');
+  }
+}
+
+export async function guardDjvuReplacement(
+  existing: BookMetadata | undefined,
+  parsed: BookMetadata,
+  store: LocalFileStore
+) {
+  if (
+    parsed.format === 'djvu' &&
+    parsed.djvuOutlineChecked === false &&
+    existing?.opfsKey &&
+    (await store.exists(existing.opfsKey))
+  ) {
+    throw new DjvuOutlineReplacementError();
+  }
 }
 
 /** Re-key staged records and publish the winning edition in one transaction. */

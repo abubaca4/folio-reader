@@ -49,6 +49,7 @@ import {
   matchesCachedBook,
   matchesCloudCachedAccount,
   mayMatchCloudBookByPath,
+  readDownloadFallback,
   resolveSourceUri,
 } from './replacement/cloudLocation';
 export {
@@ -610,19 +611,16 @@ export async function openOrCacheCloudBook(
       archiveInnerPath: options.archiveInnerPath,
       write: (finalOpfsKey, protectedPaths) =>
         fetchEdition(effectiveEntry, finalOpfsKey, protectedPaths),
-    }).catch(async (error) => {
-      if (
-        downloadedEntry ||
-        signal?.aborted ||
-        (error instanceof DOMException && error.name === 'AbortError')
-      )
-        throw error;
-      const metadata = await getBookMetadata(expectedPathHash);
-      if (!metadata?.opfsKey || !(await platform.fileStore.exists(metadata.opfsKey))) throw error;
-      const cached = await readCachedEdition(expectedPathHash, metadata);
-      if (!cached || !validateSource()) throw error;
-      return { fallback: cached };
-    });
+    }).catch((error) =>
+      readDownloadFallback(error, {
+        pathHash: expectedPathHash,
+        downloaded: Boolean(downloadedEntry),
+        sourceProvider,
+        validateSource,
+        signal,
+        fileStore: platform.fileStore,
+      })
+    );
     if ('fallback' in staged)
       return {
         kind: 'book',

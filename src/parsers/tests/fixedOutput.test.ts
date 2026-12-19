@@ -29,7 +29,12 @@ it.each(['pdf', 'djvu'] as const)(
         onmessage?: (event: { data: unknown }) => void;
         postMessage(job: { id: number; type: string }) {
           const result =
-            job.type === 'open' ? 3 : [{ id, title: 'Page', chapterIndex: 1, children: [] }];
+            job.type === 'open'
+              ? 3
+              : {
+                  status: 'present',
+                  toc: [{ id, title: 'Page', chapterIndex: 1, children: [] }],
+                };
           this.onmessage?.({ data: { id: job.id, result } });
         }
         terminate() {}

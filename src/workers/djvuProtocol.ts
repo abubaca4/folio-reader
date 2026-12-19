@@ -34,6 +34,17 @@ export type DjvuAction =
 
 export type DjvuRequest = { id: number } & (DjvuAction | { type: 'cancel'; requestId: number });
 
-export type DjvuWorkerData = number | DjvuPageInfo | DjvuBitmap | DjvuText | TocItem[] | undefined;
+export interface DjvuOutlineResult {
+  status: 'present' | 'absent' | 'malformed';
+  toc: TocItem[];
+}
+
+export type DjvuWorkerData =
+  | number
+  | DjvuPageInfo
+  | DjvuBitmap
+  | DjvuText
+  | DjvuOutlineResult
+  | undefined;
 
 export type DjvuResponse = { id: number } & ({ result: DjvuWorkerData } | { error: string });

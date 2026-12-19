@@ -1,10 +1,11 @@
 import { getPlatform } from '@/platform';
 import { getBookMetadata, getFolioDB, putBookMetadata } from '@/storage/db';
 import { isSameCachedEdition } from '@/storage/replacement/commit';
-import type { BookMetadata, TocItem } from '@/types/book';
+import type { BookMetadata } from '@/types/book';
 import type {
   DjvuAction,
   DjvuBitmap,
+  DjvuOutlineResult,
   DjvuPageInfo,
   DjvuRequest,
   DjvuResponse,
@@ -137,9 +138,13 @@ export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<Book
   if (!blob) return book;
 
   const client = new DjvuWorkerClient();
-  let toc: TocItem[];
+  let outline: DjvuOutlineResult;
   try {
-    toc = await client.request<TocItem[]>({ type: 'outline', blob, numPages: book.chapterCount });
+    outline = await client.request<DjvuOutlineResult>({
+      type: 'outline',
+      blob,
+      numPages: book.chapterCount,
+    });
   } finally {
     client.destroy();
   }
@@ -152,7 +157,7 @@ export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<Book
     current.chapterCount === book.chapterCount &&
     !current.djvuOutlineChecked
   ) {
-    current.toc = toc;
+    current.toc = outline.toc;
     current.djvuOutlineChecked = true;
     await tx.store.put(current);
   }
@@ -173,8 +178,8 @@ export class DjvuParser implements BookFormatParser {
     try {
       const numPages = await client.request<number>({ type: 'open', blob: ctx.blob });
       ctx.onProgress?.({ stage: 'parsing', percent: 60 });
-      const toc = await client
-        .request<TocItem[]>({ type: 'outline', blob: ctx.blob, numPages })
+      const outline = await client
+        .request<DjvuOutlineResult>({ type: 'outline', blob: ctx.blob, numPages })
         .catch(() => undefined);
       const now = Date.now();
       const book: BookMetadata = {
@@ -190,8 +195,8 @@ export class DjvuParser implements BookFormatParser {
         genres: [],
         chapterCount: numPages,
         totalChars: 0,
-        toc: toc ?? [],
-        djvuOutlineChecked: toc !== undefined,
+        toc: outline?.toc ?? [],
+        djvuOutlineChecked: outline !== undefined,
         isPinned: false,
         addedAt: now,
         lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,

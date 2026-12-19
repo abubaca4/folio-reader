@@ -13,7 +13,11 @@ import type { ParseProgress } from '@/parsers/registry';
 import { CacheManager, isQuotaExceededError } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
 import { getBookMetadata, getBookState, getFolioDB } from '@/storage/db';
-import { commitBookReplacement, isSameCachedEdition } from '@/storage/replacement/commit';
+import {
+  commitBookReplacement,
+  guardDjvuReplacement,
+  isSameCachedEdition,
+} from '@/storage/replacement/commit';
 import { beginStage, protectedOwners } from '@/storage/replacement/stage';
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
@@ -180,6 +184,7 @@ export async function stageCloudBook(options: ReplacementOptions) {
     const { metadata } = parsed;
     if (metadata.pathHash !== stageHash) throw Error('Unexpected stage identity');
     signal?.throwIfAborted();
+    await guardDjvuReplacement(options.createIfMissing ? undefined : book, metadata, fileStore);
     const contentHash = await hashStage(options, metadata, opfsKey);
     return {
       kind: 'book' as const,

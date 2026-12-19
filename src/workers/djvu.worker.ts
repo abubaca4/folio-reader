@@ -25,7 +25,7 @@ worker.onmessage = ({ data }: MessageEvent<DjvuRequest>) => {
         result = source.numPages;
       } else if (data.type === 'outline') {
         const { readDjvuOutline } = await import('./djvuOutline');
-        result = await readDjvuOutline(data.blob, data.numPages).catch(() => []);
+        result = await readDjvuOutline(data.blob, data.numPages);
       } else {
         if (!source) throw new Error('DjVu document is closed');
         switch (data.type) {

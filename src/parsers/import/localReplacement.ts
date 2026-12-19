@@ -1,7 +1,7 @@
 import type { LocalFileStore } from '@/platform/types';
 import { getBookState } from '@/storage/db';
 import { beginStage } from '@/storage/replacement/stage';
-import { commitBookReplacement } from '@/storage/replacement/commit';
+import { commitBookReplacement, guardDjvuReplacement } from '@/storage/replacement/commit';
 import { findProgressTextEncoding } from '@/sync/bookIdentity';
 import type { BookMetadata } from '@/types/book';
 import { forgetPdfPassword, recallPdfPassword, rememberPdfPassword } from '../pdfPassword';
@@ -41,6 +41,7 @@ export async function beginLocalReplacement(
       await stage.discard();
     },
     async publish(parsed: BookMetadata, blob: Blob) {
+      await guardDjvuReplacement(existing, parsed, store);
       const next = await prepareState(existing, parsed, expected, blob);
       const result = await commitBookReplacement(
         existing ?? { ...parsed, ...target },

@@ -43,9 +43,14 @@
   BZZ-compressed NAVM after DIRM ([DjVu v3, sections 8.3.2–8.3.3](https://www.epapyrus.jp/docs/techinfo/DjVu3Spec.pdf#page=13)).
   Convert one-based page numbers to physical indices. Read directory names
   only for named links and exclude dictionaries and thumbnails from numbering.
-  A missing or malformed outline leaves the scan readable. Refresh previously
-  unchecked DjVu metadata once from cached bytes, preserving the current
-  reading position, bookmarks and cloud identifiers.
+  The worker distinguishes a present, absent or malformed outline. Keep usable
+  destinations when part of the outline is malformed. Each terminal result
+  completes the version 5 outline check while the scan and optional OCR remain
+  available. Blob read and worker failures leave the prior readable scan in
+  place. A new scan whose pages opened successfully can remain unchecked and
+  retry on a later open, including when a replacement restores missing bytes.
+  Cached outline checks preserve the current reading position, bookmarks and
+  cloud identifiers.
 
 Follow a book from [the parser client](../src/parsers/parserClient.ts) through
 [the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/ingestService.ts).

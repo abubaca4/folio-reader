@@ -8,9 +8,43 @@ import {
   stripLocalCloudCachePrefix,
 } from '@/storage/providers';
 import { getPlatform } from '@/platform';
+import type { LocalFileStore } from '@/platform/types';
+import { DjvuOutlineReplacementError } from '@/storage/replacement/commit';
 import type { BookMetadata } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
 import { getCloudFileCacheSourceId } from '../resumableDownload';
+import { readCachedEdition } from './openedEdition';
+
+export async function readDownloadFallback(
+  error: unknown,
+  options: {
+    pathHash: string;
+    downloaded: boolean;
+    sourceProvider: BookSourceProvider;
+    validateSource: () => boolean;
+    signal?: AbortSignal;
+    fileStore: LocalFileStore;
+  }
+) {
+  const { pathHash, downloaded, sourceProvider, validateSource, signal, fileStore } = options;
+  if (
+    (downloaded && !(error instanceof DjvuOutlineReplacementError)) ||
+    signal?.aborted ||
+    (error instanceof DOMException && error.name === 'AbortError')
+  )
+    throw error;
+  const metadata = await getBookMetadata(pathHash);
+  if (!metadata?.opfsKey || !(await fileStore.exists(metadata.opfsKey))) throw error;
+  const cached = await readCachedEdition(pathHash, metadata);
+  if (
+    !cached ||
+    signal?.aborted ||
+    !validateSource() ||
+    !matchesCachedBook(sourceProvider, cached.metadata)
+  )
+    throw error;
+  return { fallback: cached };
+}
 
 function buildCloudRelativePath(sourceId: string, remotePath: string): string {
   const cleanRemote = remotePath.replace(/^\/+/, '');

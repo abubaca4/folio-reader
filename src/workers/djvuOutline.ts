@@ -1,24 +1,41 @@
 import type { TocItem } from '@/types/book';
 import { decodeBzz } from './djvuBzz';
+import type { DjvuOutlineResult } from './djvuProtocol';
 
 const utf8 = new TextDecoder();
 const MAX_CHUNK = 4 * 1024 * 1024;
 
+interface Bookmark {
+  children: number;
+  title: string;
+  url: string;
+}
+
 async function bytes(blob: Blob, start: number, length: number) {
-  return new Uint8Array(await blob.slice(start, start + length).arrayBuffer());
+  const buffer = await blob.slice(start, start + length).arrayBuffer();
+  if (buffer.byteLength !== length) throw new Error('Incomplete DjVu blob read');
+  return new Uint8Array(buffer);
 }
 
 // DjVu v3 sections 8.3.2 and 8.3.3. Only named destinations need the
 // compressed directory. Its component ordinals include non-page resources.
 async function pageNames(blob: Blob, directorySize: number) {
-  const names = new Map<string, number>();
-  if (directorySize < 3 || directorySize > MAX_CHUNK) return names;
+  if (directorySize < 3 || directorySize > MAX_CHUNK) return;
   const header = await bytes(blob, 24, 3);
-  if (header[0] !== 0x81) return names;
+  if (header[0] !== 0x81) return;
   const count = new DataView(header.buffer).getUint16(1);
   const skip = 3 + count * 4;
-  if (skip >= directorySize) return names;
-  const data = decodeBzz(await bytes(blob, 24 + skip, directorySize - skip));
+  if (skip >= directorySize) return;
+  const compressed = await bytes(blob, 24 + skip, directorySize - skip);
+  try {
+    return directoryNames(decodeBzz(compressed), count);
+  } catch {
+    return;
+  }
+}
+
+function directoryNames(data: Uint8Array, count: number) {
+  const names = new Map<string, number>();
   let pos = count * 4; // 24-bit sizes, then one flag byte per component.
   function string() {
     const end = data.indexOf(0, pos);
@@ -28,17 +45,21 @@ async function pageNames(blob: Blob, directorySize: number) {
     return value;
   }
   let index = 0;
-  for (let i = 0; i < count; i++) {
-    const flags = data[count * 3 + i]!;
-    const id = string();
-    const name = flags & 128 ? string() : id;
-    if (flags & 64) string();
-    if ((flags & 63) === 1) {
-      names.set(id, index);
-      names.set(name, index++);
+  try {
+    for (let i = 0; i < count; i++) {
+      const flags = data[count * 3 + i]!;
+      const id = string();
+      const name = flags & 128 ? string() : id;
+      if (flags & 64) string();
+      if ((flags & 63) === 1) {
+        names.set(id, index);
+        names.set(name, index++);
+      }
     }
+  } catch {
+    return { names, complete: false };
   }
-  return names;
+  return { names, complete: true };
 }
 
 function records(data: Uint8Array) {
@@ -53,42 +74,81 @@ function records(data: Uint8Array) {
     pos += length;
     return value;
   }
-  return Array.from({ length: count }, () => ({
-    children: view.getUint8(pos++),
-    title: string(),
-    url: string(),
-  }));
+  const items: Bookmark[] = [];
+  for (let i = 0; i < count; i++) {
+    try {
+      items.push({ children: view.getUint8(pos++), title: string(), url: string() });
+    } catch {
+      break;
+    }
+  }
+  return { items, truncatedRecords: items.length < count };
 }
 
-export async function readDjvuOutline(blob: Blob, numPages: number): Promise<TocItem[]> {
-  const header = await bytes(blob, 0, 24);
-  if (
-    header.length < 24 ||
-    utf8.decode(header.subarray(0, 8)) !== 'AT&TFORM' ||
-    utf8.decode(header.subarray(12, 20)) !== 'DJVMDIRM'
-  )
-    return [];
+export async function readDjvuOutline(blob: Blob, numPages: number): Promise<DjvuOutlineResult> {
+  const header = await bytes(blob, 0, Math.min(24, blob.size));
+  const malformed: DjvuOutlineResult = { status: 'malformed', toc: [] };
+  if (header.length < 16 || utf8.decode(header.subarray(0, 8)) !== 'AT&TFORM') return malformed;
   const view = new DataView(header.buffer);
-  const end = Math.min(blob.size, view.getUint32(8) + 12);
-  const directorySize = view.getUint32(20);
-  const nav = 24 + directorySize + (directorySize & 1);
-  if (nav + 8 > end) return [];
-  const chunk = await bytes(blob, nav, 8);
-  if (utf8.decode(chunk.subarray(0, 4)) !== 'NAVM') return [];
-  const size = new DataView(chunk.buffer).getUint32(4);
-  if (size > MAX_CHUNK || nav + 8 + size > end) return [];
+  const end = view.getUint32(8) + 12;
+  if (end < 16) return malformed;
+  const truncatedForm = end > blob.size;
+  if (utf8.decode(header.subarray(12, 16)) === 'DJVU') {
+    return truncatedForm ? malformed : { status: 'absent', toc: [] };
+  }
+  if (header.length < 24 || utf8.decode(header.subarray(12, 20)) !== 'DJVMDIRM') return malformed;
+  const result = await readBundledOutline(
+    blob,
+    numPages,
+    Math.min(end, blob.size),
+    view.getUint32(20)
+  );
+  return truncatedForm ? { status: 'malformed', toc: result.toc } : result;
+}
 
-  const items = records(decodeBzz(await bytes(blob, nav + 8, size)));
-  const names = items.some((item) => /^#./.test(item.url) && !/^#\d+$/.test(item.url))
-    ? await pageNames(blob, directorySize).catch(() => undefined)
-    : undefined;
+async function readBundledOutline(
+  blob: Blob,
+  numPages: number,
+  end: number,
+  directorySize: number
+): Promise<DjvuOutlineResult> {
+  const absent: DjvuOutlineResult = { status: 'absent', toc: [] };
+  const malformed: DjvuOutlineResult = { status: 'malformed', toc: [] };
+  const nav = 24 + directorySize + (directorySize & 1);
+  if (nav === end) return absent;
+  if (nav + 8 > end) return malformed;
+  const chunk = await bytes(blob, nav, 8);
+  if (utf8.decode(chunk.subarray(0, 4)) !== 'NAVM') return absent;
+  const size = new DataView(chunk.buffer).getUint32(4);
+  if (size > MAX_CHUNK || nav + 8 + size > end) return malformed;
+
+  const compressed = await bytes(blob, nav + 8, size);
+  let parsed: ReturnType<typeof records>;
+  try {
+    parsed = records(decodeBzz(compressed));
+  } catch {
+    return malformed;
+  }
+  const { items, truncatedRecords } = parsed;
+  const needsNames = items.some((item) => /^#./.test(item.url) && !/^#\d+$/.test(item.url));
+  const pages = needsNames ? await pageNames(blob, directorySize) : undefined;
+  const { toc, invalidTree } = buildToc(items, numPages, pages?.names);
+  const complete = !truncatedRecords && !invalidTree && (!needsNames || pages?.complete);
+  return { status: complete ? 'present' : 'malformed', toc };
+}
+
+function buildToc(items: Bookmark[], numPages: number, names?: Map<string, number>) {
   let cursor = 0;
+  let invalidTree = false;
   function visit(out: TocItem[], depth: number) {
+    if (depth > 64 || cursor >= items.length) {
+      invalidTree = true;
+      return;
+    }
     const id = cursor++;
-    const item = items[id];
-    if (!item || depth > 64) throw new Error('Invalid DjVu bookmark tree');
+    const item = items[id]!;
     const children: TocItem[] = [];
-    for (let i = 0; i < item.children; i++) visit(children, depth + 1);
+    for (let i = 0; i < item.children && !invalidTree; i++) visit(children, depth + 1);
     const target = item.url.startsWith('#') ? item.url.slice(1) : '';
     const page = /^\d+$/.test(target) ? Number(target) - 1 : names?.get(target);
     const chapterIndex =
@@ -100,6 +160,6 @@ export async function readDjvuOutline(blob: Blob, numPages: number): Promise<Toc
     }
   }
   const toc: TocItem[] = [];
-  while (cursor < items.length) visit(toc, 0);
-  return toc;
+  while (cursor < items.length && !invalidTree) visit(toc, 0);
+  return { toc, invalidTree };
 }
