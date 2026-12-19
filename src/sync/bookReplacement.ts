@@ -1,6 +1,7 @@
 import type { LocalFileStore } from '@/platform/types';
 import { importBookFromOpfsFile } from '@/parsers/parserClient';
 import { BookParseError } from '@/parsers/bookParseError';
+import { hasNewerParserOutput } from '@/parsers/refresh/decision';
 import {
   forgetPdfPassword,
   movePdfPassword,
@@ -11,7 +12,7 @@ import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import type { ParseProgress } from '@/parsers/registry';
 import { CacheManager, isQuotaExceededError } from '@/storage/cacheManager';
 import { loadDeviceSettings } from '@/storage/settingsStore';
-import { getBookState, getFolioDB } from '@/storage/db';
+import { getBookMetadata, getBookState, getFolioDB } from '@/storage/db';
 import { commitBookReplacement, isSameCachedEdition } from '@/storage/replacement/commit';
 import { beginStage, protectedOwners } from '@/storage/replacement/stage';
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
@@ -125,8 +126,16 @@ export async function stageBookReplacement(options: ReplacementOptions) {
   return staged;
 }
 
+async function assertReplacementTarget(options: ReplacementOptions) {
+  if (options.createIfMissing) return;
+  const current = await getBookMetadata(options.book.pathHash);
+  if (!isSameCachedEdition(options.book, current) || hasNewerParserOutput(current))
+    throw new DOMException('Cached book changed', 'AbortError');
+}
+
 export async function stageCloudBook(options: ReplacementOptions) {
   const { book, fileStore, write, signal, fileName, batch, validateSource } = options;
+  await assertReplacementTarget(options);
   const expected = await getBookState(book.pathHash);
   const cache = new CacheManager(fileStore);
   const protectedPathHashes = await protectedOwners(book);
@@ -154,6 +163,7 @@ export async function stageCloudBook(options: ReplacementOptions) {
     });
     assertSource(validateSource);
     signal?.throwIfAborted();
+    await assertReplacementTarget(options);
     const parsed = await parseStage(options, stage, outerName, recover);
     if (parsed.kind === 'archive-directory') {
       signal?.throwIfAborted();

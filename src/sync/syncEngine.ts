@@ -1,7 +1,7 @@
 import { getLanguagePreference, type LanguagePreference, setLanguagePreference } from '@/i18n';
 import { getCloudSyncEngine, setCloudSyncEngine } from './currentEngine';
 import { stageBookReplacement } from './bookReplacement';
-import { hasRemoteBookVersionChanged } from './replacement/remoteVersion';
+import { needsRemoteSourceRefresh, probeRemoteFile } from './replacement/remoteVersion';
 import { matchesHistoryEdition, readCachedEdition } from './replacement/openedEdition';
 import { createHistoryAccountResolver, historyArchiveMember } from './historySource';
 import { forgetPdfPassword } from '@/parsers/pdfPassword';
@@ -363,7 +363,7 @@ export class CloudSyncEngine {
   private readonly sessionBaseMap = new Map<string, number>();
   private activeSyncPromise: Promise<SyncCycleResult> | null = null;
   private openedBookPull: Promise<SyncCycleResult> | null = null;
-  private readonly remoteBookUpdateInFlight = new Set<string>();
+  private readonly remoteBookUpdateInFlight = new Map<string, Promise<RemoteBookUpdateResult>>();
   private lastBackgroundPullAt = 0;
   private timerId: ReturnType<typeof setTimeout> | null = null;
   private periodicSyncActive = false;
@@ -2334,22 +2334,21 @@ export class CloudSyncEngine {
     book: BookMetadata,
     signal?: AbortSignal
   ): Promise<RemoteBookUpdateResult> {
-    if (this.remoteBookUpdateInFlight.has(book.pathHash)) {
-      return { status: 'skipped', reason: 'update-in-progress' };
-    }
-    this.remoteBookUpdateInFlight.add(book.pathHash);
-    try {
-      return await this.checkRemoteBookUpdateUnlocked(book, signal);
-    } finally {
-      this.remoteBookUpdateInFlight.delete(book.pathHash);
-    }
+    const pending = this.remoteBookUpdateInFlight.get(book.pathHash);
+    if (pending) return pending;
+    const update = this.checkRemoteBookUpdateUnlocked(book, signal).finally(() =>
+      this.remoteBookUpdateInFlight.delete(book.pathHash)
+    );
+    this.remoteBookUpdateInFlight.set(book.pathHash, update);
+    return update;
   }
 
   private async checkRemoteBookUpdateUnlocked(
-    book: BookMetadata,
+    requested: BookMetadata,
     signal?: AbortSignal
   ): Promise<RemoteBookUpdateResult> {
-    if (!book.sourceId || !book.opfsKey || !this.getBookSourceProviders) {
+    const book = await getBookMetadata(requested.pathHash);
+    if (!book?.sourceId || !book.opfsKey || !this.getBookSourceProviders) {
       return { status: 'skipped', reason: 'not-a-cloud-book' };
     }
     if (!this.isOnline()) {
@@ -2372,12 +2371,12 @@ export class CloudSyncEngine {
     const outerRelativePath =
       archiveSep >= 0 ? cleanRemotePath.slice(0, archiveSep) : cleanRemotePath;
 
-    const remoteMeta = await sourceProvider.getFileMeta(outerRelativePath);
+    const remoteMeta = await probeRemoteFile(sourceProvider, outerRelativePath);
     if (!remoteMeta || remoteMeta.isFolder) {
       return { status: 'skipped', reason: 'not-found' };
     }
 
-    if (!hasRemoteBookVersionChanged(book, remoteMeta)) {
+    if (!needsRemoteSourceRefresh(book, remoteMeta)) {
       return { status: 'up-to-date' };
     }
 

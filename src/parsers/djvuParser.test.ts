@@ -13,7 +13,7 @@ import {
 } from '@/storage/db';
 import type { BookMetadata, BookStateRecord, TocItem } from '@/types/book';
 import type { DjvuRequest, DjvuResponse } from '@/workers/djvuProtocol';
-import { ensureLatestParserVersion, needsParserRefresh } from './parserClient';
+import { ensureLatestParserVersion } from './parserClient';
 import { PARSER_VERSION } from './registry';
 
 const store = new IndexedDBFallbackFileStore();
@@ -95,7 +95,6 @@ it.each([{ toc: outline }, { toc: [] }])(
     await putBookMetadata(oldBook);
     await putBookState(state);
 
-    expect(needsParserRefresh(oldBook)).toBe(true);
     const updated = await ensureLatestParserVersion(oldBook);
     expect(updated).toEqual({
       ...oldBook,
@@ -105,7 +104,6 @@ it.each([{ toc: outline }, { toc: [] }])(
       lastOpenedAt: 4,
     });
     expect(await getBookMetadata(oldBook.pathHash)).toEqual(updated);
-    expect(needsParserRefresh(updated)).toBe(false);
     expect(await ensureLatestParserVersion(oldBook)).toEqual(updated);
     expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0]?.[0]).toMatchObject({ type: 'outline', numPages: 4 });

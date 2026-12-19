@@ -3,8 +3,6 @@ import { usesDedicatedWorker } from './core/formats';
 import { getPlatform } from '@/platform';
 import { CacheManager } from '@/storage/cacheManager';
 import { importStoredSource, releaseUnownedSource } from './import/localSource';
-import { getPersistedProgressIndex } from '@/storage/db';
-import { findProgressTextEncoding } from '@/sync/bookIdentity';
 import { getCloudSyncEngine } from '@/sync/currentEngine';
 import { upsertLocalProgressIndexForBook } from '@/sync/localHistory';
 import type { BookMetadata, BookStateRecord, ReadingAnchor, ZipCodepage } from '@/types/book';
@@ -15,7 +13,8 @@ import { recallPdfPassword } from './pdfPassword';
 import { serveHeaderPages, type HeaderPageReader } from './catalogHeaderPort';
 import type { HeaderInfo } from './catalogHeaderCore';
 import { epubChapterRequest } from './epubChapterRequest';
-import { type IngestResult, PARSER_VERSION, type ParseProgress } from './registry';
+import type { IngestResult, ParseProgress } from './registry';
+import { refreshCachedBook, type RefreshOptions } from './refresh/cachedBook';
 
 let workerInstance: Worker | null = null;
 let msgCounter = 0;
@@ -370,41 +369,12 @@ export async function importArchiveEntryFromOpfs(options: {
 /**
  * Refresh format-specific metadata and reparse stale parser or text decoder output.
  */
-export async function ensureLatestParserVersion(
-  meta: BookMetadata,
-  onProgress?: (progress: ParseProgress) => void
-): Promise<BookMetadata> {
-  if (meta.parserVersion === PARSER_VERSION) {
-    if (meta.format === 'djvu' && !meta.djvuOutlineChecked) {
-      return import('./djvuParser')
-        .then(({ refreshCachedDjvuOutline }) => refreshCachedDjvuOutline(meta))
-        .catch(() => meta);
-    }
-    if (meta.format !== 'txt') return meta;
-    const choice = findProgressTextEncoding(
-      await getPersistedProgressIndex(),
-      meta.contentHash,
-      meta.textEncodingFingerprint
-    );
-    if (
-      meta.textEncodingUpdatedAt !== undefined &&
-      (!choice || choice.textEncodingUpdatedAt <= meta.textEncodingUpdatedAt)
-    )
-      return meta;
-  }
-  return reparseCachedBook(meta, false, onProgress);
-}
-
-export function needsParserRefresh(meta: BookMetadata): boolean {
-  return (
-    meta.parserVersion !== PARSER_VERSION ||
-    meta.format === 'txt' ||
-    (meta.format === 'djvu' && !meta.djvuOutlineChecked)
-  );
+export function ensureLatestParserVersion(meta: BookMetadata, options: RefreshOptions = {}) {
+  return refreshCachedBook(meta, (book) => reparseCachedBook(book, false), options);
 }
 
 export async function editTextEncoding(meta: BookMetadata, signal?: AbortSignal) {
-  const updated = await reparseCachedBook(meta, true, undefined, signal);
+  const updated = await reparseCachedBook(meta, true, signal);
   await upsertLocalProgressIndexForBook(updated.pathHash);
   const engine = getCloudSyncEngine();
   if (engine) {
@@ -417,7 +387,6 @@ export async function editTextEncoding(meta: BookMetadata, signal?: AbortSignal)
 async function reparseCachedBook(
   meta: BookMetadata,
   edit: boolean,
-  onProgress?: (progress: ParseProgress) => void,
   signal?: AbortSignal
 ): Promise<BookMetadata> {
   if (!meta.opfsKey || !(await getPlatform().fileStore.exists(meta.opfsKey))) {
@@ -438,6 +407,7 @@ async function reparseCachedBook(
       expectedEdition: {
         pathHash: meta.pathHash,
         opfsKey: meta.opfsKey,
+        addedAt: meta.addedAt,
         parserVersion: meta.parserVersion,
         cacheGeneration: meta.cacheGeneration,
       },
@@ -448,7 +418,7 @@ async function reparseCachedBook(
       archiveInnerPath: meta.archiveInnerPath,
       encodingAction: meta.format === 'txt' ? (edit ? 'edit' : 'refresh') : undefined,
     },
-    onProgress,
+    undefined,
     edit,
     signal
   );

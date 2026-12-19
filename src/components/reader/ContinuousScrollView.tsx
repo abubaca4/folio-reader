@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
+import { estimateChapterHeight, sumChapterHeights } from './continuous/estimateChapterHeight';
 import { buildAnchorFromBlock, captureVerticalAnchor } from '@/reader/anchor';
 import {
   hydrateChapterImages,
@@ -30,6 +31,7 @@ import { retainedScrollAnchor, useScrollIntent } from './useScrollIntent';
 
 export interface ContinuousScrollViewProps {
   book: BookMetadata;
+  onChapterUnavailable?: (book: BookMetadata, index: number) => void;
   initialChapterIndex: number;
   metrics: BookChapterMetrics;
   fontSize: number;
@@ -44,13 +46,6 @@ export interface ContinuousScrollViewProps {
   onScrollDelta?: (deltaY: number, scrollTop: number) => void;
   getTopChromeInset?: () => number;
   getBottomChromeInset?: () => number;
-}
-
-const DEFAULT_PX_PER_1500_CHARS = 780;
-
-function estimateChapterHeight(metrics: BookChapterMetrics, index: number): number {
-  const weight = metrics.weights[index] ?? 1500;
-  return Math.max(360, Math.round((weight / 1500) * DEFAULT_PX_PER_1500_CHARS));
 }
 
 function MountedChapterSection({
@@ -177,6 +172,7 @@ function MountedChapterSection({
 
 export function ContinuousScrollView({
   book,
+  onChapterUnavailable,
   initialChapterIndex,
   metrics,
   fontSize,
@@ -272,16 +268,8 @@ export function ContinuousScrollView({
     (idx: number) => measuredHeightsRef.current.get(idx) ?? estimateChapterHeight(metrics, idx),
     [metrics]
   );
-
-  // Sum heights cleanly for spacer divs outside [windowStart .. windowEnd].
-  let topSpacerHeight = 0;
-  for (let i = 0; i < windowStart; i++) {
-    topSpacerHeight += getChapterHeight(i);
-  }
-  let bottomSpacerHeight = 0;
-  for (let i = windowEnd + 1; i < book.chapterCount; i++) {
-    bottomSpacerHeight += getChapterHeight(i);
-  }
+  const topSpacerHeight = sumChapterHeights(0, windowStart, getChapterHeight);
+  const bottomSpacerHeight = sumChapterHeights(windowEnd + 1, book.chapterCount, getChapterHeight);
 
   // Reset per-book measurement caches when book changes.
   useEffect(() => {
@@ -322,6 +310,7 @@ export function ContinuousScrollView({
           loading.delete(idx);
           if (!rec) {
             if (pendingScrollTargetRef.current?.chapterIndex === idx) cancelTarget();
+            onChapterUnavailable?.(book, idx);
             return;
           }
           if (!scrollTargetRef.current && idx < effectiveActiveChapter) {
@@ -359,7 +348,7 @@ export function ContinuousScrollView({
       // Clear pending loading flags for unmounted/cancelled requests so retries succeed cleanly.
       loading.clear();
     };
-  }, [book, effectiveActiveChapter, windowStart, windowEnd, cancelTarget]);
+  }, [book, effectiveActiveChapter, windowStart, windowEnd, cancelTarget, onChapterUnavailable]);
 
   const emitLocation = useCallback(
     (targetIdx: number) => {

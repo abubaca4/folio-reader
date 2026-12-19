@@ -1,5 +1,6 @@
 import { getPlatform } from '@/platform';
 import { getBookMetadata, getFolioDB, putBookMetadata } from '@/storage/db';
+import { isSameCachedEdition } from '@/storage/replacement/commit';
 import type { BookMetadata, TocItem } from '@/types/book';
 import type {
   DjvuAction,
@@ -129,7 +130,9 @@ export async function openDjvu(blob: Blob): Promise<DjvuDocument> {
 
 export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<BookMetadata> {
   const book = await getBookMetadata(meta.pathHash);
-  if (book?.format !== 'djvu' || book.djvuOutlineChecked || !book.opfsKey) return book ?? meta;
+  if (!isSameCachedEdition(meta, book))
+    throw new DOMException('Cached edition changed', 'AbortError');
+  if (book.djvuOutlineChecked || !book.opfsKey) return book;
   const blob = await getPlatform().fileStore.getFile(book.opfsKey);
   if (!blob) return book;
 
@@ -145,8 +148,7 @@ export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<Book
   const tx = db.transaction('books', 'readwrite');
   const current = await tx.store.get(book.pathHash);
   if (
-    current?.format === 'djvu' &&
-    current.opfsKey === book.opfsKey &&
+    isSameCachedEdition(book, current) &&
     current.chapterCount === book.chapterCount &&
     !current.djvuOutlineChecked
   ) {
@@ -155,7 +157,8 @@ export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<Book
     await tx.store.put(current);
   }
   await tx.done;
-  return current ?? book;
+  if (!current) throw new DOMException('Cached edition removed', 'AbortError');
+  return current;
 }
 
 export class DjvuParser implements BookFormatParser {

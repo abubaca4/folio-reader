@@ -701,6 +701,8 @@ describe('parsers & archive pipeline', () => {
 
     // If raw file is missing from OPFS, returns cached metadata gracefully without throwing.
     const missingRawMeta = { ...upgraded, parserVersion: 0, opfsKey: 'missing_opfs_key' };
+    expect(await ensureLatestParserVersion(missingRawMeta)).toEqual(upgraded);
+    await putBookMetadata(missingRawMeta);
     const untouched = await ensureLatestParserVersion(missingRawMeta);
     expect(untouched.parserVersion).toBe(0);
   });

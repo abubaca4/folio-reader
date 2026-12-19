@@ -38,12 +38,18 @@ function conflict(): never {
   throw new DOMException('Cached book changed', 'AbortError');
 }
 
+export type EditionIdentity = Pick<
+  BookMetadata,
+  'addedAt' | 'cacheGeneration' | 'opfsKey' | 'parserVersion' | 'pathHash'
+>;
+
 export function isSameCachedEdition(
-  expected: BookMetadata,
+  expected: EditionIdentity,
   current?: BookMetadata
 ): current is BookMetadata {
   return (
     current !== undefined &&
+    current.pathHash === expected.pathHash &&
     current.cacheGeneration === expected.cacheGeneration &&
     current.opfsKey === expected.opfsKey &&
     current.parserVersion === expected.parserVersion &&

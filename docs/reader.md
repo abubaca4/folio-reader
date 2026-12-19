@@ -104,6 +104,14 @@ intact and the link still opens correctly.
   Book properties in the library and reader let users preview and correct
   the encoding of a cached TXT. Save the current position before reparsing.
   Reopen with the updated text and keep bookmarks attached to the same bytes.
+- [Reader refresh](../src/reader/session/useReaderRefresh.ts) attempts a repair
+  once per open and retains the readable edition if reparsing fails. The reader
+  waits briefly for a pending cloud replacement before using the cached copy.
+  It checks the live edition after restoring the position and again after
+  subscribing to cloud updates, so a publication during startup is picked up.
+  [State saves](../src/reader/session/saveReaderState.ts) check the reading
+  edition in the same transaction as the state write. Replacing an edition
+  resets the chapter view and prevents older callbacks from saving its position.
 - Preserve hierarchy, current chapter, expansion controls and progress in the
   TOC. Filter chapter titles without regard to case, including collapsed
   branches. Show the ancestors of matching chapters. Clearing the search

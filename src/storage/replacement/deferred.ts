@@ -1,4 +1,5 @@
 import type { AssetRecord, BookMetadata, ChapterRecord, FootnoteRecord } from '@/types/book';
+import { hasNewerParserOutput } from '@/parsers/refresh/decision';
 import { getFolioDB, prepareAsset } from '../db';
 
 export type CachedEdition = Pick<
@@ -22,6 +23,7 @@ export async function publishDeferred(edition: CachedEdition, write: DeferredWri
     const current = await tx.objectStore('books').get(edition.pathHash);
     if (
       !current ||
+      hasNewerParserOutput(current) ||
       current.cacheGeneration !== edition.cacheGeneration ||
       current.parserVersion !== edition.parserVersion ||
       current.opfsKey !== edition.opfsKey ||

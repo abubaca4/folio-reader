@@ -160,6 +160,9 @@ retry when connectivity returns.
   time. Reparse replacements in the worker, update the hash, recalculate
   progress and notify the user. Reuse uploaded files for anchor resolution
   and cover extraction without downloading them again.
+  Reader and sync checks join a pending replacement for the same cached book.
+  Check the live cached edition before a transfer and again before parsing.
+  A newer cached parser version defers automatic replacement.
 - On pull cycles (manual sync, visibility/startup refresh — not dirty-only
   flushes from reading or the opened-book pull), also download new editions
   of locally cached cloud books. Probe changed or unknown hashes from the

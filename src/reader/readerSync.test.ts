@@ -3,17 +3,33 @@ import { h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { BookParseError } from '@/parsers/bookParseError';
+import * as parserClient from '@/parsers/parserClient';
 import { PARSER_VERSION } from '@/parsers';
 import {
   getBookState,
+  getFolioDB,
   loadReaderSettings,
   putBookMetadata,
   putBookState,
+  putChaptersBatch,
   saveReaderSettings,
 } from '@/storage';
 import { configureCloudSyncEngine, resetCloudSyncEngineForTests } from '@/sync';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import * as chapterLoader from './chapterLoader';
+
+function mountReader(book: BookMetadata, host: HTMLElement) {
+  render(
+    h(ReaderView, {
+      pathHash: book.pathHash,
+      themeMode: 'light',
+      onCycleTheme: vi.fn(),
+      isFullscreen: false,
+      onFullscreenChange: vi.fn(),
+    }),
+    host
+  );
+}
 
 it('continues reading a cached chapter when the updated edition fails to parse', async () => {
   const book: BookMetadata = {
@@ -36,32 +52,25 @@ it('continues reading a cached chapter when the updated edition fails to parse',
     toc: [],
   };
   await putBookMetadata(book);
-  vi.spyOn(chapterLoader, 'loadBookChapter').mockResolvedValue({
-    pathHash: book.pathHash,
-    chapterIndex: 0,
-    chapterId: 'chapter',
-    title: 'Chapter',
-    html: '<p data-block="0">Cached chapter text</p>',
-    charCount: 100,
-    cumulativeCharOffset: 0,
-    blockCount: 1,
-  });
+  await putChaptersBatch([
+    {
+      pathHash: book.pathHash,
+      chapterIndex: 0,
+      chapterId: 'chapter',
+      title: 'Chapter',
+      html: '<p data-block="0">Cached chapter text</p>',
+      charCount: 100,
+      cumulativeCharOffset: 0,
+      blockCount: 1,
+    },
+  ]);
   const engine = configureCloudSyncEngine({ getSyncProvider: () => null });
   vi.spyOn(engine, 'checkRemoteBookUpdate').mockRejectedValue(
     new BookParseError(book.fileName, 'Malformed edition')
   );
   const host = document.body.appendChild(document.createElement('div'));
   try {
-    render(
-      h(ReaderView, {
-        pathHash: book.pathHash,
-        themeMode: 'light',
-        onCycleTheme: vi.fn(),
-        isFullscreen: false,
-        onFullscreenChange: vi.fn(),
-      }),
-      host
-    );
+    mountReader(book, host);
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="reader-toast"]')?.textContent).toContain(
         'new edition'
@@ -69,6 +78,95 @@ it('continues reading a cached chapter when the updated edition fails to parse',
       expect(host.querySelector('.reader-prose')?.textContent).toContain('Cached chapter text');
     });
   } finally {
+    render(null, host);
+    host.remove();
+    resetCloudSyncEngineForTests();
+    vi.restoreAllMocks();
+  }
+});
+
+it('opens the winning edition if a timed-out update publishes while translation is pending', async () => {
+  const book: BookMetadata = {
+    pathHash: 'reader-published-during-open',
+    relativePath: 'book.txt',
+    fileName: 'book.txt',
+    format: 'txt',
+    parserVersion: PARSER_VERSION - 1,
+    cacheGeneration: 'retained',
+    title: 'Retained',
+    authors: [],
+    genres: [],
+    isPinned: false,
+    addedAt: 1,
+    lastOpenedAt: 1,
+    chapterCount: 1,
+    chapterWeights: [100],
+    chapterIds: ['chapter'],
+    totalChars: 100,
+    fileSize: 1024,
+    toc: [],
+  };
+  const chapter: ChapterRecord = {
+    pathHash: book.pathHash,
+    chapterIndex: 0,
+    chapterId: 'chapter',
+    title: 'Chapter',
+    html: '<p data-block="0">Retained text</p>',
+    charCount: 100,
+    cumulativeCharOffset: 0,
+    blockCount: 1,
+  };
+  const state = { pathHash: book.pathHash, updatedAt: 1, percent: 20 };
+  await putBookMetadata(book);
+  await putChaptersBatch([chapter]);
+  await putBookState(state);
+
+  let finishTranslation!: () => void;
+  const pendingTranslation = new Promise<void>((resolve) => {
+    finishTranslation = resolve;
+  });
+  const translate = vi
+    .spyOn(parserClient, 'translateTextState')
+    .mockImplementationOnce(async () => {
+      await pendingTranslation;
+      return state;
+    });
+  const engine = configureCloudSyncEngine({ getSyncProvider: () => null });
+  let finishUpdate!: () => void;
+  const pendingUpdate = new Promise<void>((resolve) => {
+    finishUpdate = resolve;
+  });
+  const winner = { ...book, parserVersion: PARSER_VERSION, cacheGeneration: 'winner' };
+  vi.spyOn(engine, 'checkRemoteBookUpdate').mockImplementation(async () => {
+    await pendingUpdate;
+    return { status: 'updated', metadata: winner };
+  });
+  const originalTimeout = globalThis.setTimeout;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, timeout, ...args) =>
+    originalTimeout(callback, timeout === 2500 ? 0 : timeout, ...args)
+  );
+  const load = vi.spyOn(chapterLoader, 'loadBookChapter');
+  const host = document.body.appendChild(document.createElement('div'));
+  try {
+    mountReader(book, host);
+    await vi.waitFor(() => expect(translate).toHaveBeenCalledWith(book, state));
+    const tx = (await getFolioDB()).transaction(['books', 'chapters', 'states'], 'readwrite');
+    await tx.objectStore('books').put(winner);
+    await tx
+      .objectStore('chapters')
+      .put({ ...chapter, html: '<p data-block="0">Winning text</p>' });
+    await tx.objectStore('states').put({ ...state, updatedAt: 2, percent: 60 });
+    await tx.done;
+    finishUpdate();
+    finishTranslation();
+    await vi.waitFor(() =>
+      expect(host.querySelector('.reader-prose')?.textContent).toContain('Winning text')
+    );
+    expect(translate).toHaveBeenLastCalledWith(winner, { ...state, updatedAt: 2, percent: 60 });
+    expect(load.mock.calls.map(([edition]) => edition.cacheGeneration)).toEqual(['winner']);
+  } finally {
+    finishUpdate();
+    finishTranslation();
     render(null, host);
     host.remove();
     resetCloudSyncEngineForTests();
@@ -109,6 +207,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
       blockCount: 1,
     }));
     await putBookMetadata(book);
+    await putChaptersBatch(chapters);
     await putBookState({
       pathHash: book.pathHash,
       updatedAt: 1,
@@ -154,16 +253,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
     });
     const host = document.body.appendChild(document.createElement('div'));
     try {
-      render(
-        h(ReaderView, {
-          pathHash: book.pathHash,
-          themeMode: 'light',
-          onCycleTheme: vi.fn(),
-          isFullscreen: false,
-          onFullscreenChange: vi.fn(),
-        }),
-        host
-      );
+      mountReader(book, host);
       await vi.waitFor(() =>
         expect(host.querySelector('.reader-prose')?.textContent).toContain('Text 0')
       );

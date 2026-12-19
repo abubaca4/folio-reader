@@ -120,9 +120,14 @@ ignores results delivered after the page is disposed.
   verifies the edition in its transaction. Store images individually and commit
   notes with their chapter. A new generation invalidates requests even when a
   repair leaves the parser version and raw file unchanged.
-- Increment `PARSER_VERSION` when changing cached output, including generated
-  HTML or TOC structure. On version mismatch, reparse from the raw file when
-  available and restore the saved position. Remove obsolete chapter records.
+- [Refresh decisions](../src/parsers/refresh/decision.ts) use the live cached
+  edition. A verified new source takes priority. An older or missing parser
+  version, missing or invalid eager chapters, and a newer matched TXT
+  preference can share one parse from the retained raw file. Ordinary opens
+  check eager chapter coverage by indexed keys and read the starting chapter.
+  Later chapter loads can request a repair. Cold EPUB body rows and fixed-page
+  chapter rows can be absent. A newer cached parser version blocks automatic
+  replacement and deferred parser writes.
   A local stream is written once to a unique key. Only completed files are
   eligible for quota retries. [Publication](../src/parsers/import/localReplacement.ts)
   keeps the old source, chapters and history on failure. Protect all members of

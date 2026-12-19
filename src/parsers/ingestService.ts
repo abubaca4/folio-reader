@@ -1,6 +1,7 @@
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import { getBookMetadata, putBookMetadata } from '@/storage/db';
+import { isSameCachedEdition, type EditionIdentity } from '@/storage/replacement/commit';
 import { computeSampledContentHash } from '@/sync/bookIdentity';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
@@ -9,10 +10,7 @@ import { beginLocalReplacement } from './import/localReplacement';
 import { chooseEncoding } from './textEncodingChoice';
 
 export interface IngestRequest {
-  expectedEdition?: Pick<
-    BookMetadata,
-    'cacheGeneration' | 'pathHash' | 'parserVersion' | 'opfsKey'
-  >;
+  expectedEdition?: EditionIdentity;
   stageHash?: string;
   signal?: AbortSignal;
   opfsKey: string;
@@ -103,20 +101,17 @@ async function resolveSource(req: IngestRequest, rawBlob: Blob) {
 
 function checkTarget(req: IngestRequest, existing?: BookMetadata) {
   const expected = req.expectedEdition;
-  if (
-    expected &&
-    (!existing ||
-      expected.pathHash !== existing.pathHash ||
-      expected.cacheGeneration !== existing.cacheGeneration ||
-      expected.parserVersion !== existing.parserVersion ||
-      expected.opfsKey !== existing.opfsKey)
-  )
+  if (expected && !isSameCachedEdition(expected, existing))
     throw new DOMException('Edition changed', 'AbortError');
   if (
     req.encodingAction &&
     (!existing || existing.opfsKey !== req.opfsKey || existing.format !== 'txt')
   )
     throw new DOMException('Cached book changed', 'AbortError');
+}
+
+function ingestPathHash(req: IngestRequest, relativePath: string) {
+  return req.stageHash ?? req.expectedEdition?.pathHash ?? computePathHash(relativePath);
 }
 
 export async function ingestFromOpfs(
@@ -129,7 +124,7 @@ export async function ingestFromOpfs(
   const source = await resolveSource(req, raw);
   if (source.kind === 'archive-directory') return source;
   const { relativePath, fileName, blob } = source;
-  const pathHash = req.stageHash ?? (await computePathHash(relativePath));
+  const pathHash = await ingestPathHash(req, relativePath);
   const existing = req.stageHash ? undefined : await getBookMetadata(pathHash);
   checkTarget(req, existing);
   const parser = await parserRegistry.findOrLoadForFileName(fileName);

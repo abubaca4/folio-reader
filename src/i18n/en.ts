@@ -1,3 +1,5 @@
+import { readerRefreshEn } from './readerRefresh';
+
 export const en = {
   'app.name': 'Folio Reader',
   'app.tagline': 'Offline-first e-book reader',
@@ -77,8 +79,7 @@ export const en = {
   'library.parseError': 'Failed to open book: {message}',
   'library.unreadableBook':
     'Could not read “{name}”. Check the file or try another copy. Your reading history has not been removed.',
-  'reader.bookUpdateUnreadable':
-    'Could not read the new edition of “{name}”. The cached edition is still available.',
+  ...readerRefreshEn,
   'library.unreadableUpload':
     '“{name}” was uploaded, but could not be read as a book. Upload a corrected copy. Your reading history has not been removed.',
   'library.openSelected': 'Open selected',

@@ -1,4 +1,5 @@
 import type { TranslationKey } from './en';
+import { readerRefreshRu } from './readerRefresh';
 
 export const ru: Record<TranslationKey, string> = {
   'app.name': 'Folio Reader',
@@ -79,8 +80,7 @@ export const ru: Record<TranslationKey, string> = {
   'library.parseError': 'Не удалось открыть книгу: {message}',
   'library.unreadableBook':
     'Не удалось прочитать «{name}». Проверьте файл или попробуйте другую копию. История чтения сохранена.',
-  'reader.bookUpdateUnreadable':
-    'Не удалось прочитать новую редакцию «{name}». Сохранённая копия доступна.',
+  ...readerRefreshRu,
   'library.unreadableUpload':
     'Файл «{name}» загружен, но прочитать его как книгу не удалось. Загрузите исправленную копию. История чтения сохранена.',
   'library.openSelected': 'Открыть выбранную',

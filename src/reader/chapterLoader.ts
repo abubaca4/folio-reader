@@ -1,6 +1,12 @@
 import { runWorkerChapter } from '@/parsers/parserClient';
+import { isReadableChapter } from '@/parsers/refresh/chapters';
+import { hasNewerParserOutput } from '@/parsers/refresh/decision';
 import { getAsset, getChapter } from '@/storage/db';
-import type { BookMetadata, ChapterRecord } from '@/types/book';
+import { isFixedPageFormat, type BookMetadata, type ChapterRecord } from '@/types/book';
+
+export function hasEagerChapters(book: BookMetadata) {
+  return book.format !== 'epub' && !isFixedPageFormat(book.format);
+}
 
 const inFlight = new Map<string, Promise<ChapterRecord | undefined>>();
 
@@ -34,9 +40,13 @@ export function loadBookChapter(
   const pending = inFlight.get(key);
   if (pending) return pending;
   const request = getChapter(book.pathHash, chapterIndex)
-    .then(
-      (cached) =>
-        cached ?? (book.format === 'epub' ? runWorkerChapter(book, chapterIndex) : undefined)
+    .then((cached) =>
+      book.format === 'epub'
+        ? (cached ??
+          (hasNewerParserOutput(book) ? undefined : runWorkerChapter(book, chapterIndex)))
+        : isReadableChapter(cached)
+          ? cached
+          : undefined
     )
     .finally(() => inFlight.delete(key));
   inFlight.set(key, request);

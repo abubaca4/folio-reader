@@ -36,7 +36,7 @@ import {
 } from './resumableDownload';
 import type { CloudSyncEngine } from './syncEngine';
 import { stageBookReplacement, stageCloudBook } from './bookReplacement';
-import { hasRemoteBookVersionChanged } from './replacement/remoteVersion';
+import { findRemoteSourceRefresh, isCachedRemoteEdition } from './replacement/remoteVersion';
 import {
   linkCloudEdition,
   readCachedEdition,
@@ -92,9 +92,7 @@ export async function isCloudFolderBookCached(
   const sourceUri = resolveSourceUri(sourceProvider, entry.relativePath);
   const { existingMeta } = await getCloudBookCacheLocation(sourceProvider, entry.relativePath);
   return Boolean(
-    existingMeta?.opfsKey &&
-    !hasRemoteBookVersionChanged(existingMeta, entry) &&
-    (await getPlatform().fileStore.exists(existingMeta.opfsKey)) &&
+    (await isCachedRemoteEdition(existingMeta, entry, getPlatform().fileStore)) &&
     resolveSourceUri(sourceProvider, entry.relativePath) === sourceUri
   );
 }
@@ -143,10 +141,7 @@ export async function cacheCloudFolderBook(
     resolveSourceUri(sourceProvider, entry.relativePath) === sourceUri;
   const location = await getCloudBookCacheLocation(sourceProvider, entry.relativePath);
   const existing = location.existingMeta;
-  const cached =
-    existing?.opfsKey &&
-    (await platform.fileStore.exists(existing.opfsKey)) &&
-    !hasRemoteBookVersionChanged(existing, entry);
+  const cached = await isCachedRemoteEdition(existing, entry, platform.fileStore);
   signal.throwIfAborted();
   if (!validateSource()) throw new DOMException('Cloud account changed', 'AbortError');
   if (cached) return 'cached';
@@ -587,28 +582,14 @@ export async function openOrCacheCloudBook(
         () => validateSource() && !signal?.aborted
       );
 
-    let effectiveEntry = entry;
-    let shouldRefreshUpdated = hasRemoteBookVersionChanged(latestMeta, effectiveEntry);
-    const canRefresh =
-      (shouldRefreshUpdated || options.checkRemoteUpdate) &&
-      (typeof navigator === 'undefined' || navigator.onLine !== false) &&
-      (await sourceProvider.isAuthenticated().catch(() => false));
-    if (canRefresh && !shouldRefreshUpdated) {
-      try {
-        const liveMeta = await Promise.race([
-          sourceProvider.getFileMeta(cleanRemotePath),
-          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
-        ]);
-        if (liveMeta && !liveMeta.isFolder) {
-          effectiveEntry = liveMeta;
-          shouldRefreshUpdated = hasRemoteBookVersionChanged(latestMeta, liveMeta);
-        }
-      } catch {
-        // Offline/network errors fall back seamlessly to the cached copy.
-      }
-    }
-
-    if (!canRefresh || !shouldRefreshUpdated) {
+    const effectiveEntry = await findRemoteSourceRefresh(
+      sourceProvider,
+      latestMeta,
+      entry,
+      cleanRemotePath,
+      options.checkRemoteUpdate
+    );
+    if (!effectiveEntry) {
       const cached = await readCachedEdition(expectedPathHash);
       if (!cached || !validateSource() || !matchesCachedBook(sourceProvider, cached.metadata))
         throw new DOMException('Cached book changed', 'AbortError');

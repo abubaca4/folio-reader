@@ -21,11 +21,7 @@ import {
 } from '@/components/icons';
 import { getRegisteredLocales, type LanguagePreference, useI18n } from '@/i18n';
 import { BookParseError } from '@/parsers/bookParseError';
-import {
-  ensureLatestParserVersion,
-  needsParserRefresh,
-  translateTextState,
-} from '@/parsers/parserClient';
+import { translateTextState } from '@/parsers/parserClient';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
 import {
@@ -42,25 +38,29 @@ import {
   setDocumentScrollY,
 } from '@/reader/scrollChrome';
 import { isTouchOrMobileViewport } from '@/reader/tapZones';
+import { saveReaderState } from '@/reader/session/saveReaderState';
+import { readReaderEdition, reconcileReaderEdition } from '@/reader/session/readReaderEdition';
+import {
+  activeReaderChapter,
+  readerEditionKey,
+  withTextLocation,
+} from '@/reader/session/readerLocation';
+import { useReaderRefresh } from '@/reader/session/useReaderRefresh';
 import { createWakeLockController } from '@/reader/wakeLock';
 import { navigateTo } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
   formatCloudError,
-  getBookChapters,
   getBookMetadata,
-  getBookState,
   getConnectionStore,
   getFootnote,
   listBooks,
-  putBookState,
   updateDeviceSettings,
   useReaderSettings,
 } from '@/storage';
 import { getCloudSyncEngine, resolveStateConflict, upsertLocalProgressIndexForBook } from '@/sync';
 import { mergeBookmarks, samePosition } from '@/sync/conflictResolution';
-import { getFolioDB } from '@/storage/db';
 import { getReaderViewportWidth, resolveReaderFontSizes } from '@/styles/themePresets';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import type {
@@ -180,11 +180,16 @@ export function ReaderView({
       return { ...prev, [key]: Math.max(min, Math.min(max, update(size))) };
     });
   const [book, setBook] = useState<BookMetadata | null>(null);
-  const [encodingRevision, setEncodingRevision] = useState(0);
   const [metricsChapters, setMetricsChapters] = useState<ChapterRecord[] | undefined>(undefined);
   const [chapterIndex, setChapterIndex] = useState(0);
-  const [chapter, setChapter] = useState<ChapterRecord | null>(null);
+  const [loadedChapter, setChapter] = useState<ChapterRecord | null>(null);
   const loadedChapterBookRef = useRef<BookMetadata | null>(null);
+  const chapter = activeReaderChapter(
+    book,
+    loadedChapterBookRef.current,
+    loadedChapter,
+    chapterIndex
+  );
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -506,21 +511,8 @@ export function ReaderView({
         bookmarkTombstones: bookmarkTombstonesRef.current,
         syncBookId: activeBook.syncBookId,
       };
-      const write = getFolioDB().then(async (db) => {
-        const tx = db.transaction(['states', 'books'], 'readwrite');
-        if (!(await tx.objectStore('books').get(activeBook.pathHash))) return;
-        const current = await tx.objectStore('states').get(activeBook.pathHash);
-        if (current) {
-          Object.assign(nextState, mergeBookmarks(current, nextState));
-          nextState.perBookOverrides = current.perBookOverrides;
-          nextState.syncBookId ??= current.syncBookId;
-          if (!moved) {
-            nextState.percent = current.percent;
-            nextState.anchor = current.anchor;
-          }
-        }
-        await tx.objectStore('states').put(nextState);
-        await tx.done;
+      const write = saveReaderState(activeBook, nextState, moved).then(async (saved) => {
+        if (!saved) return;
         await getCloudSyncEngine()?.markBookStateDirty(activeBook.pathHash);
         await upsertLocalProgressIndexForBook(activeBook, nextState, { skipMetaWrite: true }).catch(
           () => {}
@@ -536,7 +528,8 @@ export function ReaderView({
     []
   );
 
-  // Load selected book + saved state/anchor on pathHash change.
+  const { revision, refreshForOpen, repairChapter, reloadBook } = useReaderRefresh(showToast);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -573,25 +566,11 @@ export function ReaderView({
           return;
         }
 
-        if (needsParserRefresh(meta)) {
-          const name = meta.fileName;
-          meta = await ensureLatestParserVersion(meta).catch((err: unknown) => {
-            throw new BookParseError(name, err);
-          });
-          if (!active) return;
-        }
-
-        const [storedState, legacyChapters] = await Promise.all([
-          getBookState(meta.pathHash),
-          meta.format === 'fb2' && !meta.chapterWeights
-            ? getBookChapters(meta.pathHash)
-            : Promise.resolve(undefined),
-        ]);
-        if (!active) return;
-
-        const savedState =
-          storedState && ((await translateTextState(meta, storedState)) ?? storedState);
-        if (!active) return;
+        const refreshed = await refreshForOpen(meta, () => active);
+        const opened = await readReaderEdition(refreshed.metadata, () => active);
+        if (!opened || !active) return;
+        const { metadata, savedState, legacyChapters } = opened;
+        meta = metadata;
         setMetricsChapters(legacyChapters);
         bookmarkTombstonesRef.current = savedState?.bookmarkTombstones;
         bookmarksRef.current = savedState?.bookmarks ?? [];
@@ -625,17 +604,10 @@ export function ReaderView({
         setContinuousBaseChapter(startChapter);
         setNavTarget(initial);
         await new CacheManager().touchBookOpened(meta.pathHash);
-        await upsertLocalProgressIndexForBook(meta.pathHash, savedState).catch(() => {});
+        await upsertLocalProgressIndexForBook(meta, savedState).catch(() => {});
 
-        const syncEngine = getCloudSyncEngine();
-        if (syncEngine) {
-          void syncEngine.pullOpenedBookState(meta, baseUpdatedAt);
-          void syncEngine.checkRemoteBookUpdate(meta).catch((err: unknown) => {
-            if (active && err instanceof BookParseError) {
-              showToast(t('reader.bookUpdateUnreadable', { name: err.fileName }));
-            }
-          });
-        }
+        void getCloudSyncEngine()?.pullOpenedBookState(meta, baseUpdatedAt);
+        void refreshed.checkSource?.(meta);
       } catch (err) {
         if (active) {
           setBook(null);
@@ -658,7 +630,7 @@ export function ReaderView({
       }
       void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirty());
     };
-  }, [pathHash, persistBookStateNow, encodingRevision, showToast, t]);
+  }, [pathHash, persistBookStateNow, revision, refreshForOpen, t]);
 
   // Load current chapter for Paginated and Chapter Scroll modes.
   useEffect(() => {
@@ -683,6 +655,7 @@ export function ReaderView({
       try {
         const ch = await loadBookChapter(book, chapterIndex);
         if (!active) return;
+        if (!ch) repairChapter(book, chapterIndex);
         loadedChapterBookRef.current = book;
         setChapter(ch ?? null);
         prefetchAdjacentChapters(book, chapterIndex);
@@ -700,7 +673,7 @@ export function ReaderView({
     return () => {
       active = false;
     };
-  }, [book, chapterIndex, chapter?.chapterIndex, settings.readingMode]);
+  }, [book, chapterIndex, chapter?.chapterIndex, settings.readingMode, repairChapter]);
 
   // Ensure visibilitychange/pagehide persist the current position
   // and THEN flush it: the engine's own hidden-flush listener is registered
@@ -728,16 +701,8 @@ export function ReaderView({
 
   const handleLocationChange = useCallback(
     (loc: ReaderLocationUpdate) => {
-      if (book?.format === 'txt') {
-        loc = {
-          ...loc,
-          anchor: {
-            ...loc.anchor,
-            textEncoding: book.textEncoding,
-            textOffset: (metrics.cumulativeStarts[loc.chapterIndex] ?? 0) + loc.anchor.charOffset,
-          },
-        };
-      }
+      if (!book || bookRef.current !== book) return;
+      loc = withTextLocation(book, loc, metrics.cumulativeStarts);
       locationRef.current = loc;
       setLocation(loc);
       if (
@@ -899,8 +864,9 @@ export function ReaderView({
       localState,
       remoteStateCandidate
     );
-    void putBookState(res.winner);
-    applyAdoptedRemoteState(res.winner, localState);
+    void saveReaderState(book, res.winner).then((saved) => {
+      if (saved && bookRef.current === book) applyAdoptedRemoteState(res.winner, localState);
+    });
   }, [book, remoteStateCandidate, applyAdoptedRemoteState]);
 
   useEffect(() => {
@@ -929,6 +895,35 @@ export function ReaderView({
         : undefined
     );
 
+    let active = true;
+    const adoptEdition = (updatedMeta: BookMetadata, updatedState?: BookStateRecord) => {
+      if (!active || !book || bookRef.current !== book || updatedMeta.pathHash !== book.pathHash)
+        return;
+      bookRef.current = updatedMeta;
+      unsavedPosition.current = false;
+      locationRef.current = null;
+      pendingJumpChapter.current = null;
+      settledChapterRef.current = null;
+      chapterFlushPendingRef.current = false;
+      setLocation(null);
+      setChapter(null);
+      bookmarksRef.current = updatedState?.bookmarks ?? [];
+      bookmarkTombstonesRef.current = updatedState?.bookmarkTombstones;
+      setBookmarks(bookmarksRef.current);
+      setMetricsChapters(undefined);
+      setBook(updatedMeta);
+      const anchor = updatedState?.anchor;
+      if (anchor) {
+        navigateToTarget(
+          resolveChapterIndexForAnchor(updatedMeta, anchor),
+          { kind: 'anchor', anchor },
+          false,
+          updatedMeta
+        );
+      } else {
+        navigateToTarget(chapterIndexRef.current, { kind: 'start' }, false, updatedMeta);
+      }
+    };
     const unsubEngine = engine.subscribeEvents({
       onStatusChange: (st) => {
         setLastSyncAt(st.lastSyncAt);
@@ -950,24 +945,11 @@ export function ReaderView({
           applyAdoptedRemoteState(remote, previous);
         }
       },
-      onRemoteBookUpdated: (updatedMeta, updatedState) => {
-        if (!book || updatedMeta.pathHash !== book.pathHash) return;
-        setMetricsChapters(undefined);
-        setBook(updatedMeta);
-        const anchor = updatedState?.anchor;
-        if (anchor) {
-          navigateToTarget(
-            resolveChapterIndexForAnchor(updatedMeta, anchor),
-            { kind: 'anchor', anchor },
-            false,
-            updatedMeta
-          );
-        } else if (isFixedPageFormat(updatedMeta.format)) {
-          navigateToTarget(chapterIndexRef.current, { kind: 'start' }, false, updatedMeta);
-        }
-      },
+      onRemoteBookUpdated: adoptEdition,
     });
+    if (book) void reconcileReaderEdition(book, adoptEdition).catch(() => {});
     return () => {
+      active = false;
       unsubConn();
       unsubEngine();
     };
@@ -1438,13 +1420,7 @@ export function ReaderView({
 
         {book && !errorMsg && fixedPages && (
           <PdfView
-            key={[
-              book.pathHash,
-              book.opfsKey,
-              book.contentHash,
-              book.providerHash,
-              book.addedAt,
-            ].join(':')}
+            key={readerEditionKey(book)}
             book={book}
             index={chapterIndex}
             onPage={(index) => navigateToTarget(index, { kind: 'start' }, false)}
@@ -1452,39 +1428,33 @@ export function ReaderView({
           />
         )}
 
-        {book &&
-          !fixedPages &&
-          !errorMsg &&
-          settings.readingMode === 'paginated' &&
-          chapter &&
-          chapter.chapterIndex === chapterIndex && (
-            <PaginatedView
-              book={book}
-              chapter={chapter}
-              metrics={metrics}
-              animation={settings.pageTurnAnimation}
-              fontSize={fontSizes.body.size}
-              layoutSignature={layoutSignature}
-              initialTarget={navTarget}
-              turnRequest={turnRequest}
-              enableTapZones={settings.enableTapZones}
-              enableSwipe={settings.enableSwipe}
-              enablePinchZoom={settings.enablePinchZoom}
-              onRequestChapter={handleRequestChapter}
-              onLocationChange={handleLocationChange}
-              onOpenFootnote={(id) => void handleOpenFootnote(id)}
-              onTapZone={handleTapZone}
-              onFontSizeChange={(nextSize) => changeBodySize(() => nextSize)}
-              anchorCaptureRef={anchorCaptureRef}
-            />
-          )}
+        {book && !fixedPages && !errorMsg && settings.readingMode === 'paginated' && chapter && (
+          <PaginatedView
+            book={book}
+            chapter={chapter}
+            metrics={metrics}
+            animation={settings.pageTurnAnimation}
+            fontSize={fontSizes.body.size}
+            layoutSignature={layoutSignature}
+            initialTarget={navTarget}
+            turnRequest={turnRequest}
+            enableTapZones={settings.enableTapZones}
+            enableSwipe={settings.enableSwipe}
+            enablePinchZoom={settings.enablePinchZoom}
+            onRequestChapter={handleRequestChapter}
+            onLocationChange={handleLocationChange}
+            onOpenFootnote={(id) => void handleOpenFootnote(id)}
+            onTapZone={handleTapZone}
+            onFontSizeChange={(nextSize) => changeBodySize(() => nextSize)}
+            anchorCaptureRef={anchorCaptureRef}
+          />
+        )}
 
         {book &&
           !fixedPages &&
           !errorMsg &&
           settings.readingMode === 'chapter-scroll' &&
-          chapter &&
-          chapter.chapterIndex === chapterIndex && (
+          chapter && (
             <ChapterScrollView
               book={book}
               chapter={chapter}
@@ -1507,7 +1477,9 @@ export function ReaderView({
 
         {book && !fixedPages && !errorMsg && settings.readingMode === 'continuous-scroll' && (
           <ContinuousScrollView
+            key={readerEditionKey(book)}
             book={book}
+            onChapterUnavailable={repairChapter}
             initialChapterIndex={continuousBaseChapter}
             metrics={metrics}
             fontSize={fontSizes.body.size}
@@ -1995,7 +1967,7 @@ export function ReaderView({
         <BookPropertiesModal
           book={book}
           beforeEncodingChange={() => persistBookStateNow()}
-          onEncodingChange={() => setEncodingRevision((value) => value + 1)}
+          onEncodingChange={() => reloadBook((value) => value + 1)}
           onTogglePin={() => void handleTogglePin()}
           onClose={() => setShowInfo(false)}
         />
