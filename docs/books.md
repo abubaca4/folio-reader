@@ -10,7 +10,11 @@
   file allocation chains to read Word streams. It uses the text piece table
   to decode the main story, applies paragraph and character properties, and
   emits visible field results and inline raster pictures.
-- [RTF](../src/parsers/rtfParser.ts) decodes code page and Unicode escapes.
+- [RTF](../src/parsers/legacyWord/rtf/rtfParser.ts) reads controls from the source
+  bytes and restores the parent group when each group closes. It decodes byte
+  runs using font and document code pages, applies Unicode fallback skips and
+  collects metadata from title and author destinations. It accepts inline PNG
+  and JPEG pictures from hex or binary data and caps each picture at 32 MiB.
   DOC and RTF use [AbstractLegacyWordParser](../src/parsers/legacyWord/abstractLegacyWordParser.ts)
   to read the source into a single byte buffer and feed blocks lazily to the
   [chapter builder](../src/parsers/legacyWord/wordBookBuilder.ts). The builder

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
-import { getAsset, getBookChapters } from '@/storage/db';
+import { describe, expect, it, vi } from 'vitest';
+import { getAsset, getBookChapters, getBookMetadata } from '@/storage/db';
 import type { ParseContext } from '../../registry';
 import { persistedOutput } from '../../tests/output';
 import { syntheticDoc } from './docFixture';
@@ -70,5 +70,20 @@ describe('Word 97–2003', () => {
     await expect(
       parser.ingest(context(syntheticDoc({ truncatedTable: true }), 'Truncated-table.doc'))
     ).rejects.toThrow('Invalid Word compound file');
+  });
+  it('uses one source read and stages chapters separately from metadata', async () => {
+    const doc = syntheticDoc();
+    const docRead = vi.spyOn(doc, 'arrayBuffer');
+    const docBook = await new DocParser().parse(context(doc, 'staged.doc'));
+    expect(docRead).toHaveBeenCalledTimes(1);
+    expect(docBook.title).toBe('staged');
+    expect(await getBookMetadata(docBook.pathHash)).toBeUndefined();
+    expect(await getBookChapters(docBook.pathHash)).toHaveLength(1);
+  });
+
+  it('rejects a damaged DOC container', async () => {
+    await expect(
+      new DocParser().ingest(context(new Blob(['not a DOC']), 'broken.doc'))
+    ).rejects.toThrow('DOC');
   });
 });

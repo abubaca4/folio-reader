@@ -1,5 +1,4 @@
 import 'fake-indexeddb/auto';
-import { persistedOutput } from './tests/output';
 import { describe, expect, it, vi } from 'vitest';
 import {
   getAsset,
@@ -8,12 +7,10 @@ import {
   getFolioDB,
   IndexedDBFallbackFileStore,
 } from '@/storage/db';
-import { DocParser } from './legacyWord/doc/docParser';
-import { syntheticDoc } from './legacyWord/doc/docFixture';
-import { ingestFromOpfs } from './ingestService';
-import { AbstractLegacyWordParser } from './legacyWord/abstractLegacyWordParser';
-import { WORD_CHAPTER_CHARS, type WordBlock } from './legacyWord/wordBlocks';
-import type { ParseContext } from './registry';
+import { ingestFromOpfs } from '../../ingestService';
+import type { ParseContext } from '../../registry';
+import { persistedOutput } from '../../tests/output';
+import { WORD_CHAPTER_CHARS } from '../wordBlocks';
 import { RtfParser } from './rtfParser';
 
 function context(blob: Blob, fileName: string): ParseContext {
@@ -26,7 +23,7 @@ function renderText(html: string): string {
   return container.textContent ?? '';
 }
 
-describe('legacy Word formats', () => {
+describe('RTF', () => {
   it('reads RTF codepages and Unicode, supports styled headings and skips non-body destinations', async () => {
     const rtf = String.raw`{\rtf1\ansi\ansicpg1251{\stylesheet{\s1\outlinelevel0\b Heading;}}{\info{\title \'c3\'eb\'e0\'e2\'e0}{\author Author}}{\header Ignored}\pard\s1 \'c3\'eb\'e0\'e2\'e0\par\pard\plain \uc2\u1046?? {\i italic} \{<&>\} {\field{\*\fldinst OMIT}{\fldrslt Visible}} {\upr{alternative}{\*\ud Unicode}}\par}`;
     const book = await new RtfParser().ingest(context(new Blob([rtf]), 'Synthetic.RTF'));
@@ -96,15 +93,7 @@ describe('legacy Word formats', () => {
     expect(chapters.map(({ html }) => renderText(html)).join('')).toBe(prefix + '😀tail');
   });
 
-  it('uses one source read per parser and returns staged metadata with late RTF details', async () => {
-    const doc = syntheticDoc();
-    const docRead = vi.spyOn(doc, 'arrayBuffer');
-    const docBook = await new DocParser().parse(context(doc, 'staged.doc'));
-    expect(docRead).toHaveBeenCalledTimes(1);
-    expect(docBook.title).toBe('staged');
-    expect(await getBookMetadata(docBook.pathHash)).toBeUndefined();
-    expect(await getBookChapters(docBook.pathHash)).toHaveLength(1);
-
+  it('reads the source once and returns staged metadata with late details', async () => {
     const rtf = String.raw`{\rtf1 Earlier paragraph\par{\info{\title Late title}{\author Late author}}\outlinelevel0 Late title\par}`;
     const blob = new Blob([rtf]);
     const rtfRead = vi.spyOn(blob, 'arrayBuffer');
@@ -118,15 +107,6 @@ describe('legacy Word formats', () => {
     });
     expect(await getBookMetadata(rtfBook.pathHash)).toBeUndefined();
     expect(await getBookChapters(rtfBook.pathHash)).toHaveLength(1);
-  });
-
-  it('rejects damaged DOC containers and unclosed RTF groups', async () => {
-    await expect(
-      new DocParser().ingest(context(new Blob(['not a DOC']), 'broken.doc'))
-    ).rejects.toThrow('DOC');
-    await expect(
-      new RtfParser().ingest(context(new Blob(['{\\rtf1 broken']), 'broken.rtf'))
-    ).rejects.toThrow('Unclosed RTF');
   });
 });
 
@@ -163,39 +143,6 @@ it('discards the replacement stage when an RTF source read is cancelled', async 
   expect(await (await store.getFile(req.opfsKey))?.text()).toBe(String.raw`{\rtf1 Original\par}`);
 });
 
-it('reuses the first saved image across the chapter block limit', async () => {
-  const source = new ArrayBuffer(0);
-  const blob = new Blob();
-  vi.spyOn(blob, 'arrayBuffer').mockResolvedValue(source);
-  class ImageParser extends AbstractLegacyWordParser {
-    readonly format = 'doc' as const;
-
-    protected readBlocks(bytes: Uint8Array<ArrayBuffer>) {
-      expect(bytes.buffer).toBe(source);
-      function* blocks(): Generator<WordBlock> {
-        yield {
-          kind: 'image',
-          assetId: 'shared',
-          blob: new Blob(['first'], { type: 'image/png' }),
-        };
-        for (let index = 1; index < 512; index++) yield { kind: 'paragraph', runs: [] };
-        yield {
-          kind: 'image',
-          assetId: 'shared',
-          blob: new Blob(['later'], { type: 'image/jpeg' }),
-        };
-      }
-      return { blocks: blocks() };
-    }
-  }
-  const book = await new ImageParser().ingest(context(blob, 'reused-image.doc'));
-  const chapters = await getBookChapters(book.pathHash);
-  expect(book.chapterIds).toEqual(['doc-0', 'doc-1']);
-  expect(chapters.map(({ blockCount }) => blockCount)).toEqual([512, 1]);
-  for (const chapter of chapters) expect(chapter.html).toContain('data-asset="shared"');
-  expect((await getAsset(book.pathHash, 'shared'))?.mimeType).toBe('image/png');
-});
-
 it('stores an inline RTF image without losing subsequent text', async () => {
   const rtf = String.raw`{\rtf1 Before{\pict\pngblip 89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082}After}`;
   const book = await new RtfParser().ingest(context(new Blob([rtf]), 'inline.rtf'));
@@ -204,4 +151,60 @@ it('stores an inline RTF image without losing subsequent text', async () => {
   expect(id).toBeTruthy();
   expect((await getAsset(book.pathHash, id!))?.blob.type).toBe('image/png');
   expect(renderText(chapter!.html)).toBe('BeforeAfter');
+});
+
+it('restores nested formatting and decodes escaped bytes across the text buffer', async () => {
+  const prefix = 'a'.repeat(8191);
+  const rtf = String.raw`{\rtf1\ansicpg65001 ${prefix}\'d0\'96\par{\b Bold {\i both} bold}\par}`;
+  const book = await new RtfParser().ingest(context(new Blob([rtf]), 'nested-formatting.rtf'));
+  const [chapter] = await getBookChapters(book.pathHash);
+  expect(renderText(chapter!.html)).toBe(prefix + 'ЖBold both bold');
+  expect(chapter?.html).toContain(
+    '<strong>Bold </strong><em><strong>both</strong></em><strong> bold</strong>'
+  );
+});
+
+it('skips Unicode fallback controls and restores the enclosing fallback count', async () => {
+  const rtf = String.raw`{\rtf1\uc1 {\uc3\u1046\'3f\~\bin3 {?}}\u1040?end}`;
+  const book = await new RtfParser().ingest(context(new Blob([rtf]), 'unicode-fallback.rtf'));
+  const [chapter] = await getBookChapters(book.pathHash);
+  expect(renderText(chapter!.html)).toBe('ЖАend');
+});
+
+it('stores binary pictures at the size limit and discards larger pictures', async () => {
+  const limit = 32 * 1024 * 1024;
+  const bytes = new Uint8Array(limit + 1);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  bytes.set([123, 92, 125], 8);
+  const binaryPicture = (length: number) =>
+    new Blob([
+      String.raw`{\rtf1 Before{\pict\pngblip\bin${length} `,
+      bytes.subarray(0, length),
+      '}After}',
+    ]);
+  const parser = new RtfParser();
+  const valid = await parser.ingest(context(binaryPicture(limit), 'picture-limit.rtf'));
+  const [validChapter] = await getBookChapters(valid.pathHash);
+  const id = validChapter?.html.match(/data-asset="([^"]+)"/)?.[1];
+  expect(id).toBeTruthy();
+  expect((await getAsset(valid.pathHash, id!))?.blob.size).toBe(limit);
+  expect(renderText(validChapter!.html)).toBe('BeforeAfter');
+  const oversized = await parser.ingest(context(binaryPicture(limit + 1), 'oversized-picture.rtf'));
+  const [oversizedChapter] = await getBookChapters(oversized.pathHash);
+  expect(oversizedChapter?.html).not.toContain('data-asset');
+  expect(renderText(oversizedChapter!.html)).toBe('BeforeAfter');
+});
+
+it.each([
+  ['unclosed groups', String.raw`{\rtf1 broken`, 'Unclosed RTF group'],
+  ['overly deep groups', '{\\rtf1' + '{'.repeat(2048), 'RTF group nesting limit exceeded'],
+  [
+    'truncated binary content',
+    String.raw`{\rtf1{\pict\pngblip\bin10 Abc}}`,
+    'Invalid RTF binary data',
+  ],
+])('rejects %s', async (_label, rtf, error) => {
+  await expect(new RtfParser().ingest(context(new Blob([rtf]), 'broken.rtf'))).rejects.toThrow(
+    error
+  );
 });

@@ -86,7 +86,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | F02 | F01 | done | parsers/txtParser, textEncoding*, tests → parsers/txt. Split decoder scoring, choice and anchor helpers to limits before moving. Verify streaming, 40,960-unit bound, stable IDs, surrogate/CRLF boundaries, encoding corpus, search and watchdog parity. |
 | F03 | F02 | done | parsers/legacyWordBook, docParser, rtfParser → parsers/legacyWord. Extract AbstractLegacyWordParser and bounded builder. Adopt from both in place. Check chapter/fragment IDs, nearby headings, scene breaks, details populated late, image reuse and no second buffer. |
 | F04 | F03 | done | parsers/docParser, legacyWordCompound and tests → legacyWord/doc. Split compound traversal, properties, runs and field handling. Test compressed/Unicode pieces, hidden stories, images, truncated streams and identical output. |
-| F05 | F04 | pending | parsers/rtfParser and legacyWord tests → legacyWord/rtf and family tests. Split group state, destinations, controls, text and picture handling. Test nested formatting, escaped bytes, Unicode skips, image bounds and malformed groups. Remove test helper parameter violation. |
+| F05 | F04 | done | parsers/rtfParser and legacyWord tests → legacyWord/rtf and family tests. Split group state, destinations, controls, text and picture handling. Test nested formatting, escaped bytes, Unicode skips, image bounds and malformed groups. Remove test helper parameter violation. |
 | F06 | F05 | pending | parsers/pdfParser, pdfPassword, djvuParser and tests → fixedPage with PDF/DjVu adapters, reader clients. Adopt shared session template. Test range-only reads, physical anchors and TOC, no chapter rows, repeated password attempts and cancellation, cleanup on all exits, OCR fallback, worker and asset URLs under subpath. |
 | F07 | F06 | pending | parsers/catalogHeaderCore, coverExtractionCore, headerMetadata, catalogHeaderPort, coverExtractor → xml and metadata, utils/xmlSanitize. Extract shared name, attribute, prolog and metadata rules. Remove token and AST clones. Test BOM/declaration variants, prefixes, entities, escaped values, partial headers, cover-only extraction, range/stream and worker fallback. |
 | F08 | F07 | pending | parsers/zipArchive, epubParser, docxPackage, metadata → packages and archive. Share scoped ZIP access and path primitives. Verify exact DOCX relationship rules, EPUB case/percent/fragment fallbacks, missing resources, no external loads, ZIP code pages and README filtering. Close on every error and preserve range reads. |
@@ -224,6 +224,10 @@ F03 active → done. Shared one-read DOC/RTF template and bounded builder preser
 F04 pending → active. Separate compound streams, DOC properties, runs and fields with output parity.
 
 F04 active → done. DOC compound traversal, properties, fields, pieces, images and runs split. Independent review clear, 11 focused tests and parity against fb01ffe passed. Merged Dependabot d08076b separately in 803e041 preserving local manifest. With updated Node types and iconv-lite, 665 full tests, 38/38 encodings, quality 447 known, lint, format, types, audit, builds, diff, links and Chromium offline 11 passed. Entry 297.67/85.62 kB. Next F05.
+
+F05 pending → active. Separate RTF groups, destinations, controls and pictures and move legacy format tests.
+
+F05 active → done. RTF groups, controls, text and bounded pictures separated. Independent review matched 10,000 synthetic cases against HEAD. 18 focused, 672 full, quality 445 known, lint, types, audit, format, builds, links, diff and Chromium offline 11 passed. Entry 297.67/85.61 kB. F04 already removed the test parameter violation. Next F06.
 
 ## Completed Work
 
