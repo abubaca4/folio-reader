@@ -1,5 +1,5 @@
 import { escapeHtml } from '@/utils/xmlSanitize';
-import { AbstractBookParser, type ParseJob } from './core/abstractBookParser';
+import { AbstractBookParser, type ParseJob } from '../core/abstractBookParser';
 
 const SEGMENT_CHARS = 40 * 1024;
 

@@ -101,7 +101,7 @@ async function prepareState(
     same &&
     existing.textEncoding !== parsed.textEncoding
   ) {
-    const { remapTextAnchors } = await import('../textEncodingAnchors');
+    const { remapTextAnchors } = await import('../txt/textEncodingAnchors');
     next = await remapTextAnchors(blob, existing, parsed, structuredClone(expected));
   }
   if (

@@ -50,7 +50,7 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
   try {
     switch (job.type) {
       case 'translateAnchors': {
-        const { translateSyncedAnchors } = await import('@/parsers/textEncodingAnchors');
+        const { translateSyncedAnchors } = await import('@/parsers/txt/textEncodingAnchors');
         const { book, state } = job.payload;
         send({
           id,

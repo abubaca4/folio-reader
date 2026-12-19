@@ -4,7 +4,7 @@ import type { BookFormatParser } from '../core/contracts';
 export const loaders = {
   fb2: async () => new (await import('../fb2Parser')).Fb2Parser(),
   epub: async () => new (await import('../epubParser')).EpubParser(),
-  txt: async () => new (await import('../txtParser')).TxtParser(),
+  txt: async () => new (await import('../txt/txtParser')).TxtParser(),
   docx: async () => new (await import('../docxParser')).DocxParser(),
   doc: async () => new (await import('../docParser')).DocParser(),
   rtf: async () => new (await import('../rtfParser')).RtfParser(),

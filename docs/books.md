@@ -99,24 +99,25 @@ ignores results delivered after the page is disposed.
   the picker after one member has been cached. Recent opens that member directly.
   Ignore common README, license, copyright and changelog TXT sidecars alongside
   FB2/EPUB books. Keep them available in text-only archives.
-- [TXT](../src/parsers/txtParser.ts) decodes a stream with one decoder, normalizes
+- [TXT](../src/parsers/txt/txtParser.ts) decodes a stream with one decoder, normalizes
   CRLF/CR to LF and escapes markup. Split at line or space boundaries where
   possible, with a hard limit of 40,960 UTF-16 units per segment. Keep surrogate
   pairs intact. Persist lengths and stable segment IDs for navigation.
   ZIP members still go through the shared archive extractor first.
-- [Detection](../src/parsers/textEncoding.ts) samples up to 64 KiB in the worker.
+- [Detection](../src/parsers/txt/textEncoding.ts) samples up to 64 KiB in the worker.
   A BOM, UTF-16 zero-byte pattern or valid UTF-8 can identify the encoding.
-  The detector scores scripts and letter pairs using built-in browser decoders.
+  [Legacy encoding scoring](../src/parsers/txt/legacyEncodingScoring.ts) ranks
+  scripts and letter pairs using built-in browser decoders.
   Guesses can be ambiguous, especially for short samples and UTF-16 without a BOM.
   Run `node scripts/compare-text-encodings.mjs` for the regression corpus and
   the recorded jschardet baseline. On interactive import, check the
-  [saved choice](../src/parsers/textEncodingChoice.ts) before loading the
+  [saved choice](../src/parsers/txt/textEncodingChoice.ts) before loading the
   detector. Show the [preview](../src/components/TextEncodingDialog.tsx)
   when no confirmed choice matches the bytes.
   ZIP filename decoding is independent. Run `node scripts/generate-encoding-fixtures.mjs`
   to recreate the multilingual samples under `test-books/encodings/`.
 - When changing a cached TXT decoder, keep the original bytes and stage new
-  segments. [Map anchors](../src/parsers/textEncodingAnchors.ts) by decoding
+  segments. [Map anchors](../src/parsers/txt/textEncodingAnchors.ts) by decoding
   the same byte prefixes with both decoders. Swap segments, metadata and
   position together. If progress changes while staging, preserve the newer
   state and leave the old book intact. The [TXT replacement](../src/parsers/import/localReplacement.ts)

@@ -14,9 +14,10 @@ import {
 } from '@/storage/db';
 import { computeSampledContentHash } from '@/sync/bookIdentity';
 import { upsertLocalProgressIndexForBook } from '@/sync/localHistory';
-import { editTextEncoding, ensureLatestParserVersion, translateTextState } from './parserClient';
+import type { BookMetadata, BookStateRecord } from '@/types/book';
+import { editTextEncoding, ensureLatestParserVersion, translateTextState } from '../parserClient';
 import * as anchors from './textEncodingAnchors';
-import { ingestFromOpfs } from './ingestService';
+import { ingestFromOpfs } from '../ingestService';
 import { chooseEncoding } from './textEncodingChoice';
 
 const store = new IndexedDBFallbackFileStore();
@@ -53,6 +54,24 @@ it('rejects a stale decoder when only bytes outside all three identity samples c
   expect(updated.textEncodingFingerprint).not.toBe(identity.textEncodingFingerprint);
   expect(updated.textEncoding).toBeUndefined();
 });
+
+async function expectOfflineAnchorsToTranslate(restored: BookMetadata, state: BookStateRecord) {
+  // A second device read offline with the old decoder after this correction.
+  const offline = { ...state, updatedAt: restored.textEncodingUpdatedAt! + 1 };
+  offline.anchor!.updatedAt = offline.updatedAt;
+  const translated = await translateTextState(restored, offline);
+  expect(translated?.anchor).toMatchObject({
+    textEncoding: 'utf-8',
+    chapterIndex: 0,
+    charOffset: 30000,
+  });
+  expect(translated?.bookmarks?.[0]?.anchor.charOffset).toBe(30000);
+  expect(translated?.updatedAt).toBe(offline.updatedAt);
+  expect((await getBookState(restored.pathHash))?.anchor).toMatchObject({
+    chapterIndex: 0,
+    charOffset: 30000,
+  });
+}
 
 it('edits a cached TXT without changing raw bytes, follows bookmarks across segments and adopts a newer choice', async () => {
   const text = 'Буква\r\n'.repeat(5000) + 'TARGET' + 'а'.repeat(5000);
@@ -98,21 +117,7 @@ it('edits a cached TXT without changing raw bytes, follows bookmarks across segm
   ]);
   const restored = await ensureLatestParserVersion(changed);
   expect(restored.textEncoding).toBe('utf-8');
-  // A second device read offline with the old decoder after this correction.
-  const offline = { ...state!, updatedAt: restored.textEncodingUpdatedAt! + 1 };
-  offline.anchor!.updatedAt = offline.updatedAt;
-  const translated = await translateTextState(restored, offline);
-  expect(translated?.anchor).toMatchObject({
-    textEncoding: 'utf-8',
-    chapterIndex: 0,
-    charOffset: 30000,
-  });
-  expect(translated?.bookmarks?.[0]?.anchor.charOffset).toBe(30000);
-  expect(translated?.updatedAt).toBe(offline.updatedAt);
-  expect((await getBookState(pathHash))?.anchor).toMatchObject({
-    chapterIndex: 0,
-    charOffset: 30000,
-  });
+  await expectOfflineAnchorsToTranslate(restored, state!);
   expect((await getBookChapters(pathHash))[0]?.html).toContain('Буква\n');
   expect(await computeSampledContentHash((await store.getFile(request.opfsKey))!)).toBe(
     first.metadata.contentHash

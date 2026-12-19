@@ -1,5 +1,5 @@
 import iconv from 'iconv-lite';
-import { detectTextEncoding } from '../src/parsers/textEncoding.ts';
+import { detectTextEncoding } from '../src/parsers/txt/textEncoding.ts';
 
 // Run with Node 22.18 or later. These short regression excerpts supplement
 // the multilingual fixtures. Some informed tuning of the detector profiles.

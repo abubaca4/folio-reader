@@ -3,9 +3,10 @@ import {
   computeSampledContentHash,
   findProgressTextEncoding,
   FULL_CONTENT_HASH_THRESHOLD_BYTES,
+  type ProgressTextEncoding,
 } from '@/sync/bookIdentity';
 import type { BookMetadata } from '@/types/book';
-import type { IngestRequest } from './ingestService';
+import type { IngestRequest } from '../ingestService';
 
 // Keep the normal sync identity. For large files also verify bytes outside
 // the three samples without copying the entire book into the worker heap.
@@ -21,6 +22,36 @@ async function fingerprint(blob: Blob): Promise<string | undefined> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function mostRecentChoice(existing?: BookMetadata, synced?: ProgressTextEncoding) {
+  const local =
+    existing?.textEncoding && existing.textEncodingUpdatedAt
+      ? {
+          textEncoding: existing.textEncoding,
+          textEncodingUpdatedAt: existing.textEncodingUpdatedAt,
+        }
+      : undefined;
+  if (local && local.textEncodingUpdatedAt > (synced?.textEncodingUpdatedAt ?? 0)) return local;
+  return synced ?? local;
+}
+
+async function promptForEncoding(
+  port: MessagePort,
+  blob: Blob,
+  fileName: string,
+  editing: boolean,
+  previousEncoding?: string
+) {
+  const { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } = await import('./textEncoding');
+  const sample = new Uint8Array(await blob.slice(0, TEXT_ENCODING_SAMPLE_BYTES).arrayBuffer());
+  const detected = (editing && previousEncoding) || detectTextEncoding(sample);
+  const choice = await new Promise<string | null>((resolve) => {
+    port.onmessage = (event) => resolve(event.data);
+    port.postMessage({ detected, fileName, sample, editing }, [sample.buffer]);
+  });
+  if (!choice) throw new DOMException('Encoding selection cancelled', 'AbortError');
+  return new TextDecoder(choice).encoding;
+}
+
 export async function chooseEncoding(
   req: IngestRequest,
   blob: Blob,
@@ -31,21 +62,11 @@ export async function chooseEncoding(
   const textEncodingFingerprint = await fingerprint(blob);
   const identity = { contentHash, textEncodingFingerprint };
   const entries = await getPersistedProgressIndex();
-  const synced = findProgressTextEncoding(entries, contentHash, textEncodingFingerprint);
   const same =
     existing?.contentHash === contentHash &&
     existing.textEncodingFingerprint === textEncodingFingerprint;
-  const local =
-    same && existing.textEncoding && existing.textEncodingUpdatedAt
-      ? {
-          textEncoding: existing.textEncoding,
-          textEncodingUpdatedAt: existing.textEncodingUpdatedAt,
-        }
-      : undefined;
-  const saved =
-    local && local.textEncodingUpdatedAt > (synced?.textEncodingUpdatedAt ?? 0)
-      ? local
-      : (synced ?? local);
+  const synced = findProgressTextEncoding(entries, contentHash, textEncodingFingerprint);
+  const saved = mostRecentChoice(same ? existing : undefined, synced);
   const editing = req.encodingAction === 'edit';
   if (!editing && saved) return { ...identity, ...saved };
   if (req.requireSavedTextEncoding && !same) throw new Error('ManualBookOpenRequired');
@@ -57,18 +78,16 @@ export async function chooseEncoding(
       textEncoding: same || req.encodingAction === 'refresh' ? existing?.textEncoding : undefined,
     };
   }
-  const { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } = await import('./textEncoding');
-  const sample = new Uint8Array(await blob.slice(0, TEXT_ENCODING_SAMPLE_BYTES).arrayBuffer());
-  const detected =
-    editing && existing?.textEncoding ? existing.textEncoding : detectTextEncoding(sample);
-  const choice = await new Promise<string | null>((resolve) => {
-    port.onmessage = (event) => resolve(event.data);
-    port.postMessage({ detected, fileName, sample, editing }, [sample.buffer]);
-  });
-  if (!choice) throw new DOMException('Encoding selection cancelled', 'AbortError');
+  const textEncoding = await promptForEncoding(
+    port,
+    blob,
+    fileName,
+    editing,
+    existing?.textEncoding
+  );
   return {
     ...identity,
-    textEncoding: new TextDecoder(choice).encoding,
+    textEncoding,
     textEncodingUpdatedAt: Math.max(Date.now(), (saved?.textEncodingUpdatedAt ?? 0) + 1),
   };
 }

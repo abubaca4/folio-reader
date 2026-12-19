@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { persistedOutput } from './tests/output';
+import { persistedOutput } from '../tests/output';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -12,11 +12,11 @@ import {
   IndexedDBFallbackFileStore,
   putBookMetadata,
 } from '@/storage/db';
-import { ingestFromOpfs } from './ingestService';
-import { parserRegistry, type ParseContext } from './registry';
+import { ingestFromOpfs } from '../ingestService';
+import { parserRegistry, type ParseContext } from '../registry';
 import { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } from './textEncoding';
 import { TxtParser } from './txtParser';
-import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
+import { extractZipEntryBlob, inspectZipArchive } from '../zipArchive';
 
 function parseContext(blob: Blob, fileName: string): ParseContext {
   return { blob, fileName, relativePath: fileName, pathHash: fileName, fileSize: blob.size };

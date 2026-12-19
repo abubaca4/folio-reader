@@ -24,7 +24,7 @@ export async function translateSyncedAnchors(
   let blob = await store.getFile(book.opfsKey);
   if (!blob) return state;
   if (book.archiveInnerPath) {
-    const { inspectZipArchive, extractZipEntryBlob } = await import('./zipArchive');
+    const { inspectZipArchive, extractZipEntryBlob } = await import('../zipArchive');
     const entries = await inspectZipArchive(blob, book.zipCodepage);
     const member = entries.find((entry) => entry.decodedPath === book.archiveInnerPath);
     if (!member) return state;
@@ -33,22 +33,19 @@ export async function translateSyncedAnchors(
   return remapTextAnchors(blob, book, book, state);
 }
 
-// Anchors may have been made offline after a decoder change on another device.
-// Use the decoder at capture time, not the ordering of the devices' clocks.
-export async function remapTextAnchors(
-  blob: Blob,
+function groupTargets(
   previous: BookMetadata,
-  next: BookMetadata,
+  previousEncoding: string,
+  nextEncoding: string,
   state: BookStateRecord
-): Promise<BookStateRecord> {
-  if (!previous.textEncoding || !next.textEncoding) return state;
+) {
   const before = buildChapterMetrics(previous);
   const anchors: ReadingAnchor[] = (state.bookmarks ?? []).map((mark) => mark.anchor);
   if (state.anchor) anchors.push(state.anchor);
   const groups = new Map<string, Target[]>();
   for (const anchor of anchors) {
-    const encoding = anchor.textEncoding ?? previous.textEncoding;
-    if (encoding === next.textEncoding) continue;
+    const encoding = anchor.textEncoding ?? previousEncoding;
+    if (encoding === nextEncoding) continue;
     let label: string;
     try {
       label = new TextDecoder(encoding).encoding;
@@ -62,6 +59,19 @@ export async function remapTextAnchors(
     group.push({ anchor, offset });
     groups.set(label, group);
   }
+  return groups;
+}
+
+// Anchors may have been made offline after a decoder change on another device.
+// Use the decoder at capture time, not the ordering of the devices' clocks.
+export async function remapTextAnchors(
+  blob: Blob,
+  previous: BookMetadata,
+  next: BookMetadata,
+  state: BookStateRecord
+): Promise<BookStateRecord> {
+  if (!previous.textEncoding || !next.textEncoding) return state;
+  const groups = groupTargets(previous, previous.textEncoding, next.textEncoding, state);
   for (const [label, group] of groups) {
     await translateGroup(
       blob,

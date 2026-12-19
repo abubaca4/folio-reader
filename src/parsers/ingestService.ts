@@ -12,7 +12,7 @@ import {
   parserRegistry,
 } from './registry';
 import { beginLocalReplacement } from './import/localReplacement';
-import { chooseEncoding } from './textEncodingChoice';
+import { chooseEncoding } from './txt/textEncodingChoice';
 
 export interface IngestRequest {
   expectedEdition?: EditionIdentity;

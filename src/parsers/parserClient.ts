@@ -187,7 +187,7 @@ export function translateTextState(
   if (!differs(state.anchor) && !state.bookmarks?.some((mark) => differs(mark.anchor))) return;
   const worker = getParserWorker();
   if (worker) return dispatch(worker, 'translateAnchors', { book, state });
-  return import('./textEncodingAnchors').then(({ translateSyncedAnchors }) =>
+  return import('./txt/textEncodingAnchors').then(({ translateSyncedAnchors }) =>
     translateSyncedAnchors(book, structuredClone(state), getPlatform().fileStore)
   );
 }

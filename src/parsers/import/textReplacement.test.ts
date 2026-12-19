@@ -9,7 +9,7 @@ import {
   putPersistedProgressIndex,
 } from '@/storage/db';
 import { ingestFromOpfs } from '../ingestService';
-import { chooseEncoding } from '../textEncodingChoice';
+import { chooseEncoding } from '../txt/textEncodingChoice';
 import { beginLocalReplacement } from './localReplacement';
 
 const store = new IndexedDBFallbackFileStore();

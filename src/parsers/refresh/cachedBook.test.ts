@@ -14,7 +14,7 @@ import {
 import { parserVersion } from '../core/parserVersion';
 import { ingestFromOpfs } from '../ingestService';
 import { ensureLatestParserVersion } from '../parserClient';
-import { TxtParser } from '../txtParser';
+import { TxtParser } from '../txt/txtParser';
 
 const store = new IndexedDBFallbackFileStore();
 const source = { relativePath: 'local/title.txt', fileName: 'title.txt', opfsKey: 'raw-title' };
