@@ -18,6 +18,7 @@ import { epubChapterRequest, type EpubChapterRequest } from './epubChapterReques
 import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
+import { xmlLocalName as localName } from './xml/attributes';
 
 let zipConfigured = false;
 function ensureZipConfigured(): void {
@@ -248,11 +249,6 @@ function parseOpfXml(xml: string, opfPath: string): ParsedOpf {
 }
 
 import { SaxesParser } from 'saxes';
-
-function localName(tagName: string): string {
-  const idx = tagName.indexOf(':');
-  return (idx >= 0 ? tagName.slice(idx + 1) : tagName).toLowerCase();
-}
 
 class SimpleXmlWalker {
   private readonly saxes: SaxesParser;

@@ -153,6 +153,11 @@ ignores results delivered after the page is disposed.
   verifies the edition in its transaction. Store images individually and commit
   notes with their chapter. A new generation invalidates requests even when a
   repair leaves the parser version and raw file unchanged.
+- [Cover extraction](../src/parsers/metadata/coverExtraction.ts) reads the
+  referenced FB2 binary or EPUB image directly for thumbnails. It shares XML
+  prolog decoding and attribute handling with the cloud header reader. These
+  lightweight paths run in the parser worker and can run locally if workers
+  are unavailable.
 - [Refresh decisions](../src/parsers/refresh/decision.ts) use the live cached
   edition. A verified new source takes priority. An older or missing parser
   version, missing or invalid eager chapters, and a newer matched TXT

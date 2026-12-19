@@ -1,13 +1,6 @@
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
-import { type HeaderInfo, stripStem, type ExtractedCloudBookMetadata } from './catalogHeaderCore';
-import { runWorkerCatalogHeader } from './parserClient';
-
-export {
-  decodeXmlHeaderBytes,
-  parseEpubOpfMetadata,
-  parseFb2DescriptionMetadata,
-  type ExtractedCloudBookMetadata,
-} from './catalogHeaderCore';
+import { type HeaderInfo, stripStem, type ExtractedCloudBookMetadata } from './catalogMetadata';
+import { runWorkerCatalogHeader } from '../parserClient';
 
 /** A stream-only FB2 (or a server ignoring Range) needs only its first few pages. */
 function sequentialPages(stream: ReadableStream<Uint8Array>) {
@@ -68,7 +61,17 @@ export async function extractCloudBookHeaderMetadata(
       authors: [],
     };
   const info: HeaderInfo = { kind, fileName: entry.name, size: entry.size };
-  const fullStream = () => provider.downloadFileStream(entry.relativePath, signal);
+  return readHeader(provider, entry.relativePath, info, signal);
+}
+
+async function readHeader(
+  provider: BookSourceProvider,
+  path: string,
+  info: HeaderInfo,
+  signal?: AbortSignal
+) {
+  const { kind, size } = info;
+  const fullStream = () => provider.downloadFileStream(path, signal);
   let streamPages: ReturnType<typeof sequentialPages> | undefined;
   let fullArchive: Blob | undefined;
   // The worker chooses offsets, never a provider, account, URL, headers or path.
@@ -76,7 +79,7 @@ export async function extractCloudBookHeaderMetadata(
     signal?.throwIfAborted();
     if (!fullArchive && !streamPages) {
       const response = provider.downloadFileRange
-        ? await provider.downloadFileRange(entry.relativePath, {
+        ? await provider.downloadFileRange(path, {
             startByte: start,
             endByte: start + length - 1,
             signal,
@@ -93,7 +96,7 @@ export async function extractCloudBookHeaderMetadata(
   };
   try {
     signal?.throwIfAborted();
-    if (kind === 'fb2' || (provider.downloadFileRange && entry.size > 0)) {
+    if (kind === 'fb2' || (provider.downloadFileRange && size > 0)) {
       try {
         const result = await runWorkerCatalogHeader(info, read);
         signal?.throwIfAborted();

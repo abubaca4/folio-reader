@@ -1,6 +1,7 @@
 import { BlobReader, type FileEntry, ZipReader } from '@zip.js/zip.js';
 import { SaxesParser, type SaxesTagNS } from 'saxes';
-import { detectXmlEncoding, resolvePosixPath } from '@/utils/xmlSanitize';
+import { resolvePosixPath } from '@/utils/xmlSanitize';
+import { detectXmlEncoding } from './xml/encoding';
 
 const OFFICE_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/';
 const STRICT_NS = 'http://purl.oclc.org/ooxml/officeDocument/';

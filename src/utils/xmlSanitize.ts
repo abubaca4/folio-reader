@@ -38,24 +38,3 @@ export function resolvePosixPath(
   }
   return baseSegments.join('/');
 }
-
-/**
- * Extracts charset/encoding from XML prolog bytes, defaulting to utf-8.
- */
-export function detectXmlEncoding(headBytes: Uint8Array): string {
-  const limit = Math.min(headBytes.byteLength, 512);
-  let ascii = '';
-  for (let i = 0; i < limit; i++) {
-    const b = headBytes[i] ?? 0;
-    ascii += b >= 32 && b < 127 ? String.fromCharCode(b) : ' ';
-  }
-  // Check UTF-16 BOMs first.
-  if (headBytes[0] === 0xff && headBytes[1] === 0xfe) return 'utf-16le';
-  if (headBytes[0] === 0xfe && headBytes[1] === 0xff) return 'utf-16be';
-
-  const match = ascii.match(/encoding\s*=\s*["']([^"']+)["']/i);
-  if (match?.[1]) {
-    return match[1].trim().toLowerCase();
-  }
-  return 'utf-8';
-}

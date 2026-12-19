@@ -568,7 +568,7 @@ export async function runIncrementalMetadataCatalogScan(params: {
     onProgress,
     now = () => Date.now(),
   } = params;
-  const { extractCloudBookHeaderMetadata } = await import('@/parsers/headerMetadata');
+  const { extractCloudBookHeaderMetadata } = await import('@/parsers/metadata/headerMetadata');
   const scanned: MetadataCatalogEntry[] = [];
   const total = plan.toScanFiles.length;
   let cancelled = false;

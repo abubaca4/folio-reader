@@ -39,6 +39,12 @@ settings pulls. Check timestamps or ETags once per account open to refresh an
 existing catalog. Start scans only on user request. Compare file versions,
 show estimated traffic and skipped counts before scanning, then fetch headers
 by range. Keep partial results on cancellation.
+The [header reader](../src/parsers/metadata/headerMetadata.ts) keeps provider
+paths and credentials local. The parser worker reads an FB2 description up to
+512 KiB, or the container and OPF entries from EPUB. A stream-only FB2 scan
+releases its stream after the description. EPUB and FB2 cover extraction shares
+[XML decoding](../src/parsers/xml/encoding.ts) and name and attribute handling
+with catalog scans.
 
 ## Identifying a book
 

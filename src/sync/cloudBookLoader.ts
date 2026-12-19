@@ -347,7 +347,7 @@ export async function refreshCachedCloudBookFromFile(params: {
 
   let fallbackCoverBlob: Blob | null = null;
   if (!updatedMeta.coverAssetId) {
-    const { extractCoverBlobFromFile } = await import('@/parsers/coverExtractor');
+    const { extractCoverBlobFromFile } = await import('@/parsers/metadata/coverExtractor');
     fallbackCoverBlob = await extractCoverBlobFromFile(file, zipCodepage).catch(() => null);
   }
   await syncUpdatedBookCoverThumbnail({

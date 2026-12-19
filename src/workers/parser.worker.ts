@@ -1,5 +1,5 @@
-import { headerPagesFromPort } from '@/parsers/catalogHeaderPort';
-import type { ExtractedCloudBookMetadata, HeaderInfo } from '@/parsers/catalogHeaderCore';
+import { headerPagesFromPort } from '@/parsers/metadata/catalogHeaderPort';
+import type { ExtractedCloudBookMetadata, HeaderInfo } from '@/parsers/metadata/catalogMetadata';
 import type { EpubChapterRequest } from '@/parsers/epubChapterRequest';
 import type { IngestRequest } from '@/parsers/ingestService';
 import type { IngestResult, ParseProgress } from '@/parsers/registry';
@@ -64,7 +64,7 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
         controllers.get(id)?.abort();
         return;
       case 'cover': {
-        const { extractCoverBlob } = await import('@/parsers/coverExtractionCore');
+        const { extractCoverBlob } = await import('@/parsers/metadata/coverExtraction');
         const { file, fileName, zipCodepage } = job.payload;
         send({ id, type: 'result', result: await extractCoverBlob(file, fileName, zipCodepage) });
         return;
@@ -72,7 +72,7 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
       case 'catalog': {
         const payload = job.payload;
         try {
-          const { parseCatalogHeader } = await import('@/parsers/catalogHeaderCore');
+          const { parseCatalogHeader } = await import('@/parsers/metadata/catalogHeader');
           const source = 'port' in payload ? headerPagesFromPort(payload.port) : payload.blob;
           send({ id, type: 'result', result: await parseCatalogHeader(payload.info, source) });
         } finally {

@@ -1,24 +1,22 @@
 // @vitest-environment node
 import 'fake-indexeddb/auto';
-import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
+import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
+import iconv from 'iconv-lite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IndexedDBFallbackFileStore } from '@/storage/db';
 import type { BookSourceProvider, RangeDownloadOptions } from '@/storage/providers';
 import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parser.worker';
 import { extractCoverBlobFromFile } from './coverExtractor';
 import { extractCloudBookHeaderMetadata } from './headerMetadata';
-import { importBookFromOpfsFile } from './parserClient';
-import { sanitizeEpubXhtml } from './epubParser';
+import { importBookFromOpfsFile } from '../parserClient';
+import { sanitizeEpubXhtml } from '../epubParser';
 
 // Exercise the real dispatcher with native structured cloning (including port transfer).
 const requests: WorkerInboundMessage[] = [];
-let dispatchReply: (event: MessageEvent) => void;
-let receive: (event: { data: WorkerInboundMessage }) => Promise<void>;
+let dispatchReply: (event: Event) => boolean;
 const scope = {
   location: new URL('http://localhost/reader/'),
-  set onmessage(handler: typeof receive) {
-    receive = handler;
-  },
+  onmessage: undefined as ((event: { data: WorkerInboundMessage }) => Promise<void>) | undefined,
   postMessage(data: WorkerOutboundMessage) {
     dispatchReply(new MessageEvent('message', { data: structuredClone(data) }));
   },
@@ -26,12 +24,12 @@ const scope = {
 class WorkerPort extends EventTarget {
   constructor() {
     super();
-    dispatchReply = (event) => this.dispatchEvent(event);
+    dispatchReply = this.dispatchEvent.bind(this);
   }
   postMessage(msg: WorkerInboundMessage, transfer: Transferable[]) {
     const data = structuredClone(msg, { transfer });
     requests.push(data);
-    void receive({ data });
+    void scope.onmessage?.({ data });
   }
 }
 beforeEach(async () => {
@@ -44,9 +42,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 const fb2 =
   '<FictionBook><description><title-info><book-title>Two</book-title><coverpage><image href="#pic"/></coverpage></title-info></description><body><section><p>Text</p></section></body><binary id="pic" content-type="image/jpeg">YWJj</binary></FictionBook>';
-async function zip(files: Record<string, string>) {
+async function zip(files: Record<string, string | Uint8Array<ArrayBuffer>>) {
   const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false, level: 0 });
-  for (const [name, text] of Object.entries(files)) await writer.add(name, new TextReader(text));
+  for (const [name, data] of Object.entries(files)) {
+    await writer.add(
+      name,
+      typeof data === 'string' ? new TextReader(data) : new Uint8ArrayReader(data)
+    );
+  }
   return writer.close();
 }
 const entry = (name: string, size: number) => ({
@@ -65,6 +68,128 @@ it('extracts upload covers in the worker and retains the no-worker fallback', as
   expect(await (await extractCoverBlobFromFile(file))?.text()).toBe('abc');
   expect(requests.map((job) => job.type)).toEqual(['cover']);
 });
+
+it('cancels the FB2 cover stream as soon as its referenced binary is available', async () => {
+  vi.stubGlobal('Worker', undefined);
+  const file = new File([fb2], 'cover.fb2');
+  const pull = vi
+    .fn<(controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>) => void>()
+    .mockImplementationOnce((controller) => controller.enqueue(new TextEncoder().encode(fb2)))
+    .mockImplementation((controller) => controller.error(new Error('Read beyond the cover')));
+  const cancel = vi.fn();
+  vi.spyOn(file, 'stream').mockReturnValue(
+    new ReadableStream({ pull, cancel }, { highWaterMark: 0 })
+  );
+  expect(await (await extractCoverBlobFromFile(file))?.text()).toBe('abc');
+  expect(pull).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['utf-16le', '\uFEFF', ''],
+  ['utf-16be', '\uFEFF', '<?xml version="1.0" encoding="utf-16"?>'],
+  ['utf-16be', '', '<?xml version="1.0" encoding="utf-16be"?>'],
+  ['windows-1251', '', "<?xml version='1.0' encoding = 'Windows-1251'?>"],
+  ['utf-8', '\uFEFF', ''],
+  ['utf-8', '', '<?xml version="1.0" encoding="unknown"?>'],
+])(
+  'shares FB2 XML decoding for %s across catalog and cover',
+  async (encoding, bom, declaration) => {
+    const xml =
+      `${declaration}<f:FictionBook><f:description><f:title-info>` +
+      '<f:book-title>Книга &amp; <![CDATA[<notes>]]></f:book-title>' +
+      '<f:author><f:first-name>Анна</f:first-name><f:last-name>Иванова</f:last-name></f:author>' +
+      '<f:author><f:nickname>А. И.</f:nickname></f:author><f:lang>ru_RU</f:lang>' +
+      '<f:sequence x:NAME="A &quot;series&quot;" x:NUMBER="2.5"/>' +
+      '<f:coverpage><f:image x:HREF="#обложка&amp;1"/></f:coverpage>' +
+      '</f:title-info></f:description><f:binary ID="обложка&amp;1" CONTENT-TYPE="image/png">' +
+      '<![CDATA[YWJj]]></f:binary></f:FictionBook>';
+    const file = new File([new Uint8Array(iconv.encode(bom + xml, encoding))], 'book.fb2');
+    const provider = { downloadFileStream: async () => file.stream() };
+    const meta = await extractCloudBookHeaderMetadata(
+      provider as unknown as BookSourceProvider,
+      entry(file.name, file.size)
+    );
+    expect(meta).toEqual({
+      format: 'fb2',
+      title: 'Книга & <notes>',
+      authors: ['Анна Иванова', 'А. И.'],
+      language: 'ru',
+      series: 'A "series"',
+      seriesIndex: 2.5,
+    });
+    const cover = await extractCoverBlobFromFile(file);
+    expect(cover?.type).toBe('image/png');
+    expect(await cover?.text()).toBe('abc');
+  }
+);
+
+it('keeps reading a partial FB2 header past a fake close inside a comment', async () => {
+  const file = new Blob([
+    '<FictionBook encoding="windows-1251"><description><!-- </description>',
+    'x'.repeat(65536),
+    '--><title-info><book-title>Книга</book-title><author><nickname>Автор</nickname>',
+  ]);
+  const range = vi.fn(
+    async (_path: string, { startByte = 0, endByte = 0 }: RangeDownloadOptions) => ({
+      status: 206,
+      stream: file.slice(startByte, endByte + 1).stream(),
+    })
+  );
+  const provider = { downloadFileRange: range, downloadFileStream: vi.fn() };
+  expect(
+    await extractCloudBookHeaderMetadata(
+      provider as unknown as BookSourceProvider,
+      entry('partial.fb2', file.size)
+    )
+  ).toMatchObject({ title: 'Книга', authors: ['Автор'] });
+  expect(range).toHaveBeenCalledTimes(2);
+  expect(provider.downloadFileStream).not.toHaveBeenCalled();
+});
+
+it.each(['manifest', 'meta'])(
+  'reads prefixed EPUB catalog and cover XML by %s',
+  async (coverBy) => {
+    const opf =
+      '<?xml version="1.0" encoding="windows-1251"?>' +
+      '<p:package><p:metadata><dc:title>Книга &amp; <b>text</b></dc:title>' +
+      '<dc:creator>Анна</dc:creator><dc:language>ru</dc:language>' +
+      '<p:meta x:property="belongs-to-collection">A &amp; B</p:meta>' +
+      '<p:meta x:name="calibre:series_index" x:content="3"/>' +
+      '<p:meta x:name="cover" x:content="pic&amp;1"/></p:metadata><p:manifest>' +
+      '<p:item x:id="pic&amp;1" x:href="a&amp;b.png" x:media-type="image/png"' +
+      (coverBy === 'manifest' ? ' x:properties="cover-image"' : '') +
+      '/></p:manifest></p:package>';
+    const archive = await zip({
+      'META-INF/container.xml':
+        '<c:container><!-- full-path="wrong.opf" --><c:rootfile c:full-path="dir/a&amp;b.opf"/></c:container>',
+      'dir/a&b.opf': new Uint8Array(iconv.encode(opf, 'windows-1251')),
+      'dir/a&b.png': 'image bytes',
+    });
+    const file = new File([archive], 'cover.epub');
+    const provider = { downloadFileStream: async () => file.stream() };
+    if (coverBy === 'meta') vi.stubGlobal('Worker', undefined);
+    expect(
+      await extractCloudBookHeaderMetadata(
+        provider as unknown as BookSourceProvider,
+        entry(file.name, file.size)
+      )
+    ).toEqual({
+      format: 'epub',
+      title: 'Книга & text',
+      authors: ['Анна'],
+      language: 'ru',
+      series: 'A & B',
+      seriesIndex: 3,
+    });
+    const cover = await extractCoverBlobFromFile(file);
+    expect(cover?.type).toBe('image/png');
+    expect(await cover?.text()).toBe('image bytes');
+    expect(requests.map((job) => job.type)).toEqual(
+      coverBy === 'manifest' ? ['catalog', 'cover'] : []
+    );
+  }
+);
 
 it('reparses the selected member by inner path using the existing OPFS intake API', async () => {
   const archive = await zip({ 'a.fb2': fb2.replace('Two', 'One'), 'dir/b.fb2': fb2 });

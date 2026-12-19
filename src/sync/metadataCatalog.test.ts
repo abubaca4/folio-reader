@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { extractCloudBookHeaderMetadata } from '@/parsers/headerMetadata';
+import { extractCloudBookHeaderMetadata } from '@/parsers/metadata/headerMetadata';
 import { clearFolioDBDataForTests, resetFolioDBForTests } from '@/storage/db';
 import { CloudStorageError } from '@/storage/errors';
 import type {

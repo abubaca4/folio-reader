@@ -10,8 +10,8 @@ import { computePathHash } from '@/utils/pathHash';
 import type { SearchBookOptions } from '@/reader/bookSearchScan';
 import type { ParserJobs, ParserRequest, WorkerOutboundMessage } from '@/workers/parser.worker';
 import { recallPdfPassword } from './pdfPassword';
-import { serveHeaderPages, type HeaderPageReader } from './catalogHeaderPort';
-import type { HeaderInfo } from './catalogHeaderCore';
+import { serveHeaderPages, type HeaderPageReader } from './metadata/catalogHeaderPort';
+import type { HeaderInfo } from './metadata/catalogMetadata';
 import { epubChapterRequest } from './epubChapterRequest';
 import type { IngestResult, ParseProgress } from './registry';
 import { refreshCachedBook, type RefreshOptions } from './refresh/cachedBook';
@@ -195,7 +195,7 @@ export function translateTextState(
 export function runWorkerCover(file: File, zipCodepage: ZipCodepage = 'auto') {
   const worker = getParserWorker();
   if (worker) return dispatch(worker, 'cover', { file, fileName: file.name, zipCodepage });
-  return import('./coverExtractionCore').then(({ extractCoverBlob }) =>
+  return import('./metadata/coverExtraction').then(({ extractCoverBlob }) =>
     extractCoverBlob(file, file.name, zipCodepage)
   );
 }
@@ -203,7 +203,7 @@ export function runWorkerCover(file: File, zipCodepage: ZipCodepage = 'auto') {
 export async function runWorkerCatalogHeader(info: HeaderInfo, source: Blob | HeaderPageReader) {
   const worker = getParserWorker();
   if (!worker) {
-    const { parseCatalogHeader } = await import('./catalogHeaderCore');
+    const { parseCatalogHeader } = await import('./metadata/catalogHeader');
     return parseCatalogHeader(info, source);
   }
   if (typeof source !== 'function') return dispatch(worker, 'catalog', { info, blob: source });

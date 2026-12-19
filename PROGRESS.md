@@ -88,7 +88,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | F04 | F03 | done | parsers/docParser, legacyWordCompound and tests → legacyWord/doc. Split compound traversal, properties, runs and field handling. Test compressed/Unicode pieces, hidden stories, images, truncated streams and identical output. |
 | F05 | F04 | done | parsers/rtfParser and legacyWord tests → legacyWord/rtf and family tests. Split group state, destinations, controls, text and picture handling. Test nested formatting, escaped bytes, Unicode skips, image bounds and malformed groups. Remove test helper parameter violation. |
 | F06 | F05 | done | parsers/pdfParser, pdfPassword, djvuParser and tests → fixedPage with PDF/DjVu adapters, reader clients. Adopt shared session template. Test range-only reads, physical anchors and TOC, no chapter rows, repeated password attempts and cancellation, cleanup on all exits, OCR fallback, worker and asset URLs under subpath. |
-| F07 | F06 | pending | parsers/catalogHeaderCore, coverExtractionCore, headerMetadata, catalogHeaderPort, coverExtractor → xml and metadata, utils/xmlSanitize. Extract shared name, attribute, prolog and metadata rules. Remove token and AST clones. Test BOM/declaration variants, prefixes, entities, escaped values, partial headers, cover-only extraction, range/stream and worker fallback. |
+| F07 | F06 | done | parsers/catalogHeaderCore, coverExtractionCore, headerMetadata, catalogHeaderPort, coverExtractor → xml and metadata, utils/xmlSanitize. Extract shared name, attribute, prolog and metadata rules. Remove token and AST clones. Test BOM/declaration variants, prefixes, entities, escaped values, partial headers, cover-only extraction, range/stream and worker fallback. |
 | F08 | F07 | pending | parsers/zipArchive, epubParser, docxPackage, metadata → packages and archive. Share scoped ZIP access and path primitives. Verify exact DOCX relationship rules, EPUB case/percent/fragment fallbacks, missing resources, no external loads, ZIP code pages and README filtering. Close on every error and preserve range reads. |
 | F09 | F08 | pending | parsers/tolerantXmlStream, fb2Parser and tests → fb2. Separate tokenizer, attribute/entity recovery and FB2 description, notes and binary handlers in place first. Test broken XML, split entities/base64, multiple authors, cover, nested notes and bounded memory. |
 | F10 | F09 | pending | parsers/fb2Parser → fb2. Finish section, inline, TOC and batch decomposition and adopt template. Test invalid root rollback, nested titles, data-block markers and reading through last chapter of 8+ MB input. Bound outstanding batch writes with backpressure. |
@@ -236,6 +236,14 @@ F06 active → pending. Review identified indefinite PDF password or metadata wa
 F06 pending → active. Bound PDF outline work, validate page counts early and cover cancellation after load and during prompts.
 
 F06 active → done. Shared fixed-page lifecycle, bounded outlines and cancellable sessions. Local credential storage remains shared with sync, PDF-specific errors moved to fixedPage. Review cleared. 81 targeted passed. Existing mobile scroll assertion failed under concurrent gates, full standalone rerun passed 680. Quality 443 known, types, audit, lint, formatting, links, builds, diff, 11 Chromium offline checks, Firefox TXT both locales/sizes and encrypted PDF cancel, repeated incorrect password, correct retry and reopen in both browsers passed. Entry 297.71/85.65 kB, separate workers and DjVu WASM. Next F07.
+
+F07 pending → active. Share XML names, attribute, prolog and metadata rules between catalog and cover paths.
+
+F07 active → pending. Review reproduced a long XML declaration with lost Windows-1251 detection and a BOM obscuring an unsupported DOCX encoding.
+
+F07 pending → active. Retain partial declaration detection and strict DOCX label rejection. Verify cover-only early exits.
+
+F07 active → done. Shared XML probe, attributes and catalog/cover collectors. Review confirmed strict DOCX and truncated declaration fixes and single-pull cover cancellation. 41 focused and 692 full tests passed. Quality 429 known, clones removed, types, audit, lint, formatting, links, builds, diff and offline Chromium 11 passed. Entry 297.83/85.71 kB. Next F08.
 
 ## Completed Work
 

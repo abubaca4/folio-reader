@@ -10,7 +10,8 @@ import type {
   TocItem,
 } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
-import { detectXmlEncoding, escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
+import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
+import { createXmlDecoder, XML_PROLOG_BYTES } from './xml/encoding';
 import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 import { TolerantXmlStreamParser } from './tolerantXmlStream';
@@ -75,14 +76,8 @@ export class Fb2Parser implements BookFormatParser {
     } = ctx;
 
     // Inspect XML prolog from first 512 bytes without loading the full file.
-    const headBuffer = new Uint8Array(await blob.slice(0, 512).arrayBuffer());
-    const encoding = detectXmlEncoding(headBuffer);
-    let decoder: TextDecoder;
-    try {
-      decoder = new TextDecoder(encoding, { fatal: false });
-    } catch {
-      decoder = new TextDecoder('utf-8', { fatal: false });
-    }
+    const headBuffer = new Uint8Array(await blob.slice(0, XML_PROLOG_BYTES).arrayBuffer());
+    const decoder = createXmlDecoder(headBuffer);
 
     let title = fileName.replace(/\.fb2$/i, '');
     const authors: string[] = [];
