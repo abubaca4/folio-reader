@@ -1,14 +1,14 @@
 import { h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
 import type { BookMetadata } from '@/types/book';
-import { openPdf } from '@/parsers/pdfParser';
+import { openPdf } from '@/parsers/fixedPage/pdfSource';
 import { forgetPdfPassword, recallPdfPassword } from '@/parsers/pdfPassword';
 import { PdfView } from './PdfView';
 
 vi.mock('@/platform', () => ({
   getPlatform: () => ({ fileStore: { getFile: async () => new Blob(['pdf']) } }),
 }));
-vi.mock('@/parsers/pdfParser', () => ({
+vi.mock('@/parsers/fixedPage/pdfSource', () => ({
   openPdf: vi.fn(async (_blob: Blob, password?: string) => ({
     promise:
       password === 'valid'

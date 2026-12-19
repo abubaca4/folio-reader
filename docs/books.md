@@ -22,16 +22,22 @@
   within a chapter and stores each image ID once. It omits punctuation-only
   scene breaks from navigation and reads RTF metadata as the blocks arrive.
   Very large inputs and floating objects remain limitations.
-- Open standalone [PDF](../src/parsers/pdfParser.ts) from the window with the
+- PDF and DjVu share a [fixed-page parser](../src/parsers/fixedPage/abstractFixedPageParser.ts)
+  that reports progress, records the physical page count and releases the
+  session when parsing completes or fails. Import stores outline metadata
+  without HTML chapter rows. The reader uses the same format adapters to
+  open each document and closes the session when leaving it.
+- Open standalone [PDF](../src/parsers/fixedPage/pdfSource.ts) from the window with the
   local PDF.js worker and OPFS byte ranges. Precache both .mjs assets plus
   the PDF.js data files the worker fetches by URL — built-in CMaps,
   standard-font data, the JPX/JBIG2/CCITT WASM decoders and the CMYK ICC
   profile — under `pdfjs/` (see the `folio-pdfjs-assets` plugin in
   [vite.config.ts](../vite.config.ts) and `pdfAssetUrls` in the parser).
   Without those bases the matching images and fonts render blank while the
-  rest of the page draws, so never drop them. There are no HTML chapter
-  rows. Map outline destinations to zero-based physical pages. Skip broken
-  links without discarding valid children. The original file must remain
+  rest of the page draws, so never drop them. Map outline destinations to
+  zero-based physical pages. Skip broken
+  links without discarding valid children. Bound outline traversal to 65
+  levels and 65,535 items. The original file must remain
   available. Documents relying on CMaps outside the bundled Adobe set or on
   JavaScript actions inside the PDF can still render incompletely. An
   encrypted PDF that actually requires a user password prompts for it only
@@ -43,7 +49,7 @@
   submissions. Prompt immediately for encrypted cloud replacements, including
   during sync. Cancellation preserves the previous file and its password.
   Ship the upstream notices alongside the PDF.js data files.
-- [DjVu](../src/parsers/djvuParser.ts) uses a dedicated worker and the scalar
+- [DjVu](../src/parsers/fixedPage/djvuSource.ts) uses a dedicated worker and the scalar
   djvu-rs WebAssembly build. Keep the Vite alias and precache the local WASM.
   The decoder reads ranges of the OPFS blob. The [text source](../src/workers/djvuTextSource.ts)
   reads INFO and TXT chunks separately for OCR, skipping shared dictionaries,
@@ -169,7 +175,7 @@ EPUB uses XML through both language handling and XML package processing.
 The base is 5. DjVu adds 1 and all seven other formats remain at 5.
 
 For an unchanged v5 DjVu with cached bytes and a valid physical page count,
-the [outline migration](../src/parsers/djvuParser.ts) promotes a populated,
+the [outline migration](../src/parsers/fixedPage/djvuMigration.ts) promotes a populated,
 validated TOC marked checked in the legacy metadata. Other v5 outlines
 require an outline-only worker request. Both paths update metadata in one
 guarded transaction, remove the legacy flag and preserve the reading position,

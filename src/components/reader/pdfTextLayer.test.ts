@@ -3,7 +3,7 @@ import type { PDFPageProxy } from 'pdfjs-dist';
 import { renderPdfTextLayer } from './pdfTextLayer';
 
 const { render, cancel } = vi.hoisted(() => ({ render: vi.fn(), cancel: vi.fn() }));
-vi.mock('@/parsers/pdfParser', () => ({
+vi.mock('@/parsers/fixedPage/pdfSource', () => ({
   loadPdfModule: async () => ({
     TextLayer: class {
       render = render;

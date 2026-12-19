@@ -2,12 +2,8 @@ import type { LocalFileStore } from '@/platform/types';
 import { importBookFromOpfsFile } from '@/parsers/parserClient';
 import { BookParseError } from '@/parsers/bookParseError';
 import { hasNewerParserOutput } from '@/parsers/refresh/decision';
-import {
-  forgetPdfPassword,
-  movePdfPassword,
-  pdfPasswordErrorCode,
-  recallPdfPassword,
-} from '@/parsers/pdfPassword';
+import { pdfPasswordErrorCode } from '@/parsers/fixedPage/pdfPasswordError';
+import { forgetPdfPassword, movePdfPassword, recallPdfPassword } from '@/parsers/pdfPassword';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import type { ParseProgress } from '@/parsers/registry';
 import { CacheManager, isQuotaExceededError } from '@/storage/cacheManager';

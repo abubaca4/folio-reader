@@ -14,8 +14,9 @@ import {
 import type { BookMetadata, BookStateRecord, TocItem } from '@/types/book';
 import type { DjvuOutlineResult, DjvuRequest, DjvuResponse } from '@/workers/djvuProtocol';
 import { remoteFixture } from '@/sync/replacement/cloudFixture';
-import { DjvuParser, openDjvu } from './djvuParser';
-import { ensureLatestParserVersion } from './parserClient';
+import { DjvuParser } from './djvuParser';
+import { openDjvu } from './djvuSource';
+import { ensureLatestParserVersion } from '../parserClient';
 
 const store = new IndexedDBFallbackFileStore();
 
@@ -257,6 +258,15 @@ it('keeps a fresh scan usable with optional OCR when the outline read fails tran
     document.destroy();
   }
   expect(terminate).toHaveBeenCalledTimes(2);
+});
+
+it('terminates the DjVu worker on a failed open', async () => {
+  const terminate = stubDjvuWorker(async ({ id }) => ({ id, error: 'Invalid document' }));
+  await expect(new DjvuParser().ingest({ ...oldBook, blob: new Blob(['bad']) })).rejects.toThrow(
+    'Invalid document'
+  );
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(await getBookMetadata(oldBook.pathHash)).toBeUndefined();
 });
 
 it.each([5, 6])(

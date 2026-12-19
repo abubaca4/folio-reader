@@ -87,7 +87,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | F03 | F02 | done | parsers/legacyWordBook, docParser, rtfParser → parsers/legacyWord. Extract AbstractLegacyWordParser and bounded builder. Adopt from both in place. Check chapter/fragment IDs, nearby headings, scene breaks, details populated late, image reuse and no second buffer. |
 | F04 | F03 | done | parsers/docParser, legacyWordCompound and tests → legacyWord/doc. Split compound traversal, properties, runs and field handling. Test compressed/Unicode pieces, hidden stories, images, truncated streams and identical output. |
 | F05 | F04 | done | parsers/rtfParser and legacyWord tests → legacyWord/rtf and family tests. Split group state, destinations, controls, text and picture handling. Test nested formatting, escaped bytes, Unicode skips, image bounds and malformed groups. Remove test helper parameter violation. |
-| F06 | F05 | pending | parsers/pdfParser, pdfPassword, djvuParser and tests → fixedPage with PDF/DjVu adapters, reader clients. Adopt shared session template. Test range-only reads, physical anchors and TOC, no chapter rows, repeated password attempts and cancellation, cleanup on all exits, OCR fallback, worker and asset URLs under subpath. |
+| F06 | F05 | done | parsers/pdfParser, pdfPassword, djvuParser and tests → fixedPage with PDF/DjVu adapters, reader clients. Adopt shared session template. Test range-only reads, physical anchors and TOC, no chapter rows, repeated password attempts and cancellation, cleanup on all exits, OCR fallback, worker and asset URLs under subpath. |
 | F07 | F06 | pending | parsers/catalogHeaderCore, coverExtractionCore, headerMetadata, catalogHeaderPort, coverExtractor → xml and metadata, utils/xmlSanitize. Extract shared name, attribute, prolog and metadata rules. Remove token and AST clones. Test BOM/declaration variants, prefixes, entities, escaped values, partial headers, cover-only extraction, range/stream and worker fallback. |
 | F08 | F07 | pending | parsers/zipArchive, epubParser, docxPackage, metadata → packages and archive. Share scoped ZIP access and path primitives. Verify exact DOCX relationship rules, EPUB case/percent/fragment fallbacks, missing resources, no external loads, ZIP code pages and README filtering. Close on every error and preserve range reads. |
 | F09 | F08 | pending | parsers/tolerantXmlStream, fb2Parser and tests → fb2. Separate tokenizer, attribute/entity recovery and FB2 description, notes and binary handlers in place first. Test broken XML, split entities/base64, multiple authors, cover, nested notes and bounded memory. |
@@ -228,6 +228,14 @@ F04 active → done. DOC compound traversal, properties, fields, pieces, images 
 F05 pending → active. Separate RTF groups, destinations, controls and pictures and move legacy format tests.
 
 F05 active → done. RTF groups, controls, text and bounded pictures separated. Independent review matched 10,000 synthetic cases against HEAD. 18 focused, 672 full, quality 445 known, lint, types, audit, format, builds, links, diff and Chromium offline 11 passed. Entry 297.67/85.61 kB. F04 already removed the test parameter violation. Next F06.
+
+F06 pending → active. Share fixed-page session lifecycle across PDF and DjVu, preserving range reads, password retries, OCR and worker URLs.
+
+F06 active → pending. Review identified indefinite PDF password or metadata waits on cancellation and an unbounded outline traversal.
+
+F06 pending → active. Bound PDF outline work, validate page counts early and cover cancellation after load and during prompts.
+
+F06 active → done. Shared fixed-page lifecycle, bounded outlines and cancellable sessions. Local credential storage remains shared with sync, PDF-specific errors moved to fixedPage. Review cleared. 81 targeted passed. Existing mobile scroll assertion failed under concurrent gates, full standalone rerun passed 680. Quality 443 known, types, audit, lint, formatting, links, builds, diff, 11 Chromium offline checks, Firefox TXT both locales/sizes and encrypted PDF cancel, repeated incorrect password, correct retry and reopen in both browsers passed. Entry 297.71/85.65 kB, separate workers and DjVu WASM. Next F07.
 
 ## Completed Work
 

@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   clearPdfPasswords,
   forgetPdfPassword,
-  pdfPasswordErrorCode,
   recallPdfPassword,
   rememberPdfPassword,
-} from './pdfPassword';
+} from '../pdfPassword';
+import { pdfPasswordErrorCode } from './pdfPasswordError';
 
 // The happy-dom window in this suite has no localStorage; install a fake one
 // so the persistence path (not just the in-memory fallback) is exercised.

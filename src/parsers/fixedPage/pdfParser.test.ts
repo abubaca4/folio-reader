@@ -9,8 +9,9 @@ import {
   getVirtualPageNumber,
   virtualPageToLocation,
 } from '@/reader/chapterMetrics';
-import { inferBookFormatFromFileName } from './registry';
-import { pdfAssetUrls, pdfOutline } from './pdfParser';
+import { inferBookFormatFromFileName } from '../registry';
+import { pdfOutline } from './pdfParser';
+import { pdfAssetUrls } from './pdfSource';
 
 describe('document import and PDF navigation', () => {
   it('points PDF.js data assets at the deployment subpath, not the origin root', () => {
@@ -53,6 +54,24 @@ describe('document import and PDF navigation', () => {
     const metrics = buildChapterMetrics({ format: 'djvu', chapterCount: 226 } as BookMetadata);
     expect(metrics.fixedPages).toBe(true);
     expect(virtualPageToLocation(metrics, 11).chapterIndex).toBe(10);
+  });
+
+  it('stops walking an excessively nested PDF outline', async () => {
+    interface Node {
+      title: string;
+      dest: number[];
+      items: Node[];
+    }
+    const node: Node = { title: 'Page', dest: [0], items: [] };
+    node.items.push(node);
+    const document = { numPages: 1, getOutline: async () => [node] } as unknown as PDFDocumentProxy;
+    let [item] = await pdfOutline(document);
+    let count = 0;
+    while (item) {
+      count++;
+      [item] = item.children;
+    }
+    expect(count).toBe(65);
   });
 
   it('maps a saved page beyond the end of a shorter replacement to its last page', () => {

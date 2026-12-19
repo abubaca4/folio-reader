@@ -1,4 +1,4 @@
-import type { DjvuPage } from '@/parsers/djvuParser';
+import type { DjvuPage } from '@/parsers/fixedPage/djvuSource';
 import type { DjvuPageInfo, DjvuText } from '@/workers/djvuProtocol';
 
 export function renderDjvuTextLayer(

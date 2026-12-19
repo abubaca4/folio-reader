@@ -1,24 +1,14 @@
 import { mountDjvuText } from './djvuTextLayer';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type {
-  PDFDocumentProxy,
-  PDFDocumentLoadingTask,
-  PDFPageProxy,
-  RenderTask,
-} from 'pdfjs-dist';
-import type { DjvuDocument, DjvuPage } from '@/parsers/djvuParser';
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+import type { DjvuDocument, DjvuPage } from '@/parsers/fixedPage/djvuSource';
 import { pageZoomLimits, sharpenPdf } from './pdfDetail';
 import { useI18n } from '@/i18n';
 import { getPlatform } from '@/platform';
-import { openPdf } from '@/parsers/pdfParser';
+import { openPdfSession } from '@/parsers/fixedPage/pdfSession';
 import type { BookMetadata } from '@/types/book';
 import type { ReaderLocationUpdate } from '@/types/reader';
-import {
-  forgetPdfPassword,
-  pdfPasswordErrorCode,
-  recallPdfPassword,
-  rememberPdfPassword,
-} from '@/parsers/pdfPassword';
+import { forgetPdfPassword, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { renderPdfTextLayer } from './pdfTextLayer';
 import './PdfView.css';
 import './djvuTextLayer.css';
@@ -76,56 +66,44 @@ export function PdfView({ book, index, onPage, onLocationChange }: Props) {
   );
 
   useEffect(() => {
-    let active = true;
-    let task: PDFDocumentLoadingTask | undefined;
-    let djvu: DjvuDocument | undefined;
-    const promptAbort = new AbortController();
+    let close: (() => void | Promise<void>) | undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
     void (async () => {
       const blob = book.opfsKey && (await getPlatform().fileStore.getFile(book.opfsKey));
       if (!blob) throw new Error('Missing document');
-      if (!active) return;
+      signal.throwIfAborted();
       if (book.format === 'djvu') {
-        const { openDjvu } = await import('@/parsers/djvuParser');
-        if (!active) return;
-        djvu = await openDjvu(blob);
-        if (!active) return djvu.destroy();
+        const { openDjvu } = await import('@/parsers/fixedPage/djvuSource');
+        signal.throwIfAborted();
+        const djvu = await openDjvu(blob, signal);
+        if (signal.aborted) return djvu.destroy();
+        close = djvu.destroy;
         setDoc(djvu);
         return;
       }
-      let password = recallPdfPassword(book.pathHash);
       let prompted = false;
-      while (active) {
-        task = await openPdf(blob, password);
-        if (!active) return task.destroy();
-        try {
-          const pdf = await task.promise;
-          if (!active) return;
-          if (prompted && password !== undefined) rememberPdfPassword(book.pathHash, password);
-          setDoc(pdf);
-          return;
-        } catch (error) {
-          const code = pdfPasswordErrorCode(error);
-          if (!active || !code) throw error;
-          await task.destroy().catch(() => {});
-          task = undefined;
-          if (!active) return;
+      const session = await openPdfSession(blob, {
+        password: recallPdfPassword(book.pathHash),
+        signal,
+        async requestPassword(code) {
           if (code === 2 && !prompted) forgetPdfPassword(book.pathHash);
           const { promptPdfPassword } = await import('@/components/PdfPasswordDialog');
-          password = await promptPdfPassword(
-            { fileName: book.fileName, incorrect: code === 2 },
-            promptAbort.signal
-          );
           prompted = true;
-        }
-      }
+          return promptPdfPassword({ fileName: book.fileName, incorrect: code === 2 }, signal);
+        },
+      });
+      if (signal.aborted) return session.destroy();
+      close = session.destroy;
+      if (prompted && session.password !== undefined)
+        rememberPdfPassword(book.pathHash, session.password);
+      setDoc(session.document);
     })().catch(() => {
-      if (active) setFailed(true);
+      if (!signal.aborted) setFailed(true);
     });
     return () => {
-      active = false;
-      promptAbort.abort();
-      djvu?.destroy();
-      void task?.destroy().catch(() => {});
+      controller.abort();
+      void Promise.resolve(close?.()).catch(() => {});
     };
   }, [book.opfsKey, book.contentHash, book.pathHash, book.format, book.fileName]);
 

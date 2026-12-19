@@ -1,5 +1,5 @@
 import type { PDFPageProxy, TextLayer } from 'pdfjs-dist';
-import { loadPdfModule } from '@/parsers/pdfParser';
+import { loadPdfModule } from '@/parsers/fixedPage/pdfSource';
 import './pdfTextLayer.css';
 
 export function renderPdfTextLayer(

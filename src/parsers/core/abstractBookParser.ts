@@ -36,10 +36,11 @@ type Cleanup = (failed: boolean) => void | Promise<void>;
 export class ParseJob {
   readonly writer: BoundedBookWriter;
   private readonly cleanups: Cleanup[] = [];
+  private readonly successActions: (() => void)[] = [];
 
   constructor(
     readonly context: ParseContext,
-    private readonly signal?: AbortSignal
+    readonly signal?: AbortSignal
   ) {
     this.writer = new BoundedBookWriter(context.pathHash);
     this.defer(() => this.writer.discard());
@@ -47,6 +48,14 @@ export class ParseJob {
 
   defer(cleanup: Cleanup) {
     this.cleanups.push(cleanup);
+  }
+
+  onSuccess(action: () => void) {
+    this.successActions.push(action);
+  }
+
+  complete() {
+    for (const action of this.successActions) action();
   }
 
   throwIfAborted() {
@@ -85,27 +94,37 @@ export abstract class AbstractBookParser implements BookFormatParser {
 
   // The compatibility entry point also saves metadata for direct callers.
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    const metadata = await this.parse(ctx);
-    await putBookMetadata(metadata);
+    const metadata = await this.run(ctx, undefined, putBookMetadata);
     ctx.onProgress?.({ stage: 'saving', percent: 100 });
     return metadata;
   }
 
-  async parse(ctx: ParseContext, signal?: AbortSignal): Promise<BookMetadata> {
+  parse(ctx: ParseContext, signal?: AbortSignal): Promise<BookMetadata> {
+    return this.run(ctx, signal);
+  }
+
+  private async run(
+    ctx: ParseContext,
+    signal?: AbortSignal,
+    save?: (metadata: BookMetadata) => Promise<unknown>
+  ) {
     const job = new ParseJob(ctx, signal);
     let failed = true;
+    let metadata: BookMetadata;
     try {
       job.throwIfAborted();
       const details = await this.parseBook(job);
-      const metadata = this.metadata(ctx, details);
+      metadata = this.metadata(ctx, details);
       job.throwIfAborted();
       await job.writer.flush();
       failed = false;
-      return metadata;
     } finally {
       await job.dispose(failed);
       if (!failed) job.throwIfAborted();
     }
+    if (save) await save(metadata);
+    job.complete();
+    return metadata;
   }
 
   protected abstract parseBook(job: ParseJob): Promise<BookDetails>;
@@ -124,7 +143,7 @@ export abstract class AbstractBookParser implements BookFormatParser {
     }
     const extension = this.extensions.find((ext) => ctx.fileName.toLowerCase().endsWith(ext));
     const now = Date.now();
-    return {
+    const metadata: BookMetadata = {
       pathHash: ctx.pathHash,
       relativePath: ctx.relativePath,
       fileName: ctx.fileName,
@@ -145,5 +164,7 @@ export abstract class AbstractBookParser implements BookFormatParser {
       toc: [],
       ...details,
     };
+    if (metadata.parserVersion === undefined) delete metadata.parserVersion;
+    return metadata;
   }
 }
