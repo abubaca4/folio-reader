@@ -1,11 +1,9 @@
+import { wordView } from './binary';
+
 const END_OF_CHAIN = 0xfffffffe;
 const FREE_SECTOR = 0xffffffff;
 const DIRECTORY_ENTRY_BYTES = 128;
 const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-
-export function wordView(bytes: Uint8Array): DataView {
-  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
 
 function invalidCompoundFile(): never {
   throw new Error('Invalid Word compound file');
@@ -42,6 +40,41 @@ interface DirectoryEntry {
   size: number;
 }
 
+function readDirectory(directory: Uint8Array, version: number) {
+  if (directory.length < DIRECTORY_ENTRY_BYTES || directory[66] !== 5) invalidCompoundFile();
+
+  const directoryView = wordView(directory);
+  const entryAt = (offset: number): DirectoryEntry => {
+    const size =
+      version === 3
+        ? directoryView.getUint32(offset + 120, true)
+        : Number(directoryView.getBigUint64(offset + 120, true));
+    return { start: directoryView.getUint32(offset + 116, true), size };
+  };
+  const root = entryAt(0);
+  const entries = new Map<string, DirectoryEntry>();
+  const seen = new Set<number>();
+  const pending = [directoryView.getUint32(76, true)];
+  const utf16 = new TextDecoder('utf-16le', { ignoreBOM: true });
+  while (pending.length) {
+    const index = pending.pop()!;
+    if (index === FREE_SECTOR) continue;
+    const offset = index * DIRECTORY_ENTRY_BYTES;
+    if (index === 0 || offset >= directory.length || seen.has(index)) invalidCompoundFile();
+    seen.add(index);
+    pending.push(
+      directoryView.getUint32(offset + 68, true),
+      directoryView.getUint32(offset + 72, true)
+    );
+    if (directory[offset + 66] !== 2) continue;
+    const nameLength = directoryView.getUint16(offset + 64, true);
+    if (nameLength < 2 || nameLength > 64 || nameLength % 2) invalidCompoundFile();
+    const name = utf16.decode(directory.subarray(offset, offset + nameLength - 2)).toLowerCase();
+    entries.set(name, entryAt(offset));
+  }
+  return { root, entries };
+}
+
 /** Read the root streams of a Compound File Binary container (MS-CFB). */
 export class WordCompoundFile {
   private readonly sectorSize: number;
@@ -54,7 +87,7 @@ export class WordCompoundFile {
   private readonly miniStreamEntry: DirectoryEntry;
   private miniFat?: Uint32Array;
   private miniStream?: Uint8Array;
-  private readonly entries = new Map<string, DirectoryEntry>();
+  private readonly entries: Map<string, DirectoryEntry>;
 
   constructor(private readonly file: Uint8Array) {
     if (file.length < 512 || !CFB_SIGNATURE.every((byte, index) => file[index] === byte)) {
@@ -75,6 +108,17 @@ export class WordCompoundFile {
     this.miniSectorSize = 2 ** miniSectorShift;
     this.miniCutoff = header.getUint32(56, true);
     this.sectorCount = Math.floor(file.length / this.sectorSize) - 1;
+    this.fat = this.readFat(header);
+    this.miniFatStart = header.getUint32(60, true);
+    this.miniFatLength = header.getUint32(64, true) * this.sectorSize;
+    const directorySize = version === 4 ? header.getUint32(40, true) * this.sectorSize : undefined;
+    const directory = this.regularStream(header.getUint32(48, true), directorySize);
+    const { root, entries } = readDirectory(directory, version);
+    this.miniStreamEntry = root;
+    this.entries = entries;
+  }
+
+  private readFat(header: DataView): Uint32Array {
     const fatCount = header.getUint32(44, true);
     const difatCount = header.getUint32(72, true);
     if (this.miniCutoff !== 4096 || !fatCount || fatCount + difatCount > this.sectorCount)
@@ -101,47 +145,14 @@ export class WordCompoundFile {
     if (fatSectors.size !== fatCount || (difatCount && difat !== END_OF_CHAIN))
       invalidCompoundFile();
 
-    this.fat = new Uint32Array((fatCount * this.sectorSize) / 4);
+    const fat = new Uint32Array((fatCount * this.sectorSize) / 4);
     let fatIndex = 0;
     for (const sector of fatSectors) {
       const bytes = wordView(this.sector(sector));
       for (let offset = 0; offset < this.sectorSize; offset += 4)
-        this.fat[fatIndex++] = bytes.getUint32(offset, true);
+        fat[fatIndex++] = bytes.getUint32(offset, true);
     }
-    this.miniFatStart = header.getUint32(60, true);
-    this.miniFatLength = header.getUint32(64, true) * this.sectorSize;
-    const directorySize = version === 4 ? header.getUint32(40, true) * this.sectorSize : undefined;
-    const directory = this.regularStream(header.getUint32(48, true), directorySize);
-    if (directory.length < DIRECTORY_ENTRY_BYTES || directory[66] !== 5) invalidCompoundFile();
-
-    const directoryView = wordView(directory);
-    const entryAt = (offset: number): DirectoryEntry => {
-      const size =
-        version === 3
-          ? directoryView.getUint32(offset + 120, true)
-          : Number(directoryView.getBigUint64(offset + 120, true));
-      return { start: directoryView.getUint32(offset + 116, true), size };
-    };
-    this.miniStreamEntry = entryAt(0);
-    const seen = new Set<number>();
-    const pending = [directoryView.getUint32(76, true)];
-    const utf16 = new TextDecoder('utf-16le', { ignoreBOM: true });
-    while (pending.length) {
-      const index = pending.pop()!;
-      if (index === FREE_SECTOR) continue;
-      const offset = index * DIRECTORY_ENTRY_BYTES;
-      if (index === 0 || offset >= directory.length || seen.has(index)) invalidCompoundFile();
-      seen.add(index);
-      pending.push(
-        directoryView.getUint32(offset + 68, true),
-        directoryView.getUint32(offset + 72, true)
-      );
-      if (directory[offset + 66] !== 2) continue;
-      const nameLength = directoryView.getUint16(offset + 64, true);
-      if (nameLength < 2 || nameLength > 64 || nameLength % 2) invalidCompoundFile();
-      const name = utf16.decode(directory.subarray(offset, offset + nameLength - 2)).toLowerCase();
-      this.entries.set(name, entryAt(offset));
-    }
+    return fat;
   }
 
   getStream(name: string): Uint8Array | undefined {

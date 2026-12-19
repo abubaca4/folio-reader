@@ -6,9 +6,12 @@
   TOC hyperlinks to Word bookmarks and use heading styles and outline levels
   for structure. Keep generated internal links local to the reader. Preserve
   list numbering, tables and supported embedded raster images.
-- [Word 97–2003](../src/parsers/docParser.ts) reads the compound file and text
-  piece table. [RTF](../src/parsers/rtfParser.ts) decodes code page and Unicode
-  escapes. Both use [AbstractLegacyWordParser](../src/parsers/legacyWord/abstractLegacyWordParser.ts)
+- [Word 97–2003](../src/parsers/legacyWord/doc/docParser.ts) follows the compound
+  file allocation chains to read Word streams. It uses the text piece table
+  to decode the main story, applies paragraph and character properties, and
+  emits visible field results and inline raster pictures.
+- [RTF](../src/parsers/rtfParser.ts) decodes code page and Unicode escapes.
+  DOC and RTF use [AbstractLegacyWordParser](../src/parsers/legacyWord/abstractLegacyWordParser.ts)
   to read the source into a single byte buffer and feed blocks lazily to the
   [chapter builder](../src/parsers/legacyWord/wordBookBuilder.ts). The builder
   bounds chapter text and block count, retains heading fragments for navigation

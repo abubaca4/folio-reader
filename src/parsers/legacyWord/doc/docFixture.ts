@@ -1,0 +1,126 @@
+export function syntheticDoc({ formatted = false, truncatedTable = false } = {}): Blob {
+  const sectorSize = 512;
+  const file = new ArrayBuffer(13 * sectorSize);
+  const binary = new Uint8Array(file);
+  const view = new DataView(file);
+  const u16 = (index: number, value: number) => view.setUint16(index, value, true);
+  const u32 = (index: number, value: number) => view.setUint32(index, value, true);
+  const sector = (id: number) => (id + 1) * sectorSize;
+  const end = 0xfffffffe;
+  const free = 0xffffffff;
+
+  binary.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  u16(26, 3);
+  u16(28, 0xfffe);
+  u16(30, 9);
+  u16(32, 6);
+  u32(44, 1);
+  u32(56, 4096);
+  u32(60, 2);
+  u32(64, 1);
+  u32(68, end);
+  binary.fill(255, 76, 512);
+  u32(76, 1);
+
+  const directory = (
+    index: number,
+    name: string,
+    type: number,
+    start: number,
+    size: number,
+    { right = free, child = free } = {}
+  ) => {
+    const offset = sector(0) + index * 128;
+    for (let unit = 0; unit < name.length; unit++) u16(offset + unit * 2, name.charCodeAt(unit));
+    u16(offset + 64, (name.length + 1) * 2);
+    binary[offset + 66] = type;
+    u32(offset + 68, free);
+    u32(offset + 72, right);
+    u32(offset + 76, child);
+    u32(offset + 116, start);
+    u32(offset + 120, size);
+  };
+  directory(0, 'Root Entry', 5, 3, formatted ? 192 : 64, { child: 1 });
+  directory(1, 'WordDocument', 2, 4, 4096, { right: 2 });
+  directory(2, '0Table', 2, 0, formatted ? 57 : 33, { right: formatted ? 3 : free });
+  binary.fill(255, sector(1), sector(3));
+  const chains = [end, 0xfffffffd, end, end, 5, 6, 7, 8, 9, 10, 11, end];
+  for (const [index, next] of chains.entries()) u32(sector(1) + index * 4, next);
+  u32(sector(2), end);
+
+  const doc = sector(4);
+  const table = sector(3);
+  const compressed = formatted
+    ? '\x13outer\x13inner\x14hidden result\x15\x14Title\x15\r\x13continued'
+    : 'Title\r';
+  const main = 'Кириллица <&>\r';
+  const body = formatted ? 'hidden\x14\x15\x01' + main : main;
+  const unicode = body + 'Excluded header\r';
+  binary[table] = 2;
+  u32(table + 1, 28);
+  u32(table + 9, compressed.length);
+  u32(table + 13, compressed.length + unicode.length);
+  u32(table + 19, 0x40000000 | (512 * 2));
+  u32(table + 27, 640);
+  u16(doc, 0xa5ec);
+  u16(doc + 2, 0xc1);
+  u16(doc + 34, 4);
+  u32(doc + 48, compressed.length + body.length);
+  u16(doc + 52, 34);
+  u32(doc + 54 + 33 * 8 + 4, 33);
+  binary.set(new TextEncoder().encode(compressed), doc + 512);
+  for (let unit = 0; unit < unicode.length; unit++)
+    u16(doc + 640 + unit * 2, unicode.charCodeAt(unit));
+  if (truncatedTable) u32(sector(0) + 2 * 128 + 120, 65);
+  if (formatted) {
+    directory(3, 'Data', 2, 1, 101);
+    u32(sector(2) + 4, 2);
+    u32(sector(2) + 8, end);
+    writeFormatting(view, doc, table, compressed.length, body.length);
+    writePicture(view, table + 64);
+  }
+  return new Blob([file]);
+}
+
+function writeFormatting(
+  view: DataView,
+  doc: number,
+  table: number,
+  compressedLength: number,
+  bodyLength: number
+): void {
+  const bytes = new Uint8Array(view.buffer);
+  const u32 = (offset: number, value: number) => view.setUint32(offset, value, true);
+  for (const [record, tableOffset, page] of [
+    [12, 33, 2],
+    [13, 45, 3],
+  ] as const) {
+    u32(doc + 54 + record * 8, tableOffset);
+    u32(doc + 58 + record * 8, 12);
+    u32(table + tableOffset + 8, page);
+  }
+  const character = doc + 2 * 512;
+  u32(character, 512);
+  u32(character + 4, 640);
+  u32(character + 8, 640 + bodyLength * 2);
+  bytes[character + 12] = 16;
+  bytes[character + 13] = 24;
+  bytes.set([3, 0x35, 0x08, 1], character + 32); // sprmCFBold
+  bytes.set([6, 0x03, 0x6a, 0, 0, 0, 0], character + 48); // sprmCPicLocation
+  bytes[character + 511] = 2;
+
+  const paragraph = doc + 3 * 512;
+  u32(paragraph, 512);
+  u32(paragraph + 4, 512 + compressedLength);
+  bytes[paragraph + 8] = 16;
+  bytes.set([2, 1, 0, 0], paragraph + 32); // Paragraph style 1 (Heading 1).
+  bytes[paragraph + 511] = 1;
+}
+
+function writePicture(view: DataView, data: number): void {
+  view.setUint32(data, 101, true);
+  view.setUint16(data + 4, 68, true);
+  view.setUint16(data + 70, 0xf01e, true);
+  view.setUint32(data + 72, 25, true);
+  new Uint8Array(view.buffer).set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], data + 93);
+}
