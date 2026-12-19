@@ -84,7 +84,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | S12 | S11 | done | parsers/core, refresh, all metadata writers, types/book and version consumers including reader tests. Atomically switch to the checked graph and DjVu migrator. Remove global version and legacy flag writes. Test every 5 → 6 flag/TOC combination, metadata-only promotion, zero page decoding for outline-only work, no repeat on empty, transient retry, skipped versions, no raw, race, stale caller and real fresh imports. Seven totals 5, DjVu 6. |
 | F01 | S12 | done | parsers/core, import and concrete parsers. Introduce AbstractBookParser and shared bounded sink, centralize metadata, progress and cleanup using TXT as first adopter. Check standalone and packaged output parity, no new quality IDs, no state shared between concurrent jobs. Apply the template to remaining formats in their own cards. |
 | F02 | F01 | done | parsers/txtParser, textEncoding*, tests → parsers/txt. Split decoder scoring, choice and anchor helpers to limits before moving. Verify streaming, 40,960-unit bound, stable IDs, surrogate/CRLF boundaries, encoding corpus, search and watchdog parity. |
-| F03 | F02 | pending | parsers/legacyWordBook, docParser, rtfParser → parsers/legacyWord. Extract AbstractLegacyWordParser and bounded builder. Adopt from both in place. Check chapter/fragment IDs, nearby headings, scene breaks, details populated late, image reuse and no second buffer. |
+| F03 | F02 | done | parsers/legacyWordBook, docParser, rtfParser → parsers/legacyWord. Extract AbstractLegacyWordParser and bounded builder. Adopt from both in place. Check chapter/fragment IDs, nearby headings, scene breaks, details populated late, image reuse and no second buffer. |
 | F04 | F03 | pending | parsers/docParser, legacyWordCompound and tests → legacyWord/doc. Split compound traversal, properties, runs and field handling. Test compressed/Unicode pieces, hidden stories, images, truncated streams and identical output. |
 | F05 | F04 | pending | parsers/rtfParser and legacyWord tests → legacyWord/rtf and family tests. Split group state, destinations, controls, text and picture handling. Test nested formatting, escaped bytes, Unicode skips, image bounds and malformed groups. Remove test helper parameter violation. |
 | F06 | F05 | pending | parsers/pdfParser, pdfPassword, djvuParser and tests → fixedPage with PDF/DjVu adapters, reader clients. Adopt shared session template. Test range-only reads, physical anchors and TOC, no chapter rows, repeated password attempts and cancellation, cleanup on all exits, OCR fallback, worker and asset URLs under subpath. |
@@ -216,6 +216,10 @@ F01 active → done. AbstractBookParser and per-job bounded writer adopted by TX
 F02 pending → active. Split TXT decoder, encoding choice and anchor responsibilities before moving the format and tests.
 
 F02 active → done. Moved TXT and split scoring, choices and anchor grouping. Decoder corpus 38/38, targeted 108 and full 660 passed, independent review clear. Quality 459 known and 35 direct parser files, types, audit, lint, format, links, builds, diff and Chromium offline 11 passed. Entry 297.67/85.62 kB. Next F03.
+
+F03 pending → active. Adopt a common legacy Word template and bounded builder in DOC and RTF without changing saved output.
+
+F03 active → done. Shared one-read DOC/RTF template and bounded builder preserve IDs, details and assets. Review added cancellation checkpoint and rollback test. 50 focused and 663 full tests passed. Quality 456 known, audit, types, lint, format, links, builds, diff and offline Chromium 11 passed. Lazy Word chunk, entry 297.67/85.62 kB. Next F04.
 
 ## Completed Work
 

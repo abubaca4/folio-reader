@@ -8,10 +8,13 @@
   list numbering, tables and supported embedded raster images.
 - [Word 97–2003](../src/parsers/docParser.ts) reads the compound file and text
   piece table. [RTF](../src/parsers/rtfParser.ts) decodes code page and Unicode
-  escapes. Both load the source into worker memory and produce bounded
-  [chapters](../src/parsers/legacyWordBook.ts). Nearby headings can share a
-  chapter, so retain their fragment IDs. Omit punctuation-only scene breaks
-  from navigation. Very large inputs and floating objects remain limitations.
+  escapes. Both use [AbstractLegacyWordParser](../src/parsers/legacyWord/abstractLegacyWordParser.ts)
+  to read the source into a single byte buffer and feed blocks lazily to the
+  [chapter builder](../src/parsers/legacyWord/wordBookBuilder.ts). The builder
+  bounds chapter text and block count, retains heading fragments for navigation
+  within a chapter and stores each image ID once. It omits punctuation-only
+  scene breaks from navigation and reads RTF metadata as the blocks arrive.
+  Very large inputs and floating objects remain limitations.
 - Open standalone [PDF](../src/parsers/pdfParser.ts) from the window with the
   local PDF.js worker and OPFS byte ranges. Precache both .mjs assets plus
   the PDF.js data files the worker fetches by URL — built-in CMaps,
@@ -64,7 +67,7 @@ chunks available offline. [Book types](../src/types/book.ts) and the
 
 [AbstractBookParser](../src/parsers/core/abstractBookParser.ts) supplies suffix
 matching, per-job progress and resource cleanup, and validates metadata
-candidates after the format extracts its output. TXT uses this template.
+candidates after the format extracts its output. TXT, DOC and RTF use this template.
 Pass format-derived records to the [bounded writer](../src/parsers/core/boundedBookWriter.ts)
 and await any write it returns before producing more records. The writer
 batches up to eight chapters or 32 notes and writes each asset separately.

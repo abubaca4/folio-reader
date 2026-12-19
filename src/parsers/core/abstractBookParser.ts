@@ -49,8 +49,12 @@ export class ParseJob {
     this.cleanups.push(cleanup);
   }
 
-  report(stage: ParseProgress['stage'], percent: number) {
+  throwIfAborted() {
     this.signal?.throwIfAborted();
+  }
+
+  report(stage: ParseProgress['stage'], percent: number) {
+    this.throwIfAborted();
     this.context.onProgress?.({ stage, percent: Math.min(99, Math.max(0, percent || 0)) });
   }
 
@@ -91,16 +95,16 @@ export abstract class AbstractBookParser implements BookFormatParser {
     const job = new ParseJob(ctx, signal);
     let failed = true;
     try {
-      signal?.throwIfAborted();
+      job.throwIfAborted();
       const details = await this.parseBook(job);
       const metadata = this.metadata(ctx, details);
-      signal?.throwIfAborted();
+      job.throwIfAborted();
       await job.writer.flush();
       failed = false;
       return metadata;
     } finally {
       await job.dispose(failed);
-      if (!failed) signal?.throwIfAborted();
+      if (!failed) job.throwIfAborted();
     }
   }
 

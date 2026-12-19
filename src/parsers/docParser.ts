@@ -1,14 +1,13 @@
-import type { BookMetadata } from '@/types/book';
+import type { ParseJob } from './core/abstractBookParser';
+import { AbstractLegacyWordParser } from './legacyWord/abstractLegacyWordParser';
 import { WordCompoundFile, wordView } from './legacyWordCompound';
 import {
   rasterType,
-  saveWordBook,
   WordStyle,
   type WordBlock,
   type WordImage,
   type WordRun,
-} from './legacyWordBook';
-import type { BookFormatParser, ParseContext } from './core/contracts';
+} from './legacyWord/wordBlocks';
 
 interface TextPiece {
   offset: number;
@@ -273,7 +272,7 @@ function* docBlocks(
   pieces: TextPiece[],
   paragraphs: PropertyRange[],
   characters: PropertyRange[],
-  ctx: ParseContext
+  job: ParseJob
 ): Generator<WordBlock> {
   const fields: boolean[] = [];
   let hiddenFields = 0;
@@ -337,24 +336,16 @@ function* docBlocks(
       append(text.slice(start), style);
       cursor = end;
     }
-    ctx.onProgress?.({
-      stage: 'parsing',
-      percent: 20 + Math.round(((index + 1) / pieces.length) * 75),
-    });
+    job.report('parsing', 20 + Math.round(((index + 1) / pieces.length) * 75));
   }
   if (runs.length) yield { kind: 'paragraph', runs };
 }
 
-export class DocParser implements BookFormatParser {
+export class DocParser extends AbstractLegacyWordParser {
   readonly format = 'doc' as const;
-  readonly extensions = ['.doc'] as const;
 
-  canParse(fileName: string): boolean {
-    return fileName.toLowerCase().endsWith('.doc');
-  }
-
-  async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    const file = new WordCompoundFile(new Uint8Array(await ctx.blob.arrayBuffer()));
+  protected readBlocks(bytes: Uint8Array<ArrayBuffer>, job: ParseJob) {
+    const file = new WordCompoundFile(bytes);
     const doc = file.getStream('WordDocument');
     if (!doc) invalidDoc();
     const fib = readFib(doc);
@@ -364,11 +355,6 @@ export class DocParser implements BookFormatParser {
     const paragraphs = readPropertyRanges(doc, fib.tableRecord(table, 13), true);
     const characters = readPropertyRanges(doc, fib.tableRecord(table, 12), false);
     const data = file.getStream('Data');
-    return saveWordBook(
-      ctx,
-      this.format,
-      docBlocks(doc, data, pieces, paragraphs, characters, ctx),
-      {}
-    );
+    return { blocks: docBlocks(doc, data, pieces, paragraphs, characters, job) };
   }
 }

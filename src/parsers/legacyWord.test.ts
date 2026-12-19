@@ -1,9 +1,17 @@
 import 'fake-indexeddb/auto';
 import { persistedOutput } from './tests/output';
-import { describe, expect, it } from 'vitest';
-import { getAsset, getBookChapters } from '@/storage/db';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  getAsset,
+  getBookChapters,
+  getBookMetadata,
+  getFolioDB,
+  IndexedDBFallbackFileStore,
+} from '@/storage/db';
 import { DocParser } from './docParser';
-import { WORD_CHAPTER_CHARS } from './legacyWordBook';
+import { ingestFromOpfs } from './ingestService';
+import { AbstractLegacyWordParser } from './legacyWord/abstractLegacyWordParser';
+import { WORD_CHAPTER_CHARS, type WordBlock } from './legacyWord/wordBlocks';
 import type { ParseContext } from './registry';
 import { RtfParser } from './rtfParser';
 
@@ -187,6 +195,30 @@ describe('legacy Word formats', () => {
     expect(chapters.map(({ html }) => renderText(html)).join('')).toBe(prefix + '😀tail');
   });
 
+  it('uses one source read per parser and returns staged metadata with late RTF details', async () => {
+    const doc = syntheticDoc();
+    const docRead = vi.spyOn(doc, 'arrayBuffer');
+    const docBook = await new DocParser().parse(context(doc, 'staged.doc'));
+    expect(docRead).toHaveBeenCalledTimes(1);
+    expect(docBook.title).toBe('staged');
+    expect(await getBookMetadata(docBook.pathHash)).toBeUndefined();
+    expect(await getBookChapters(docBook.pathHash)).toHaveLength(1);
+
+    const rtf = String.raw`{\rtf1 Earlier paragraph\par{\info{\title Late title}{\author Late author}}\outlinelevel0 Late title\par}`;
+    const blob = new Blob([rtf]);
+    const rtfRead = vi.spyOn(blob, 'arrayBuffer');
+    const rtfBook = await new RtfParser().parse(context(blob, 'staged.rtf'));
+    expect(rtfRead).toHaveBeenCalledTimes(1);
+    expect(rtfBook).toMatchObject({
+      title: 'Late title',
+      authors: ['Late author'],
+      chapterIds: ['rtf-0'],
+      toc: [{ anchorId: 'rtf-heading-0', chapterIndex: 0 }],
+    });
+    expect(await getBookMetadata(rtfBook.pathHash)).toBeUndefined();
+    expect(await getBookChapters(rtfBook.pathHash)).toHaveLength(1);
+  });
+
   it('rejects damaged DOC containers and unclosed RTF groups', async () => {
     await expect(
       new DocParser().ingest(context(new Blob(['not a DOC']), 'broken.doc'))
@@ -195,6 +227,72 @@ describe('legacy Word formats', () => {
       new RtfParser().ingest(context(new Blob(['{\\rtf1 broken']), 'broken.rtf'))
     ).rejects.toThrow('Unclosed RTF');
   });
+});
+
+it('discards the replacement stage when an RTF source read is cancelled', async () => {
+  const store = new IndexedDBFallbackFileStore();
+  const fileName = 'cancelled-read.rtf';
+  const req = { opfsKey: fileName, relativePath: fileName, fileName };
+  await store.writeBytes(req.opfsKey, new TextEncoder().encode(String.raw`{\rtf1 Original\par}`));
+  const result = await ingestFromOpfs(req, store);
+  if (result.kind !== 'book') throw new Error('Expected book');
+  const original = result.metadata;
+  const originalChapters = await getBookChapters(original.pathHash);
+  const db = await getFolioDB();
+  const bookKeys = await db.getAllKeys('books');
+  const chapterKeys = await db.getAllKeys('chapters');
+
+  const controller = new AbortController();
+  const replacement = new Blob();
+  vi.spyOn(store, 'getFile').mockResolvedValueOnce(replacement);
+  vi.spyOn(replacement, 'arrayBuffer').mockImplementationOnce(async () => {
+    expect(await db.count('books')).toBe(bookKeys.length + 1);
+    controller.abort();
+    return new ArrayBuffer(0);
+  });
+  const onProgress = vi.fn();
+  await expect(
+    ingestFromOpfs({ ...req, signal: controller.signal, onProgress }, store)
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(onProgress).not.toHaveBeenCalled();
+  expect(await db.getAllKeys('books')).toEqual(bookKeys);
+  expect(await db.getAllKeys('chapters')).toEqual(chapterKeys);
+  expect(await getBookMetadata(original.pathHash)).toEqual(original);
+  expect(await getBookChapters(original.pathHash)).toEqual(originalChapters);
+  expect(await (await store.getFile(req.opfsKey))?.text()).toBe(String.raw`{\rtf1 Original\par}`);
+});
+
+it('reuses the first saved image across the chapter block limit', async () => {
+  const source = new ArrayBuffer(0);
+  const blob = new Blob();
+  vi.spyOn(blob, 'arrayBuffer').mockResolvedValue(source);
+  class ImageParser extends AbstractLegacyWordParser {
+    readonly format = 'doc' as const;
+
+    protected readBlocks(bytes: Uint8Array<ArrayBuffer>) {
+      expect(bytes.buffer).toBe(source);
+      function* blocks(): Generator<WordBlock> {
+        yield {
+          kind: 'image',
+          assetId: 'shared',
+          blob: new Blob(['first'], { type: 'image/png' }),
+        };
+        for (let index = 1; index < 512; index++) yield { kind: 'paragraph', runs: [] };
+        yield {
+          kind: 'image',
+          assetId: 'shared',
+          blob: new Blob(['later'], { type: 'image/jpeg' }),
+        };
+      }
+      return { blocks: blocks() };
+    }
+  }
+  const book = await new ImageParser().ingest(context(blob, 'reused-image.doc'));
+  const chapters = await getBookChapters(book.pathHash);
+  expect(book.chapterIds).toEqual(['doc-0', 'doc-1']);
+  expect(chapters.map(({ blockCount }) => blockCount)).toEqual([512, 1]);
+  for (const chapter of chapters) expect(chapter.html).toContain('data-asset="shared"');
+  expect((await getAsset(book.pathHash, 'shared'))?.mimeType).toBe('image/png');
 });
 
 it('stores an inline RTF image without losing subsequent text', async () => {

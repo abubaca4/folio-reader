@@ -1,14 +1,13 @@
-import type { BookMetadata } from '@/types/book';
+import type { ParseJob } from './core/abstractBookParser';
+import { AbstractLegacyWordParser } from './legacyWord/abstractLegacyWordParser';
 import {
   rasterType,
-  saveWordBook,
   WordStyle,
   type WordBlock,
   type WordDetails,
   type WordImage,
   type WordRun,
-} from './legacyWordBook';
-import type { BookFormatParser, ParseContext } from './core/contracts';
+} from './legacyWord/wordBlocks';
 
 type Destination = 'body' | 'ignore' | 'font' | 'styles' | 'info' | 'title' | 'author' | 'picture';
 
@@ -165,11 +164,7 @@ function finishPicture(picture: Picture): WordImage | undefined {
   };
 }
 
-function* rtfBlocks(
-  bytes: Uint8Array,
-  details: WordDetails,
-  ctx: ParseContext
-): Generator<WordBlock> {
+function* rtfBlocks(bytes: Uint8Array, details: WordDetails, job: ParseJob): Generator<WordBlock> {
   const fonts = new Map<number, number>();
   const styles = new Map<number, { heading?: number; flags: number }>();
   const decoders = new Map<number, TextDecoder>();
@@ -240,7 +235,7 @@ function* rtfBlocks(
 
   for (let pos = 0; pos < bytes.length;) {
     if (pos >= nextProgress) {
-      ctx.onProgress?.({ stage: 'parsing', percent: Math.round((pos / bytes.length) * 95) });
+      job.report('parsing', Math.round((pos / bytes.length) * 95));
       nextProgress = pos + 65536;
     }
     const byte = bytes[pos++]!;
@@ -463,16 +458,10 @@ function* rtfBlocks(
   if (runs.length) yield { kind: 'paragraph', runs };
 }
 
-export class RtfParser implements BookFormatParser {
+export class RtfParser extends AbstractLegacyWordParser {
   readonly format = 'rtf' as const;
-  readonly extensions = ['.rtf'] as const;
 
-  canParse(fileName: string): boolean {
-    return fileName.toLowerCase().endsWith('.rtf');
-  }
-
-  async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    const bytes = new Uint8Array(await ctx.blob.arrayBuffer());
+  protected readBlocks(bytes: Uint8Array<ArrayBuffer>, job: ParseJob) {
     let start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
     while (bytes[start] === 9 || bytes[start] === 10 || bytes[start] === 13 || bytes[start] === 32)
       start++;
@@ -486,6 +475,6 @@ export class RtfParser implements BookFormatParser {
     )
       throw new Error('Expected an RTF document');
     const details: WordDetails = {};
-    return saveWordBook(ctx, this.format, rtfBlocks(bytes.subarray(start), details, ctx), details);
+    return { blocks: rtfBlocks(bytes.subarray(start), details, job), details };
   }
 }
