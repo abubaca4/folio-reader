@@ -62,6 +62,17 @@ out of their dependency graph and concrete parsers out of the public index. Keep
 chunks available offline. [Book types](../src/types/book.ts) and the
 [IndexedDB schema](../src/storage/db.ts) define the stored records.
 
+[AbstractBookParser](../src/parsers/core/abstractBookParser.ts) supplies suffix
+matching, per-job progress and resource cleanup, and validates metadata
+candidates after the format extracts its output. TXT uses this template.
+Pass format-derived records to the [bounded writer](../src/parsers/core/boundedBookWriter.ts)
+and await any write it returns before producing more records. The writer
+batches up to eight chapters or 32 notes and writes each asset separately.
+It can flush and read an individual staged chapter for forward links.
+The import coordinator passes cancellation to the staged parse, publishes the
+candidate and reports completion after the replacement commits. Direct parser
+calls still save metadata through the compatibility entry point.
+
 [Format descriptors](../src/parsers/core/formats.ts) supply picker suffixes,
 archive eligibility and worker routing before any parser loads. Keep provider
 filters separate for .7z and .rar. Add each implementation to the exhaustive

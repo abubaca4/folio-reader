@@ -1,11 +1,7 @@
-import { putBookMetadata, putChaptersBatch } from '@/storage/db';
-import type { BookMetadata, ChapterRecord } from '@/types/book';
 import { escapeHtml } from '@/utils/xmlSanitize';
-import { parserVersion } from './core/parserVersion';
-import type { BookFormatParser, ParseContext } from './core/contracts';
+import { AbstractBookParser, type ParseJob } from './core/abstractBookParser';
 
 const SEGMENT_CHARS = 40 * 1024;
-const CHAPTER_BATCH_SIZE = 8;
 
 function segmentEnd(text: string, start: number): number {
   const limit = start + SEGMENT_CHARS;
@@ -22,25 +18,12 @@ function segmentEnd(text: string, start: number): number {
   return precedingUnit >= 0xd800 && precedingUnit <= 0xdbff ? limit - 1 : limit;
 }
 
-export class TxtParser implements BookFormatParser {
+export class TxtParser extends AbstractBookParser {
   readonly format = 'txt' as const;
-  readonly extensions = ['.txt'] as const;
 
-  canParse(fileName: string): boolean {
-    return fileName.toLowerCase().endsWith('.txt');
-  }
-
-  async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    const {
-      blob,
-      pathHash,
-      relativePath,
-      fileName,
-      fileSize,
-      opfsKey,
-      archiveInnerPath,
-      zipCodepage,
-    } = ctx;
+  protected async parseBook(job: ParseJob) {
+    const ctx = job.context;
+    const { blob } = ctx;
     let encoding = ctx.textEncoding;
     if (!encoding) {
       const { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } = await import('./textEncoding');
@@ -51,7 +34,6 @@ export class TxtParser implements BookFormatParser {
     const decoder = new TextDecoder(encoding);
     const chapterWeights: number[] = [];
     const chapterIds: string[] = [];
-    const batch: ChapterRecord[] = [];
     let totalChars = 0;
     let pendingText = '';
     let pendingCarriageReturn = false;
@@ -59,8 +41,7 @@ export class TxtParser implements BookFormatParser {
     const emitSegment = (text: string) => {
       const chapterIndex = chapterIds.length;
       const chapterId = `txt-${chapterIndex}`;
-      batch.push({
-        pathHash,
+      const write = job.writer.chapter({
         chapterIndex,
         chapterId,
         title: '',
@@ -72,6 +53,7 @@ export class TxtParser implements BookFormatParser {
       chapterIds.push(chapterId);
       chapterWeights.push(Math.max(1, text.length));
       totalChars += text.length;
+      return write;
     };
 
     const consume = async (text: string, final = false): Promise<void> => {
@@ -83,64 +65,43 @@ export class TxtParser implements BookFormatParser {
       let start = 0;
       while (normalized.length - start > SEGMENT_CHARS) {
         const end = segmentEnd(normalized, start);
-        emitSegment(normalized.slice(start, end));
+        const write = emitSegment(normalized.slice(start, end));
         start = end;
-        if (batch.length >= CHAPTER_BATCH_SIZE) await putChaptersBatch(batch.splice(0));
+        if (write) await write;
       }
       pendingText = normalized.slice(start);
     };
 
     const reader = blob.stream().getReader();
-    let bytesRead = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        await consume(decoder.decode(value, { stream: true }));
-        bytesRead += value.byteLength;
-        ctx.onProgress?.({ stage: 'parsing', percent: Math.round((bytesRead / blob.size) * 95) });
+    let streamDone = false;
+    job.defer(async () => {
+      try {
+        if (!streamDone) await reader.cancel().catch(() => {});
+      } finally {
+        reader.releaseLock();
       }
-      await consume(decoder.decode(), true);
-    } catch (error) {
-      await reader.cancel().catch(() => {});
-      throw error;
-    } finally {
-      reader.releaseLock();
+    });
+    let bytesRead = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      await consume(decoder.decode(value, { stream: true }));
+      bytesRead += value.byteLength;
+      job.report('parsing', Math.min(95, Math.round((bytesRead / blob.size) * 95)));
     }
+    streamDone = true;
+    await consume(decoder.decode(), true);
 
-    if (pendingText || chapterIds.length === 0) emitSegment(pendingText);
-    if (batch.length) await putChaptersBatch(batch);
+    if (pendingText || chapterIds.length === 0) await emitSegment(pendingText);
 
-    const now = Date.now();
-    const metadata: BookMetadata = {
-      pathHash,
-      relativePath,
-      fileName,
-      format: this.format,
-      title: fileName.replace(/\.txt$/i, '') || fileName,
-      authors: [],
-      genres: [],
+    return {
       chapterCount: chapterIds.length,
       totalChars,
-      fileSize,
-      parserVersion: parserVersion('txt'),
-      isPinned: false,
-      lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
-      cachedWithoutReading: ctx.cachedWithoutReading,
-      addedAt: now,
-      opfsKey,
-      archiveInnerPath,
-      zipCodepage,
       textEncoding: decoder.encoding,
       textEncodingUpdatedAt: ctx.textEncodingUpdatedAt ?? 0,
       textEncodingFingerprint: ctx.textEncodingFingerprint,
-      contentHash: ctx.contentHash,
       chapterWeights,
       chapterIds,
-      toc: [],
     };
-    await putBookMetadata(metadata);
-    ctx.onProgress?.({ stage: 'saving', percent: 100 });
-    return metadata;
   }
 }

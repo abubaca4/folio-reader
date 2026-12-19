@@ -39,7 +39,7 @@ it.each([undefined, 1, installedVersion])(
   async (version) => {
     const before = { ...(await importText()), parserVersion: version };
     await putBookMetadata(before);
-    const parse = vi.spyOn(TxtParser.prototype, 'ingest');
+    const parse = vi.spyOn(TxtParser.prototype, 'parse');
     const [book, same] = await Promise.all([
       ensureLatestParserVersion(before),
       ensureLatestParserVersion(before),
@@ -58,7 +58,7 @@ it.each(['missing', 'corrupt'])(
     const chapter = (await getChapter(book.pathHash, 0))!;
     if (kind === 'missing') await (await getFolioDB()).delete('chapters', [book.pathHash, 0]);
     else await putChaptersBatch([{ ...chapter, html: '' }]);
-    const parse = vi.spyOn(TxtParser.prototype, 'ingest');
+    const parse = vi.spyOn(TxtParser.prototype, 'parse');
     const updated = await ensureLatestParserVersion(book);
     expect(updated.cachedWithoutReading).toBe(true);
     expect(await getChapter(book.pathHash, 0)).toEqual(chapter);
@@ -84,7 +84,7 @@ it.each([1, installedVersion, installedVersion + 1])(
         textEncodingUpdatedAt: 10,
       },
     ]);
-    const parse = vi.spyOn(TxtParser.prototype, 'ingest');
+    const parse = vi.spyOn(TxtParser.prototype, 'parse');
     const current = await ensureLatestParserVersion(book);
     if (parserVersion > installedVersion) {
       expect(current).toEqual(book);
@@ -115,7 +115,7 @@ it('retains readable rows after failed parsing, then rejects an evicted edition'
   const book = { ...(await importText()), parserVersion: 1 };
   await putBookMetadata(book);
   const onFailure = vi.fn();
-  const parse = vi.spyOn(TxtParser.prototype, 'ingest').mockRejectedValueOnce(new Error('Broken'));
+  const parse = vi.spyOn(TxtParser.prototype, 'parse').mockRejectedValueOnce(new Error('Broken'));
   expect(await ensureLatestParserVersion(book, { onFailure })).toEqual(book);
   expect(onFailure).toHaveBeenCalledTimes(1);
   parse.mockImplementationOnce(async () => {
@@ -131,7 +131,7 @@ it('retains readable rows after failed parsing, then rejects an evicted edition'
 it('retains the cache while a source replacement is still pending', async () => {
   const old = { ...(await importText()), parserVersion: 1 };
   await putBookMetadata(old);
-  const parse = vi.spyOn(TxtParser.prototype, 'ingest');
+  const parse = vi.spyOn(TxtParser.prototype, 'parse');
   await expect(
     ensureLatestParserVersion(old, { beforeRefresh: async () => false })
   ).resolves.toEqual(old);

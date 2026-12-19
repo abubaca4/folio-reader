@@ -92,7 +92,6 @@
     "Q103|src/parsers/localImportHelper.ts|linkImportedLocalBook": 123,
     "Q103|src/parsers/rtfParser.ts|rtfBlocks": 287,
     "Q103|src/parsers/tolerantXmlStream.ts|TolerantXmlStreamParser / drain": 139,
-    "Q103|src/parsers/txtParser.ts|TxtParser / ingest": 107,
     "Q103|src/reader/anchor.ts|resolveAnchorInContainer": 106,
     "Q103|src/reader/reader.test.ts|describe reader metrics, anchoring, search & settings / it adopts the furthest concurrent position silently but honors one-sided rewinds": 185,
     "Q103|src/reader/reader.test.ts|describe reader metrics, anchoring, search & settings / it captures live top-left anchor synchronously and preserves exact paragraph positi": 212,

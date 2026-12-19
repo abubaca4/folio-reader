@@ -130,39 +130,46 @@ describe('TXT encoding detection', () => {
 });
 
 describe('TXT parsing', () => {
-  it('preserves a pinned TXT after a failed staged batch and can retry the same source', async () => {
-    const store = new IndexedDBFallbackFileStore();
-    const request = {
-      fileName: 'staged.txt',
-      relativePath: 'local/staged.txt',
-      opfsKey: 'old-text',
-    };
-    await store.writeBytes(request.opfsKey, new TextEncoder().encode('original'));
-    const first = await ingestFromOpfs(request, store);
-    if (first.kind !== 'book') throw new Error('Expected TXT');
-    const pinned = { ...first.metadata, isPinned: true };
-    await putBookMetadata(pinned);
-    const replacement = { ...request, opfsKey: 'new-text' };
-    await store.writeBytes(replacement.opfsKey, new TextEncoder().encode('x'.repeat(500_000)));
-    await expect(
-      ingestFromOpfs(
-        {
-          ...replacement,
-          onProgress: (p) => {
-            if (p.percent === 95) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+  it.each(['AbortError', 'QuotaExceededError'])(
+    'preserves a pinned TXT after %s during staging and can retry the same source',
+    async (errorName) => {
+      const store = new IndexedDBFallbackFileStore();
+      const cancellation = new AbortController();
+      const request = {
+        fileName: 'staged.txt',
+        relativePath: `local/${errorName}/staged.txt`,
+        opfsKey: `old-text-${errorName}`,
+      };
+      await store.writeBytes(request.opfsKey, new TextEncoder().encode('original'));
+      const first = await ingestFromOpfs(request, store);
+      if (first.kind !== 'book') throw new Error('Expected TXT');
+      const pinned = { ...first.metadata, isPinned: true };
+      await putBookMetadata(pinned);
+      const replacement = { ...request, opfsKey: `new-text-${errorName}` };
+      await store.writeBytes(replacement.opfsKey, new TextEncoder().encode('x'.repeat(500_000)));
+      await expect(
+        ingestFromOpfs(
+          {
+            ...replacement,
+            signal: cancellation.signal,
+            onProgress: (p) => {
+              if (p.percent !== 95) return;
+              if (errorName === 'AbortError') cancellation.abort();
+              else throw new DOMException('Quota exceeded', errorName);
+            },
           },
-        },
-        store
-      )
-    ).rejects.toMatchObject({ name: 'QuotaExceededError' });
-    expect(await getBookMetadata(pinned.pathHash)).toEqual(pinned);
-    expect((await getBookChapters(pinned.pathHash))[0]?.html).toContain('original');
-    expect(await store.exists(request.opfsKey)).toBe(true);
-    expect(await ingestFromOpfs(replacement, store)).toMatchObject({
-      metadata: { isPinned: true, totalChars: 500_000, opfsKey: 'new-text' },
-    });
-    expect(await store.exists(request.opfsKey)).toBe(false);
-  });
+          store
+        )
+      ).rejects.toMatchObject({ name: errorName });
+      expect(await getBookMetadata(pinned.pathHash)).toEqual(pinned);
+      expect((await getBookChapters(pinned.pathHash))[0]?.html).toContain('original');
+      expect(await store.exists(request.opfsKey)).toBe(true);
+      expect(await ingestFromOpfs(replacement, store)).toMatchObject({
+        metadata: { isPinned: true, totalChars: 500_000, opfsKey: replacement.opfsKey },
+      });
+      expect(await store.exists(request.opfsKey)).toBe(false);
+    }
+  );
 
   it('keeps literal markup, whitespace and newlines across stream chunks', async () => {
     const bytes = new TextEncoder().encode('  a\r\n\r\n<b>&amp;</b>\r  ص🌉\n');
@@ -255,5 +262,48 @@ describe('TXT parsing', () => {
     expect(book.textEncoding).toBe('windows-1251');
     const [chapter] = await getBookChapters(book.pathHash);
     expect(parseHtml(chapter!.html).textContent).toBe('ASCII entry');
+  });
+
+  it('keeps standalone and ZIP chapter output identical during concurrent ingestion', async () => {
+    const text = 'a'.repeat(340_000) + '\r\n<&>\0';
+    const fileName = 'Concurrent.TXT';
+    const store = new IndexedDBFallbackFileStore();
+    const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
+    await writer.add('folder/' + fileName, new TextReader(text));
+    const zip = await writer.close();
+    await store.writeBytes('concurrent-zip', new Uint8Array(await zip.arrayBuffer()));
+    const parser = await parserRegistry.findOrLoadForFileName(fileName);
+    const progress: number[] = [];
+    const [standalone, packed] = await Promise.all([
+      parser!.ingest({ ...parseContext(new Blob([text]), fileName), textEncoding: 'UTF-8' }),
+      ingestFromOpfs(
+        {
+          fileName: 'Concurrent.zip',
+          relativePath: 'books/Concurrent.zip',
+          opfsKey: 'concurrent-zip',
+          cachedWithoutReading: true,
+          onProgress: ({ percent }) => progress.push(percent),
+        },
+        store
+      ),
+    ]);
+    if (packed.kind !== 'book') throw new Error('Expected TXT');
+    expect(packed.metadata).toMatchObject({
+      title: standalone.title,
+      parserVersion: standalone.parserVersion,
+      textEncoding: standalone.textEncoding,
+      archiveInnerPath: 'folder/' + fileName,
+      opfsKey: 'concurrent-zip',
+      fileSize: zip.size,
+      lastOpenedAt: 0,
+      cachedWithoutReading: true,
+    });
+    expect(await persistedOutput(packed.metadata)).toEqual(await persistedOutput(standalone));
+    const chapters = await getBookChapters(packed.metadata.pathHash);
+    expect(chapters.map((chapter) => ({ ...chapter, pathHash: standalone.pathHash }))).toEqual(
+      await getBookChapters(standalone.pathHash)
+    );
+    expect(progress.filter((percent) => percent === 100)).toEqual([100]);
+    expect(progress.at(-1)).toBe(100);
   });
 });

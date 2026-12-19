@@ -5,7 +5,12 @@ import { isSameCachedEdition, type EditionIdentity } from '@/storage/replacement
 import { computeSampledContentHash } from '@/sync/bookIdentity';
 import type { BookMetadata, ZipCodepage } from '@/types/book';
 import { computePathHash } from '@/utils/pathHash';
-import { type IngestResult, type ParseProgress, parserRegistry } from './registry';
+import {
+  type IngestResult,
+  type ParseContext,
+  type ParseProgress,
+  parserRegistry,
+} from './registry';
 import { beginLocalReplacement } from './import/localReplacement';
 import { chooseEncoding } from './textEncodingChoice';
 
@@ -163,7 +168,7 @@ async function parseSource(
   destination: Pick<BookMetadata, 'pathHash' | 'relativePath'>
 ) {
   const { blob, fileName } = source;
-  const metadata = await parser.ingest({
+  const context: ParseContext = {
     ...source,
     pathHash: destination.pathHash,
     relativePath: destination.relativePath,
@@ -177,10 +182,17 @@ async function parseSource(
       req.signal?.throwIfAborted();
       if (event.percent < 100) req.onProgress?.(event);
     },
-  });
+  };
 
-  if (source.multiple && !metadata.contentHash) {
+  const metadata = await (parser.parse
+    ? parser.parse(context, req.signal)
+    : parser.ingest(context));
+  const needsHash = source.multiple && !metadata.contentHash;
+  if (needsHash) {
     metadata.contentHash = await computeSampledContentHash(blob);
+  }
+  req.signal?.throwIfAborted();
+  if (parser.parse ? req.stageHash !== undefined : needsHash) {
     await putBookMetadata(metadata);
   }
   return metadata;
