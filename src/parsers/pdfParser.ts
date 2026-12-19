@@ -3,7 +3,7 @@ import pdfModuleUrl from 'pdfjs-dist/legacy/build/pdf.min.mjs?url';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { putBookMetadata } from '@/storage/db';
 import type { BookMetadata, TocItem } from '@/types/book';
-import { PARSER_VERSION } from './core/version';
+import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 import { pdfPasswordErrorCode, recallPdfPassword, rememberPdfPassword } from './pdfPassword';
 
@@ -148,7 +148,7 @@ export class PdfParser implements BookFormatParser {
         fileSize: ctx.fileSize,
         opfsKey: ctx.opfsKey,
         format: 'pdf',
-        parserVersion: PARSER_VERSION,
+        parserVersion: parserVersion('pdf'),
         title: info?.Title?.trim() || ctx.fileName.replace(/\.pdf$/i, ''),
         authors: info?.Author?.trim() ? [info.Author.trim()] : [],
         genres: [],

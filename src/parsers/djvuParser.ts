@@ -1,7 +1,7 @@
 import { getPlatform } from '@/platform';
 import { getBookMetadata, getFolioDB, putBookMetadata } from '@/storage/db';
-import { isSameCachedEdition } from '@/storage/replacement/commit';
-import type { BookMetadata } from '@/types/book';
+import { matchesReplacementEdition } from '@/storage/replacement/commit';
+import type { BookMetadata, TocItem } from '@/types/book';
 import type {
   DjvuAction,
   DjvuBitmap,
@@ -12,7 +12,7 @@ import type {
   DjvuText,
   DjvuWorkerData,
 } from '@/workers/djvuProtocol';
-import { PARSER_VERSION } from './core/version';
+import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 
 export interface DjvuPage {
@@ -129,36 +129,65 @@ export async function openDjvu(blob: Blob): Promise<DjvuDocument> {
   }
 }
 
-export async function refreshCachedDjvuOutline(meta: BookMetadata): Promise<BookMetadata> {
-  const book = await getBookMetadata(meta.pathHash);
-  if (!isSameCachedEdition(meta, book))
-    throw new DOMException('Cached edition changed', 'AbortError');
-  if (book.djvuOutlineChecked || !book.opfsKey) return book;
-  const blob = await getPlatform().fileStore.getFile(book.opfsKey);
-  if (!blob) return book;
+function hasValidatedOutline(book: BookMetadata) {
+  if (book.djvuOutlineChecked !== true || !Array.isArray(book.toc) || !book.toc.length)
+    return false;
+  const ids = new Set<string>();
+  function valid(item: TocItem, depth: number): boolean {
+    if (
+      !item ||
+      depth > 64 ||
+      ids.size >= 65_535 ||
+      typeof item.id !== 'string' ||
+      !item.id ||
+      ids.has(item.id) ||
+      typeof item.title !== 'string' ||
+      !item.title.trim() ||
+      !Number.isSafeInteger(item.chapterIndex) ||
+      item.chapterIndex < 0 ||
+      item.chapterIndex >= book.chapterCount ||
+      !Array.isArray(item.children)
+    )
+      return false;
+    ids.add(item.id);
+    for (const child of item.children) {
+      if (!valid(child, depth + 1)) return false;
+    }
+    return true;
+  }
+  for (const item of book.toc) {
+    if (!valid(item, 0)) return false;
+  }
+  return true;
+}
 
+async function readCachedOutline(blob: Blob, numPages: number) {
   const client = new DjvuWorkerClient();
-  let outline: DjvuOutlineResult;
   try {
-    outline = await client.request<DjvuOutlineResult>({
-      type: 'outline',
-      blob,
-      numPages: book.chapterCount,
-    });
+    return await client.request<DjvuOutlineResult>({ type: 'outline', blob, numPages });
   } finally {
     client.destroy();
   }
+}
+
+export async function migrateDjvuV5Outline(meta: BookMetadata): Promise<BookMetadata> {
+  const book = await getBookMetadata(meta.pathHash);
+  if (!matchesReplacementEdition(meta, book))
+    throw new DOMException('Cached edition changed', 'AbortError');
+  if (!book.opfsKey) return book;
+  const blob = await getPlatform().fileStore.getFile(book.opfsKey);
+  if (!blob?.size) return book;
+  const outline = hasValidatedOutline(book)
+    ? undefined
+    : await readCachedOutline(blob, book.chapterCount);
 
   const db = await getFolioDB();
   const tx = db.transaction('books', 'readwrite');
   const current = await tx.store.get(book.pathHash);
-  if (
-    isSameCachedEdition(book, current) &&
-    current.chapterCount === book.chapterCount &&
-    !current.djvuOutlineChecked
-  ) {
-    current.toc = outline.toc;
-    current.djvuOutlineChecked = true;
+  if (matchesReplacementEdition(book, current) && (outline || hasValidatedOutline(current))) {
+    if (outline) current.toc = outline.toc;
+    current.parserVersion = parserVersion('djvu');
+    delete current.djvuOutlineChecked;
     await tx.store.put(current);
   }
   await tx.done;
@@ -189,14 +218,13 @@ export class DjvuParser implements BookFormatParser {
         fileSize: ctx.fileSize,
         opfsKey: ctx.opfsKey,
         format: 'djvu',
-        parserVersion: PARSER_VERSION,
+        ...(outline && { parserVersion: parserVersion('djvu') }),
         title: ctx.fileName.replace(/\.djvu?$/i, ''),
         authors: [],
         genres: [],
         chapterCount: numPages,
         totalChars: 0,
         toc: outline?.toc ?? [],
-        djvuOutlineChecked: outline !== undefined,
         isPinned: false,
         addedAt: now,
         lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,

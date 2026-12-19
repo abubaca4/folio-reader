@@ -55,6 +55,7 @@ export interface BookMetadata {
   textEncoding?: string;
   textEncodingUpdatedAt?: number;
   textEncodingFingerprint?: string;
+  /** Read only when migrating cached DjVu v5 output. */
   djvuOutlineChecked?: boolean;
   epubOpfDir?: string;
   spineHrefs?: string[];

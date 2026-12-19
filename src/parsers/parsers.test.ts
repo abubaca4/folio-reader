@@ -25,7 +25,7 @@ import { computePathHash, normalizeRelativePath } from '@/utils/pathHash';
 import { loadEpubChapter } from './epubParser';
 import { ingestFromOpfs } from './ingestService';
 import { ensureLatestParserVersion } from './parserClient';
-import { PARSER_VERSION } from './registry';
+import { parserVersion } from './core/parserVersion';
 import { TolerantXmlStreamParser } from './tolerantXmlStream';
 import { decodeZipFilename } from './zipArchive';
 
@@ -458,7 +458,7 @@ describe('parsers & archive pipeline', () => {
 
     expect(result.metadata.chapterCount).toBe(105);
     expect(result.metadata.totalChars).toBeGreaterThan(4_500_000);
-    expect(result.metadata.parserVersion).toBe(PARSER_VERSION);
+    expect(result.metadata.parserVersion).toBe(parserVersion('fb2'));
     expect(result.metadata.toc).toHaveLength(105);
     expect(result.metadata.toc[0]?.chapterIndex).toBe(0);
     expect(result.metadata.toc[1]?.title).toBe('Анотация');
@@ -559,7 +559,7 @@ describe('parsers & archive pipeline', () => {
     if (result.kind !== 'book') return;
 
     const meta = result.metadata;
-    expect(meta.parserVersion).toBe(PARSER_VERSION);
+    expect(meta.parserVersion).toBe(parserVersion('fb2'));
     expect(meta.chapterCount).toBe(2);
     expect(meta.toc.map((item) => item.title)).toEqual(['Глава 1 Начало', 'Часть II']);
     expect(meta.toc[0]?.chapterIndex).toBe(0);
@@ -691,7 +691,7 @@ describe('parsers & archive pipeline', () => {
     await putBookMetadata(staleMeta);
 
     const upgraded = await ensureLatestParserVersion(staleMeta);
-    expect(upgraded.parserVersion).toBe(PARSER_VERSION);
+    expect(upgraded.parserVersion).toBe(parserVersion('fb2'));
     expect(upgraded.isPinned).toBe(true);
     expect(upgraded.toc.map((t) => t.title)).toEqual(['One', 'Two']);
 

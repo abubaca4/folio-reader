@@ -184,7 +184,11 @@ export async function stageCloudBook(options: ReplacementOptions) {
     const { metadata } = parsed;
     if (metadata.pathHash !== stageHash) throw Error('Unexpected stage identity');
     signal?.throwIfAborted();
-    await guardDjvuReplacement(options.createIfMissing ? undefined : book, metadata, fileStore);
+    const missingDjvuSource = await guardDjvuReplacement(
+      options.createIfMissing ? undefined : book,
+      metadata,
+      fileStore
+    );
     const contentHash = await hashStage(options, metadata, opfsKey);
     return {
       kind: 'book' as const,
@@ -197,6 +201,7 @@ export async function stageCloudBook(options: ReplacementOptions) {
         recover,
         expected,
         metadata,
+        missingDjvuSource,
         contentHash,
         protectedPathHashes,
         published: () => {
@@ -235,6 +240,7 @@ function bindPublication(
     recover,
     expected,
     metadata,
+    missingDjvuSource,
     contentHash,
     protectedPathHashes,
     published,
@@ -244,6 +250,7 @@ function bindPublication(
     recover: QuotaRecovery;
     expected?: BookStateRecord;
     metadata: BookMetadata;
+    missingDjvuSource: boolean;
     contentHash?: string;
     protectedPathHashes: readonly string[];
     published: () => void;
@@ -281,6 +288,7 @@ function bindPublication(
         signal,
         createIfMissing,
         {
+          missingDjvuSource,
           expected: targetState,
           next: state,
           validateIndex: validateDownloadIndex(parsed, history),

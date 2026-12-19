@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { BookParseError } from '@/parsers/bookParseError';
 import * as parserClient from '@/parsers/parserClient';
-import { PARSER_VERSION } from '@/parsers';
+import { parserVersion } from '@/parsers/core/parserVersion';
 import {
   getBookState,
   getFolioDB,
@@ -37,7 +37,7 @@ it('continues reading a cached chapter when the updated edition fails to parse',
     relativePath: 'book.fb2',
     fileName: 'book.fb2',
     format: 'fb2',
-    parserVersion: PARSER_VERSION,
+    parserVersion: parserVersion('fb2'),
     title: 'Book',
     authors: [],
     genres: [],
@@ -91,7 +91,7 @@ it('opens the winning edition if a timed-out update publishes while translation 
     relativePath: 'book.txt',
     fileName: 'book.txt',
     format: 'txt',
-    parserVersion: PARSER_VERSION - 1,
+    parserVersion: parserVersion('txt') - 1,
     cacheGeneration: 'retained',
     title: 'Retained',
     authors: [],
@@ -136,7 +136,7 @@ it('opens the winning edition if a timed-out update publishes while translation 
   const pendingUpdate = new Promise<void>((resolve) => {
     finishUpdate = resolve;
   });
-  const winner = { ...book, parserVersion: PARSER_VERSION, cacheGeneration: 'winner' };
+  const winner = { ...book, parserVersion: parserVersion('txt'), cacheGeneration: 'winner' };
   vi.spyOn(engine, 'checkRemoteBookUpdate').mockImplementation(async () => {
     await pendingUpdate;
     return { status: 'updated', metadata: winner };
@@ -182,7 +182,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
       relativePath: 'book.fb2',
       fileName: 'book.fb2',
       format: 'fb2',
-      parserVersion: PARSER_VERSION,
+      parserVersion: parserVersion('fb2'),
       title: 'Book',
       authors: [],
       genres: [],

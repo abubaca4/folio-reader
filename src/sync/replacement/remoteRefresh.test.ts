@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Fb2Parser } from '@/parsers/fb2Parser';
-import { PARSER_VERSION } from '@/parsers/core/version';
+import { parserVersion } from '@/parsers/core/parserVersion';
 import { ensureLatestParserVersion } from '@/parsers/parserClient';
 import { setPlatformFileStore } from '@/platform';
 import { clearFolioDBDataForTests, getBookMetadata, putBookMetadata } from '@/storage/db';
@@ -9,6 +9,8 @@ import { CloudSyncEngine } from '../syncEngine';
 import { createMemoryFileStore, remoteFixture, valid } from './cloudFixture';
 
 const fileStore = createMemoryFileStore();
+
+const installedVersion = parserVersion('fb2');
 
 beforeEach(async () => {
   setPlatformFileStore(fileStore);
@@ -25,7 +27,7 @@ function engineFor(remote: ReturnType<typeof remoteFixture>) {
   });
 }
 
-it.each([1, PARSER_VERSION])(
+it.each([1, installedVersion])(
   'joins a pending source replacement and parses once at version %s',
   async (parserVersion) => {
     const remote = remoteFixture();
@@ -53,7 +55,7 @@ it.each([1, PARSER_VERSION])(
       await joined;
     });
     const open = ensureLatestParserVersion(book, { beforeRefresh });
-    if (parserVersion < PARSER_VERSION)
+    if (parserVersion < installedVersion)
       await vi.waitFor(() => expect(beforeRefresh).toHaveBeenCalled());
     release();
     await expect(sweep).resolves.toMatchObject({ status: 'updated' });
@@ -61,7 +63,7 @@ it.each([1, PARSER_VERSION])(
     await open;
     expect(await getBookMetadata(book.pathHash)).toMatchObject({
       remoteEtag: '2',
-      parserVersion: PARSER_VERSION,
+      parserVersion: installedVersion,
     });
     expect(parse).toHaveBeenCalledTimes(1);
   }
@@ -71,7 +73,7 @@ it('rereads newer parser output before downloading for a stale sync caller', asy
   const remote = remoteFixture();
   const result = await remote.open();
   if (result.kind !== 'book') throw new Error('Expected book');
-  const future = { ...result.metadata, parserVersion: PARSER_VERSION + 1 };
+  const future = { ...result.metadata, parserVersion: installedVersion + 1 };
   await putBookMetadata(future);
   remote.replace(valid.replace('Readable paragraph', 'New remote text'));
   const download = vi.spyOn(remote.provider, 'downloadFileStream');

@@ -45,19 +45,19 @@
   only for named links and exclude dictionaries and thumbnails from numbering.
   The worker distinguishes a present, absent or malformed outline. Keep usable
   destinations when part of the outline is malformed. Each terminal result
-  completes the version 5 outline check while the scan and optional OCR remain
-  available. Blob read and worker failures leave the prior readable scan in
-  place. A new scan whose pages opened successfully can remain unchecked and
-  retry on a later open, including when a replacement restores missing bytes.
-  Cached outline checks preserve the current reading position, bookmarks and
-  cloud identifiers.
+  completes version 6, including a confirmed empty outline. A transient blob
+  read or worker failure leaves a prior readable scan in place. A new scan
+  whose pages opened successfully can be saved with no parser version and
+  retry on a later open. This also restores readability if a replacement's
+  prior cached bytes are missing. Cache entries from newer parser versions
+  remain protected.
 
 Follow a book from [the parser client](../src/parsers/parserClient.ts) through
 [the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/ingestService.ts).
 Keep the worker dispatcher small. Load format handlers through the
 [registry](../src/parsers/registry.ts) and archive code on demand. Implementations
 import [contracts](../src/parsers/core/contracts.ts) and the
-[output version](../src/parsers/core/version.ts) directly. Keep the registry
+[output version resolver](../src/parsers/core/parserVersion.ts) directly. Keep the registry
 out of their dependency graph and concrete parsers out of the public index. Keep those
 chunks available offline. [Book types](../src/types/book.ts) and the
 [IndexedDB schema](../src/storage/db.ts) define the stored records.
@@ -138,15 +138,22 @@ ignores results delivered after the page is disposed.
   keeps the old source, chapters and history on failure. Protect all members of
   either archive during eviction. Dismissing the picker releases an unowned file.
 
-### Planned parser version cutover
+### Parser output versions
 
-The [counter graph](../src/parsers/core/versions.json) defines the target
-versions. During the staged migration the live writer above still uses 5
-until replacement transactions and the DjVu upgrade are ready. The lightweight
-[resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
+The [counter graph](../src/parsers/core/versions.json) defines the installed
+output versions. The [resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
 format, even when multiple shared mechanisms use the same ancestor. For example,
 EPUB uses XML through both language handling and XML package processing.
-The base is 5 and the DjVu counter adds 1.
+The base is 5. DjVu adds 1 and all seven other formats remain at 5.
+
+For an unchanged v5 DjVu with cached bytes and a valid physical page count,
+the [outline migration](../src/parsers/djvuParser.ts) promotes a populated,
+validated TOC marked checked in the legacy metadata. Other v5 outlines
+require an outline-only worker request. Both paths update metadata in one
+guarded transaction, remove the legacy flag and preserve the reading position,
+bookmarks and cloud identifiers. A transient failure keeps the prior TOC and
+version for a later retry. Other stale transitions use the full parser. Missing
+raw data defers the local upgrade.
 
 Raise the narrowest counter whose saved output changes. Use the base for
 all formats, a shared counter for a family or composed mechanism, and the

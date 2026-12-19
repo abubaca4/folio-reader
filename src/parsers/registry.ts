@@ -1,7 +1,6 @@
 import type { BookFormat } from '@/types/book';
 import type { BookFormatParser } from './core/contracts';
 export type * from './core/contracts';
-export { PARSER_VERSION } from './core/version';
 
 import { bookExtensions, inferBookFormatFromFileName } from './core/formats';
 import { loaders } from './registry/loaders';

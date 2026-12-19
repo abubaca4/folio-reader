@@ -3,7 +3,7 @@ import { h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
 import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
 import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
-import { PARSER_VERSION } from '@/parsers/registry';
+import { parserVersion } from '@/parsers/core/parserVersion';
 import { putBookMetadata, putChaptersBatch } from '@/storage';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import { buildAnchorFromBlock } from './anchor';
@@ -19,7 +19,7 @@ it.each(['chapter', 'continuous'] as const)(
       relativePath: 'book.epub',
       fileName: 'book.epub',
       format: 'epub',
-      parserVersion: PARSER_VERSION,
+      parserVersion: parserVersion('epub'),
       title: 'Book',
       authors: [],
       genres: [],
@@ -118,7 +118,7 @@ it.each([
     relativePath: 'book.epub',
     fileName: 'book.epub',
     format: 'epub',
-    parserVersion: PARSER_VERSION,
+    parserVersion: parserVersion('epub'),
     title: 'Book',
     authors: [],
     genres: [],
@@ -202,7 +202,7 @@ it('realigns the continuous target when a preceding chapter finishes loading', a
     relativePath: 'book.epub',
     fileName: 'book.epub',
     format: 'epub',
-    parserVersion: PARSER_VERSION,
+    parserVersion: parserVersion('epub'),
     title: 'Book',
     authors: [],
     genres: [],

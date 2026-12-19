@@ -1,7 +1,7 @@
 import { putBookMetadata, putChaptersBatch } from '@/storage/db';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import { escapeHtml } from '@/utils/xmlSanitize';
-import { PARSER_VERSION } from './core/version';
+import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 
 const SEGMENT_CHARS = 40 * 1024;
@@ -123,7 +123,7 @@ export class TxtParser implements BookFormatParser {
       chapterCount: chapterIds.length,
       totalChars,
       fileSize,
-      parserVersion: PARSER_VERSION,
+      parserVersion: parserVersion('txt'),
       isPinned: false,
       lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
       cachedWithoutReading: ctx.cachedWithoutReading,

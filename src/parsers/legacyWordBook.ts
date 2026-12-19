@@ -1,7 +1,7 @@
 import { putAssetsBatch, putBookMetadata, putChaptersBatch } from '@/storage/db';
 import type { AssetRecord, BookMetadata, ChapterRecord, TocItem } from '@/types/book';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import { PARSER_VERSION } from './core/version';
+import { parserVersion } from './core/parserVersion';
 import type { ParseContext } from './core/contracts';
 
 export const WORD_CHAPTER_CHARS = 40 * 1024;
@@ -235,7 +235,7 @@ export async function saveWordBook(
     chapterCount: chapterIds.length,
     totalChars,
     fileSize,
-    parserVersion: PARSER_VERSION,
+    parserVersion: parserVersion(format),
     isPinned: false,
     lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
     cachedWithoutReading: ctx.cachedWithoutReading,

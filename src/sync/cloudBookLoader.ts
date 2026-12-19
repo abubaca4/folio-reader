@@ -444,7 +444,6 @@ export async function handleUploadedCloudBookFile(params: {
       chapterCount: Math.max(1, (matchedProgress.entry.anchor?.chapterIndex ?? 0) + 1),
       totalChars: Math.max(1000, matchedProgress.entry.fileSize ?? file.size),
       fileSize: matchedProgress.entry.fileSize ?? file.size,
-      parserVersion: 1,
       isPinned: false,
       lastOpenedAt: matchedProgress.entry.t || nowMs,
       addedAt: nowMs,

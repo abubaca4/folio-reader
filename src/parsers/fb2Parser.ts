@@ -11,7 +11,7 @@ import type {
 } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { detectXmlEncoding, escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import { PARSER_VERSION } from './core/version';
+import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 import { TolerantXmlStreamParser } from './tolerantXmlStream';
 
@@ -1041,7 +1041,7 @@ export class Fb2Parser implements BookFormatParser {
       chapterCount: chapterIndexCounter,
       totalChars,
       fileSize,
-      parserVersion: PARSER_VERSION,
+      parserVersion: parserVersion('fb2'),
       isPinned: false,
       lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
       cachedWithoutReading: ctx.cachedWithoutReading,

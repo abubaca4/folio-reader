@@ -16,7 +16,6 @@ import type { DjvuOutlineResult, DjvuRequest, DjvuResponse } from '@/workers/djv
 import { remoteFixture } from '@/sync/replacement/cloudFixture';
 import { DjvuParser, openDjvu } from './djvuParser';
 import { ensureLatestParserVersion } from './parserClient';
-import { PARSER_VERSION } from './registry';
 
 const store = new IndexedDBFallbackFileStore();
 
@@ -37,7 +36,7 @@ const oldBook: BookMetadata = {
   genres: [],
   opfsKey: 'raw-scan',
   fileSize: 3,
-  parserVersion: PARSER_VERSION,
+  parserVersion: 5,
   chapterCount: 4,
   totalChars: 0,
   toc: [],
@@ -74,6 +73,9 @@ const outline: TocItem[] = [
     children: [{ id: 'section', title: 'Section A', chapterIndex: 3, children: [] }],
   },
 ];
+
+const sparse: TocItem[] = [];
+sparse.length = 1;
 
 function stubDjvuWorker(request: (data: DjvuRequest) => Promise<DjvuResponse | undefined>) {
   const terminate = vi.fn();
@@ -118,7 +120,7 @@ it.each<DjvuOutlineResult>([
     expect(updated).toEqual({
       ...oldBook,
       toc: result.toc,
-      djvuOutlineChecked: true,
+      parserVersion: 6,
       isPinned: true,
       lastOpenedAt: 4,
     });
@@ -133,7 +135,63 @@ it.each<DjvuOutlineResult>([
   }
 );
 
-it.each([PARSER_VERSION, PARSER_VERSION - 1])(
+it.each([
+  { checked: true, toc: outline, reads: 0 },
+  { checked: true, toc: [], reads: 1 },
+  { checked: false, toc: outline, reads: 1 },
+  { checked: false, toc: [], reads: 1 },
+  { checked: undefined, toc: outline, reads: 1 },
+  { checked: undefined, toc: [], reads: 1 },
+  {
+    checked: true,
+    toc: [{ ...outline[0]!, children: [{ ...outline[0]!.children[0]!, chapterIndex: 4 }] }],
+    reads: 1,
+  },
+  { checked: true, toc: [{ ...outline[0]!, children: sparse }], reads: 1 },
+])('migrates a v5 scan with checked=$checked in $reads outline reads', async (fixture) => {
+  const book = { ...oldBook, toc: fixture.toc };
+  if (fixture.checked !== undefined) book.djvuOutlineChecked = fixture.checked;
+  const request = vi.fn(async ({ id }: DjvuRequest): Promise<DjvuResponse> => ({
+    id,
+    result: { status: 'absent', toc: [] },
+  }));
+  stubDjvuWorker(request);
+  await store.writeBytes(book.opfsKey!, Uint8Array.of(1));
+  await putBookMetadata(book);
+
+  const upgraded = await ensureLatestParserVersion(book);
+  expect(upgraded).toMatchObject({ parserVersion: 6, toc: fixture.reads ? [] : outline });
+  expect(upgraded).not.toHaveProperty('djvuOutlineChecked');
+  expect(await ensureLatestParserVersion(book)).toEqual(upgraded);
+  expect(request).toHaveBeenCalledTimes(fixture.reads);
+  if (fixture.reads)
+    expect(request.mock.calls[0]?.[0]).toMatchObject({ type: 'outline', numPages: 4 });
+});
+
+it('leaves a validated v5 outline and version in place when its raw file is missing', async () => {
+  const book = { ...oldBook, toc: outline, djvuOutlineChecked: true };
+  await putBookMetadata(book);
+  expect(await ensureLatestParserVersion(book)).toEqual(book);
+  expect(await getBookMetadata(book.pathHash)).toEqual(book);
+});
+
+it('retains a source update published while the worker reads the v5 outline', async () => {
+  const book = { ...oldBook, remoteEtag: 'previous' };
+  const winner = { ...book, remoteEtag: 'changed' };
+  const request = vi.fn(async ({ id }: DjvuRequest): Promise<DjvuResponse> => {
+    await putBookMetadata(winner);
+    return { id, result: { status: 'present', toc: outline } };
+  });
+  stubDjvuWorker(request);
+  await store.writeBytes(book.opfsKey!, Uint8Array.of(1));
+  await putBookMetadata(book);
+
+  expect(await ensureLatestParserVersion(book)).toEqual(winner);
+  expect(await getBookMetadata(book.pathHash)).toEqual(winner);
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it.each([5, 4, undefined])(
   'retains a prior outline and reading state after a transient failure at version %s',
   async (parserVersion) => {
     const book = { ...oldBook, parserVersion, toc: outline };
@@ -151,20 +209,23 @@ it.each([PARSER_VERSION, PARSER_VERSION - 1])(
     expect(await getBookState(book.pathHash)).toEqual(state);
     expect(onFailure).toHaveBeenCalledOnce();
     expect(terminate).toHaveBeenCalledOnce();
+    expect(request.mock.calls.map(([data]) => data.type)).toEqual(
+      parserVersion === 5 ? ['outline'] : ['open', 'outline']
+    );
 
     request.mockImplementation(async (data) => ({
       id: data.id,
       result: data.type === 'open' ? book.chapterCount : { status: 'present', toc: outline },
     }));
     expect(await ensureLatestParserVersion(book)).toMatchObject({
-      parserVersion: PARSER_VERSION,
-      djvuOutlineChecked: true,
+      parserVersion: 6,
       toc: outline,
     });
+    expect(await getBookMetadata(book.pathHash)).not.toHaveProperty('djvuOutlineChecked');
   }
 );
 
-it('keeps a fresh v5 scan usable with optional OCR while a transient outline read stays unchecked', async () => {
+it('keeps a fresh scan usable with optional OCR when the outline read fails transiently', async () => {
   const ocr = { plain: 'Scan text', zones: [] };
   const terminate = stubDjvuWorker(async ({ id, type }) => {
     switch (type) {
@@ -183,10 +244,10 @@ it('keeps a fresh v5 scan usable with optional OCR while a transient outline rea
   const book = await new DjvuParser().ingest({ ...oldBook, blob });
   expect(await getBookMetadata(book.pathHash)).toMatchObject({
     chapterCount: 1,
-    parserVersion: PARSER_VERSION,
-    djvuOutlineChecked: false,
     toc: [],
   });
+  expect(book).not.toHaveProperty('parserVersion');
+  expect(book).not.toHaveProperty('djvuOutlineChecked');
   const document = await openDjvu(blob);
   try {
     const page = await document.getPage(1);
@@ -198,31 +259,56 @@ it('keeps a fresh v5 scan usable with optional OCR while a transient outline rea
   expect(terminate).toHaveBeenCalledTimes(2);
 });
 
-it('falls back to the prior readable cloud scan and recovers when its raw file disappears', async () => {
-  let failOutline = false;
-  stubDjvuWorker(async ({ id, type }) => {
-    if (type === 'open') return { id, result: 4 };
-    if (failOutline) return { id, error: 'Read failed' };
-    return { id, result: { status: 'present', toc: outline } };
-  });
-  const remote = remoteFixture('scan.djvu');
-  remote.replace('original scan');
-  const first = await remote.open();
-  if (first.kind !== 'book') throw new Error('Expected book');
-  const { metadata } = first;
-  await putBookState({ ...state, pathHash: metadata.pathHash });
+it.each([5, 6])(
+  'recovers a version %s cloud scan when its raw file disappears',
+  async (version) => {
+    let failOutline = false;
+    stubDjvuWorker(async ({ id, type }) => {
+      if (type === 'open') return { id, result: 4 };
+      if (failOutline) return { id, error: 'Read failed' };
+      return { id, result: { status: 'present', toc: outline } };
+    });
+    const remote = remoteFixture('scan.djvu');
+    remote.replace('original scan');
+    const first = await remote.open();
+    if (first.kind !== 'book') throw new Error('Expected book');
+    expect(first.metadata.parserVersion).toBe(6);
+    expect(first.metadata).not.toHaveProperty('djvuOutlineChecked');
+    const metadata = { ...first.metadata, parserVersion: version };
+    await putBookMetadata(metadata);
+    await putBookState({ ...state, pathHash: metadata.pathHash });
 
-  failOutline = true;
-  remote.replace('revised scan');
-  expect(await remote.open()).toMatchObject({ fromCache: true, metadata });
-  expect(await getBookMetadata(metadata.pathHash)).toEqual(metadata);
-  expect(await getBookState(metadata.pathHash)).toEqual({ ...state, pathHash: metadata.pathHash });
-  expect(await store.listKeys()).toEqual([metadata.opfsKey]);
+    failOutline = true;
+    remote.replace('revised scan');
+    expect(await remote.open()).toMatchObject({ fromCache: true, metadata });
+    expect(await getBookMetadata(metadata.pathHash)).toEqual(metadata);
+    expect(await getBookState(metadata.pathHash)).toEqual({
+      ...state,
+      pathHash: metadata.pathHash,
+    });
+    expect(await store.listKeys()).toEqual([metadata.opfsKey]);
 
-  await store.deleteFile(metadata.opfsKey!);
-  expect(await remote.open()).toMatchObject({
-    fromCache: false,
-    metadata: { pathHash: metadata.pathHash, chapterCount: 4, djvuOutlineChecked: false, toc: [] },
-  });
-  expect((await getBookMetadata(metadata.pathHash))?.opfsKey).not.toBe(metadata.opfsKey);
-});
+    await store.deleteFile(metadata.opfsKey!);
+    const recovered = await remote.open();
+    expect(recovered).toMatchObject({
+      fromCache: false,
+      metadata: { pathHash: metadata.pathHash, chapterCount: 4, toc: [] },
+    });
+    if (recovered.kind !== 'book') throw new Error('Expected recovered book');
+    expect(recovered.metadata.parserVersion).toBeUndefined();
+    expect(recovered.metadata).not.toHaveProperty('djvuOutlineChecked');
+    expect(recovered.metadata.opfsKey).not.toBe(metadata.opfsKey);
+    expect(await getBookState(metadata.pathHash)).toMatchObject({
+      anchor: { chapterIndex: 1 },
+      bookmarks: [{ id: 'mark', anchor: { chapterIndex: 1 }, label: 'Page 2' }],
+    });
+
+    failOutline = false;
+    expect(await ensureLatestParserVersion(recovered.metadata)).toMatchObject({
+      pathHash: metadata.pathHash,
+      chapterCount: 4,
+      parserVersion: 6,
+      toc: outline,
+    });
+  }
+);

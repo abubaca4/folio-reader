@@ -1,9 +1,11 @@
 import type { BookMetadata, BookStateRecord } from '@/types/book';
 import type { LocalFileStore } from '@/platform/types';
 import type { ProgressIndexEntry } from '@/sync/bookIdentity';
+import { parserVersion } from '@/parsers/core/parserVersion';
 import { getFolioDB, SYNC_CACHE_INDEX_IDB_KEY } from '../db';
 
 interface StateChange {
+  missingDjvuSource?: boolean;
   validateIndex?: (entries: ProgressIndexEntry[]) => boolean;
   expected: BookStateRecord | undefined;
   next: BookStateRecord | undefined;
@@ -62,15 +64,24 @@ function verifyTarget(
   original: BookMetadata,
   saved: BookMetadata | undefined,
   create: boolean,
-  parsed: BookMetadata
+  parsed: BookMetadata,
+  state?: StateChange
 ) {
   if (create) {
     if (saved) conflict();
     return original;
   }
-  if (!saved || editionFields.some((key) => saved[key] !== original[key])) conflict();
-  if ((parsed.parserVersion ?? -1) < (saved.parserVersion ?? -1)) conflict();
+  if (!matchesReplacementEdition(original, saved)) conflict();
+  if (!state?.missingDjvuSource && (parsed.parserVersion ?? -1) < (saved.parserVersion ?? -1))
+    conflict();
   return saved;
+}
+
+export function matchesReplacementEdition(
+  original: BookMetadata,
+  saved?: BookMetadata
+): saved is BookMetadata {
+  return saved !== undefined && editionFields.every((key) => saved[key] === original[key]);
 }
 
 export class DjvuOutlineReplacementError extends Error {
@@ -84,14 +95,14 @@ export async function guardDjvuReplacement(
   parsed: BookMetadata,
   store: LocalFileStore
 ) {
-  if (
-    parsed.format === 'djvu' &&
-    parsed.djvuOutlineChecked === false &&
-    existing?.opfsKey &&
-    (await store.exists(existing.opfsKey))
-  ) {
+  if (parsed.format !== 'djvu' || parsed.parserVersion !== undefined || !existing) return false;
+  if (existing.opfsKey && (await store.exists(existing.opfsKey)))
     throw new DjvuOutlineReplacementError();
-  }
+  return (
+    existing.format === 'djvu' &&
+    parsed.opfsKey !== existing.opfsKey &&
+    (existing.parserVersion ?? 0) <= parserVersion('djvu')
+  );
 }
 
 /** Re-key staged records and publish the winning edition in one transaction. */
@@ -145,7 +156,13 @@ export async function commitBookReplacement(
   };
   signal?.addEventListener('abort', abort, { once: true });
   try {
-    const current = verifyTarget(original, await books.get(pathHash), createIfMissing, parsed);
+    const current = verifyTarget(
+      original,
+      await books.get(pathHash),
+      createIfMissing,
+      parsed,
+      state
+    );
     if (state) await applyState(state);
     await Promise.all([moveRecords('chapters'), moveRecords('footnotes'), moveRecords('assets')]);
     signal?.throwIfAborted();

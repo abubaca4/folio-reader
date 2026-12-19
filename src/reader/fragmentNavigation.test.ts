@@ -3,7 +3,7 @@ import { h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { sanitizeEpubXhtml } from '@/parsers/epubParser';
-import { PARSER_VERSION } from '@/parsers/registry';
+import { parserVersion } from '@/parsers/core/parserVersion';
 import {
   loadReaderSettings,
   putBookMetadata,
@@ -22,7 +22,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
       fileName: 'book.epub',
       relativePath: 'book.epub',
       format: 'epub',
-      parserVersion: PARSER_VERSION,
+      parserVersion: parserVersion('epub'),
       title: 'Book',
       authors: [],
       genres: [],

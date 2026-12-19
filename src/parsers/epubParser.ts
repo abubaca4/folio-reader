@@ -15,7 +15,7 @@ import type { BookMetadata, ChapterRecord, FootnoteRecord, TocItem } from '@/typ
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { escapeAttr, escapeHtml, resolvePosixPath } from '@/utils/xmlSanitize';
 import { epubChapterRequest, type EpubChapterRequest } from './epubChapterRequest';
-import { PARSER_VERSION } from './core/version';
+import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
 
@@ -849,7 +849,7 @@ export class EpubParser implements BookFormatParser {
         chapterCount: opf.spineHrefs.length,
         totalChars,
         fileSize,
-        parserVersion: PARSER_VERSION,
+        parserVersion: parserVersion('epub'),
         isPinned: false,
         lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
         cachedWithoutReading: ctx.cachedWithoutReading,

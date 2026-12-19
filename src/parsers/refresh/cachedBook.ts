@@ -56,8 +56,8 @@ export async function refreshCachedBook(
         return latest;
       }
       if (action === 'outline') {
-        const { refreshCachedDjvuOutline } = await import('../djvuParser');
-        return refreshCachedDjvuOutline(latest);
+        const { migrateDjvuV5Outline } = await import('../djvuParser');
+        return migrateDjvuV5Outline(latest);
       }
       return reparse(latest);
     });

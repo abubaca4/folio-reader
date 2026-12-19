@@ -91,7 +91,7 @@ a counter or format, lowering any counter, or reducing a total by changing
 dependencies fails the command even if other counters rise. A base from before
 the graph must provide its legacy numeric PARSER_VERSION. Missing data and
 invalid references fail closed. No baseline allowance can bypass this check.
-See the [version rules](books.md#planned-parser-version-cutover).
+See the [version rules](books.md#parser-output-versions).
 
 ## Requests for staged work
 

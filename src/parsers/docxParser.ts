@@ -14,7 +14,7 @@ import {
   resolveDocxPart,
 } from './docxPackage';
 import { readDocxStyles } from './docxStyles';
-import { PARSER_VERSION } from './core/version';
+import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 
 const CHAPTER_BATCH_SIZE = 8;
@@ -177,7 +177,7 @@ export class DocxParser implements BookFormatParser {
         genres: [],
         chapterCount: document.chapterIds.length,
         totalChars: document.totalChars,
-        parserVersion: PARSER_VERSION,
+        parserVersion: parserVersion('docx'),
         isPinned: false,
         lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
         cachedWithoutReading: ctx.cachedWithoutReading,
