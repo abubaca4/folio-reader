@@ -9,7 +9,7 @@
 
 ### Parser architecture and safe cache upgrades
 
-**Stage 1 only.** Audit, design, independent reviews and handoff in this file. Stop here for the user's review. No implementation, deployment, version bump, baseline edit or changes to the separate field checks above. Goal for later work is to migrate all eight parsers incrementally, preserve offline and lazy behavior and make every automatic refresh safe for a previously readable book.
+**Approved scope.** Migrate all eight parsers incrementally, preserve offline and lazy behavior and make every automatic refresh safe for a previously readable book. The user resumed implementation after the planning handoff at 6cebec2. The audit and design below describe the starting point. See the card table for status and the [books guide](docs/books.md) for current behavior. Deployment and the separate field checks above remain outside this work.
 
 #### Evidence at bb8a159
 
@@ -52,7 +52,7 @@ $inventory | Group-Object rule | Select-Object Name,Count
 
 #### Execution rules for all cards
 
-Only the two read-only reviews run in parallel (group R). All implementation cards are serial and **pending until the user resumes work**. Paths below are relative to src unless specified. Each code card includes its focused tests, affected import sites, owning guide and link updates, this log, and verified reductions in root quality-baseline.json. Preserve old entry points only while consumed, using type-only or lazy adapters. Keep every commit usable. Follow AGENTS.md for transitions, failed and blocked work, dependent reopening and fresh independent reviews of material plan changes.
+Only the two read-only reviews run in parallel (group R). All implementation cards are serial. Paths below are relative to src unless specified. Each code card includes its focused tests, affected import sites, owning guide and link updates, this log, and verified reductions in root quality-baseline.json. Preserve old entry points only while consumed, using type-only or lazy adapters. Keep every commit usable. Follow AGENTS.md for transitions, failed and blocked work, dependent reopening and fresh independent reviews of material plan changes.
 
 For each card record transitions, checks, remaining work and next step. Compare before/after reports by ID, run `npm run quality:prune` for verified stale allowances, inspect reductions only, then run `npm run quality`, lint, format:check, audit, typecheck, targeted watchdog tests and full `npm test`, build and `git diff --check`. Run `npm run build:analyze` for chunk changes. Inspect the actual entry and lazy graph since the budget script only warns. UI changes require en/ru at 390 × 844 and 1280 × 800, keyboard/touch, console and requests. PWA changes require production under a subpath, activation and offline reload. Close sessions and verify only started processes. Documentation-only cards require accuracy, links and diff checks. Commit each verified outcome separately with Conventional Commits. Update package.json and lockfile root together only for shipped changes per AGENTS.md. Keep fixtures, generated reports, secrets and local books out of Git.
 
@@ -98,7 +98,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | F14 | F13 | done | parsers/docxParser, docxPackage and tests → docx. Adopt template and package helpers. Verify core metadata, strict decoding, DOCTYPE rejection, 32 KiB feeding, actual and declared byte limits, staged link resolution and resource cleanup. |
 | F15 | F14 | done | parsers/parserClient, ingestService, localImportHelper, bookParseError → import and refresh. Complete extraction and retire transitional adapters. Verify worker, no-worker and dedicated routes, transfer lists, prompts, cancellation, local/cloud history linking and no runtime reverse imports. |
 | F16 | F15 | done | parsers remaining tests, index, shared test fixtures and directly matching test callers. Split suites and shared setup below limits. Confirm all 113 scoped findings removed by fresh report, no residual parser findings at new paths, no new debt outside, no dead exports or eagerly loaded handlers. |
-| V01 | F16 | pending | root docs/books.md, docs/reader.md and docs/cloud-sync.md, README.md, docs/quality.md and PROGRESS.md. Verify owning guides already updated per card. Document hierarchy versus composition, dependency and bump examples, migration and rollback, new format checklist including capabilities, lazy worker wiring, precache, fixtures and CI. Check links and remove obsolete instructions. |
+| V01 | F16 | done | root docs/books.md, docs/reader.md and docs/cloud-sync.md, README.md, docs/quality.md and PROGRESS.md. Verify owning guides already updated per card. Document hierarchy versus composition, dependency and bump examples, migration and rollback, new format checklist including capabilities, lazy worker wiring, precache, fixtures and CI. Check links and remove obsolete instructions. |
 | V02 | V01 | pending | PROGRESS.md and ignored production measurements. Repeat B01 and the full code gates. Compare entry against measured baseline and 300/100 kB raw/gzip budget, cold/warm time and peak memory over repeated same-device trials. Investigate regressions beyond run variation before closing. Verify bounded reads on large TXT, FB2, 275+ MB image EPUB, DOCX and scans, no extra DOC/RTF copy. In Firefox and Chromium at /folio/ test both sizes/locales, installed shell, activate, disconnect, reload and record an offline import, reopen and expected lazy-load trace for each of the eight formats and each supported ZIP member type. Include encrypted PDF, page/anchor recovery, PDF.js data and DjVu WASM. Distinguish service worker precache downloads from module evaluation. Record console/network and cleanup evidence. Reopen affected cards on failure. |
 
 #### Transition log
@@ -296,6 +296,14 @@ F15 active → done. Split worker transport, prompts, import and refresh. Verifi
 F16 pending → active. Split remaining parser suites and verify all scoped findings and lazy boundaries.
 
 F16 active → done. Split integration suites, shared database cleanup and verified all eight lazy loaders. Independent review confirmed assertion parity. Primary and related paths now 0 of 113, including storage clone. Removed 8 allowances and lowered 1. Quality 376 known, no regressions. Focused 321 passed on retry after known scroll timing failure, all five local FB2 cases ran. Full 732, audit, lint, format, types, links, diff, both builds and 11 offline checks passed, entry 291.91/83.80 kB. Next V01.
+
+V01 pending → active. Verify architecture, migration and extension instructions across owning guides.
+
+V01 active → pending. Review identified overly broad rollback and reader wait descriptions.
+
+V01 pending → active. Qualify downgrade protection, uncached EPUB chapters and pending refresh behavior.
+
+V01 active → done. Verified hierarchy, composition, counter examples, migration, rollback and extension checklist across five guides. Independent review confirmed corrected refresh timing and downgrade protection. Relative links, heading anchors and diff passed. Next V02.
 
 ## Completed Work
 

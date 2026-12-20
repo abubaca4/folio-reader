@@ -163,12 +163,15 @@ retry when connectivity returns.
 - [Open cached books](../src/sync/cloudBookLoader.ts) immediately offline or
   without authentication. Online, bound the metadata probe and allow cached
   fallback on network failure. Compare ETag, revision, size and modification
-  time. Reparse replacements in the worker, update the hash, recalculate
-  progress and notify the user. Reuse uploaded files for anchor resolution
-  and cover extraction without downloading them again.
+  time. Parse verified replacements through the same staged import path as
+  local files, update the hash, recalculate progress and notify the user.
+  Reuse uploaded files for anchor resolution and cover extraction without
+  downloading them again.
   Reader and sync checks join a pending replacement for the same cached book.
   Check the live cached edition before a transfer and again before parsing.
-  A newer cached parser version defers automatic replacement.
+  A newer cached parser version defers automatic replacement. A stale parser
+  version alone uses retained local bytes. See the
+  [parser upgrade rules](books.md#parser-output-versions).
 - On pull cycles (manual sync, visibility/startup refresh — not dirty-only
   flushes from reading or the opened-book pull), also download new editions
   of locally cached cloud books. Probe changed or unknown hashes from the

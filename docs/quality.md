@@ -91,7 +91,11 @@ a counter or format, lowering any counter, or reducing a total by changing
 dependencies fails the command even if other counters rise. A base from before
 the graph must provide its legacy numeric PARSER_VERSION. Missing data and
 invalid references fail closed. No baseline allowance can bypass this check.
-See the [version rules](books.md#parser-output-versions).
+For format changes, run `npm test -- src/parsers/tests` for the discovery,
+lifecycle and version suites, then run the full watchdog and production
+build used in CI. Run `npm run build:analyze` when changing lazy chunks.
+See the [version rules](books.md#parser-output-versions) and the
+[format checklist](books.md#adding-a-format).
 
 ## Requests for staged work
 

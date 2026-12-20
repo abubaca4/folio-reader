@@ -1,5 +1,21 @@
 # Book ingestion, cache and reading position
 
+## Parser architecture
+
+[AbstractBookParser](../src/parsers/core/abstractBookParser.ts) supplies suffix
+matching, per-job progress and resource cleanup, and validates metadata
+candidates. TXT, FB2, EPUB and DOCX extend it directly. DOC and RTF share
+[AbstractLegacyWordParser](../src/parsers/legacyWord/abstractLegacyWordParser.ts)
+for byte buffering and chapter building. PDF and DjVu share
+[AbstractFixedPageParser](../src/parsers/fixedPage/abstractFixedPageParser.ts)
+for session lifetime and physical page metadata. Keep each handler stateless.
+
+Compose the [XML helpers](../src/parsers/xml/) and
+[ZIP helpers](../src/parsers/packages/) where policies match. FB2 tolerates
+malformed streaming XML, EPUB defers XHTML sanitization, and DOCX streams
+strict namespace-aware parts with inflation limits. Header and cover readers
+reuse individual helpers and can stop before full ingestion.
+
 ## Word, RTF, PDF and DjVu
 
 - [DOCX](../src/parsers/docx/docxParser.ts) reads the OOXML package directly. Resolve
@@ -91,17 +107,14 @@ out of their dependency graph and concrete parsers out of the public index. Keep
 chunks available offline. [Book types](../src/types/book.ts) and the
 [IndexedDB schema](../src/storage/db.ts) define the stored records.
 
-[AbstractBookParser](../src/parsers/core/abstractBookParser.ts) supplies suffix
-matching, per-job progress and resource cleanup, and validates metadata
-candidates after the format extracts its output. TXT, DOC, RTF, FB2, EPUB and DOCX use this template.
 Pass format-derived records to the [bounded writer](../src/parsers/core/boundedBookWriter.ts)
 and await any write it returns before producing more records. The writer
 batches up to eight chapters or 32 notes and writes each asset separately.
 It can flush and read an individual staged chapter for forward links.
 The import coordinator calls each registered handler's `parse` method with
-cancellation, publishes the candidate and reports completion after the
-replacement commits. Direct calls to a handler's `ingest` method save metadata
-themselves.
+cancellation and a staging key, then publishes the candidate. Completion
+follows the replacement commit. The `ingest` compatibility method saves
+metadata directly for its callers.
 
 [Format descriptors](../src/parsers/core/formats.ts) supply picker suffixes,
 archive eligibility and worker routing before any parser loads. Keep provider
@@ -205,8 +218,9 @@ code pages and filters common sidecar files.
   lightweight paths run in the parser worker and can run locally if workers
   are unavailable.
 - [Refresh decisions](../src/parsers/refresh/decision.ts) use the live cached
-  edition. A verified new source takes priority. An older or missing parser
-  version, missing or invalid eager chapters, and a newer matched TXT
+  edition. A verified new source takes priority. A stored parser version below
+  the installed version or a missing version can trigger an upgrade. Upgrade,
+  missing or invalid eager chapters, and a newer matched TXT
   preference can share one parse from the retained raw file. Ordinary opens
   check eager chapter coverage by indexed keys and read the starting chapter.
   Later chapter loads can request a repair. Cold EPUB body rows and fixed-page
@@ -220,10 +234,11 @@ code pages and filters common sidecar files.
 ### Parser output versions
 
 The [counter graph](../src/parsers/core/versions.json) defines the installed
-output versions. The [resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
-format, even when multiple shared mechanisms use the same ancestor. For example,
-EPUB uses XML through both language handling and XML package processing.
-The base is 5. DjVu adds 1 and all seven other formats remain at 5.
+output versions independently of the class hierarchy. The
+[resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
+format, even when multiple shared mechanisms use the same ancestor. For
+example, EPUB uses XML through both language handling and XML package
+processing. The base is 5. DjVu adds 1 and all seven other formats remain at 5.
 
 For an unchanged v5 DjVu with cached bytes and a valid physical page count,
 the [outline migration](../src/parsers/fixedPage/djvuMigration.ts) promotes a populated,
@@ -231,15 +246,30 @@ validated TOC marked checked in the legacy metadata. Other v5 outlines
 require an outline-only worker request. Both paths update metadata in one
 guarded transaction, remove the legacy flag and preserve the reading position,
 bookmarks and cloud identifiers. A transient failure keeps the prior TOC and
-version for a later retry. Other stale transitions use the full parser. Missing
-raw data defers the local upgrade.
+version for a later retry. Other stale transitions use the full staged parser.
+Use a partial migration only when it covers the exact transition and all work
+needed for that edition. Missing raw data defers the local upgrade. Parser
+age alone never triggers a download.
 
 Raise the narrowest counter whose saved output changes. Use the base for
 all formats, a shared counter for a family or composed mechanism, and the
-format counter for an individual change. Never reset a descendant. Leave
-counters unchanged for output-preserving refactors. Keep IDs stable. Add new
-shared nodes at zero and link their consumers. Update the independent expected
-totals and affected format sets in [version tests](../src/parsers/tests/versions.test.ts).
+format counter for an individual change. A change to EPUB-only stored chapter
+output raises `epub`. Changed package output shared by EPUB and DOCX raises
+`xmlPackage`. Raising it from 0 to 1 brings EPUB and DOCX from 5 to 6.
+Changed HTML escaping shared by all six text formats raises `html`.
+Catalog-only changes and output-preserving refactors keep their counters.
+Keep IDs stable and counters monotonic. Add new shared nodes at zero and
+link their consumers. Update the independent expected totals and affected
+format sets in [version tests](../src/parsers/tests/versions.test.ts). See the
+[local and CI checks](quality.md#parser-output-compatibility).
+
+A failed or canceled refresh discards the candidate and retains the previous
+edition and its version. Builds with the forward-version guards defer
+automatic replacement, repair and deferred writes for editions produced by a
+newer parser. In such a build, a newer EPUB edition can display its cached
+chapters. Uncached chapters require a build with a compatible parser. To correct
+published output, ship the correction with a higher counter for the affected
+output.
 
 ## Restoring a position
 
@@ -323,3 +353,34 @@ of an 8+ MB text FB2, uncached EPUB navigation, offline reopen, and restoration
 after inserting a chapter. Exercise eviction of one of two archive members and
 reopening a corrected file after a failed replacement. Keep local fixtures
 under ignored `test-books/`.
+
+## Adding a format
+
+1. Add the [book type](../src/types/book.ts) and a
+   [descriptor](../src/parsers/core/formats.ts) with suffix aliases, ZIP member
+   eligibility and dedicated-worker routing. Check the picker and cloud
+   discovery separately. Decide whether the reader needs chapter rows, lazy
+   chapter requests or physical pages. Wire navigation and controls to those
+   capabilities. For lazy or fixed-page formats, update `hasEagerChapters`
+   in the [chapter loader](../src/reader/chapterLoader.ts) and `inspectChapters`
+   in the [cache checks](../src/parsers/refresh/chapters.ts) as needed.
+2. Extend the appropriate parser base. Implement `parseBook` for a direct
+   subclass or the family-specific hooks for a shared base. Use bounded
+   writes and let the staged `parse` entry point run the lifecycle.
+   Add a stable node to the [output counter graph](../src/parsers/core/versions.json)
+   and link only dependencies that affect saved output.
+3. Add a literal dynamic import to the
+   [loader map](../src/parsers/registry/loaders.ts). Use the generic parser
+   worker with its direct fallback, or route from the window to a dedicated
+   decoder worker. Use the [worker protocol](../src/workers/parserProtocol.ts)
+   for any new generic worker requests and keep UI prompts on the main thread.
+4. Include the emitted chunks, worker scripts and runtime assets in the
+   [production precache](../vite.config.ts). Verify import and reopen offline
+   after service worker activation under a subpath. Check
+   that discovery loads no handler and opening the book loads only what it uses.
+5. Add generated fixtures for output, cancellation and failed replacement.
+   Extend [discovery tests](../src/parsers/tests/discovery.test.ts), version
+   tests and ZIP tests where applicable. Update the owning guides and run
+   the [quality gates](quality.md), watchdog tests, typecheck, build and
+   bundle analysis. The [Pages workflow](../.github/workflows/deploy-pages.yml)
+   checks format changes in CI.

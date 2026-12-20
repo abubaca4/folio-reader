@@ -11,12 +11,12 @@ PDF and DjVu display one page at a time. Tall diagrams open at full width.
 Use the horizontal arrows to fit the width or press the percentage button
 to see the whole page. Point at a detail and use Ctrl + mouse wheel to zoom.
 Scroll or drag a blank area to pan. Touchscreens support browser pinch zoom.
-Use the contents menu for embedded PDF and DjVu outlines. Previously imported
-DjVu files gain their outline the next time you open them. Drag across text on the
-current page and copy with Ctrl+C or the browser menu. Scans need an existing
-OCR text layer. The reader opens standalone and bundled DjVu files (.djvu
-or .djv). Multi-file editions, fixed-page search and password
-prompts are currently unsupported.
+Use the contents menu for embedded PDF and DjVu outlines. Cached DjVu files can
+pick up an embedded outline on reopen. Drag across text on the current page and
+copy with Ctrl+C or the browser menu. Scans need an existing OCR text layer.
+The reader prompts for a PDF password when needed and keeps it on the current
+device. DjVu support is limited to standalone and bundled files (.djvu or .djv).
+Fixed-page search is currently unavailable.
 
 When opening a TXT file, check the text preview. Accept the detected encoding or
 search the list (for example, `cp1251` or `KOI8-R`) and select another one.
@@ -30,7 +30,7 @@ encoding, open **Book properties → Text encoding** in the library or reader.
 
 - **Zero Backend & Path-Agnostic Hosting**: Static `dist/` bundle works cleanly at `/`, `/<repo>/` on GitHub Pages, or any HTTPS subpath without rebuilding (`base: './'`, hash routing `#/...`, runtime OAuth `redirectUri`).
 - **Offline-First Storage**: Streams book binaries directly into **OPFS** without loading large EPUBs into JS heap, caches parsed chapters/assets in **IndexedDB**, and supports book pinning & LRU quota management.
-- **Large-File Resilience**: Streaming SAX FB2 parser (`saxes`) inside a Web Worker for 8+ MB FB2 books, plus lazy per-chapter `@zip.js/zip.js` extraction for 275+ MB image-heavy EPUBs.
+- **Large-File Resilience**: Streaming FB2 parser in a Web Worker for 8+ MB FB2 books, plus lazy per-chapter `@zip.js/zip.js` extraction for 275+ MB image-heavy EPUBs.
 - **Three Reading Modes & Ergonomics**: Paginated (Slide / Fade / Page Flip Cover animations, zero vertical overflow, plus line-by-line stepping via ArrowUp/ArrowDown, Alt+wheel, and vertical drag), Chapter Scroll, and virtualized Continuous Book Scroll; structural `ReadingAnchor` positions keep your place across fullscreen, resize, and mode switches; customizable 9-zone mobile tap grid, footnotes preview/overlay, hierarchical TOC, in-book search, and safe-area-aware fullscreen chrome.
 - **Independent Light & Dark Profiles**: Presets (Day, Sepia, Night, AMOLED Black), granular typography & CSS custom properties, custom uploaded fonts/backgrounds (delta-synced between devices, 10 MiB per asset), and `en` / `ru` localization.
 - **Decoupled Cloud Storage & Sync Architecture**: Multi-source `BookSourceProvider` + single `SyncProvider` interfaces, 3-tier cross-source book identity matching (`contentHash`, `providerHashes`, `pathSuffix`, `fileName`), and client-side integrations for Dropbox (OAuth PKCE), WebDAV/NAS, and OneDrive Personal (MSAL + PKCE).
@@ -211,6 +211,7 @@ baseline reductions and the workflow for planning and verifying fixes.
 
 The engineering guides cover [book ingestion and storage](docs/books.md),
 [reader and library behavior](docs/reader.md), and [cloud sync](docs/cloud-sync.md).
+For format support, follow the [parser checklist](docs/books.md#adding-a-format).
 See the [AlReader migration notes](docs/alreader-format.md) for import details.
 The [roadmap](docs/ROADMAP.md) describes proposed features and native builds.
 [AGENTS.md](AGENTS.md) contains the working rules for coding agents.
