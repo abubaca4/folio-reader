@@ -1,6 +1,11 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import type { SaxesTagNS } from 'saxes';
-import { createDocxXmlParser, isWordName, readDocxXml, wordAttribute } from './docxPackage';
+import {
+  createDocxXmlParser,
+  isWordName,
+  readDocxXml,
+  wordAttribute,
+} from './packages/docxPackage';
 
 export interface RunFormat {
   style?: string;

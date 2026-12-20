@@ -1,5 +1,5 @@
 import type { BookFormat, BookMetadata, ZipCodepage } from '@/types/book';
-import type { ZipBookEntry } from '../zipArchive';
+import type { ZipBookEntry } from '../archive/zipArchive';
 
 export interface ParseProgress {
   stage: 'reading' | 'parsing' | 'saving';

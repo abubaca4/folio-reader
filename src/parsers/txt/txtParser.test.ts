@@ -16,7 +16,7 @@ import { ingestFromOpfs } from '../ingestService';
 import { parserRegistry, type ParseContext } from '../registry';
 import { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } from './textEncoding';
 import { TxtParser } from './txtParser';
-import { extractZipEntryBlob, inspectZipArchive } from '../zipArchive';
+import { extractZipEntryBlob, inspectZipArchive } from '../archive/zipArchive';
 
 function parseContext(blob: Blob, fileName: string): ParseContext {
   return { blob, fileName, relativePath: fileName, pathHash: fileName, fileSize: blob.size };

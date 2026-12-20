@@ -8,7 +8,7 @@ import {
   isWordName,
   relationshipAttribute,
   wordAttribute,
-} from './docxPackage';
+} from './packages/docxPackage';
 import {
   type ParagraphFormat,
   type RunFormat,

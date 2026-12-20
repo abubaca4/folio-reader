@@ -5,14 +5,15 @@ import { escapeHtml } from '@/utils/xmlSanitize';
 import { DocxDocument } from './docxDocument';
 import { readDocxNumbering } from './docxNumbering';
 import {
+  type DocxPackage,
   MAX_DOCUMENT_XML_BYTES,
-  openDocxPackage,
+  withDocxPackage,
   readDocxCoreMetadata,
   readDocxRelationships,
   readDocxXml,
   relatedDocxPart,
   resolveDocxPart,
-} from './docxPackage';
+} from './packages/docxPackage';
 import { readDocxStyles } from './docxStyles';
 import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
@@ -59,13 +60,42 @@ async function readImage(entry: FileEntry, mimeType: string): Promise<Blob> {
   return new Blob(parts, { type: mimeType });
 }
 
-export async function readDocxMetadata(blob: Blob) {
-  const { reader, entries, corePath } = await openDocxPackage(blob);
-  try {
-    return await readDocxCoreMetadata(entries.get(corePath));
-  } finally {
-    await reader.close();
+async function readDocumentResources({ entries, documentPath, relationshipsPath }: DocxPackage) {
+  const relationships = await readDocxRelationships(entries.get(relationshipsPath));
+  const stylesPath = relatedDocxPart(
+    relationships,
+    'styles',
+    documentPath,
+    resolveDocxPart(documentPath, 'styles.xml')!
+  );
+  const numberingPath = relatedDocxPart(
+    relationships,
+    'numbering',
+    documentPath,
+    resolveDocxPart(documentPath, 'numbering.xml')!
+  );
+  const styles = await readDocxStyles(entries.get(stylesPath));
+  const numbering = await readDocxNumbering(entries.get(numberingPath));
+  const urls = new Map<string, string>();
+  const imagePaths = new Map<string, string>();
+  for (const [id, relationship] of relationships) {
+    if (relationship.external && relationship.type === 'hyperlink') {
+      const url = approvedExternalUrl(relationship.target);
+      if (url) urls.set(id, url);
+    } else if (!relationship.external && relationship.type === 'image') {
+      const path = resolveDocxPart(documentPath, relationship.target);
+      const entry = path && entries.get(path);
+      if (path && entry && entry.uncompressedSize <= MAX_IMAGE_BYTES && imageMimeType(path))
+        imagePaths.set(id, path);
+    }
   }
+  return { styles, numbering, urls, imagePaths };
+}
+
+export async function readDocxMetadata(blob: Blob) {
+  return withDocxPackage(blob, ({ entries, corePath }) =>
+    readDocxCoreMetadata(entries.get(corePath))
+  );
 }
 
 export class DocxParser implements BookFormatParser {
@@ -87,39 +117,10 @@ export class DocxParser implements BookFormatParser {
       zipCodepage,
       contentHash,
     } = ctx;
-    const { reader, entries, documentPath, documentEntry, corePath, relationshipsPath } =
-      await openDocxPackage(ctx.blob);
-    try {
-      const relationships = await readDocxRelationships(entries.get(relationshipsPath));
-      const stylesPath = relatedDocxPart(
-        relationships,
-        'styles',
-        documentPath,
-        resolveDocxPart(documentPath, 'styles.xml')!
-      );
-      const numberingPath = relatedDocxPart(
-        relationships,
-        'numbering',
-        documentPath,
-        resolveDocxPart(documentPath, 'numbering.xml')!
-      );
-      const styles = await readDocxStyles(entries.get(stylesPath));
-      const numbering = await readDocxNumbering(entries.get(numberingPath));
+    return withDocxPackage(ctx.blob, async (parts) => {
+      const { entries, documentEntry, corePath } = parts;
+      const { styles, numbering, imagePaths, urls } = await readDocumentResources(parts);
       const core = await readDocxCoreMetadata(entries.get(corePath));
-      const urls = new Map<string, string>();
-      const imagePaths = new Map<string, string>();
-      for (const [id, relationship] of relationships) {
-        if (relationship.external && relationship.type === 'hyperlink') {
-          const url = approvedExternalUrl(relationship.target);
-          if (url) urls.set(id, url);
-        } else if (!relationship.external && relationship.type === 'image') {
-          const path = resolveDocxPart(documentPath, relationship.target);
-          const entry = path && entries.get(path);
-          if (path && entry && entry.uncompressedSize <= MAX_IMAGE_BYTES && imageMimeType(path))
-            imagePaths.set(id, path);
-        }
-      }
-
       const batch: ChapterRecord[] = [];
       const document = new DocxDocument(pathHash, styles, numbering, imagePaths, urls, (chapter) =>
         batch.push(chapter)
@@ -189,8 +190,6 @@ export class DocxParser implements BookFormatParser {
       await putBookMetadata(metadata);
       ctx.onProgress?.({ stage: 'saving', percent: 100 });
       return metadata;
-    } finally {
-      await reader.close();
-    }
+    });
   }
 }

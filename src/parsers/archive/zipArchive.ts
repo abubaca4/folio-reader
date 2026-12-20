@@ -1,15 +1,7 @@
-import { archiveMemberFormat } from './core/formats';
-import { BlobReader, BlobWriter, configure, type Entry, ZipReader } from '@zip.js/zip.js';
 import type { BookFormat, ZipCodepage } from '@/types/book';
-
-let configured = false;
-function ensureZipConfigured(): void {
-  if (!configured) {
-    // We run inside our own Web Worker (or direct tests), so avoid nested worker spawning.
-    configure({ useWebWorkers: false });
-    configured = true;
-  }
-}
+import { archiveMemberFormat } from '../core/formats';
+import { normalizeArchiveSlashes } from '../packages/paths';
+import { readZipEntryBlob, withZipReader } from '../packages/zipReader';
 
 export interface ZipBookEntry {
   entryIndex: number;
@@ -126,12 +118,11 @@ export function decodeZipFilename(
 }
 
 function isIgnoredArchiveEntry(path: string): boolean {
-  const normalized = path.replace(/\\/g, '/');
   return (
-    normalized.startsWith('__MACOSX/') ||
-    normalized.includes('/__MACOSX/') ||
-    normalized.endsWith('/.DS_Store') ||
-    normalized === '.DS_Store'
+    path.startsWith('__MACOSX/') ||
+    path.includes('/__MACOSX/') ||
+    path.endsWith('/.DS_Store') ||
+    path === '.DS_Store'
   );
 }
 
@@ -139,20 +130,20 @@ export async function inspectZipArchive(
   blob: Blob,
   codepage: ZipCodepage = 'auto'
 ): Promise<ZipBookEntry[]> {
-  ensureZipConfigured();
-  const reader = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
-  try {
-    const entries: Entry[] = await reader.getEntries();
+  return withZipReader(blob, async (reader) => {
+    const entries = await reader.getEntries();
     const books: ZipBookEntry[] = [];
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
       if (!entry || entry.directory) continue;
-      const decodedPath = decodeZipFilename(
-        entry.rawFilename ?? new Uint8Array(),
-        Boolean(entry.filenameUTF8),
-        codepage,
-        entry.filename
-      ).replace(/\\/g, '/');
+      const decodedPath = normalizeArchiveSlashes(
+        decodeZipFilename(
+          entry.rawFilename ?? new Uint8Array(),
+          Boolean(entry.filenameUTF8),
+          codepage,
+          entry.filename
+        )
+      );
       if (isIgnoredArchiveEntry(decodedPath)) continue;
       const format = archiveMemberFormat(decodedPath);
       if (!format) continue;
@@ -173,22 +164,16 @@ export async function inspectZipArchive(
           (book) => !/^(?:read[ _-]?me|licen[cs]e|copyright|changelog)\.txt$/i.test(book.fileName)
         )
       : books;
-  } finally {
-    await reader.close();
-  }
+  });
 }
 
 export async function extractZipEntryBlob(blob: Blob, entryIndex: number): Promise<Blob> {
-  ensureZipConfigured();
-  const reader = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
-  try {
+  return withZipReader(blob, async (reader) => {
     const entries = await reader.getEntries();
     const target = entries[entryIndex];
     if (!target || target.directory || !target.getData) {
       throw new Error(`Archive entry at index ${entryIndex} is missing or is a directory`);
     }
-    return await target.getData(new BlobWriter());
-  } finally {
-    await reader.close();
-  }
+    return await readZipEntryBlob(target);
+  });
 }

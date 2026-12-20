@@ -204,7 +204,7 @@ async function isOnlyArchiveMember(member: BookMetadata) {
     .fileStore.getFile(member.opfsKey)
     .catch(() => null);
   if (!blob) return false;
-  const { inspectZipArchive } = await import('@/parsers/zipArchive');
+  const { inspectZipArchive } = await import('@/parsers/archive/zipArchive');
   const entries = await inspectZipArchive(blob, member.zipCodepage ?? 'auto').catch(() => []);
   return entries.length === 1 && entries[0]?.decodedPath === member.archiveInnerPath;
 }

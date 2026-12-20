@@ -199,6 +199,29 @@ describe('DOCX ingestion', () => {
     });
   });
 
+  it('resolves package relationships by namespace and exact part path', async () => {
+    const rootRelationships = (target: string) => `<Relationships xmlns="${PACKAGE_REL_NS}">
+      <Relationship Id="external" Type="${REL_NS}/officeDocument" Target="https://example.invalid/book" TargetMode="External"/>
+      <Relationship xmlns="urn:ignored" Id="wrongNs" Type="${REL_NS}/officeDocument" Target="missing.xml"/>
+      <Relationship Id="doc" Type="${REL_NS}/officeDocument" Target="${target}"/>
+    </Relationships>`;
+    const main = `<w:document xmlns:w="${WORD_NS}"><w:body>${paragraph(run('Custom document'))}</w:body></w:document>`;
+    const custom = await docx(paragraph(run('Default document')), {
+      '_rels/.rels': rootRelationships('/parts/Main.xml'),
+      'parts/Main.xml': main,
+    });
+    const book = await importDocx(custom, 'word-custom.docx');
+    expect((await getBookChapters(book.pathHash))[0]?.html).toContain('Custom document');
+
+    const wrongCase = await docx('', {
+      '_rels/.rels': rootRelationships('/parts/main.xml'),
+      'parts/Main.xml': main,
+    });
+    await expect(importDocx(wrongCase, 'word-case.docx')).rejects.toThrow(
+      'DOCX document part is missing'
+    );
+  });
+
   it('bounds chapters even when a document contains a long paragraph in a single table cell', async () => {
     const text = 'a'.repeat(16 * 1024 - 1) + '🌉' + 'b'.repeat(150_000);
     const blob = await docx(`<w:tbl><w:tr><w:tc>${paragraph(run(text))}</w:tc></w:tr></w:tbl>`);

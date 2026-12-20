@@ -1,5 +1,10 @@
 import type { FileEntry } from '@zip.js/zip.js';
-import { createDocxXmlParser, isWordName, readDocxXml, wordAttribute } from './docxPackage';
+import {
+  createDocxXmlParser,
+  isWordName,
+  readDocxXml,
+  wordAttribute,
+} from './packages/docxPackage';
 
 interface ListLevel {
   format: string;

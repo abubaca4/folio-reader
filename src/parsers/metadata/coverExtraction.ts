@@ -1,11 +1,18 @@
-import { BlobReader, BlobWriter, type FileEntry, ZipReader } from '@zip.js/zip.js';
+import type { FileEntry } from '@zip.js/zip.js';
+import {
+  decodeArchivePath,
+  normalizeArchiveSlashes,
+  normalizeRelativeSegments,
+  stripArchiveRoot,
+} from '../packages/paths';
+import { readZipEntryBlob, withZipReader } from '../packages/zipReader';
 import type { ZipCodepage } from '@/types/book';
 import { xmlAttribute } from '../xml/attributes';
 import { createXmlDecoder, XML_PROLOG_BYTES } from '../xml/encoding';
 import { createXmlParser } from '../xml/events';
-import { extractZipEntryBlob, inspectZipArchive } from '../zipArchive';
+import { extractZipEntryBlob, inspectZipArchive } from '../archive/zipArchive';
 import { epubRootfilePath, opfMetaAttributes } from './epubMetadata';
-import { configureMetadataZip, readMetadataXml } from './metadataZip';
+import { readMetadataXml } from './metadataZip';
 
 function base64ToBlob(base64: string, contentType: string): Blob | null {
   const cleaned = base64.replace(/\s+/g, '');
@@ -24,13 +31,7 @@ function base64ToBlob(base64: string, contentType: string): Blob | null {
 
 function resolveRelativePath(baseDir: string, relHref: string): string {
   const combined = baseDir ? `${baseDir}/${relHref}` : relHref;
-  const parts: string[] = [];
-  for (const seg of combined.replace(/\\/g, '/').split('/')) {
-    if (!seg || seg === '.') continue;
-    if (seg === '..') parts.pop();
-    else parts.push(seg);
-  }
-  return parts.join('/');
+  return normalizeRelativeSegments(normalizeArchiveSlashes(combined));
 }
 
 function guessImageMime(pathOrType?: string): string {
@@ -163,9 +164,7 @@ function selectEpubCover(xml: string, opfDir: string) {
 }
 
 async function extractCoverBlobFromEpub(blob: Blob): Promise<Blob | null> {
-  configureMetadataZip();
-  const reader = new ZipReader(new BlobReader(blob));
-  try {
+  return withZipReader(blob, async (reader) => {
     const entries = await reader.getEntries();
     const byLower = new Map<string, FileEntry>();
     for (const entry of entries) {
@@ -174,13 +173,8 @@ async function extractCoverBlobFromEpub(blob: Blob): Promise<Blob | null> {
       }
     }
     const findEntry = (p: string): FileEntry | undefined => {
-      const clean = p.replace(/^\/+/, '');
-      let decoded = clean;
-      try {
-        decoded = decodeURIComponent(clean);
-      } catch {
-        // Ignore malformed URI sequences
-      }
+      const clean = stripArchiveRoot(p);
+      const decoded = decodeArchivePath(clean);
       return (
         entries.find(
           (e): e is FileEntry => !e.directory && (e.filename === clean || e.filename === decoded)
@@ -207,10 +201,8 @@ async function extractCoverBlobFromEpub(blob: Blob): Promise<Blob | null> {
     const coverEntry = findEntry(cover.href);
     if (!coverEntry) return null;
     const mime = cover.mediaType || guessImageMime(cover.href);
-    return await coverEntry.getData(new BlobWriter(mime));
-  } finally {
-    await reader.close();
-  }
+    return await readZipEntryBlob(coverEntry, mime);
+  });
 }
 
 /**

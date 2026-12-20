@@ -27,7 +27,7 @@ import { ingestFromOpfs } from './ingestService';
 import { ensureLatestParserVersion } from './parserClient';
 import { parserVersion } from './core/parserVersion';
 import { TolerantXmlStreamParser } from './tolerantXmlStream';
-import { decodeZipFilename } from './zipArchive';
+import { decodeZipFilename } from './archive/zipArchive';
 
 const SAMPLE_PNG = new Uint8Array([
   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0,
@@ -84,7 +84,7 @@ async function buildSampleEpubBlob(): Promise<Blob> {
   const writer = new ZipWriter(new BlobWriter('application/epub+zip'), { useWebWorkers: false });
   await writer.add('mimetype', new TextReader('application/epub+zip'));
   await writer.add(
-    'META-INF/container.xml',
+    'META-INF/CONTAINER.XML',
     new TextReader(`<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles>
@@ -122,7 +122,7 @@ async function buildSampleEpubBlob(): Promise<Blob> {
   <body>
     <nav epub:type="toc">
       <ol>
-        <li><a href="text/ch1.xhtml">First Chapter</a></li>
+        <li><a href="TEXT/%63h1.xhtml#start">First Chapter</a></li>
         <li><a href="text/ch2.xhtml">Second Chapter</a></li>
       </ol>
     </nav>
@@ -130,19 +130,21 @@ async function buildSampleEpubBlob(): Promise<Blob> {
 </html>`)
   );
   await writer.add(
-    'OEBPS/text/ch1.xhtml',
+    'OEBPS/text/%63h1.xhtml',
     new TextReader(`<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
   <body>
-    <h1>First Chapter</h1>
+    <h1 id="start">First Chapter</h1>
     <p>Hello EPUB<a epub:type="noteref" href="#fn1">[1]</a>!</p>
     <img src="../images/fig1.png" alt="Figure 1"/>
+    <img src="../images/missing%.png" alt="Missing"/>
+    <img src="https://example.invalid/cover.png" alt="External"/>
     <aside epub:type="footnote" id="fn1"><p>EPUB note body</p></aside>
   </body>
 </html>`)
   );
   await writer.add(
-    'OEBPS/text/ch2.xhtml',
+    'OEBPS/TEXT/CH2.XHTML',
     new TextReader(`<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml">
   <body>
@@ -322,6 +324,7 @@ describe('parsers & archive pipeline', () => {
     expect(meta.authors).toEqual(['Alice Writer']);
     expect(meta.chapterCount).toBe(2);
     expect(meta.toc.map((t) => t.title)).toEqual(['First Chapter', 'Second Chapter']);
+    expect(meta.toc[0]?.anchorId).toBe('start');
     expect(meta.coverAssetId).toBe('OEBPS/images/cover.png');
 
     // Before chapter load: 0 chapters cached, fig1 not extracted yet, cover IS extracted.
@@ -332,10 +335,14 @@ describe('parsers & archive pipeline', () => {
     // Load chapter 0 on demand
     const ch0 = await loadEpubChapter(meta, 0, store);
     expect(ch0.html).toContain('Hello EPUB');
+    expect(ch0.html).toContain('id="start"');
+    expect(ch0.html).not.toContain('example.invalid');
+    expect(await getAsset(meta.pathHash, 'OEBPS/images/missing%.png')).toBeUndefined();
     expect(ch0.html).toContain('data-footnote="fn1"');
     expect(ch0.html).toContain('data-asset="OEBPS/images/fig1.png"');
     expect(await getAsset(meta.pathHash, 'OEBPS/images/fig1.png')).toBeDefined();
     expect(await getChapter(meta.pathHash, 1)).toBeUndefined();
+    expect((await loadEpubChapter(meta, 1, store)).html).toContain('Second chapter text.');
   });
 
   it('handles single-book and multi-book ZIP archives', async () => {

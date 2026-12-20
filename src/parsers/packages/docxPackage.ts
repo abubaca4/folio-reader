@@ -1,7 +1,8 @@
-import { BlobReader, type FileEntry, ZipReader } from '@zip.js/zip.js';
+import type { FileEntry } from '@zip.js/zip.js';
 import { SaxesParser, type SaxesTagNS } from 'saxes';
-import { resolvePosixPath } from '@/utils/xmlSanitize';
-import { detectXmlEncoding } from './xml/encoding';
+import { resolvePosixPath } from './paths';
+import { withZipReader } from './zipReader';
+import { detectXmlEncoding } from '../xml/encoding';
 
 const OFFICE_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/';
 const STRICT_NS = 'http://purl.oclc.org/ooxml/officeDocument/';
@@ -132,9 +133,19 @@ export function relatedDocxPart(
   return (relationship && resolveDocxPart(source, relationship.target)) || fallback;
 }
 
-export async function openDocxPackage(blob: Blob) {
-  const reader = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
-  try {
+export interface DocxPackage {
+  entries: Map<string, FileEntry>;
+  documentPath: string;
+  documentEntry: FileEntry;
+  corePath: string;
+  relationshipsPath: string;
+}
+
+export function withDocxPackage<T>(
+  blob: Blob,
+  read: (packageParts: DocxPackage) => Promise<T>
+): Promise<T> {
+  return withZipReader(blob, async (reader) => {
     const entries = new Map<string, FileEntry>();
     for await (const entry of reader.getEntriesGenerator()) {
       if (!entry.directory) entries.set(entry.filename, entry);
@@ -146,11 +157,8 @@ export async function openDocxPackage(blob: Blob) {
     if (!documentEntry) throw new Error('DOCX document part is missing');
     const slash = documentPath.lastIndexOf('/') + 1;
     const relationshipsPath = `${documentPath.slice(0, slash)}_rels/${documentPath.slice(slash)}.rels`;
-    return { reader, entries, documentPath, documentEntry, corePath, relationshipsPath };
-  } catch (error) {
-    await reader.close();
-    throw error;
-  }
+    return read({ entries, documentPath, documentEntry, corePath, relationshipsPath });
+  });
 }
 
 export async function readDocxCoreMetadata(

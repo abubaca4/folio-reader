@@ -102,10 +102,19 @@ ignores results delivered after the page is disposed.
 
 ## Opening a book
 
+[Scoped ZIP access](../src/parsers/packages/zipReader.ts) closes the reader after
+the operation succeeds or fails. It accepts a local blob or the catalog's paged
+reader so package metadata can use range requests. The
+[DOCX package reader](../src/parsers/packages/docxPackage.ts) resolves internal
+relationships against the containing part and looks up exact ZIP paths.
+[EPUB reading](../src/parsers/packages/epubEntries.ts) applies its own case and
+percent-encoding fallbacks. Archive entry selection separately applies filename
+code pages and filters common sidecar files.
+
 - Stream the source to OPFS through `LocalFileStore`. Keep large files as
   random-access blobs. See [cloud sync](cloud-sync.md) for resumable transfers,
   identity matching and replacement.
-- Inspect ZIP and FB2.ZIP with [zip.js](../src/parsers/zipArchive.ts). Preserve
+- Inspect ZIP and FB2.ZIP with [zip.js](../src/parsers/archive/zipArchive.ts). Preserve
   automatic filename decoding and the UTF-8, CP866 and Windows-1251 overrides.
   Report an empty or unsupported archive. Open a single supported book directly
   and report the outer file size in metadata and history. For multiple books,

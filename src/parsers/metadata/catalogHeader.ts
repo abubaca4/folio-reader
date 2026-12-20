@@ -1,9 +1,11 @@
-import { BlobReader, type FileEntry, Reader, ZipReader } from '@zip.js/zip.js';
+import { BlobReader, type FileEntry, Reader } from '@zip.js/zip.js';
 import { PAGE_BYTES, type HeaderPageReader } from './catalogHeaderPort';
 import { type ExtractedCloudBookMetadata, type HeaderInfo, stripStem } from './catalogMetadata';
 import { epubRootfilePath, parseEpubOpfMetadata } from './epubMetadata';
 import { createFb2HeaderReader, FB2_HEADER_MAX_BYTES } from './fb2HeaderReader';
-import { configureMetadataZip, readMetadataXml } from './metadataZip';
+import { stripArchiveRoot } from '../packages/paths';
+import { withZipReader } from '../packages/zipReader';
+import { readMetadataXml } from './metadataZip';
 class PagedZipReader extends Reader<void> {
   private pages = new Map<number, Promise<Uint8Array>>();
 
@@ -60,7 +62,7 @@ export async function parseCatalogHeader(info: HeaderInfo, source: Blob | Header
 }
 
 async function readEpubMetadata(entries: FileEntry[], fileName: string) {
-  const normalize = (name: string) => name.replace(/^\/+/, '').toLowerCase();
+  const normalize = (name: string) => stripArchiveRoot(name).toLowerCase();
   const find = (name: string) => entries.find((e) => normalize(e.filename) === normalize(name));
   const container = find('META-INF/container.xml');
   if (container) {
@@ -96,16 +98,12 @@ async function readZipEntriesMetadata(
   reader: Reader<unknown>,
   info: HeaderInfo
 ): Promise<ExtractedCloudBookMetadata> {
-  configureMetadataZip();
-  const zipReader = new ZipReader(reader);
-  try {
+  return withZipReader(reader, async (zipReader) => {
     const entries = (await zipReader.getEntries()).filter(
       (entry): entry is FileEntry => !entry.directory
     );
     return info.kind === 'epub'
       ? await readEpubMetadata(entries, info.fileName)
       : await readZippedFb2Metadata(entries, info.fileName);
-  } finally {
-    await zipReader.close().catch(() => {});
-  }
+  });
 }

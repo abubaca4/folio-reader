@@ -1,32 +1,19 @@
 import { publishDeferred } from '@/storage/replacement/deferred';
 import { guessMimeFromPath } from './epub/mime';
-import {
-  BlobReader,
-  BlobWriter,
-  configure,
-  type Entry,
-  TextWriter,
-  ZipReader,
-} from '@zip.js/zip.js';
 import { getPlatform } from '@/platform';
 import type { LocalFileStore } from '@/platform/types';
 import { getAsset, getChapter, putAssetsBatch, putBookMetadata } from '@/storage/db';
 import type { BookMetadata, ChapterRecord, FootnoteRecord, TocItem } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
-import { escapeAttr, escapeHtml, resolvePosixPath } from '@/utils/xmlSanitize';
+import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
+import { readZipEntryBlob } from './packages/zipReader';
+import { decodeArchivePath, resolvePosixPath, stripArchiveRoot } from './packages/paths';
+import { readEntryText, withEpubEntries, type EpubEntryLookup } from './packages/epubEntries';
 import { epubChapterRequest, type EpubChapterRequest } from './epubChapterRequest';
 import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
-import { extractZipEntryBlob, inspectZipArchive } from './zipArchive';
+import { unpackEpub } from './archive/epubMember';
 import { xmlLocalName as localName } from './xml/attributes';
-
-let zipConfigured = false;
-function ensureZipConfigured(): void {
-  if (!zipConfigured) {
-    configure({ useWebWorkers: false });
-    zipConfigured = true;
-  }
-}
 
 interface ManifestItem {
   id: string;
@@ -36,53 +23,12 @@ interface ManifestItem {
   properties: string;
 }
 
-function normalizeEntryKey(p: string): string {
-  return decodeURIComponent(p).replace(/\\/g, '/').replace(/^\/+/, '');
-}
-
-function buildEntryLookup(entries: Entry[]): Map<string, Entry> {
-  const map = new Map<string, Entry>();
-  for (const e of entries) {
-    if (e.directory) continue;
-    const norm = e.filename.replace(/\\/g, '/').replace(/^\/+/, '');
-    map.set(norm, e);
-    try {
-      map.set(decodeURIComponent(norm), e);
-    } catch {
-      // Ignore malformed URI sequences in entry names.
-    }
-    map.set(norm.toLowerCase(), e);
-  }
-  return map;
-}
-
-function findEntry(lookup: Map<string, Entry>, targetPath: string): Entry | undefined {
-  const clean = targetPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  return (
-    lookup.get(clean) ?? lookup.get(normalizeEntryKey(clean)) ?? lookup.get(clean.toLowerCase())
-  );
-}
-
-async function readEntryText(entry: Entry): Promise<string> {
-  if (entry.directory || !entry.getData) {
-    throw new Error(`Cannot read ZIP entry: ${entry.filename}`);
-  }
-  return entry.getData(new TextWriter());
-}
-
-async function readEntryBlob(entry: Entry, mimeType: string): Promise<Blob> {
-  if (entry.directory || !entry.getData) {
-    throw new Error(`Cannot read ZIP entry: ${entry.filename}`);
-  }
-  return entry.getData(new BlobWriter(mimeType));
-}
-
 function parseContainerOpfPath(xml: string): string {
   const match = xml.match(/full-path\s*=\s*["']([^"']+)["']/i);
   if (!match?.[1]) {
     throw new Error('Invalid EPUB: META-INF/container.xml missing rootfile full-path');
   }
-  return match[1].replace(/^\/+/, '');
+  return stripArchiveRoot(match[1]);
 }
 
 interface ParsedOpf {
@@ -132,16 +78,11 @@ function parseOpfXml(xml: string, opfPath: string): ParsedOpf {
         const mediaType = attrs['media-type'] ?? '';
         const properties = attrs.properties ?? '';
         if (id && href) {
-          let decodedHref = href;
-          try {
-            decodedHref = decodeURIComponent(href);
-          } catch {
-            // keep raw href
-          }
+          const decodedHref = decodeArchivePath(href);
           manifestById.set(id, {
             id,
             href: decodedHref,
-            fullPath: resolvePosixPath(opfPath, decodedHref, true),
+            fullPath: resolvePosixPath(opfPath, decodedHref),
             mediaType,
             properties,
           });
@@ -283,13 +224,8 @@ function mapHrefToSpineIndex(
   spineHrefs: string[]
 ): { chapterIndex: number; anchorId?: string } {
   const [rawPath, fragment] = href.split('#');
-  let cleanPath = rawPath ?? '';
-  try {
-    cleanPath = decodeURIComponent(cleanPath);
-  } catch {
-    // ignore
-  }
-  const resolved = cleanPath ? resolvePosixPath(baseFilePath, cleanPath, true) : baseFilePath;
+  const cleanPath = decodeArchivePath(rawPath ?? '');
+  const resolved = cleanPath ? resolvePosixPath(baseFilePath, cleanPath) : baseFilePath;
   let idx = spineHrefs.indexOf(resolved);
   if (idx < 0) {
     const lower = resolved.toLowerCase();
@@ -593,7 +529,7 @@ export function sanitizeEpubXhtml(
       if (local === 'img' || (local === 'image' && (attrs['xlink:href'] || attrs.href))) {
         const src = attrs.src ?? attrs['xlink:href'] ?? attrs.href ?? '';
         if (src && !src.startsWith('data:') && !/^https?:\/\//i.test(src)) {
-          const resolved = resolvePosixPath(chapterPath, src, true);
+          const resolved = resolvePosixPath(chapterPath, src);
           if (resolved) {
             referencedAssets.add(resolved);
             const alt = attrs.alt ?? '';
@@ -622,7 +558,7 @@ export function sanitizeEpubXhtml(
         if (isNoteRef && href) {
           const noteId = href.startsWith('#')
             ? href.slice(1)
-            : resolvePosixPath(chapterPath, href, true) +
+            : resolvePosixPath(chapterPath, href) +
               (href.includes('#') ? `#${href.split('#')[1]}` : '');
           targetParts().push(
             `<a href="#fn-${escapeAttr(noteId)}" data-footnote="${escapeAttr(noteId)}" class="folio-footnote-ref"${idAttr}>`
@@ -731,6 +667,72 @@ export function sanitizeEpubXhtml(
   };
 }
 
+async function readEpubOpening(ctx: ParseContext, findEntry: EpubEntryLookup) {
+  const containerEntry = findEntry('META-INF/container.xml');
+  if (!containerEntry) {
+    throw new Error('Invalid EPUB: missing META-INF/container.xml');
+  }
+  const containerXml = await readEntryText(containerEntry);
+  const opfPath = parseContainerOpfPath(containerXml);
+  const opfEntry = findEntry(opfPath);
+  if (!opfEntry) {
+    throw new Error(`Invalid EPUB: missing OPF file at ${opfPath}`);
+  }
+
+  ctx.onProgress?.({ stage: 'parsing', percent: 45 });
+  const opfXml = await readEntryText(opfEntry);
+  const opf = parseOpfXml(opfXml, opfPath);
+
+  let toc: TocItem[] = [];
+  if (opf.navFullPath) {
+    const navEntry = findEntry(opf.navFullPath);
+    if (navEntry) {
+      const navXml = await readEntryText(navEntry);
+      toc = parseNavToc(navXml, opf.navFullPath, opf.spineHrefs);
+    }
+  }
+  if (toc.length === 0 && opf.ncxFullPath) {
+    const ncxEntry = findEntry(opf.ncxFullPath);
+    if (ncxEntry) {
+      const ncxXml = await readEntryText(ncxEntry);
+      toc = parseNcxToc(ncxXml, opf.ncxFullPath, opf.spineHrefs);
+    }
+  }
+  if (toc.length === 0) {
+    toc = opf.spineHrefs.map((href, idx) => ({
+      id: `spine-toc-${idx}`,
+      title: href.split('/').pop() ?? `Section ${idx + 1}`,
+      chapterIndex: idx,
+      children: [],
+    }));
+  }
+
+  ctx.onProgress?.({ stage: 'parsing', percent: 75 });
+  let coverAssetId: string | undefined;
+  if (opf.coverFullPath) {
+    const coverEntry = findEntry(opf.coverFullPath);
+    if (coverEntry) {
+      const mime = guessMimeFromPath(opf.coverFullPath);
+      const coverBlob = await readZipEntryBlob(coverEntry, mime);
+      await putAssetsBatch([
+        {
+          pathHash: ctx.pathHash,
+          assetId: opf.coverFullPath,
+          mimeType: mime,
+          blob: coverBlob,
+        },
+      ]);
+      coverAssetId = opf.coverFullPath;
+    }
+  }
+
+  const chapterWeights = opf.spineHrefs.map((href) => {
+    const entry = findEntry(href);
+    return Math.max(400, Math.round((entry?.uncompressedSize ?? 1500) * 0.55));
+  });
+  return { opf, opfPath, toc, coverAssetId, chapterWeights };
+}
+
 export class EpubParser implements BookFormatParser {
   readonly format = 'epub' as const;
   readonly extensions = ['.epub'] as const;
@@ -744,7 +746,6 @@ export class EpubParser implements BookFormatParser {
    * TOC (NAV/NCX), and cover image without extracting chapters or body images.
    */
   async ingest(ctx: ParseContext): Promise<BookMetadata> {
-    ensureZipConfigured();
     const {
       blob,
       pathHash,
@@ -757,115 +758,48 @@ export class EpubParser implements BookFormatParser {
     } = ctx;
 
     ctx.onProgress?.({ stage: 'parsing', percent: 15 });
-    const reader = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
+    const { opf, opfPath, toc, coverAssetId, chapterWeights } = await withEpubEntries(
+      blob,
+      (findEntry) => readEpubOpening(ctx, findEntry)
+    );
+    const totalChars = chapterWeights.reduce((acc, w) => acc + w, 0);
 
-    try {
-      const entries = await reader.getEntries();
-      const lookup = buildEntryLookup(entries);
+    const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
+    const now = Date.now();
+    const metadata: BookMetadata = {
+      pathHash,
+      relativePath,
+      fileName,
+      format: 'epub',
+      title: opf.title || fileName.replace(/\.epub$/i, ''),
+      authors: opf.authors,
+      language: opf.language,
+      year: opf.year,
+      series: opf.series,
+      genres: opf.genres,
+      annotation: opf.annotation,
+      coverAssetId,
+      chapterCount: opf.spineHrefs.length,
+      totalChars,
+      fileSize,
+      parserVersion: parserVersion('epub'),
+      isPinned: false,
+      lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
+      cachedWithoutReading: ctx.cachedWithoutReading,
+      addedAt: now,
+      opfsKey,
+      archiveInnerPath,
+      zipCodepage,
+      epubOpfDir: opfDir,
+      spineHrefs: opf.spineHrefs,
+      chapterWeights,
+      chapterIds: opf.spineHrefs,
+      toc,
+    };
 
-      const containerEntry = findEntry(lookup, 'META-INF/container.xml');
-      if (!containerEntry) {
-        throw new Error('Invalid EPUB: missing META-INF/container.xml');
-      }
-      const containerXml = await readEntryText(containerEntry);
-      const opfPath = parseContainerOpfPath(containerXml);
-      const opfEntry = findEntry(lookup, opfPath);
-      if (!opfEntry) {
-        throw new Error(`Invalid EPUB: missing OPF file at ${opfPath}`);
-      }
-
-      ctx.onProgress?.({ stage: 'parsing', percent: 45 });
-      const opfXml = await readEntryText(opfEntry);
-      const opf = parseOpfXml(opfXml, opfPath);
-
-      let toc: TocItem[] = [];
-      if (opf.navFullPath) {
-        const navEntry = findEntry(lookup, opf.navFullPath);
-        if (navEntry) {
-          const navXml = await readEntryText(navEntry);
-          toc = parseNavToc(navXml, opf.navFullPath, opf.spineHrefs);
-        }
-      }
-      if (toc.length === 0 && opf.ncxFullPath) {
-        const ncxEntry = findEntry(lookup, opf.ncxFullPath);
-        if (ncxEntry) {
-          const ncxXml = await readEntryText(ncxEntry);
-          toc = parseNcxToc(ncxXml, opf.ncxFullPath, opf.spineHrefs);
-        }
-      }
-      if (toc.length === 0) {
-        toc = opf.spineHrefs.map((href, idx) => ({
-          id: `spine-toc-${idx}`,
-          title: href.split('/').pop() ?? `Section ${idx + 1}`,
-          chapterIndex: idx,
-          children: [],
-        }));
-      }
-
-      ctx.onProgress?.({ stage: 'parsing', percent: 75 });
-      let coverAssetId: string | undefined;
-      if (opf.coverFullPath) {
-        const coverEntry = findEntry(lookup, opf.coverFullPath);
-        if (coverEntry) {
-          const mime = guessMimeFromPath(opf.coverFullPath);
-          const coverBlob = await readEntryBlob(coverEntry, mime);
-          await putAssetsBatch([
-            {
-              pathHash,
-              assetId: opf.coverFullPath,
-              mimeType: mime,
-              blob: coverBlob,
-            },
-          ]);
-          coverAssetId = opf.coverFullPath;
-        }
-      }
-
-      const chapterWeights = opf.spineHrefs.map((href) => {
-        const entry = findEntry(lookup, href);
-        return Math.max(400, Math.round((entry?.uncompressedSize ?? 1500) * 0.55));
-      });
-      const totalChars = chapterWeights.reduce((acc, w) => acc + w, 0);
-
-      const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
-      const now = Date.now();
-      const metadata: BookMetadata = {
-        pathHash,
-        relativePath,
-        fileName,
-        format: 'epub',
-        title: opf.title || fileName.replace(/\.epub$/i, ''),
-        authors: opf.authors,
-        language: opf.language,
-        year: opf.year,
-        series: opf.series,
-        genres: opf.genres,
-        annotation: opf.annotation,
-        coverAssetId,
-        chapterCount: opf.spineHrefs.length,
-        totalChars,
-        fileSize,
-        parserVersion: parserVersion('epub'),
-        isPinned: false,
-        lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
-        cachedWithoutReading: ctx.cachedWithoutReading,
-        addedAt: now,
-        opfsKey,
-        archiveInnerPath,
-        zipCodepage,
-        epubOpfDir: opfDir,
-        spineHrefs: opf.spineHrefs,
-        chapterWeights,
-        chapterIds: opf.spineHrefs,
-        toc,
-      };
-
-      await putBookMetadata(metadata);
-      ctx.onProgress?.({ stage: 'saving', percent: 100 });
-      return metadata;
-    } finally {
-      await reader.close();
-    }
+    await putBookMetadata(metadata);
+    ctx.onProgress?.({ stage: 'saving', percent: 100 });
+    return metadata;
   }
 }
 
@@ -898,25 +832,17 @@ export async function readEpubChapter(
     throw new Error(`EPUB book ${book.pathHash} has no OPFS archive key`);
   }
 
-  let archiveBlob = await fileStore.getFile(book.opfsKey);
+  const archiveBlob = await fileStore.getFile(book.opfsKey);
   if (!archiveBlob) {
     throw new Error(`Missing OPFS file for EPUB: ${book.opfsKey}`);
   }
-  if (book.archiveInnerPath) {
-    const entries = await inspectZipArchive(archiveBlob, book.zipCodepage ?? 'auto');
-    const inner = entries.find((e) => e.decodedPath === book.archiveInnerPath);
-    if (!inner) {
-      throw new Error(`Inner EPUB entry not found: ${book.archiveInnerPath}`);
-    }
-    archiveBlob = await extractZipEntryBlob(archiveBlob, inner.entryIndex);
+  const epubBlob = await unpackEpub(archiveBlob, book.archiveInnerPath, book.zipCodepage);
+  if (!epubBlob) {
+    throw new Error(`Inner EPUB entry not found: ${book.archiveInnerPath}`);
   }
 
-  ensureZipConfigured();
-  const reader = new ZipReader(new BlobReader(archiveBlob), { useWebWorkers: false });
-  try {
-    const entries = await reader.getEntries();
-    const lookup = buildEntryLookup(entries);
-    const chapterEntry = findEntry(lookup, spineHref);
+  return withEpubEntries(epubBlob, async (findEntry) => {
+    const chapterEntry = findEntry(spineHref);
     if (!chapterEntry) {
       throw new Error(`Missing EPUB chapter entry: ${spineHref}`);
     }
@@ -927,10 +853,10 @@ export async function readEpubChapter(
     for (const assetPath of parsed.referencedAssets) {
       const existing = await getAsset(book.pathHash, assetPath);
       if (existing) continue;
-      const assetEntry = findEntry(lookup, assetPath);
+      const assetEntry = findEntry(assetPath);
       if (assetEntry) {
         const mime = guessMimeFromPath(assetPath);
-        const blob = await readEntryBlob(assetEntry, mime);
+        const blob = await readZipEntryBlob(assetEntry, mime);
         // Persist each image before inflating the next (some spines contain entire comics).
         await publishDeferred(book, {
           asset: { pathHash: book.pathHash, assetId: assetPath, mimeType: mime, blob },
@@ -951,9 +877,7 @@ export async function readEpubChapter(
 
     await publishDeferred(book, { chapter: record, notes: parsed.footnotes });
     return record;
-  } finally {
-    await reader.close();
-  }
+  });
 }
 
 /**
@@ -970,21 +894,12 @@ export async function scanEpubChaptersForSearch(
   const spineHrefs = book.spineHrefs ?? [];
   if (spineHrefs.length === 0 || !book.opfsKey) return;
 
-  let archiveBlob = await fileStore.getFile(book.opfsKey);
+  const archiveBlob = await fileStore.getFile(book.opfsKey);
   if (!archiveBlob) return;
+  const epubBlob = await unpackEpub(archiveBlob, book.archiveInnerPath, book.zipCodepage);
+  if (!epubBlob) return;
 
-  if (book.archiveInnerPath) {
-    const entries = await inspectZipArchive(archiveBlob, book.zipCodepage ?? 'auto');
-    const inner = entries.find((e) => e.decodedPath === book.archiveInnerPath);
-    if (!inner) return;
-    archiveBlob = await extractZipEntryBlob(archiveBlob, inner.entryIndex);
-  }
-
-  ensureZipConfigured();
-  const reader = new ZipReader(new BlobReader(archiveBlob), { useWebWorkers: false });
-  try {
-    const entries = await reader.getEntries();
-    const lookup = buildEntryLookup(entries);
+  return withEpubEntries(epubBlob, async (findEntry) => {
     const total = spineHrefs.length;
 
     for (let step = 0; step < total; step++) {
@@ -999,7 +914,7 @@ export async function scanEpubChaptersForSearch(
 
       const spineHref = spineHrefs[chapterIndex];
       if (!spineHref) continue;
-      const entry = findEntry(lookup, spineHref);
+      const entry = findEntry(spineHref);
       if (!entry) continue;
 
       const xhtml = await readEntryText(entry);
@@ -1018,7 +933,5 @@ export async function scanEpubChaptersForSearch(
       const shouldContinue = onChapter(record);
       if (shouldContinue === false) break;
     }
-  } finally {
-    await reader.close();
-  }
+  });
 }

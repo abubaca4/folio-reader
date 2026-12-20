@@ -53,7 +53,7 @@ async function resolveSource(req: IngestRequest, rawBlob: Blob) {
   const isZip = lower.endsWith('.zip') || Boolean(req.archiveInnerPath);
 
   if (isZip) {
-    const { inspectZipArchive, extractZipEntryBlob } = await import('./zipArchive');
+    const { inspectZipArchive, extractZipEntryBlob } = await import('./archive/zipArchive');
     const codepage = req.zipCodepage ?? 'auto';
     req.onProgress?.({ stage: 'reading', percent: 5 });
     const entries = await inspectZipArchive(rawBlob, codepage);
@@ -205,7 +205,7 @@ function notifyPublished(req: IngestRequest) {
   }
 }
 
-function selectMember(req: IngestRequest, entries: import('./zipArchive').ZipBookEntry[]) {
+function selectMember(req: IngestRequest, entries: import('./archive/zipArchive').ZipBookEntry[]) {
   return req.archiveEntryIndex !== undefined
     ? entries.find((e) => e.entryIndex === req.archiveEntryIndex)
     : req.archiveInnerPath

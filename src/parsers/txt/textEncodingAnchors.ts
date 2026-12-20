@@ -24,7 +24,7 @@ export async function translateSyncedAnchors(
   let blob = await store.getFile(book.opfsKey);
   if (!blob) return state;
   if (book.archiveInnerPath) {
-    const { inspectZipArchive, extractZipEntryBlob } = await import('../zipArchive');
+    const { inspectZipArchive, extractZipEntryBlob } = await import('../archive/zipArchive');
     const entries = await inspectZipArchive(blob, book.zipCodepage);
     const member = entries.find((entry) => entry.decodedPath === book.archiveInnerPath);
     if (!member) return state;
