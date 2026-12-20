@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
+import { deleteTestDatabases } from '@/storage/tests/database';
 import { Buffer } from 'node:buffer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
@@ -33,17 +34,7 @@ function bytesStream(data: Uint8Array): ReadableStream<Uint8Array> {
 describe('resumable chunked cloud downloads', () => {
   beforeEach(async () => {
     resetFolioDBForTests();
-    const dbs = await indexedDB.databases();
-    for (const info of dbs) {
-      if (info.name) {
-        await new Promise<void>((resolve, reject) => {
-          const req = indexedDB.deleteDatabase(info.name!);
-          req.onsuccess = () => resolve();
-          req.onerror = () => reject(req.error);
-          req.onblocked = () => resolve();
-        });
-      }
-    }
+    await deleteTestDatabases();
     await clearFolioDBDataForTests();
   });
 

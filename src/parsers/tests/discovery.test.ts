@@ -10,6 +10,27 @@ vi.mock('../fb2/fb2Parser', () => {
 vi.mock('../epub/epubParser', () => {
   throw new Error('Unexpected EPUB load');
 });
+vi.mock('../legacyWord/doc/docParser', () => {
+  throw new Error('Unexpected DOC load');
+});
+vi.mock('../docx/docxParser', () => {
+  throw new Error('Unexpected DOCX load');
+});
+vi.mock('../legacyWord/rtf/rtfParser', () => {
+  throw new Error('Unexpected RTF load');
+});
+vi.mock('../fixedPage/pdfParser', () => {
+  throw new Error('Unexpected PDF load');
+});
+vi.mock('../fixedPage/djvuParser', () => {
+  throw new Error('Unexpected DjVu load');
+});
+
+const { onTxtLoad } = vi.hoisted(() => ({ onTxtLoad: vi.fn() }));
+vi.mock('../txt/txtParser', async (importOriginal) => {
+  onTxtLoad();
+  return importOriginal();
+});
 
 it('discovers formats before loading a handler', async () => {
   await import('../index');
@@ -17,6 +38,7 @@ it('discovers formats before loading a handler', async () => {
     expect(inferBookFormatFromFileName('Book.' + format)).toBe(format);
     expect(parserRegistry.getByFormat(format)).toBeUndefined();
   }
+  expect(onTxtLoad).not.toHaveBeenCalled();
 });
 
 it('separates picker, archive and provider suffixes', () => {

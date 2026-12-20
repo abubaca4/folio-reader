@@ -312,6 +312,11 @@ after the transaction completes.
 
 ## Regression checks
 
+The watchdog runs generated parser fixtures alongside the archive, FB2, EPUB,
+and cache refresh integration suites. The [FB2 corpus suite](../src/parsers/fb2/fb2Corpus.test.ts)
+skips each optional local book when its file is absent. Use
+`npm test -- src/parsers` to run the parser suites on their own.
+
 Use `npm run gen:test-books` for synthetic fixtures. For mobile memory checks,
 also use a real image-heavy EPUB of at least 275 MB. Verify the last chapter
 of an 8+ MB text FB2, uncached EPUB navigation, offline reopen, and restoration

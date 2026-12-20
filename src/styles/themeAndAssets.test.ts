@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import 'fake-indexeddb/auto';
+import { deleteTestDatabases } from '@/storage/tests/database';
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguagePreference } from '@/i18n';
@@ -28,17 +29,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
   beforeEach(async () => {
     resetFolioDBForTests();
     resetSettingsMemoryFallbackForTests();
-    const dbs = await indexedDB.databases();
-    for (const info of dbs) {
-      if (info.name) {
-        await new Promise<void>((resolve, reject) => {
-          const req = indexedDB.deleteDatabase(info.name!);
-          req.onsuccess = () => resolve();
-          req.onerror = () => reject(req.error);
-          req.onblocked = () => resolve();
-        });
-      }
-    }
+    await deleteTestDatabases();
     setLanguagePreference('auto');
   });
 

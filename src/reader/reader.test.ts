@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { deleteTestDatabases } from '@/storage/tests/database';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { h, render } from 'preact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -110,17 +111,7 @@ describe('reader metrics, anchoring, search & settings', () => {
     await new Promise((r) => setTimeout(r, 0));
     await clearFolioDBDataForTests();
     resetFolioDBForTests();
-    const dbs = await indexedDB.databases();
-    for (const info of dbs) {
-      if (info.name) {
-        await new Promise<void>((resolve, reject) => {
-          const req = indexedDB.deleteDatabase(info.name!);
-          req.onsuccess = () => resolve();
-          req.onerror = () => reject(req.error);
-          req.onblocked = () => resolve();
-        });
-      }
-    }
+    await deleteTestDatabases();
     resetSettingsMemoryFallbackForTests();
     if (typeof window.localStorage?.clear === 'function') {
       window.localStorage.clear();
