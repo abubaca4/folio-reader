@@ -75,6 +75,7 @@ const SAMPLE_FB2 = `<?xml version="1.0" encoding="utf-8"?>
     <section id="n1">
       <title><p>1</p></title>
       <p>Footnote explanation here.</p>
+      <section id="n1-detail"><p>Nested detail.</p></section>
     </section>
   </body>
   <binary id="cover.png" content-type="image/png">${encodeBase64(SAMPLE_PNG)}</binary>
@@ -269,8 +270,9 @@ describe('parsers & archive pipeline', () => {
 
     const footnotes = await getBookFootnotes(meta.pathHash);
     expect(footnotes).toHaveLength(1);
-    expect(footnotes[0]?.noteId).toBe('n1');
-    expect(footnotes[0]?.html).toContain('Footnote explanation here.');
+    expect(footnotes[0]).toMatchObject({ noteId: 'n1', title: '1' });
+    expect(footnotes[0]!.html).toContain('<p>Footnote explanation here.</p>');
+    expect(footnotes[0]!.html).toContain('<p>Nested detail.</p>');
 
     const coverAsset = await getAsset(meta.pathHash, 'cover.png');
     expect(coverAsset).toBeDefined();

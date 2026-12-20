@@ -149,10 +149,14 @@ code pages and filters common sidecar files.
   also checks the matching synchronized decoder inside the publication
   transaction. Parser upgrades alone preserve the confirmation timestamp.
 - [FB2](../src/parsers/fb2Parser.ts) uses a tolerant SAX stream. Never build a
-  whole-book DOM. Preserve title information, section hierarchy, notes and cover
-  references. Batch sanitized chapters, footnotes and assets into IndexedDB.
-  Decode base64 in chunks and release each image's buffers after forming its
-  blob. Track chapter lengths for progress and TOC estimates.
+  whole-book DOM. The [tokenizer](../src/parsers/xml/tolerantTokenizer.ts) skips
+  comments and emits CDATA incrementally. The
+  [stream parser](../src/parsers/tolerantXmlStream.ts) handles malformed tag nesting.
+  Separate handlers collect [description metadata](../src/parsers/fb2/description.ts)
+  and [notes](../src/parsers/fb2/notes.ts) and decode
+  [base64 assets](../src/parsers/fb2/binary.ts) in chunks. Release each image's
+  buffers after forming its blob. Batch sanitized chapters, footnotes and assets
+  into IndexedDB. Track chapter lengths for progress and TOC estimates.
 - [EPUB](../src/parsers/epubParser.ts) reads the container, OPF, spine,
   NAV/NCX and cover at open. Defer body XHTML and images. On a chapter cache
   miss, extract and sanitize that chapter and its referenced images in the

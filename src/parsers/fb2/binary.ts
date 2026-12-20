@@ -1,8 +1,11 @@
-export function decodeBase64Chunk(
+import type { AssetRecord } from '@/types/book';
+import { getAttr } from './attributes';
+
+function decodeBase64Chunk(
   input: string,
   carry: string,
   flush: boolean
-): { bytes: Uint8Array | null; nextCarry: string } {
+): { bytes: ArrayBuffer | null; nextCarry: string } {
   const cleaned = (carry + input).replace(/\s+/g, '');
   if (!cleaned) {
     return { bytes: null, nextCarry: '' };
@@ -24,5 +27,38 @@ export function decodeBase64Chunk(
   for (let i = 0; i < bin.length; i++) {
     bytes[i] = bin.charCodeAt(i);
   }
-  return { bytes, nextCarry };
+  return { bytes: bytes.buffer, nextCarry };
+}
+
+export class Fb2Binary {
+  private carry = '';
+  private readonly chunks: ArrayBuffer[] = [];
+  private readonly assetId: string;
+  private readonly mimeType: string;
+
+  constructor(attrs: Record<string, string>) {
+    this.assetId = getAttr(attrs, 'id') ?? '';
+    this.mimeType = getAttr(attrs, 'content-type') ?? 'application/octet-stream';
+  }
+
+  write(text: string): void {
+    this.decode(text, false);
+  }
+
+  finish(pathHash: string): AssetRecord | undefined {
+    this.decode('', true);
+    if (!this.assetId) return undefined;
+    return {
+      pathHash,
+      assetId: this.assetId,
+      mimeType: this.mimeType,
+      blob: new Blob(this.chunks, { type: this.mimeType }),
+    };
+  }
+
+  private decode(text: string, flush: boolean): void {
+    const { bytes, nextCarry } = decodeBase64Chunk(text, this.carry, flush);
+    this.carry = nextCarry;
+    if (bytes?.byteLength && this.assetId) this.chunks.push(bytes);
+  }
 }

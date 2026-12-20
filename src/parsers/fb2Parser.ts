@@ -1,6 +1,7 @@
 import { feedXml } from './fb2/stream';
 import { PendingWrites } from './fb2/pendingWrites';
-import { decodeBase64Chunk } from './fb2/binary';
+import { Fb2Binary } from './fb2/binary';
+import { Fb2Notes } from './fb2/notes';
 import { putAssetsBatch, putBookMetadata, putChaptersBatch, putFootnotesBatch } from '@/storage/db';
 import type {
   AssetRecord,
@@ -9,7 +10,8 @@ import type {
   FootnoteRecord,
   TocItem,
 } from '@/types/book';
-import { normalizeBookLanguage } from '@/utils/bookLanguage';
+import { getAttr, stripHashPrefix } from './fb2/attributes';
+import { Fb2Description } from './fb2/description';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
 import { createXmlDecoder, XML_PROLOG_BYTES } from './xml/encoding';
 import { parserVersion } from './core/parserVersion';
@@ -29,30 +31,6 @@ interface SectionFrame {
   hasCapturedTitle: boolean;
   isImplicitBodyIntro: boolean;
   titleParts: string[];
-}
-
-interface AuthorBuilder {
-  firstName: string;
-  middleName: string;
-  lastName: string;
-  nickname: string;
-}
-
-function getAttr(attrs: Record<string, string>, ...names: string[]): string | undefined {
-  for (const name of names) {
-    if (attrs[name] !== undefined) return attrs[name];
-  }
-  // Fallback for arbitrary namespace prefixes like ns0:href
-  for (const [k, v] of Object.entries(attrs)) {
-    const local = k.includes(':') ? k.slice(k.indexOf(':') + 1) : k;
-    if (names.includes(local)) return v;
-  }
-  return undefined;
-}
-
-function stripHashPrefix(ref: string | undefined): string {
-  if (!ref) return '';
-  return ref.startsWith('#') ? ref.slice(1) : ref;
 }
 
 export class Fb2Parser implements BookFormatParser {
@@ -79,15 +57,7 @@ export class Fb2Parser implements BookFormatParser {
     const headBuffer = new Uint8Array(await blob.slice(0, XML_PROLOG_BYTES).arrayBuffer());
     const decoder = createXmlDecoder(headBuffer);
 
-    let title = fileName.replace(/\.fb2$/i, '');
-    const authors: string[] = [];
-    let language: string | undefined;
-    let year: string | undefined;
-    let series: string | undefined;
-    let seriesNumber: string | undefined;
-    const genres: string[] = [];
-    const annotationParts: string[] = [];
-    let coverAssetId: string | undefined;
+    const description = new Fb2Description(fileName);
 
     const tocRoot: TocItem[] = [];
     const sectionStack: SectionFrame[] = [];
@@ -136,7 +106,7 @@ export class Fb2Parser implements BookFormatParser {
         pathHash,
         chapterIndex: chIdx,
         chapterId,
-        title: frame.title || title,
+        title: frame.title || description.metadata.title,
         html,
         charCount: frame.charCount,
         cumulativeCharOffset: totalChars,
@@ -155,32 +125,6 @@ export class Fb2Parser implements BookFormatParser {
       }
     };
 
-    // Parser state flags
-    let inTitleInfo = false;
-    let inBookTitle = false;
-    let inLang = false;
-    let inDate = false;
-    let inGenre = false;
-    let inAnnotation = false;
-    let inCoverpage = false;
-    let currentAuthor: AuthorBuilder | null = null;
-    let authorField: keyof AuthorBuilder | null = null;
-
-    const flushCurrentAuthor = () => {
-      if (!currentAuthor) return;
-      const full = [
-        currentAuthor.firstName.trim(),
-        currentAuthor.middleName.trim(),
-        currentAuthor.lastName.trim(),
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const finalName = full || currentAuthor.nickname.trim();
-      if (finalName) authors.push(finalName);
-      currentAuthor = { firstName: '', middleName: '', lastName: '', nickname: '' };
-      authorField = null;
-    };
-
     let bodyDepth = 0;
     let bodyMode: 'none' | 'main' | 'notes' = 'none';
     let seenMainBody = false;
@@ -189,9 +133,10 @@ export class Fb2Parser implements BookFormatParser {
     let frontMatterEmitted = false;
 
     const emitFrontMatterIfApplicable = () => {
+      const { title, authors, coverAssetId, series, seriesNumber } = description.metadata;
       if (frontMatterEmitted) return;
       frontMatterEmitted = true;
-      const annotationHtml = annotationParts.join('').trim();
+      const annotationHtml = description.annotationParts.join('').trim();
       if (!coverAssetId && !annotationHtml && !series) {
         return;
       }
@@ -261,23 +206,12 @@ export class Fb2Parser implements BookFormatParser {
       }
     };
 
-    // Footnote section state
-    let noteSectionDepth = 0;
-    let currentNoteId: string | null = null;
-    let currentNoteTitleParts: string[] = [];
-    let currentNoteInTitle = false;
-    let currentNoteHtmlParts: string[] = [];
+    const notes = new Fb2Notes(pathHash, (record) => {
+      footnotesBatch.push(record);
+      if (footnotesBatch.length >= 25) flushFootnotes();
+    });
+    let binary: Fb2Binary | undefined;
 
-    // Binary streaming state
-    let inBinary = false;
-    let binaryId = '';
-    let binaryContentType = 'application/octet-stream';
-    let binaryCarry = '';
-    let binaryChunks: ArrayBuffer[] = [];
-    let binaryByteLen = 0;
-
-    // Inline / block formatting stack within main body or notes
-    const tagStack: string[] = [];
     let activeTarget: 'none' | 'annotation' | 'title' | 'body' | 'note' | 'noteTitle' = 'none';
     let activeHtmlTarget: string[] | null = null;
     let blockDepth = 0;
@@ -289,21 +223,18 @@ export class Fb2Parser implements BookFormatParser {
     };
 
     const updateActiveTarget = () => {
-      if (inAnnotation) {
+      if (description.inAnnotation) {
         activeTarget = 'annotation';
-        activeHtmlTarget = annotationParts;
+        activeHtmlTarget = description.annotationParts;
         return;
       }
-      if (bodyMode === 'notes' && currentNoteId) {
-        if (currentNoteInTitle) {
-          activeTarget = 'noteTitle';
-          activeHtmlTarget = currentNoteTitleParts;
-        } else {
-          activeTarget = 'note';
-          activeHtmlTarget = currentNoteHtmlParts;
-        }
+      const noteTarget = bodyMode === 'notes' ? notes.target : undefined;
+      if (noteTarget) {
+        activeTarget = noteTarget.kind;
+        activeHtmlTarget = noteTarget.parts;
         return;
       }
+
       if (bodyMode === 'main') {
         const top = sectionStack[sectionStack.length - 1];
         if (top) {
@@ -326,100 +257,15 @@ export class Fb2Parser implements BookFormatParser {
     const handleOpenTag = (rawTagName: string, attrs: Record<string, string>) => {
       const name = rawTagName.toLowerCase();
       rootName ??= name;
-      tagStack.push(name);
 
       if (name === 'binary') {
-        inBinary = true;
-        binaryId = getAttr(attrs, 'id') ?? '';
-        binaryContentType = getAttr(attrs, 'content-type') ?? 'application/octet-stream';
-        binaryCarry = '';
-        binaryChunks = [];
-        binaryByteLen = 0;
+        binary = new Fb2Binary(attrs);
         return;
       }
 
-      if (name === 'title-info') {
-        inTitleInfo = true;
+      if (description.open(name, attrs)) {
+        if (name === 'annotation') updateActiveTarget();
         return;
-      }
-
-      if (inTitleInfo) {
-        if (name === 'book-title') {
-          inBookTitle = true;
-          title = '';
-          return;
-        }
-        if (name === 'author') {
-          if (currentAuthor) {
-            flushCurrentAuthor();
-          } else {
-            currentAuthor = { firstName: '', middleName: '', lastName: '', nickname: '' };
-          }
-          authorField = null;
-          return;
-        }
-        if (currentAuthor) {
-          if (name === 'first-name') {
-            if (currentAuthor.firstName || currentAuthor.lastName || currentAuthor.nickname) {
-              flushCurrentAuthor();
-            }
-            authorField = 'firstName';
-          } else if (name === 'middle-name') {
-            if (currentAuthor.middleName) {
-              flushCurrentAuthor();
-            }
-            authorField = 'middleName';
-          } else if (name === 'last-name') {
-            if (currentAuthor.lastName) {
-              flushCurrentAuthor();
-            }
-            authorField = 'lastName';
-          } else if (name === 'nickname') {
-            if (currentAuthor.nickname) {
-              flushCurrentAuthor();
-            }
-            authorField = 'nickname';
-          }
-          return;
-        }
-        if (name === 'lang') {
-          inLang = true;
-          return;
-        }
-        if (name === 'date') {
-          inDate = true;
-          const val = getAttr(attrs, 'value');
-          if (val && !year) year = val;
-          return;
-        }
-        if (name === 'genre') {
-          inGenre = true;
-          genres.push('');
-          return;
-        }
-        if (name === 'sequence') {
-          if (!series) {
-            series = getAttr(attrs, 'name');
-            seriesNumber = getAttr(attrs, 'number');
-          }
-          return;
-        }
-        if (name === 'annotation') {
-          inAnnotation = true;
-          updateActiveTarget();
-          return;
-        }
-        if (name === 'coverpage') {
-          inCoverpage = true;
-          return;
-        }
-        if (inCoverpage && name === 'image') {
-          const href = stripHashPrefix(getAttr(attrs, 'l:href', 'xlink:href', 'href'));
-          if (href && !coverAssetId) {
-            coverAssetId = href;
-          }
-          return;
-        }
       }
 
       if (name === 'body') {
@@ -438,23 +284,9 @@ export class Fb2Parser implements BookFormatParser {
         return;
       }
 
-      if (bodyMode === 'notes') {
-        if (name === 'section') {
-          noteSectionDepth += 1;
-          if (noteSectionDepth === 1) {
-            currentNoteId = getAttr(attrs, 'id') ?? '';
-            currentNoteTitleParts = [];
-            currentNoteHtmlParts = [];
-            currentNoteInTitle = false;
-            updateActiveTarget();
-            return;
-          }
-        }
-        if (currentNoteId && name === 'title') {
-          currentNoteInTitle = true;
-          updateActiveTarget();
-          return;
-        }
+      if (bodyMode === 'notes' && notes.open(name, attrs)) {
+        updateActiveTarget();
+        return;
       }
 
       if (bodyMode === 'main' && name === 'section') {
@@ -467,7 +299,7 @@ export class Fb2Parser implements BookFormatParser {
             emitSectionChapter(parent);
             tocRoot.push({
               id: `toc-${tocIdCounter++}`,
-              title: parent.title || title,
+              title: parent.title || description.metadata.title,
               chapterIndex: parent.firstChapterIndex ?? 0,
               anchorId: parent.id || undefined,
               children: parent.tocChildren,
@@ -658,40 +490,12 @@ export class Fb2Parser implements BookFormatParser {
     };
 
     const handleText = (text: string) => {
-      if (inBinary) {
-        const { bytes, nextCarry } = decodeBase64Chunk(text, binaryCarry, false);
-        binaryCarry = nextCarry;
-        if (bytes && bytes.byteLength > 0) {
-          const copy = new Uint8Array(bytes.byteLength);
-          copy.set(bytes);
-          binaryChunks.push(copy.buffer);
-          binaryByteLen += bytes.byteLength;
-        }
+      if (binary) {
+        binary.write(text);
         return;
       }
 
-      if (inTitleInfo) {
-        if (inBookTitle) {
-          title += text;
-          return;
-        }
-        if (currentAuthor && authorField) {
-          currentAuthor[authorField] += text;
-          return;
-        }
-        if (inLang) {
-          language = (language ?? '') + text;
-          return;
-        }
-        if (inDate && !year) {
-          year = text;
-          return;
-        }
-        if (inGenre && genres.length > 0) {
-          genres[genres.length - 1] = (genres[genres.length - 1] ?? '') + text;
-          return;
-        }
-      }
+      if (description.text(text)) return;
 
       if (
         !readableBody &&
@@ -707,7 +511,7 @@ export class Fb2Parser implements BookFormatParser {
       }
 
       if (activeTarget === 'noteTitle') {
-        currentNoteTitleParts.push(text);
+        appendHtml(text);
         return;
       }
 
@@ -728,90 +532,23 @@ export class Fb2Parser implements BookFormatParser {
 
     const handleCloseTag = (rawTagName: string) => {
       const name = rawTagName.toLowerCase();
-      tagStack.pop();
 
-      if (name === 'binary' && inBinary) {
-        const { bytes } = decodeBase64Chunk('', binaryCarry, true);
-        if (bytes && bytes.byteLength > 0) {
-          const copy = new Uint8Array(bytes.byteLength);
-          copy.set(bytes);
-          binaryChunks.push(copy.buffer);
-          binaryByteLen += bytes.byteLength;
-        }
-        if (binaryId) {
-          const blobAsset = new Blob(binaryChunks, { type: binaryContentType });
-          assetsBatch.push({
-            pathHash,
-            assetId: binaryId,
-            mimeType: binaryContentType,
-            blob: blobAsset,
-          });
-          pendingAssetsBytes += binaryByteLen;
+      if (name === 'binary' && binary) {
+        const asset = binary.finish(pathHash);
+        binary = undefined;
+        if (asset) {
+          assetsBatch.push(asset);
+          pendingAssetsBytes += asset.blob.size;
           if (assetsBatch.length >= 10 || pendingAssetsBytes >= 4 * 1024 * 1024) {
             flushAssets();
           }
         }
-        inBinary = false;
-        binaryId = '';
-        binaryCarry = '';
-        binaryChunks = [];
-        binaryByteLen = 0;
         return;
       }
 
-      if (inTitleInfo) {
-        if (name === 'title-info') {
-          inTitleInfo = false;
-          return;
-        }
-        if (name === 'book-title') {
-          inBookTitle = false;
-          title = title.trim() || fileName.replace(/\.fb2$/i, '');
-          return;
-        }
-        if (name === 'author' && currentAuthor) {
-          flushCurrentAuthor();
-          currentAuthor = null;
-          authorField = null;
-          return;
-        }
-        if (
-          currentAuthor &&
-          (name === 'first-name' ||
-            name === 'middle-name' ||
-            name === 'last-name' ||
-            name === 'nickname')
-        ) {
-          authorField = null;
-          return;
-        }
-        if (name === 'lang') {
-          inLang = false;
-          const trimmedLang = language?.trim();
-          language = trimmedLang ? normalizeBookLanguage(trimmedLang) : undefined;
-          return;
-        }
-        if (name === 'date') {
-          inDate = false;
-          year = year?.trim();
-          return;
-        }
-        if (name === 'genre') {
-          inGenre = false;
-          if (genres.length > 0) {
-            genres[genres.length - 1] = (genres[genres.length - 1] ?? '').trim();
-          }
-          return;
-        }
-        if (name === 'annotation') {
-          inAnnotation = false;
-          updateActiveTarget();
-          return;
-        }
-        if (name === 'coverpage') {
-          inCoverpage = false;
-          return;
-        }
+      if (description.close(name)) {
+        if (name === 'annotation') updateActiveTarget();
+        return;
       }
 
       if (name === 'body') {
@@ -825,7 +562,7 @@ export class Fb2Parser implements BookFormatParser {
                 emitSectionChapter(frame);
                 tocRoot.push({
                   id: `toc-${tocIdCounter++}`,
-                  title: frame.title || title,
+                  title: frame.title || description.metadata.title,
                   chapterIndex: frame.firstChapterIndex ?? 0,
                   anchorId: frame.id || undefined,
                   children: frame.tocChildren,
@@ -861,31 +598,9 @@ export class Fb2Parser implements BookFormatParser {
         return;
       }
 
-      if (bodyMode === 'notes') {
-        if (name === 'title' && currentNoteInTitle) {
-          currentNoteInTitle = false;
-          updateActiveTarget();
-          return;
-        }
-        if (name === 'section') {
-          if (noteSectionDepth === 1 && currentNoteId) {
-            footnotesBatch.push({
-              pathHash,
-              noteId: currentNoteId,
-              title: currentNoteTitleParts.join('').trim() || undefined,
-              html: currentNoteHtmlParts.join(''),
-            });
-            if (footnotesBatch.length >= 25) {
-              flushFootnotes();
-            }
-            currentNoteId = null;
-            currentNoteTitleParts = [];
-            currentNoteHtmlParts = [];
-          }
-          noteSectionDepth = Math.max(0, noteSectionDepth - 1);
-          updateActiveTarget();
-          return;
-        }
+      if (bodyMode === 'notes' && notes.close(name)) {
+        updateActiveTarget();
+        return;
       }
 
       if (bodyMode === 'main') {
@@ -1018,6 +733,8 @@ export class Fb2Parser implements BookFormatParser {
     flushAssets();
     await pendingWrites.drain();
 
+    const { title, authors, language, year, series, seriesNumber, genres, coverAssetId } =
+      description.metadata;
     const now = Date.now();
     const metadata: BookMetadata = {
       pathHash,
@@ -1031,7 +748,7 @@ export class Fb2Parser implements BookFormatParser {
       series: series || undefined,
       seriesNumber: seriesNumber || undefined,
       genres: genres.filter(Boolean),
-      annotation: annotationParts.join('').trim() || undefined,
+      annotation: description.annotationParts.join('').trim() || undefined,
       coverAssetId,
       chapterCount: chapterIndexCounter,
       totalChars,
