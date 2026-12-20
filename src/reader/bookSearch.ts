@@ -1,4 +1,4 @@
-import { runWorkerSearch } from '@/parsers/parserClient';
+import { runWorkerSearch } from '@/workers/parserQueries';
 import type { SearchBookOptions } from './bookSearchScan';
 
 export { searchChapterRecord, type SearchBookOptions } from './bookSearchScan';

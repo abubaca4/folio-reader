@@ -96,7 +96,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | F12 | F11 | done | parsers/epubParser, epubChapterRequest → epub, reader/bookSearchScan. Split sanitizer, chapter and search paths. Check safe markup, fragments, footnotes, SVG references, one image at a time, cancellation and delayed write races. |
 | F13 | F12 | done | parsers/docxDocument, docxStyles, docxNumbering → docx. Decompose event handlers and rendering. Test strict namespaces, headings, bookmarks, forward links, lists, tables, large cells, embedded images and unsafe targets. |
 | F14 | F13 | done | parsers/docxParser, docxPackage and tests → docx. Adopt template and package helpers. Verify core metadata, strict decoding, DOCTYPE rejection, 32 KiB feeding, actual and declared byte limits, staged link resolution and resource cleanup. |
-| F15 | F14 | pending | parsers/parserClient, ingestService, localImportHelper, bookParseError → import and refresh. Complete extraction and retire transitional adapters. Verify worker, no-worker and dedicated routes, transfer lists, prompts, cancellation, local/cloud history linking and no runtime reverse imports. |
+| F15 | F14 | done | parsers/parserClient, ingestService, localImportHelper, bookParseError → import and refresh. Complete extraction and retire transitional adapters. Verify worker, no-worker and dedicated routes, transfer lists, prompts, cancellation, local/cloud history linking and no runtime reverse imports. |
 | F16 | F15 | pending | parsers remaining tests, index, shared test fixtures and directly matching test callers. Split suites and shared setup below limits. Confirm all 113 scoped findings removed by fresh report, no residual parser findings at new paths, no new debt outside, no dead exports or eagerly loaded handlers. |
 | V01 | F16 | pending | root docs/books.md, docs/reader.md and docs/cloud-sync.md, README.md, docs/quality.md and PROGRESS.md. Verify owning guides already updated per card. Document hierarchy versus composition, dependency and bump examples, migration and rollback, new format checklist including capabilities, lazy worker wiring, precache, fixtures and CI. Check links and remove obsolete instructions. |
 | V02 | V01 | pending | PROGRESS.md and ignored production measurements. Repeat B01 and the full code gates. Compare entry against measured baseline and 300/100 kB raw/gzip budget, cold/warm time and peak memory over repeated same-device trials. Investigate regressions beyond run variation before closing. Verify bounded reads on large TXT, FB2, 275+ MB image EPUB, DOCX and scans, no extra DOC/RTF copy. In Firefox and Chromium at /folio/ test both sizes/locales, installed shell, activate, disconnect, reload and record an offline import, reopen and expected lazy-load trace for each of the eight formats and each supported ZIP member type. Include encrypted PDF, page/anchor recovery, PDF.js data and DjVu WASM. Distinguish service worker precache downloads from module evaluation. Record console/network and cleanup evidence. Reopen affected cards on failure. |
@@ -284,6 +284,14 @@ F13 active → done. Separated DOCX document events, rendering, styles, numberin
 F14 pending → active. Adopt the shared parser lifecycle for DOCX, enforce streaming limits and resolve forward links against staged chapters.
 
 F14 active → done. DOCX adopts shared parser and ZIP helpers with strict decoding, 32 KiB feeds and staged link rewrites. Review verified rollback after eight persisted chapters, image limits and cleanup. 16 DOCX and 725 full tests, quality unchanged 387 known, types, lint, format, audit, links, builds, diff, 11 offline Chromium cases and large DOCX/TXT checks passed. Entry 297.94/85.75 kB. Next F15.
+
+F15 pending → active. Complete import and refresh extraction, retire transitional parser paths and verify worker, fallback and dedicated execution.
+
+F15 active → pending. Review found an incorrect AlReader bridge path and remaining conditional use of the transitional parser method.
+
+F15 pending → active. Verify the bridge bundle independently and require staged parse support across registered formats.
+
+F15 active → done. Split worker transport, prompts, import and refresh. Verified required staged parse and Node AlReader bridge with generated FB2 and EPUB. 80 focused, 728 full tests, quality 384 known, types, audit, lint, format, builds, links, diff, offline Chromium 11 and no-worker 9, encrypted PDF in both browsers, Firefox TXT both locales and sizes passed. Entry 291.91/83.80 kB. Next F16.
 
 ## Completed Work
 

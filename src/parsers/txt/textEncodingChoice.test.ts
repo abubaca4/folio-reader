@@ -15,9 +15,11 @@ import {
 import { computeSampledContentHash } from '@/sync/bookIdentity';
 import { upsertLocalProgressIndexForBook } from '@/sync/localHistory';
 import type { BookMetadata, BookStateRecord } from '@/types/book';
-import { editTextEncoding, ensureLatestParserVersion, translateTextState } from '../parserClient';
+import { editTextEncoding } from '../refresh/reparse';
+import { ensureLatestParserVersion } from '../refresh/cachedBook';
+import { translateTextState } from '../refresh/translateTextState';
 import * as anchors from './textEncodingAnchors';
-import { ingestFromOpfs } from '../ingestService';
+import { ingestFromOpfs } from '../import/ingest';
 import { chooseEncoding } from './textEncodingChoice';
 
 const store = new IndexedDBFallbackFileStore();

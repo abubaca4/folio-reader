@@ -49,5 +49,5 @@ export interface BookFormatParser {
   canParse(fileName: string): boolean;
   ingest(ctx: ParseContext): Promise<BookMetadata>;
   /** Writes derived records to the supplied stage and returns the metadata candidate. */
-  parse?(ctx: ParseContext, signal?: AbortSignal): Promise<BookMetadata>;
+  parse(ctx: ParseContext, signal?: AbortSignal): Promise<BookMetadata>;
 }

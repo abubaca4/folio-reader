@@ -12,8 +12,8 @@ import {
   putPersistedProgressIndex,
 } from '@/storage/db';
 import { parserVersion } from '../core/parserVersion';
-import { ingestFromOpfs } from '../ingestService';
-import { ensureLatestParserVersion } from '../parserClient';
+import { ingestFromOpfs } from '../import/ingest';
+import { ensureLatestParserVersion } from './cachedBook';
 import { TxtParser } from '../txt/txtParser';
 
 const store = new IndexedDBFallbackFileStore();

@@ -16,7 +16,7 @@ import * as chapterLoader from './chapterLoader';
 import { ReaderView, resolveDesktopExitFullscreenCompact } from '@/components/reader/ReaderView';
 import { TocModal } from '@/components/reader/TocModal';
 import { SettingsView } from '@/components/SettingsView';
-import { ingestFromOpfs } from '@/parsers/ingestService';
+import { ingestFromOpfs } from '@/parsers/import/ingest';
 import { clearPdfPasswords, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { getPlatform } from '@/platform';
 import { ConnectionStore, setConnectionStoreForTests } from '@/storage/connectionStore';

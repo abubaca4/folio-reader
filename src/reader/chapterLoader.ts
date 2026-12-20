@@ -1,4 +1,4 @@
-import { runWorkerChapter } from '@/parsers/parserClient';
+import { runWorkerChapter } from '@/workers/parserQueries';
 import { isReadableChapter } from '@/parsers/refresh/chapters';
 import { hasNewerParserOutput } from '@/parsers/refresh/decision';
 import { getAsset, getChapter } from '@/storage/db';

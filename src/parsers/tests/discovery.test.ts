@@ -46,6 +46,7 @@ it('retries failed loads, joins concurrent callers and respects registration dur
     extensions: ['.log'],
     canParse: (name: string) => name.endsWith('.log'),
     ingest: vi.fn(),
+    parse: vi.fn(),
   };
   parserRegistry.register(override);
   expect(await first).toBe(override);

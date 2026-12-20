@@ -10,7 +10,7 @@ import {
   IndexedDBFallbackFileStore,
   listBooks,
 } from '@/storage/db';
-import { importBookStream, importArchiveEntryFromOpfs } from '../parserClient';
+import { importBookStream, importArchiveEntryFromOpfs } from './client';
 import { importStoredSource, releaseUnownedSource } from './localSource';
 
 const store = new IndexedDBFallbackFileStore();

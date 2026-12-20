@@ -3,11 +3,12 @@ import { getBookMetadata, getPersistedProgressIndex } from '@/storage/db';
 import { isSameCachedEdition } from '@/storage/replacement/commit';
 import { findProgressTextEncoding } from '@/sync/bookIdentity';
 import type { BookMetadata } from '@/types/book';
-import { BookParseError } from '../bookParseError';
+import { BookParseError } from '../import/bookParseError';
+import { reparseCachedBook } from './reparse';
 import { inspectChapters } from './chapters';
 import { decideRefresh, hasNewerParserOutput } from './decision';
 
-export interface RefreshOptions {
+interface RefreshOptions {
   repairChapter?: number;
   beforeRefresh?: (book: BookMetadata) => Promise<boolean | void>;
   onAttempt?: (book: BookMetadata) => void;
@@ -26,10 +27,9 @@ async function hasNewTextChoice(book: BookMetadata) {
   return Boolean(choice && choice.textEncodingUpdatedAt > (book.textEncodingUpdatedAt ?? 0));
 }
 
-export async function refreshCachedBook(
+export async function ensureLatestParserVersion(
   caller: BookMetadata,
-  reparse: (book: BookMetadata) => Promise<BookMetadata>,
-  options: RefreshOptions
+  options: RefreshOptions = {}
 ): Promise<BookMetadata> {
   const { pathHash, fileName } = caller;
   let book = await readBook(pathHash, fileName);
@@ -59,7 +59,7 @@ export async function refreshCachedBook(
         const { migrateDjvuV5Outline } = await import('../fixedPage/djvuMigration');
         return migrateDjvuV5Outline(latest);
       }
-      return reparse(latest);
+      return reparseCachedBook(latest, false);
     });
     return readBook(pathHash, fileName);
   } catch (error) {

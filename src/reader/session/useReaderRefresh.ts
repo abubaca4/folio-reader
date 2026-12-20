@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
-import { BookParseError } from '@/parsers/bookParseError';
-import { ensureLatestParserVersion } from '@/parsers/parserClient';
+import { BookParseError } from '@/parsers/import/bookParseError';
+import { ensureLatestParserVersion } from '@/parsers/refresh/cachedBook';
 import { getCloudSyncEngine } from '@/sync/currentEngine';
 import type { BookMetadata } from '@/types/book';
 import { hasEagerChapters } from '../chapterLoader';

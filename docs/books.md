@@ -72,8 +72,17 @@
   prior cached bytes are missing. Cache entries from newer parser versions
   remain protected.
 
-Follow a book from [the parser client](../src/parsers/parserClient.ts) through
-[the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/ingestService.ts).
+Follow a book from [the parser client](../src/parsers/import/client.ts) through
+[the worker](../src/workers/parser.worker.ts) to [ingestion](../src/parsers/import/ingest.ts).
+The [ingest runner](../src/parsers/import/runIngest.ts) calls the same ingestion
+locally when generic workers are unavailable. PDF and DjVu use that local
+route with their own decoder workers. The runner opens TXT and PDF prompt
+channels on the main thread and transfers the TXT port for background ingestion.
+[Worker transport](../src/workers/parserTransport.ts) also serves metadata
+and reader requests through the same worker. Cached reparses use the
+[refresh entry point](../src/parsers/refresh/cachedBook.ts), and the
+[local file flow](../src/parsers/import/localFile.ts) links reading history
+after an import publishes.
 Keep the worker dispatcher small. Load format handlers through the
 [registry](../src/parsers/registry.ts) and archive code on demand. Implementations
 import [contracts](../src/parsers/core/contracts.ts) and the
@@ -89,9 +98,10 @@ Pass format-derived records to the [bounded writer](../src/parsers/core/boundedB
 and await any write it returns before producing more records. The writer
 batches up to eight chapters or 32 notes and writes each asset separately.
 It can flush and read an individual staged chapter for forward links.
-The import coordinator passes cancellation to the staged parse, publishes the
-candidate and reports completion after the replacement commits. Direct parser
-calls still save metadata through the compatibility entry point.
+The import coordinator calls each registered handler's `parse` method with
+cancellation, publishes the candidate and reports completion after the
+replacement commits. Direct calls to a handler's `ingest` method save metadata
+themselves.
 
 [Format descriptors](../src/parsers/core/formats.ts) supply picker suffixes,
 archive eligibility and worker routing before any parser loads. Keep provider

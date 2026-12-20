@@ -7,7 +7,7 @@ import {
   getFolioDB,
   IndexedDBFallbackFileStore,
 } from '@/storage/db';
-import { ingestFromOpfs } from '../../ingestService';
+import { ingestFromOpfs } from '../../import/ingest';
 import type { ParseContext } from '../../registry';
 import { persistedOutput } from '../../tests/output';
 import { WORD_CHAPTER_CHARS } from '../wordBlocks';

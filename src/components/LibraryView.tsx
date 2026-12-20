@@ -18,13 +18,10 @@ import { type DevTestBookItem, LibrarySideDrawer } from '@/components/library/Li
 import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { useI18n } from '@/i18n';
 import type { IngestResult, ParseProgress, ZipBookEntry } from '@/parsers';
-import {
-  linkImportedLocalBook,
-  loadSavedZipCodepage,
-  saveZipCodepage,
-} from '@/parsers/localImportHelper';
-import { BookParseError } from '@/parsers/bookParseError';
-import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/parserClient';
+import { linkImportedLocalBook } from '@/parsers/import/localFile';
+import { loadSavedZipCodepage, saveZipCodepage } from '@/parsers/import/zipCodepage';
+import { BookParseError } from '@/parsers/import/bookParseError';
+import { importArchiveEntryFromOpfs, importBookStream } from '@/parsers/import/client';
 import {
   formatCloudHashRoute,
   navigateTo,

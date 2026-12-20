@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as parserClient from '@/parsers/parserClient';
+import * as parserClient from '@/parsers/import/client';
 import { forgetPdfPassword, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { getPlatform, setPlatformFileStore } from '@/platform';
 import {

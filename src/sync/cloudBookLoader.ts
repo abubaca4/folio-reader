@@ -1,7 +1,7 @@
 import type { ParseProgress } from '@/parsers';
 import { inferBookFormatFromFileName } from '@/parsers/registry';
-import { BookParseError } from '@/parsers/bookParseError';
-import { importBookFromOpfsFile } from '@/parsers/parserClient';
+import { BookParseError } from '@/parsers/import/bookParseError';
+import { importBookFromOpfsFile } from '@/parsers/import/client';
 import { releaseUnownedSource } from '@/parsers/import/localSource';
 import { getPlatform } from '@/platform';
 import {

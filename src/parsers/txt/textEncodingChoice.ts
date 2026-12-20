@@ -6,7 +6,7 @@ import {
   type ProgressTextEncoding,
 } from '@/sync/bookIdentity';
 import type { BookMetadata } from '@/types/book';
-import type { IngestRequest } from '../ingestService';
+import type { IngestRequest } from '../import/ingestRequest';
 
 // Keep the normal sync identity. For large files also verify bytes outside
 // the three samples without copying the entire book into the worker heap.

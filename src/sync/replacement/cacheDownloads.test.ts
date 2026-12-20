@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as parserClient from '@/parsers/parserClient';
+import * as parserClient from '@/parsers/import/client';
 import { getPlatform, setPlatformFileStore } from '@/platform';
 import {
   CacheManager,

@@ -20,8 +20,8 @@ import {
   TocIcon,
 } from '@/components/icons';
 import { getRegisteredLocales, type LanguagePreference, useI18n } from '@/i18n';
-import { BookParseError } from '@/parsers/bookParseError';
-import { translateTextState } from '@/parsers/parserClient';
+import { BookParseError } from '@/parsers/import/bookParseError';
+import { translateTextState } from '@/parsers/refresh/translateTextState';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
 import {

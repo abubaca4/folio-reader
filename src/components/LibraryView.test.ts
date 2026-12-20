@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import * as cloudLoader from '@/sync/cloudBookLoader';
-import * as parserClient from '@/parsers/parserClient';
+import * as parserClient from '@/parsers/import/client';
 import type { IngestResult } from '@/parsers';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getPlatform, setPlatformFileStore } from '@/platform';

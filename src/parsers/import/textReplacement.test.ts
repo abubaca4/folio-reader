@@ -8,7 +8,7 @@ import {
   getBookMetadata,
   putPersistedProgressIndex,
 } from '@/storage/db';
-import { ingestFromOpfs } from '../ingestService';
+import { ingestFromOpfs } from './ingest';
 import { chooseEncoding } from '../txt/textEncodingChoice';
 import { beginLocalReplacement } from './localReplacement';
 

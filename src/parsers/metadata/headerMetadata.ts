@@ -1,6 +1,6 @@
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import { type HeaderInfo, stripStem, type ExtractedCloudBookMetadata } from './catalogMetadata';
-import { runWorkerCatalogHeader } from '../parserClient';
+import { runWorkerCatalogHeader } from './workerQueries';
 
 /** A stream-only FB2 (or a server ignoring Range) needs only its first few pages. */
 function sequentialPages(stream: ReadableStream<Uint8Array>) {

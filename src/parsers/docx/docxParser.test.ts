@@ -9,7 +9,7 @@ import {
   IndexedDBFallbackFileStore,
   putChaptersBatch,
 } from '@/storage/db';
-import { ingestFromOpfs } from '../ingestService';
+import { ingestFromOpfs } from '../import/ingest';
 import { DocxParser, readDocxMetadata } from './docxParser';
 
 vi.mock('@/storage/db', { spy: true });

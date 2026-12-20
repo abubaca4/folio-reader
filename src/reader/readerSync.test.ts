@@ -2,8 +2,8 @@ import 'fake-indexeddb/auto';
 import { h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
 import { ReaderView } from '@/components/reader/ReaderView';
-import { BookParseError } from '@/parsers/bookParseError';
-import * as parserClient from '@/parsers/parserClient';
+import { BookParseError } from '@/parsers/import/bookParseError';
+import * as parserClient from '@/parsers/refresh/translateTextState';
 import { parserVersion } from '@/parsers/core/parserVersion';
 import {
   getBookState,

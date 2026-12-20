@@ -1,5 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, expect, it, vi } from 'vitest';
+import { installParserPrompts } from '../core/prompts';
+import { importBookStream } from '../import/client';
 import { forgetPdfPassword, recallPdfPassword } from '../pdfPassword';
 import { PdfParser } from '../fixedPage/pdfParser';
 import { parserRegistry } from '../registry';
@@ -155,6 +157,32 @@ it('destroys every rejected PDF attempt before retrying or cancelling', async ()
     true,
   ]);
   expect(recallPdfPassword(context.pathHash)).toBeUndefined();
+});
+
+it('opens an encrypted PDF through the dedicated route and relays password retries', async () => {
+  const parserWorker = vi.fn(function () {
+    throw new Error('Generic parser worker should not start for PDF');
+  });
+  vi.stubGlobal('Worker', parserWorker);
+  getDocument.mockImplementation(({ password }) =>
+    password === 'correct'
+      ? loadedPdf()
+      : { destroy, promise: Promise.reject({ name: 'PasswordException', code: password ? 2 : 1 }) }
+  );
+  const pdf = vi.fn().mockResolvedValueOnce('wrong').mockResolvedValueOnce('correct');
+  installParserPrompts({ text: vi.fn(), pdf });
+  const file = new File(['locked'], 'dedicated.pdf');
+  const result = await importBookStream({
+    fileName: file.name,
+    relativePath: 'local/' + file.name,
+    stream: file.stream(),
+  });
+
+  expect(result).toMatchObject({ kind: 'book', metadata: { title: 'Paper', chapterCount: 3 } });
+  expect(parserWorker).not.toHaveBeenCalled();
+  expect(pdf.mock.calls.map(([request]) => request.incorrect)).toEqual([false, true]);
+  expect(destroy).toHaveBeenCalledTimes(3);
+  if (result.kind === 'book') forgetPdfPassword(result.metadata.pathHash);
 });
 
 it.each(['loading', 'prompt', 'metadata'])(

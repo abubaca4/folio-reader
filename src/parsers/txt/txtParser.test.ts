@@ -12,7 +12,7 @@ import {
   IndexedDBFallbackFileStore,
   putBookMetadata,
 } from '@/storage/db';
-import { ingestFromOpfs } from '../ingestService';
+import { ingestFromOpfs } from '../import/ingest';
 import { parserRegistry, type ParseContext } from '../registry';
 import { detectTextEncoding, TEXT_ENCODING_SAMPLE_BYTES } from './textEncoding';
 import { TxtParser } from './txtParser';

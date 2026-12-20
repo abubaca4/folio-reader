@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
-import { loadSavedZipCodepage } from '@/parsers/localImportHelper';
+import { loadSavedZipCodepage } from '@/parsers/import/zipCodepage';
 import { getPlatform } from '@/platform';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import { resolveSoftLimitBytes } from '@/storage/cacheManager';

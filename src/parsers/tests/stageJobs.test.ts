@@ -12,8 +12,8 @@ import {
 } from '@/storage/db';
 import { setPlatformFileStore } from '@/platform';
 import { stageBookReplacement } from '@/sync/bookReplacement';
-import type { WorkerInboundMessage } from '@/workers/parser.worker';
-import { importBookFromOpfsFile } from '../parserClient';
+import type { WorkerInboundMessage } from '@/workers/parserProtocol';
+import { importBookFromOpfsFile } from '../import/client';
 
 const book = {
   fileName: 'old.fb2',

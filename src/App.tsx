@@ -16,12 +16,9 @@ import {
   type LocaleMeta,
   useI18n,
 } from './i18n';
-import {
-  importSingleLocalFile,
-  linkImportedLocalBook,
-  loadSavedZipCodepage,
-} from './parsers/localImportHelper';
-import { importArchiveEntryFromOpfs } from './parsers/parserClient';
+import { importSingleLocalFile, linkImportedLocalBook } from './parsers/import/localFile';
+import { loadSavedZipCodepage } from './parsers/import/zipCodepage';
+import { importArchiveEntryFromOpfs } from './parsers/import/client';
 import type { ZipBookEntry } from './parsers';
 import {
   type AppRoute,

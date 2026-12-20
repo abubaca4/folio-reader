@@ -12,7 +12,7 @@ import {
   putBookMetadata,
 } from '@/storage/db';
 import type { BookMetadata } from '@/types/book';
-import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parser.worker';
+import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parserProtocol';
 import { searchBook } from './bookSearch';
 import { loadBookChapter, prefetchAdjacentChapters } from './chapterLoader';
 import { buildChapterMetrics } from './chapterMetrics';

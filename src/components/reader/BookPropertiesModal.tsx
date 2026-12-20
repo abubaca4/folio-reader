@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { editTextEncoding } from '@/parsers/parserClient';
+import { editTextEncoding } from '@/parsers/refresh/reparse';
 import { forgetPdfPassword, recallPdfPassword } from '@/parsers/pdfPassword';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';

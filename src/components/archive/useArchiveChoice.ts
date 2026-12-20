@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { ImportedArchiveChoice } from '@/parsers/localImportHelper';
+import type { ImportedArchiveChoice } from '@/parsers/import/localFile';
 import { releaseUnownedSource } from '@/parsers/import/localSource';
 import type { OpenCloudBookResult } from '@/sync/cloudBookLoader';
 

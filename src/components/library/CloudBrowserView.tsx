@@ -17,8 +17,8 @@ import {
   WebDavServerIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
-import { BookParseError } from '@/parsers/bookParseError';
-import { loadSavedZipCodepage } from '@/parsers/localImportHelper';
+import { BookParseError } from '@/parsers/import/bookParseError';
+import { loadSavedZipCodepage } from '@/parsers/import/zipCodepage';
 import { formatCloudHashRoute, parseCloudHashRoute } from '@/router/hashRouter';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {

@@ -3,12 +3,13 @@ import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import iconv from 'iconv-lite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { installParserPrompts } from '@/parsers/core/prompts';
 import { IndexedDBFallbackFileStore } from '@/storage/db';
 import type { BookSourceProvider, RangeDownloadOptions } from '@/storage/providers';
-import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parser.worker';
+import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/parserProtocol';
 import { extractCoverBlobFromFile } from './coverExtractor';
 import { extractCloudBookHeaderMetadata } from './headerMetadata';
-import { importBookFromOpfsFile } from '../parserClient';
+import { importBookFromOpfsFile, importBookStream } from '../import/client';
 
 // Exercise the real dispatcher with native structured cloning (including port transfer).
 const requests: WorkerInboundMessage[] = [];
@@ -204,6 +205,38 @@ it('reparses the selected member by inner path using the existing OPFS intake AP
     metadata: { title: 'Two', archiveInnerPath: 'dir/b.fb2' },
   });
   expect(requests).toMatchObject([{ type: 'ingest', payload: { archiveInnerPath: 'dir/b.fb2' } }]);
+});
+
+it.each([true, false])('prompts for TXT encoding with worker available=%s', async (useWorker) => {
+  if (!useWorker) vi.stubGlobal('Worker', undefined);
+  const text = vi.fn(async () => 'windows-1251');
+  installParserPrompts({ text, pdf: vi.fn() });
+  const file = new File(
+    [new Uint8Array(iconv.encode(`Книга ${useWorker}`, 'windows-1251'))],
+    `prompt-${useWorker}.txt`
+  );
+  const result = await importBookStream({
+    fileName: file.name,
+    relativePath: 'local/' + file.name,
+    stream: file.stream(),
+  });
+
+  expect(result).toMatchObject({ kind: 'book', metadata: { textEncoding: 'windows-1251' } });
+  expect(text).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      fileName: file.name,
+      sample: new Uint8Array(await file.arrayBuffer()),
+    }),
+    undefined
+  );
+  if (useWorker) {
+    // WorkerPort uses native structuredClone with the provided transfer list.
+    expect(requests).toMatchObject([
+      { type: 'ingest', payload: { encodingPort: expect.anything() } },
+    ]);
+  } else {
+    expect(requests).toEqual([]);
+  }
 });
 
 it.each([206, 200])(

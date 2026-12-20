@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Fb2Parser } from '@/parsers/fb2/fb2Parser';
 import { parserVersion } from '@/parsers/core/parserVersion';
-import { ensureLatestParserVersion } from '@/parsers/parserClient';
+import { ensureLatestParserVersion } from '@/parsers/refresh/cachedBook';
 import { setPlatformFileStore } from '@/platform';
 import { clearFolioDBDataForTests, getBookMetadata, putBookMetadata } from '@/storage/db';
 import { CloudSyncEngine } from '../syncEngine';

@@ -5,7 +5,7 @@ import { commitBookReplacement, guardDjvuReplacement } from '@/storage/replaceme
 import { findProgressTextEncoding } from '@/sync/bookIdentity';
 import type { BookMetadata } from '@/types/book';
 import { forgetPdfPassword, recallPdfPassword, rememberPdfPassword } from '../pdfPassword';
-import type { IngestRequest } from '../ingestService';
+import type { IngestRequest } from './ingestRequest';
 
 function preserveSource(metadata: BookMetadata, existing: BookMetadata) {
   return {

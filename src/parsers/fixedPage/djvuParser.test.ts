@@ -16,7 +16,7 @@ import type { DjvuOutlineResult, DjvuRequest, DjvuResponse } from '@/workers/djv
 import { remoteFixture } from '@/sync/replacement/cloudFixture';
 import { DjvuParser } from './djvuParser';
 import { openDjvu } from './djvuSource';
-import { ensureLatestParserVersion } from '../parserClient';
+import { ensureLatestParserVersion } from '../refresh/cachedBook';
 
 const store = new IndexedDBFallbackFileStore();
 

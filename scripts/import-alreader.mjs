@@ -14,7 +14,7 @@
  */
 
 import 'fake-indexeddb/auto';
-import * as esbuild from 'esbuild';
+import { build } from 'esbuild';
 import { BlobReader, configure as configureZip, ZipReader } from '@zip.js/zip.js';
 import { Window } from 'happy-dom';
 import crypto from 'node:crypto';
@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
+import { buildFolioBridge } from './alreader-bridge.mjs';
 import zlib from 'node:zlib';
 
 const SUPPORTED_BOOK_EXTENSIONS = ['.fb2.zip', '.fb2', '.epub', '.zip'];
@@ -141,38 +141,6 @@ function formatIsoLocal(ms) {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-async function buildFolioBridge(tempDir) {
-  const outFile = path.join(tempDir, 'folio-bridge.mjs');
-  await esbuild.build({
-    stdin: {
-      contents: `
-        export { ingestFromOpfs } from './src/parsers/ingestService';
-        export { scanEpubChaptersForSearch } from './src/parsers/epub/search';
-        export {
-          getBookChapters,
-          getBookFootnotes,
-          clearFolioDBDataForTests,
-        } from './src/storage/db';
-        export { setPlatformFileStore } from './src/platform';
-        export { computeSampledContentHash, normalizeFileName, normalizePathSuffix } from './src/sync/bookIdentity';
-        export { formatSourceUri } from './src/storage/providers';
-      `,
-      resolveDir: process.cwd(),
-      loader: 'ts',
-    },
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    outfile: outFile,
-    alias: {
-      '@': path.resolve('src'),
-    },
-    packages: 'bundle',
-    logLevel: 'silent',
-  });
-  return import(pathToFileURL(outFile).href);
 }
 
 function createDiskBackedFileStore() {
@@ -1012,7 +980,7 @@ async function main() {
 
   try {
     const [bridge, syncScan, diskIndex, rlistScan] = await Promise.all([
-      buildFolioBridge(tempDir),
+      buildFolioBridge(build, tempDir),
       Promise.resolve(readAlReaderSyncFiles(args.alreaderDir)),
       indexBooksDirectory(args.booksDir),
       Promise.resolve(readAlReaderHistoryDb(args.alreaderDir, args.alreaderDb)),

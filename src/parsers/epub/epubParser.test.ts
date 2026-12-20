@@ -11,7 +11,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { parserVersion } from '../core/parserVersion';
 import { readEntryText } from '../packages/epubEntries';
 import { readZipEntryBlob } from '../packages/zipReader';
-import { importBookStream } from '../parserClient';
+import { importBookStream } from '../import/client';
 import { loadEpubChapter } from './chapter';
 import { EpubParser } from './epubParser';
 import { scanEpubChaptersForSearch } from './search';

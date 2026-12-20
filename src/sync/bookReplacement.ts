@@ -1,6 +1,6 @@
 import type { LocalFileStore } from '@/platform/types';
-import { importBookFromOpfsFile } from '@/parsers/parserClient';
-import { BookParseError } from '@/parsers/bookParseError';
+import { importBookFromOpfsFile } from '@/parsers/import/client';
+import { BookParseError } from '@/parsers/import/bookParseError';
 import { hasNewerParserOutput } from '@/parsers/refresh/decision';
 import { pdfPasswordErrorCode } from '@/parsers/fixedPage/pdfPasswordError';
 import { forgetPdfPassword, movePdfPassword, recallPdfPassword } from '@/parsers/pdfPassword';

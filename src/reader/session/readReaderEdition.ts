@@ -1,5 +1,5 @@
-import { BookParseError } from '@/parsers/bookParseError';
-import { translateTextState } from '@/parsers/parserClient';
+import { BookParseError } from '@/parsers/import/bookParseError';
+import { translateTextState } from '@/parsers/refresh/translateTextState';
 import { getBookChapters, getBookMetadata } from '@/storage/db';
 import { isSameCachedEdition } from '@/storage/replacement/commit';
 import { readCachedEdition } from '@/sync/replacement/openedEdition';
