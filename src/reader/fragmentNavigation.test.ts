@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
 import { ReaderView } from '@/components/reader/ReaderView';
-import { sanitizeEpubXhtml } from '@/parsers/epubParser';
+import { sanitizeEpubXhtml } from '@/parsers/epub/sanitizeXhtml';
 import { parserVersion } from '@/parsers/core/parserVersion';
 import {
   loadReaderSettings,

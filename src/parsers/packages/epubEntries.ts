@@ -34,6 +34,6 @@ export function withEpubEntries<T>(
   return withZipReader(blob, async (reader) => read(createEntryLookup(await reader.getEntries())));
 }
 
-export function readEntryText(entry: FileEntry): Promise<string> {
-  return entry.getData(new TextWriter());
+export function readEntryText(entry: FileEntry, signal?: AbortSignal): Promise<string> {
+  return entry.getData(new TextWriter(), { signal });
 }

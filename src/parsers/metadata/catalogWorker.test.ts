@@ -9,7 +9,6 @@ import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/pars
 import { extractCoverBlobFromFile } from './coverExtractor';
 import { extractCloudBookHeaderMetadata } from './headerMetadata';
 import { importBookFromOpfsFile } from '../parserClient';
-import { sanitizeEpubXhtml } from '../epubParser';
 
 // Exercise the real dispatcher with native structured cloning (including port transfer).
 const requests: WorkerInboundMessage[] = [];
@@ -292,16 +291,4 @@ it('closes a stream-only FB2 after its first header page and propagates abort wi
     )
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(provider.downloadFileStream).toHaveBeenCalledTimes(1);
-});
-
-it('keeps escaped fragment targets on links, legacy named anchors, images and SVG image references', () => {
-  const { html } = sanitizeEpubXhtml(
-    '<body><a id="extern" href="https://example.com">ext</a><a id="ref" href="#fn1">note</a><a name="old"/><a name="alias" id="new" href="#internal"/><img id="fig&amp;1" src="fig.png"/><image xml:id="svgFig" href="fig.png"/></body>',
-    'part.xhtml',
-    'id'
-  );
-  for (const id of ['extern', 'ref', 'old', 'alias', 'new', 'fig&amp;1', 'svgFig'])
-    expect(html).toContain(`id="${id}"`);
-  expect(html).toContain('data-footnote="fn1"');
-  expect(html).not.toContain('href="#internal"');
 });

@@ -30,6 +30,10 @@ export async function withZipReader<T>(
   }
 }
 
-export function readZipEntryBlob(entry: FileEntry, mimeType?: string): Promise<Blob> {
-  return entry.getData(new BlobWriter(mimeType));
+export function readZipEntryBlob(
+  entry: FileEntry,
+  mimeType?: string,
+  signal?: AbortSignal
+): Promise<Blob> {
+  return entry.getData(new BlobWriter(mimeType), { signal });
 }

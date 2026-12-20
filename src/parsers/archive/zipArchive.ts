@@ -167,13 +167,19 @@ export async function inspectZipArchive(
   });
 }
 
-export async function extractZipEntryBlob(blob: Blob, entryIndex: number): Promise<Blob> {
+export async function extractZipEntryBlob(
+  blob: Blob,
+  entryIndex: number,
+  signal?: AbortSignal
+): Promise<Blob> {
+  signal?.throwIfAborted();
   return withZipReader(blob, async (reader) => {
     const entries = await reader.getEntries();
+    signal?.throwIfAborted();
     const target = entries[entryIndex];
     if (!target || target.directory || !target.getData) {
       throw new Error(`Archive entry at index ${entryIndex} is missing or is a directory`);
     }
-    return await readZipEntryBlob(target);
+    return await readZipEntryBlob(target, undefined, signal);
   });
 }

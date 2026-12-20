@@ -62,6 +62,33 @@ function lowercaseOffsets(text: string, foldedLength: number): Uint32Array | und
   return offsets;
 }
 
+async function scanEpub(
+  options: SearchBookOptions,
+  lowerQuery: string,
+  startIndex: number,
+  maxResults: number,
+  fileStore?: LocalFileStore
+): Promise<SearchMatch[]> {
+  const { book, metrics, onProgress, signal } = options;
+  const { scanEpubChaptersForSearch } = await import('@/parsers/epub/search');
+  const results: SearchMatch[] = [];
+  let scanned = 0;
+  await scanEpubChaptersForSearch(
+    book,
+    startIndex,
+    (chapter) => {
+      results.push(
+        ...searchChapterRecord(chapter, lowerQuery, metrics, maxResults - results.length)
+      );
+      onProgress?.(++scanned, book.chapterCount);
+      return results.length < maxResults;
+    },
+    signal,
+    fileStore
+  );
+  return results;
+}
+
 export function searchChapterRecord(
   chapter: ChapterRecord,
   lowerQuery: string,
@@ -172,33 +199,12 @@ export async function scanBook(
   const total = Math.max(1, book.chapterCount);
   const startIdx = fromBeginning ? 0 : Math.max(0, Math.min(total - 1, currentChapterIndex));
 
+  if (book.format === 'epub') {
+    return scanEpub(options, lowerQuery, startIdx, maxResults, fileStore);
+  }
+
   const results: SearchMatch[] = [];
   let scanned = 0;
-
-  if (book.format === 'epub') {
-    const { scanEpubChaptersForSearch } = await import('@/parsers/epubParser');
-    await scanEpubChaptersForSearch(
-      book,
-      startIdx,
-      (chapter) => {
-        if (signal?.aborted) return false;
-        const found = searchChapterRecord(
-          chapter,
-          lowerQuery,
-          metrics,
-          maxResults - results.length
-        );
-        results.push(...found);
-        scanned += 1;
-        onProgress?.(scanned, total);
-        if (results.length >= maxResults) return false;
-        return true;
-      },
-      signal,
-      fileStore
-    );
-    return results;
-  }
 
   for (let step = 0; step < total; step++) {
     if (signal?.aborted) break;

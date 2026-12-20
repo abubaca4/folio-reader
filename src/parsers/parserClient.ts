@@ -12,7 +12,7 @@ import type { ParserJobs, ParserRequest, WorkerOutboundMessage } from '@/workers
 import { recallPdfPassword } from './pdfPassword';
 import { serveHeaderPages, type HeaderPageReader } from './metadata/catalogHeaderPort';
 import type { HeaderInfo } from './metadata/catalogMetadata';
-import { epubChapterRequest } from './epubChapterRequest';
+import { epubChapterRequest } from './epub/chapterRequest';
 import type { IngestResult, ParseProgress } from './registry';
 import { refreshCachedBook, type RefreshOptions } from './refresh/cachedBook';
 
@@ -174,7 +174,9 @@ async function runWorkerIngest(
 export function runWorkerChapter(book: BookMetadata, chapterIndex: number) {
   const worker = getParserWorker();
   if (worker) return dispatch(worker, 'chapter', epubChapterRequest(book, chapterIndex));
-  return import('./epubParser').then(({ loadEpubChapter }) => loadEpubChapter(book, chapterIndex));
+  return import('./epub/chapter').then(({ loadEpubChapter }) =>
+    loadEpubChapter(book, chapterIndex)
+  );
 }
 
 export function translateTextState(

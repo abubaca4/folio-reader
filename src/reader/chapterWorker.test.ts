@@ -189,7 +189,7 @@ it.each(['upgrade', 'repair', 'eviction'])(
   'rejects delayed EPUB images and chapters after %s',
   async (change) => {
     await installArchive();
-    const { loadEpubChapter } = await import('@/parsers/epubParser');
+    const { loadEpubChapter } = await import('@/parsers/epub/chapter');
     const read = store.getFile.bind(store);
     const late = vi.spyOn(store, 'getFile').mockImplementationOnce(async (key) => {
       const blob = await read(key);

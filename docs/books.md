@@ -170,9 +170,11 @@ code pages and filters common sidecar files.
   Reject new imports and replacements with no usable linear spine entries
   before reading navigation or the cover. A rejected replacement preserves the
   previous readable edition.
-  Defer body XHTML and images. On a chapter cache
-  miss, extract and sanitize that chapter and its referenced images in the
-  worker. [The chapter loader](../src/reader/chapterLoader.ts) shares in-flight
+  Defer body XHTML and images. On a chapter cache miss, the
+  [deferred reader](../src/parsers/epub/chapter.ts) inflates the chapter and uses
+  the [XHTML sanitizer](../src/parsers/epub/sanitizeXhtml.ts) to preserve safe
+  HTML, block markers and fragments while collecting notes and image references.
+  [The chapter loader](../src/reader/chapterLoader.ts) shares in-flight
   work per edition and chapter. Prefetch one neighbor at a time and replace the
   queued target on rapid navigation. Each [deferred write](../src/storage/replacement/deferred.ts)
   verifies the edition in its transaction. Store images individually and commit

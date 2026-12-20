@@ -22,7 +22,7 @@ import { getPlatform } from '@/platform';
 import type { ReadingAnchor, TocItem } from '@/types/book';
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { computePathHash, normalizeRelativePath } from '@/utils/pathHash';
-import { loadEpubChapter } from './epubParser';
+import { loadEpubChapter } from './epub/chapter';
 import { ingestFromOpfs } from './ingestService';
 import { ensureLatestParserVersion } from './parserClient';
 import { parserVersion } from './core/parserVersion';

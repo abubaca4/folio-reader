@@ -149,7 +149,7 @@ async function buildFolioBridge(tempDir) {
     stdin: {
       contents: `
         export { ingestFromOpfs } from './src/parsers/ingestService';
-        export { scanEpubChaptersForSearch } from './src/parsers/epubParser';
+        export { scanEpubChaptersForSearch } from './src/parsers/epub/search';
         export {
           getBookChapters,
           getBookFootnotes,

@@ -119,7 +119,11 @@ intact and the link still opens correctly.
   Keep EPUB fragment IDs during sanitization. Resolve the decoded fragment
   after the destination renders in all modes. Fall back to the chapter start.
 - Search from the current position or book start. Keep snippets and previous
-  and next matches. Support jumping by percentage, virtual page or slider.
+  and next matches. [EPUB search](../src/parsers/epub/search.ts) reads one
+  chapter at a time, using cached HTML when available. It shares the chapter
+  sanitizer for cold XHTML, skips image extraction and cache writes, and
+  passes cancellation to active XHTML reads and outer ZIP member extraction.
+  Support jumping by percentage, virtual page or slider.
   In the desktop layout, drag the progress bar with a mouse or touchpad to
   preview a percentage. Release to jump once or press Escape to cancel.
   Clicking, tapping or activating the bar from the keyboard opens the jump

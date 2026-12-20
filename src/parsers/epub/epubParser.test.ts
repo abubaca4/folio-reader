@@ -6,14 +6,15 @@ import {
   getBookMetadata,
   IndexedDBFallbackFileStore,
 } from '@/storage/db';
-import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
+import { BlobReader, BlobWriter, TextReader, ZipReader, ZipWriter } from '@zip.js/zip.js';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { parserVersion } from '../core/parserVersion';
-import { loadEpubChapter } from '../epubParser';
 import { readEntryText } from '../packages/epubEntries';
 import { readZipEntryBlob } from '../packages/zipReader';
 import { importBookStream } from '../parserClient';
+import { loadEpubChapter } from './chapter';
 import { EpubParser } from './epubParser';
+import { scanEpubChaptersForSearch } from './search';
 
 vi.mock('../packages/epubEntries', { spy: true });
 vi.mock('../packages/zipReader', { spy: true });
@@ -66,10 +67,12 @@ async function fixture(fileName: string, navXml = nav, ncxXml = ncx, opfXml = op
     'OPS/book.opf': opfXml,
     'OPS/nav.xhtml': navXml,
     'OPS/toc.ncx': ncxXml,
-    'OPS/Text/first.xhtml': '<html><body><p>Short chapter</p></body></html>',
+    'OPS/Text/first.xhtml':
+      '<html><body><p>Short chapter</p><img src="../Body.png"/><img src="../Second.png"/></body></html>',
     'OPS/Text/second%20chapter.xhtml': 'x'.repeat(1600),
     'OPS/Cover.png': 'cover',
     'OPS/Body.png': 'body image',
+    'OPS/Second.png': 'second body image',
   };
   for (const [path, data] of Object.entries(entries)) {
     if (data) await zip.add(path, new TextReader(data));
@@ -153,6 +156,92 @@ it('falls back to nested NCX entries when NAV has no TOC links', async () => {
     'OPS/toc.ncx',
   ]);
   expect(await getBookMetadata(ctx.pathHash)).toEqual(book);
+});
+
+it('publishes the first image before inflating the next and then caches the chapter', async () => {
+  const ctx = await fixture('chapter-images.epub');
+  const fileStore = new IndexedDBFallbackFileStore();
+  await fileStore.writeFromStream(ctx.pathHash, ctx.blob.stream());
+  const book = await new EpubParser().ingest({ ...ctx, opfsKey: ctx.pathHash });
+  vi.clearAllMocks();
+  const { readZipEntryBlob: readImage } =
+    await vi.importActual<typeof import('../packages/zipReader')>('../packages/zipReader');
+  vi.mocked(readZipEntryBlob)
+    .mockImplementationOnce(readImage)
+    .mockImplementationOnce(async (entry, mime) => {
+      expect(await getAsset(book.pathHash, 'OPS/Body.png')).toBeDefined();
+      expect(await getBookChapters(book.pathHash)).toEqual([]);
+      return readImage(entry, mime);
+    });
+
+  const chapter = await loadEpubChapter(book, 0, fileStore);
+  expect(textReads()).toEqual(['OPS/Text/first.xhtml']);
+  expect(vi.mocked(readZipEntryBlob).mock.calls.map(([entry]) => entry.filename)).toEqual([
+    'OPS/Body.png',
+    'OPS/Second.png',
+  ]);
+  expect(await getAsset(book.pathHash, 'OPS/Second.png')).toBeDefined();
+  expect(await getBookChapters(book.pathHash)).toEqual([chapter]);
+});
+
+it('passes cancellation to the XHTML reader and stops the scan without publishing', async () => {
+  const ctx = await fixture('cancel-search.epub');
+  const fileStore = new IndexedDBFallbackFileStore();
+  await fileStore.writeFromStream(ctx.pathHash, ctx.blob.stream());
+  const book = await new EpubParser().ingest({ ...ctx, opfsKey: ctx.pathHash });
+  vi.clearAllMocks();
+  const controller = new AbortController();
+  vi.mocked(readEntryText).mockImplementationOnce(async (_entry, signal) => {
+    expect(signal).toBe(controller.signal);
+    controller.abort();
+    signal?.throwIfAborted();
+    return '<body><p>Unwanted result</p></body>';
+  });
+  const onChapter = vi.fn();
+
+  await scanEpubChaptersForSearch(book, 0, onChapter, controller.signal, fileStore);
+  expect(textReads()).toEqual(['OPS/Text/first.xhtml']);
+  expect(onChapter).not.toHaveBeenCalled();
+  expect(readZipEntryBlob).not.toHaveBeenCalled();
+  expect(await getBookChapters(book.pathHash)).toEqual([]);
+});
+
+it('cancels extraction of a ZIP-wrapped EPUB and closes the outer readers', async () => {
+  const ctx = await fixture('wrapped-search.epub');
+  const archiveInnerPath = 'books/member.epub';
+  const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+  await zip.add(archiveInnerPath, new BlobReader(ctx.blob));
+  const fileStore = new IndexedDBFallbackFileStore();
+  await fileStore.writeFromStream(ctx.pathHash, (await zip.close()).stream());
+  const book = await new EpubParser().ingest({ ...ctx, opfsKey: ctx.pathHash, archiveInnerPath });
+  vi.clearAllMocks();
+
+  const controller = new AbortController();
+  const close = vi.spyOn(ZipReader.prototype, 'close');
+  const onChapter = vi.fn();
+  const onExtract = vi.fn();
+  const { readZipEntryBlob: readBlob } =
+    await vi.importActual<typeof import('../packages/zipReader')>('../packages/zipReader');
+  vi.mocked(readZipEntryBlob).mockImplementationOnce((entry, mime, signal) => {
+    const getData = entry.getData.bind(entry);
+    vi.spyOn(entry, 'getData').mockImplementationOnce((writer, options) => {
+      onExtract(entry.filename, options?.signal);
+      controller.abort();
+      return getData(writer, options);
+    });
+    return readBlob(entry, mime, signal);
+  });
+
+  try {
+    await scanEpubChaptersForSearch(book, 0, onChapter, controller.signal, fileStore);
+    expect(onExtract).toHaveBeenCalledExactlyOnceWith(archiveInnerPath, controller.signal);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(textReads()).toEqual([]);
+    expect(onChapter).not.toHaveBeenCalled();
+    expect(await getBookChapters(book.pathHash)).toEqual([]);
+  } finally {
+    close.mockRestore();
+  }
 });
 
 it('falls back to the linear spine when navigation entries are missing', async () => {

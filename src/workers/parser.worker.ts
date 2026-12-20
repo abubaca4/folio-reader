@@ -1,6 +1,6 @@
 import { headerPagesFromPort } from '@/parsers/metadata/catalogHeaderPort';
 import type { ExtractedCloudBookMetadata, HeaderInfo } from '@/parsers/metadata/catalogMetadata';
-import type { EpubChapterRequest } from '@/parsers/epubChapterRequest';
+import type { EpubChapterRequest } from '@/parsers/epub/chapterRequest';
 import type { IngestRequest } from '@/parsers/ingestService';
 import type { IngestResult, ParseProgress } from '@/parsers/registry';
 import type { SearchBookOptions } from '@/reader/bookSearchScan';
@@ -81,7 +81,7 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
         return;
       }
       case 'chapter': {
-        const { readEpubChapter } = await import('@/parsers/epubParser');
+        const { readEpubChapter } = await import('@/parsers/epub/chapter');
         const result = await readEpubChapter(job.payload, workerFileStore);
         send({ id, type: 'result', result });
         return;
