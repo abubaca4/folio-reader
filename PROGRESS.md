@@ -99,7 +99,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | F15 | F14 | done | parsers/parserClient, ingestService, localImportHelper, bookParseError → import and refresh. Complete extraction and retire transitional adapters. Verify worker, no-worker and dedicated routes, transfer lists, prompts, cancellation, local/cloud history linking and no runtime reverse imports. |
 | F16 | F15 | done | parsers remaining tests, index, shared test fixtures and directly matching test callers. Split suites and shared setup below limits. Confirm all 113 scoped findings removed by fresh report, no residual parser findings at new paths, no new debt outside, no dead exports or eagerly loaded handlers. |
 | V01 | F16 | done | root docs/books.md, docs/reader.md and docs/cloud-sync.md, README.md, docs/quality.md and PROGRESS.md. Verify owning guides already updated per card. Document hierarchy versus composition, dependency and bump examples, migration and rollback, new format checklist including capabilities, lazy worker wiring, precache, fixtures and CI. Check links and remove obsolete instructions. |
-| V02 | V01 | pending | PROGRESS.md and ignored production measurements. Repeat B01 and the full code gates. Compare entry against measured baseline and 300/100 kB raw/gzip budget, cold/warm time and peak memory over repeated same-device trials. Investigate regressions beyond run variation before closing. Verify bounded reads on large TXT, FB2, 275+ MB image EPUB, DOCX and scans, no extra DOC/RTF copy. In Firefox and Chromium at /folio/ test both sizes/locales, installed shell, activate, disconnect, reload and record an offline import, reopen and expected lazy-load trace for each of the eight formats and each supported ZIP member type. Include encrypted PDF, page/anchor recovery, PDF.js data and DjVu WASM. Distinguish service worker precache downloads from module evaluation. Record console/network and cleanup evidence. Reopen affected cards on failure. |
+| V02 | V01 | done | PROGRESS.md and ignored production measurements. Repeat B01 and the full code gates. Compare entry against measured baseline and 300/100 kB raw/gzip budget, cold/warm time and peak memory over repeated same-device trials. Investigate regressions beyond run variation before closing. Verify bounded reads on large TXT, FB2, 275+ MB image EPUB, DOCX and scans, no extra DOC/RTF copy. In Firefox and Chromium at /folio/ test both sizes/locales, installed shell, activate, disconnect, reload and record an offline import, reopen and expected lazy-load trace for each of the eight formats and each supported ZIP member type. Include encrypted PDF, page/anchor recovery, PDF.js data and DjVu WASM. Distinguish service worker precache downloads from module evaluation. Record console/network and cleanup evidence. Reopen affected cards on failure. |
 
 #### Transition log
 
@@ -304,6 +304,40 @@ V01 active → pending. Review identified overly broad rollback and reader wait 
 V01 pending → active. Qualify downgrade protection, uncached EPUB chapters and pending refresh behavior.
 
 V01 active → done. Verified hierarchy, composition, counter examples, migration, rollback and extension checklist across five guides. Independent review confirmed corrected refresh timing and downgrade protection. Relative links, heading anchors and diff passed. Next V02.
+
+V02 pending → active. Repeat the production offline matrix, benchmarks, large file probes and full gates.
+
+#### V02 production evidence
+
+- Watchdog 732/732 passed with four workers. Quality 376 known, seven advisories, zero new, worse or baseline errors. Lint, formatting, types, audit (zero vulnerabilities), both builds and diff passed. Entry 291.91/83.80 kB raw/gzip against B01 286.12/81.62 and limits 300/100. Precache 292 entries, previously 263.
+- Installed the service worker and verified manifest and cached shell under /folio/ in fresh browser contexts. Disconnected after activation and reloaded under worker control. Firefox and Chromium each passed 44 import and reopen cases across en-US and ru-RU at 390 × 844 and 1280 × 800. The first run ended during Chromium after Firefox finished. Repeated all Chromium cases separately. Ignored logs in test-results/v02matrix-full.log (Firefox) and v02matrix-chromium.log. This covers browser installation of the shell only. Native OS installation and physical Android remain untested.
+- Precache includes lazy chunks. Offline library traces showed no format parser or worker startup. Worker resource timings, page responses and rendered content confirmed FB2, EPUB, TXT, DOCX, DOC and RTF each used the shared worker with only the selected format handler. ZIP FB2, EPUB and TXT also loaded the archive handler. All nine cached reopens avoided the parser worker. PDF and DjVu used their respective dedicated workers again on reopen. DjVu loaded its WASM. Verified offline bytes against build hashes for DjVu WASM and representatives of PDF.js CMaps, fonts, ICC and WASM via explicit fetches. The PDF sample did not need all those assets for rendering.
+- No application request failures or console errors. Firefox logged eight PDF microtask ordering warnings and 40 blocked service worker update checks. No offline application fetch reached the server. Both browsers recovered page 2 of an encrypted PDF after cancellation, two wrong passwords and a successful entry. Passwords stayed out of book metadata. Both recovered FB2 chapter 300. Initial navigation probes timed out. The PDF probe reloaded before persistence. Both repeats explicitly awaited the saved IndexedDB anchor. Chromium used 9,136,024 bytes of FB2, Firefox 454,024.
+- Chromium fixed-page source probes used generated scans. A 48-page 113,267,506-byte PDF read 6,312,754 bytes on open and 10,769,202 total through rendering first and last pages. A 125,829,478-byte bundled DjVu with blank pages and skipped padding read 197,342 bytes including outline, first and last page and OCR. Neither decoder read the whole source. An optional Firefox scan probe exited before navigation. DOC and RTF still buffer input once. The legacy Word builder and parser tests check buffer identity and read counts.
+
+- The Chromium probe in test-results/v02scan-text.cjs observed file streams into OPFS in chunks up to 2 MiB and no whole-source array buffers. TXT streamed 11,216,011 bytes into 276 chapters. FB2 used 64 KiB decoder inputs. DOCX streamed 11,144,157 bytes of XML in 341 decoder inputs up to 32 KiB for 267 chapters. TXT and DOCX retained the final marker. The generated 302,190,382-byte EPUB without navigation used 91,925 bytes of parser reads at import and another 6,450,626 for two chapters and two images. Offline reopen confirmed two of 96 chapters materialized and a decoded 1024-pixel image.
+
+#### V02 paired performance
+
+Rebuilt B01 at e57ccf6 in an ignored directory with the current dependency installation. The two changed dev dependencies were shared. An initial timing server served .mjs with the wrong MIME type, invalidating its PDF runs. Replaced that series with six pairs per case, alternating build order per format in Chromium 159 on the same computer. All 132 offline trials passed. See local test-results/v02bench-module.cjs and v02bench-final.jsonl. Each column gives B01 → current medians. Cold is selection to first block or canvas and warm is reload to the same target. Wall timings include Playwright polling. DOM marks measure file input change or navigation start to insertion, before final paint. Heap is sampled peak page JS in MiB at 10 ms intervals, excluding workers and native memory.
+
+| Case | Cold wall ms | Warm wall ms | Cold DOM ms | Warm DOM ms | Cold heap | Warm heap |
+| --- | --- | --- | --- | --- | --- | --- |
+| FB2 | 132 → 179 | 95 → 95 | 80 → 80 | 53 → 47 | 6.7 → 6.9 | 8.6 → 9.0 |
+| EPUB | 179 → 180 | 95 → 96 | 83 → 104 | 48 → 48 | 6.8 → 6.9 | 8.7 → 8.8 |
+| TXT | 189 → 189 | 95 → 94 | 180 → 180 | 52 → 53 | 6.9 → 7.0 | 8.7 → 8.9 |
+| DOCX | 180 → 181 | 95 → 95 | 80 → 96 | 47 → 46 | 6.7 → 6.9 | 8.8 → 9.0 |
+| DOC | 179 → 179 | 95 → 96 | 80 → 81 | 53 → 48 | 7.1 → 7.2 | 8.7 → 9.0 |
+| RTF | 180 → 179 | 93 → 93 | 80 → 81 | 48 → 48 | 6.7 → 6.8 | 8.9 → 9.1 |
+| PDF | 282 → 282 | 196 → 198 | 225 → 242 | 127 → 141 | 8.3 → 8.4 | 11.7 → 11.8 |
+| DjVu | 182 → 180 | 146 → 98 | 114 → 113 | 90 → 82 | 6.8 → 7.1 | 8.8 → 9.0 |
+| ZIP FB2 | 179 → 180 | 93 → 95 | 80 → 97 | 47 → 47 | 6.8 → 6.9 | 8.6 → 8.8 |
+| ZIP EPUB | 182 → 181 | 95 → 95 | 104 → 105 | 46 → 54 | 6.9 → 7.0 | 8.7 → 8.8 |
+| ZIP TXT | 188 → 159 | 95 → 95 | 180 → 147 | 53 → 52 | 6.9 → 7.1 | 8.7 → 8.9 |
+
+The FB2 wall jump disappears at DOM insertion. EPUB and DOCX have repeatable cold overhead on tiny files in both series. EPUB worker traces show 15 resources versus eight. The chapter request now loads its own four resources late, after staged import. DOCX loads nine versus six, with last response at 9–11 ms versus 8–9 ms. ZIP FB2 loads ten versus seven. PDF and ZIP FB2 also had cold shifts of about 17 ms with some faster pairs. PDF now loads separate session and abstract parser modules. PDF warm ranges overlap (125–157 versus 129–157 ms). Extra requests alone do not explain all timing differences. Retain lazy separation and guarded publication with these measured costs. Page heap medians increased by at most 0.4 MiB. These synthetic timings do not predict low-end device latency.
+
+V02 active → done. Independent review reproduced all benchmark medians and verified the 88 reopen traces. Browser launchers reported shutdown, probe ports 4186–4189, 4191, 4192 and 4194 had no listeners, and the temporary build junction was removed. Fresh report confirms zero scoped findings. GitHub master d08076b is an ancestor of local HEAD. All 40 parser cards are done. No release or push. Physical Android and authorized provider field checks remain separate.
 
 ## Completed Work
 
