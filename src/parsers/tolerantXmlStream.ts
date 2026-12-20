@@ -30,9 +30,9 @@ const AUTO_CLOSE_P_BOUNDARIES = new Set([
 ]);
 
 interface TolerantXmlHandlers {
-  onOpenTag: (name: string, attrs: Record<string, string>) => void;
+  onOpenTag: (name: string, attrs: Record<string, string>) => void | Promise<void>;
   onText: (text: string) => void;
-  onCloseTag: (name: string) => void;
+  onCloseTag: (name: string) => void | Promise<void>;
 }
 
 interface TolerantXmlOptions {
@@ -54,48 +54,51 @@ export class TolerantXmlStreamParser {
     });
   }
 
-  write(chunk: string): void {
-    this.tokenizer.write(chunk);
+  write(chunk: string): void | Promise<void> {
+    return this.tokenizer.write(chunk);
   }
 
-  close(): void {
-    this.tokenizer.close();
-    while (this.openStack.length > 0) {
-      this.handlers.onCloseTag(this.openStack.pop()!);
-    }
+  close(): void | Promise<void> {
+    const pending = this.tokenizer.close();
+    return pending ? pending.then(() => this.closeThrough(0)) : this.closeThrough(0);
   }
 
-  private pushOpenTag(name: string, attrs: Record<string, string>, selfClosing: boolean): void {
+  private pushOpenTag(name: string, attrs: Record<string, string>, selfClosing: boolean) {
     const lower = name.toLowerCase();
+    const pending = this.autoCloseParagraph(lower);
+    return pending
+      ? pending.then(() => this.open(name, attrs, selfClosing))
+      : this.open(name, attrs, selfClosing);
+  }
 
+  private autoCloseParagraph(lower: string) {
     // Auto-close unclosed `<p>` / `<v>` if a new `<p>` opens within the same block scope.
     if (lower === 'p' || lower === 'v') {
       for (let i = this.openStack.length - 1; i >= 0; i--) {
         const entry = this.openStack[i]!;
         if (entry === 'p' || entry === 'v') {
-          while (this.openStack.length > i) {
-            const popped = this.openStack.pop()!;
-            this.handlers.onCloseTag(popped);
-          }
-          break;
+          return this.closeThrough(i);
         }
         if (AUTO_CLOSE_P_BOUNDARIES.has(entry)) {
           break;
         }
       }
     }
-
-    if (selfClosing || this.options?.voidTags?.has(lower)) {
-      this.handlers.onOpenTag(name, attrs);
-      this.handlers.onCloseTag(name);
-      return;
-    }
-
-    this.openStack.push(lower);
-    this.handlers.onOpenTag(name, attrs);
   }
 
-  private handleCloseTag(name: string): void {
+  private open(name: string, attrs: Record<string, string>, selfClosing: boolean) {
+    const lower = name.toLowerCase();
+    if (!selfClosing && !this.options?.voidTags?.has(lower)) {
+      this.openStack.push(lower);
+      return this.handlers.onOpenTag(name, attrs);
+    }
+    const pending = this.handlers.onOpenTag(name, attrs);
+    return pending
+      ? pending.then(() => this.handlers.onCloseTag(name))
+      : this.handlers.onCloseTag(name);
+  }
+
+  private handleCloseTag(name: string) {
     const lower = name.toLowerCase();
     const isStructural = STRUCTURAL_BOUNDARIES.has(lower);
 
@@ -118,9 +121,13 @@ export class TolerantXmlStreamParser {
       return;
     }
 
-    while (this.openStack.length > matchIdx) {
-      const popped = this.openStack.pop()!;
-      this.handlers.onCloseTag(popped);
+    return this.closeThrough(matchIdx);
+  }
+
+  private closeThrough(index: number): void | Promise<void> {
+    while (this.openStack.length > index) {
+      const pending = this.handlers.onCloseTag(this.openStack.pop()!);
+      if (pending) return pending.then(() => this.closeThrough(index));
     }
   }
 }

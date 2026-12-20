@@ -14,7 +14,7 @@ export class Fb2Notes {
 
   constructor(
     private readonly pathHash: string,
-    private readonly emit: (note: FootnoteRecord) => void
+    private readonly emit: (note: FootnoteRecord) => void | Promise<void>
   ) {}
 
   get target(): { kind: 'note' | 'noteTitle'; parts: string[] } | undefined {
@@ -38,23 +38,26 @@ export class Fb2Notes {
     return false;
   }
 
-  close(name: string): boolean {
+  close(name: string): boolean | Promise<void> {
     const note = this.note;
     if (name === 'title' && note?.inTitle) {
       note.inTitle = false;
       return true;
     }
     if (name !== 'section') return false;
-    if (this.sectionDepth === 1 && note) {
-      this.emit({
-        pathHash: this.pathHash,
-        noteId: note.id,
-        title: note.titleParts.join('').trim() || undefined,
-        html: note.htmlParts.join(''),
-      });
-      this.note = undefined;
-    }
+    const finished = this.sectionDepth === 1;
     this.sectionDepth = Math.max(0, this.sectionDepth - 1);
+    if (finished && note) {
+      this.note = undefined;
+      return (
+        this.emit({
+          pathHash: this.pathHash,
+          noteId: note.id,
+          title: note.titleParts.join('').trim() || undefined,
+          html: note.htmlParts.join(''),
+        }) ?? true
+      );
+    }
     return true;
   }
 }

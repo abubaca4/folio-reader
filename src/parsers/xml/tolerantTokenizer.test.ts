@@ -6,7 +6,9 @@ describe('tolerant XML tokenization', () => {
     const open: unknown[] = [];
     const chunks: string[] = [];
     const parser = new TolerantXmlTokenizer({
-      open: (...token) => open.push(token),
+      open: (...token) => {
+        open.push(token);
+      },
       close() {},
       text: (value) => chunks.push(value),
     });
@@ -28,8 +30,12 @@ describe('tolerant XML tokenization', () => {
   it('recovers the next tag after an unfinished closing tag', () => {
     const tags: string[] = [];
     const parser = new TolerantXmlTokenizer({
-      open: (name) => tags.push(name),
-      close: (name) => tags.push(`/${name}`),
+      open: (name) => {
+        tags.push(name);
+      },
+      close: (name) => {
+        tags.push(`/${name}`);
+      },
       text() {},
     });
     parser.write('<p>Before</mismatched ');

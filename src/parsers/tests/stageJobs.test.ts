@@ -3,15 +3,16 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   getBookMetadata,
+  getChapter,
   putBookMetadata,
   clearFolioDBDataForTests,
   IndexedDBFallbackFileStore,
   listBooks,
+  putChaptersBatch,
 } from '@/storage/db';
 import { setPlatformFileStore } from '@/platform';
 import { stageBookReplacement } from '@/sync/bookReplacement';
 import type { WorkerInboundMessage } from '@/workers/parser.worker';
-import { PendingWrites } from '../fb2/pendingWrites';
 import { importBookFromOpfsFile } from '../parserClient';
 
 const book = {
@@ -33,6 +34,8 @@ const book = {
 };
 const store = new IndexedDBFallbackFileStore();
 
+vi.mock('@/storage/db', { spy: true });
+
 beforeEach(async () => {
   await clearFolioDBDataForTests();
   setPlatformFileStore(store);
@@ -40,22 +43,25 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it('waits for outstanding writes even when an earlier batch fails', async () => {
-  const pending = new PendingWrites();
-  let release!: () => void;
-  pending.add(Promise.reject(new DOMException('full', 'QuotaExceededError')));
-  pending.add(
-    new Promise<void>((resolve) => {
-      release = resolve;
+it('discards written chapters for an invalid FB2 root and preserves the active edition', async () => {
+  const xml = '<Invalid><body>' + '<section><p>Text</p></section>'.repeat(12) + '</body></Invalid>';
+  const bytes = new TextEncoder().encode(xml);
+  const write = vi.mocked(putChaptersBatch);
+  write.mockClear();
+  await expect(
+    stageBookReplacement({
+      book,
+      fileStore: store,
+      write: (key) => store.writeBytes(key, bytes),
     })
-  );
-  const settled = vi.fn();
-  const result = pending.drain().catch(settled);
-  await Promise.resolve();
-  expect(settled).not.toHaveBeenCalled();
-  release();
-  await result;
-  expect(settled).toHaveBeenCalledWith(expect.objectContaining({ name: 'QuotaExceededError' }));
+  ).rejects.toThrow('Expected a FictionBook document');
+
+  expect(write).toHaveBeenCalledOnce();
+  const stagePath = write.mock.calls[0]?.[0][0]?.pathHash;
+  expect(stagePath).toBeTruthy();
+  expect(await getChapter(stagePath!, 0)).toBeUndefined();
+  expect(await listBooks()).toEqual([book]);
+  expect(await store.listKeys()).toEqual([]);
 });
 
 it.each([true, false])(

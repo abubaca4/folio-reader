@@ -4,7 +4,7 @@ import { isSupportedCloudBookFileName } from '@/storage/providers';
 import { expect, it, vi } from 'vitest';
 import { inferBookFormatFromFileName, parserRegistry } from '../registry';
 
-vi.mock('../fb2Parser', () => {
+vi.mock('../fb2/fb2Parser', () => {
   throw new Error('Unexpected FB2 load');
 });
 vi.mock('../epubParser', () => {

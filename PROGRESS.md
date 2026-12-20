@@ -91,7 +91,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | F07 | F06 | done | parsers/catalogHeaderCore, coverExtractionCore, headerMetadata, catalogHeaderPort, coverExtractor → xml and metadata, utils/xmlSanitize. Extract shared name, attribute, prolog and metadata rules. Remove token and AST clones. Test BOM/declaration variants, prefixes, entities, escaped values, partial headers, cover-only extraction, range/stream and worker fallback. |
 | F08 | F07 | done | parsers/zipArchive, epubParser, docxPackage, metadata → packages and archive. Share scoped ZIP access and path primitives. Verify exact DOCX relationship rules, EPUB case/percent/fragment fallbacks, missing resources, no external loads, ZIP code pages and README filtering. Close on every error and preserve range reads. |
 | F09 | F08 | done | parsers/tolerantXmlStream, fb2Parser and tests → fb2. Separate tokenizer, attribute/entity recovery and FB2 description, notes and binary handlers in place first. Test broken XML, split entities/base64, multiple authors, cover, nested notes and bounded memory. |
-| F10 | F09 | pending | parsers/fb2Parser → fb2. Finish section, inline, TOC and batch decomposition and adopt template. Test invalid root rollback, nested titles, data-block markers and reading through last chapter of 8+ MB input. Bound outstanding batch writes with backpressure. |
+| F10 | F09 | done | parsers/fb2Parser → fb2. Finish section, inline, TOC and batch decomposition and adopt template. Test invalid root rollback, nested titles, data-block markers and reading through last chapter of 8+ MB input. Bound outstanding batch writes with backpressure. |
 | F11 | F10 | pending | parsers/epubParser → epub. Separate container/OPF, spine, NAV/NCX and cover. Adopt template. Check normalized metadata, weights, nested links and no XHTML or body images loaded at open. |
 | F12 | F11 | pending | parsers/epubParser, epubChapterRequest → epub, reader/bookSearchScan. Split sanitizer, chapter and search paths. Check safe markup, fragments, footnotes, SVG references, one image at a time, cancellation and delayed write races. |
 | F13 | F12 | pending | parsers/docxDocument, docxStyles, docxNumbering → docx. Decompose event handlers and rendering. Test strict namespaces, headings, bookmarks, forward links, lists, tables, large cells, embedded images and unsafe targets. |
@@ -260,6 +260,10 @@ F09 active → pending. Review reproduced a date truncated when its CDATA spans 
 F09 pending → active. Accumulate split date text while retaining attribute priority, review entity and malformed closing-tag boundaries and repeat checks.
 
 F09 active → done. Separated tolerant XML, binary, notes and description handling. Review confirmed date priority at every split. Recovery caps incomplete entities at 64 characters and malformed closing scans at 512. Extremely padded references beyond the carry limit remain an edge case. 38 focused and 702 full tests, quality 416 known, types, audit, lint, format, links, builds, diff and Chromium offline 11 passed. 9,136,024-byte FB2 reopened offline at chapter 300 via TOC. Entry 297.86/85.72 kB. Next F10.
+
+F10 pending → active. Finish FB2 template adoption, section, inline and TOC composition with bounded queued writes.
+
+F10 active → done. FB2 template and bounded XML checkpoints preserve nested titles, chapter markers and rollback. Review verified serial awaits, documented the tokenizer contract. 37 focused and 705 full tests, quality 405 known with 28 parser findings, types, audit, lint, formatting, builds, links, diff and Chromium offline 11 passed. 9,136,024-byte FB2 reopened to chapter 300 from TOC offline. Entry 297.86/85.73 kB. Next F11.
 
 ## Completed Work
 

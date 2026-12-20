@@ -1,46 +1,35 @@
-import type { ParseContext } from '../core/contracts';
+import type { ParseJob } from '../core/abstractBookParser';
 import type { TolerantXmlStreamParser } from '../tolerantXmlStream';
-import type { PendingWrites } from './pendingWrites';
 
-export async function feedXml(
-  ctx: ParseContext,
-  decoder: TextDecoder,
-  xmlStream: TolerantXmlStreamParser,
-  pendingWrites: PendingWrites
-) {
-  const { blob, fileSize } = ctx;
-  // Stream Blob through ReadableStream -> TextDecoder -> TolerantXmlStreamParser
-  const stream = blob.stream();
-  const reader = stream.getReader();
+const CHUNK_BYTES = 64 * 1024;
+
+export async function feedXml(job: ParseJob, decoder: TextDecoder, xml: TolerantXmlStreamParser) {
+  const { blob, fileSize } = job.context;
+  const reader = blob.stream().getReader();
   let bytesRead = 0;
-  const progressTotalBytes = blob.size || fileSize;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        bytesRead += value.byteLength;
-        const textChunk = decoder.decode(value, { stream: true });
-        if (textChunk) {
-          xmlStream.write(textChunk);
-          await pendingWrites.drain();
-        }
-        if (progressTotalBytes > 0) {
-          ctx.onProgress?.({
-            stage: 'parsing',
-            percent: Math.min(95, Math.round((bytesRead / progressTotalBytes) * 95)),
-          });
-        }
-      }
+  let streamDone = false;
+  const total = blob.size || fileSize;
+  job.defer(async () => {
+    try {
+      if (!streamDone) await reader.cancel();
+    } finally {
+      reader.releaseLock();
     }
-    const tail = decoder.decode();
-    if (tail) {
-      xmlStream.write(tail);
+  });
+  while (true) {
+    job.throwIfAborted();
+    const { done, value } = await reader.read();
+    if (done) break;
+    for (let start = 0; start < value.length; start += CHUNK_BYTES) {
+      job.throwIfAborted();
+      const chunk = value.subarray(start, start + CHUNK_BYTES);
+      await xml.write(decoder.decode(chunk, { stream: true }));
+      bytesRead += chunk.length;
+      if (total > 0) job.report('parsing', Math.min(95, Math.round((bytesRead / total) * 95)));
     }
-    xmlStream.close();
-  } finally {
-    reader.releaseLock();
-    await pendingWrites.drain();
   }
+  streamDone = true;
+  job.throwIfAborted();
+  await xml.write(decoder.decode());
+  await xml.close();
 }

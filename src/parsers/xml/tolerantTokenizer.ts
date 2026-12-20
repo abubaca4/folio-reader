@@ -3,8 +3,8 @@ import { parseTolerantAttributes } from './tolerantAttributes';
 import type { XmlAttributes } from './attributes';
 
 interface TokenHandlers {
-  open(name: string, attrs: XmlAttributes, selfClosing: boolean): void;
-  close(name: string): void;
+  open(name: string, attrs: XmlAttributes, selfClosing: boolean): void | Promise<void>;
+  close(name: string): void | Promise<void>;
   text(value: string): void;
 }
 
@@ -44,26 +44,32 @@ function textEnd(input: string, start: number, flush: boolean): number {
 export class TolerantXmlTokenizer {
   private buffer = '';
   private delimited?: typeof COMMENT;
+  private writePending?: void | Promise<void>;
 
   constructor(private readonly handlers: TokenHandlers) {}
 
-  write(chunk: string): void {
+  write(chunk: string): void | Promise<void> {
     if (!chunk) return;
     this.buffer += chunk;
-    this.drain(false);
+    return this.drain(false);
   }
 
-  close(): void {
-    this.drain(true);
+  close(): void | Promise<void> {
+    return this.drain(true);
   }
 
-  private drain(flush: boolean): void {
+  private drain(flush: boolean, start = 0): void | Promise<void> {
     const input = this.buffer;
-    let pos = 0;
+    let pos = start;
     while (pos < input.length) {
       const next = this.readToken(input, pos, flush);
       if (next === pos) break;
       pos = next;
+      const pending = this.writePending;
+      if (pending) {
+        this.writePending = undefined;
+        return pending.then(() => this.drain(flush, pos));
+      }
     }
     this.buffer = input.slice(pos);
   }
@@ -134,7 +140,7 @@ export class TolerantXmlTokenizer {
     }
     if (raw[end] === '<') return this.emitStrayLt(pos);
     const [name] = raw.slice(0, end).trim().split(/\s/, 1);
-    if (name) this.handlers.close(name);
+    if (name) this.writePending = this.handlers.close(name);
     return start + end + 1;
   }
 
@@ -156,7 +162,7 @@ export class TolerantXmlTokenizer {
     const space = tag.search(/\s/);
     const name = space < 0 ? tag : tag.slice(0, space);
     const attrs = space < 0 ? {} : parseTolerantAttributes(tag.slice(space + 1));
-    this.handlers.open(name, attrs, selfClosing);
+    this.writePending = this.handlers.open(name, attrs, selfClosing);
   }
 
   private emitStrayLt(pos: number): number {

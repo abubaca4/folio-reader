@@ -80,7 +80,7 @@ chunks available offline. [Book types](../src/types/book.ts) and the
 
 [AbstractBookParser](../src/parsers/core/abstractBookParser.ts) supplies suffix
 matching, per-job progress and resource cleanup, and validates metadata
-candidates after the format extracts its output. TXT, DOC and RTF use this template.
+candidates after the format extracts its output. TXT, DOC, RTF and FB2 use this template.
 Pass format-derived records to the [bounded writer](../src/parsers/core/boundedBookWriter.ts)
 and await any write it returns before producing more records. The writer
 batches up to eight chapters or 32 notes and writes each asset separately.
@@ -148,15 +148,19 @@ code pages and filters common sidecar files.
   state and leave the old book intact. The [TXT replacement](../src/parsers/import/localReplacement.ts)
   also checks the matching synchronized decoder inside the publication
   transaction. Parser upgrades alone preserve the confirmation timestamp.
-- [FB2](../src/parsers/fb2Parser.ts) uses a tolerant SAX stream. Never build a
+- [FB2](../src/parsers/fb2/fb2Parser.ts) uses a tolerant SAX stream. Never build a
   whole-book DOM. The [tokenizer](../src/parsers/xml/tolerantTokenizer.ts) skips
   comments and emits CDATA incrementally. The
   [stream parser](../src/parsers/tolerantXmlStream.ts) handles malformed tag nesting.
   Separate handlers collect [description metadata](../src/parsers/fb2/description.ts)
   and [notes](../src/parsers/fb2/notes.ts) and decode
   [base64 assets](../src/parsers/fb2/binary.ts) in chunks. Release each image's
-  buffers after forming its blob. Batch sanitized chapters, footnotes and assets
-  into IndexedDB. Track chapter lengths for progress and TOC estimates.
+  buffers after forming its blob. The [section handler](../src/parsers/fb2/sections.ts)
+  turns rendered content into chapters and tracks their lengths and TOC entries.
+  [Markup handling](../src/parsers/fb2/markup.ts) assigns block markers for navigation.
+  The tokenizer pauses on a writer batch, even in the middle of an input chunk
+  or a series of recovered closing tags. Await each `write()` before writing
+  the next chunk or calling `close()`, and await `close()` before using the output.
 - [EPUB](../src/parsers/epubParser.ts) reads the container, OPF, spine,
   NAV/NCX and cover at open. Defer body XHTML and images. On a chapter cache
   miss, extract and sanitize that chapter and its referenced images in the
@@ -243,8 +247,8 @@ normal disposal still works, but a crashed tab may leave hidden data behind.
 
 Cancel staged ingestion by worker job ID. Keep the stage until the worker
 reports completion or stops. Direct parsing observes the same abort signal.
-FB2 waits for the current chunk's writes before advancing or reporting an
-error. Only successful publication reports 100 percent to the caller.
+FB2 waits for the current write to settle before the stage can be discarded.
+Only successful publication reports 100 percent to the caller.
 
 ## Replacement transaction
 

@@ -2,14 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { TolerantXmlStreamParser } from '../tolerantXmlStream';
 import { Fb2Description } from './description';
 
+function descriptionParser() {
+  const description = new Fb2Description('fallback.fb2');
+  const parser = new TolerantXmlStreamParser({
+    onOpenTag: (name, attrs) => {
+      description.open(name, attrs);
+    },
+    onText: (text) => description.text(text),
+    onCloseTag: (name) => {
+      description.close(name);
+    },
+  });
+  return { description, parser };
+}
+
 describe('FB2 description', () => {
   it('recovers successive names in one author and reads a namespaced cover reference', () => {
-    const description = new Fb2Description('fallback.fb2');
-    const parser = new TolerantXmlStreamParser({
-      onOpenTag: (name, attrs) => description.open(name, attrs),
-      onText: (text) => description.text(text),
-      onCloseTag: (name) => description.close(name),
-    });
+    const { description, parser } = descriptionParser();
     parser.write(`<description><title-info>
       <author><first-name>Jane</first-name><last-name>Doe</last-name>
       <first-name>John</first-name><last-name>Smith</last-name></author>
@@ -29,12 +38,7 @@ describe('FB2 description', () => {
     ['', '2025'],
     [' value="2024"', '2024'],
   ])('assembles split CDATA metadata with date attributes %s', (attributes, year) => {
-    const description = new Fb2Description('fallback.fb2');
-    const parser = new TolerantXmlStreamParser({
-      onOpenTag: (name, attrs) => description.open(name, attrs),
-      onText: (text) => description.text(text),
-      onCloseTag: (name) => description.close(name),
-    });
+    const { description, parser } = descriptionParser();
     for (const piece of [
       '<description><title-info><book-title><![CDATA[One',
       ' Book]]></book-title><genre><![CDATA[sci',

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Fb2Parser } from '@/parsers/fb2Parser';
+import { Fb2Parser } from '@/parsers/fb2/fb2Parser';
 import { parserVersion } from '@/parsers/core/parserVersion';
 import { ensureLatestParserVersion } from '@/parsers/parserClient';
 import { setPlatformFileStore } from '@/platform';
@@ -36,7 +36,7 @@ it.each([1, installedVersion])(
     const book = { ...result.metadata, parserVersion };
     await putBookMetadata(book);
     const replacement = remote.replace(valid.replace('Readable paragraph', 'New remote text'));
-    const parse = vi.spyOn(Fb2Parser.prototype, 'ingest');
+    const parse = vi.spyOn(Fb2Parser.prototype, 'parse');
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
