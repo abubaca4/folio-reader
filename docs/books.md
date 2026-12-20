@@ -2,14 +2,14 @@
 
 ## Word, RTF, PDF and DjVu
 
-- [DOCX](../src/parsers/docxParser.ts) reads the OOXML package directly. Resolve
+- [DOCX](../src/parsers/docx/docxParser.ts) reads the OOXML package directly. Resolve
   TOC hyperlinks to Word bookmarks and use heading styles and outline levels
   for structure. Keep generated internal links local to the reader. Preserve
   list numbering, tables and supported embedded raster images. The namespace-aware
   [document reader](../src/parsers/docx/document.ts) streams word-processing events
   into paragraph and table renderers. The chapter writer checks the HTML size
   before adding each block and records bookmark locations so forward links can
-  be resolved after parsing.
+  be resolved against staged chapters after parsing.
 - [Word 97–2003](../src/parsers/legacyWord/doc/docParser.ts) follows the compound
   file allocation chains to read Word streams. It uses the text piece table
   to decode the main story, applies paragraph and character properties, and
@@ -84,7 +84,7 @@ chunks available offline. [Book types](../src/types/book.ts) and the
 
 [AbstractBookParser](../src/parsers/core/abstractBookParser.ts) supplies suffix
 matching, per-job progress and resource cleanup, and validates metadata
-candidates after the format extracts its output. TXT, DOC, RTF and FB2 use this template.
+candidates after the format extracts its output. TXT, DOC, RTF, FB2, EPUB and DOCX use this template.
 Pass format-derived records to the [bounded writer](../src/parsers/core/boundedBookWriter.ts)
 and await any write it returns before producing more records. The writer
 batches up to eight chapters or 32 notes and writes each asset separately.
@@ -109,8 +109,13 @@ ignores results delivered after the page is disposed.
 [Scoped ZIP access](../src/parsers/packages/zipReader.ts) closes the reader after
 the operation succeeds or fails. It accepts a local blob or the catalog's paged
 reader so package metadata can use range requests. The
-[DOCX package reader](../src/parsers/packages/docxPackage.ts) resolves internal
+[DOCX package reader](../src/parsers/docx/docxPackage.ts) resolves internal
 relationships against the containing part and looks up exact ZIP paths.
+The [DOCX XML reader](../src/parsers/docx/docxXml.ts) uses fatal decoding and
+rejects DOCTYPE declarations. It feeds XML in steps of at most 32 KiB and
+waits for chapter batch writes between steps. Enforce limits on both declared
+and inflated sizes of XML parts and referenced images. The limits are 256 MiB
+for document XML, 8 MiB for auxiliary XML and 32 MiB for each image.
 [EPUB reading](../src/parsers/packages/epubEntries.ts) applies its own case and
 percent-encoding fallbacks. Archive entry selection separately applies filename
 code pages and filters common sidecar files.

@@ -1,5 +1,5 @@
 import type { SaxesTagNS } from 'saxes';
-import { wordAttribute } from '../packages/docxPackage';
+import { wordAttribute } from './docxXml';
 import { type Block, type Bookmark, CHAPTER_HTML, PARAGRAPH_CHARS } from './documentTypes';
 
 export class DocumentTable {

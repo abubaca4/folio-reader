@@ -1,11 +1,6 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import type { SaxesTagNS } from 'saxes';
-import {
-  createDocxXmlParser,
-  isWordName,
-  readDocxXml,
-  wordAttribute,
-} from '../packages/docxPackage';
+import { createDocxXmlParser, isWordName, readDocxXml, wordAttribute } from './docxXml';
 
 interface ListLevel {
   format: string;
@@ -131,13 +126,16 @@ class NumberingDefinitions {
   }
 }
 
-export async function readDocxNumbering(entry: FileEntry | undefined): Promise<DocxNumbering> {
+export async function readDocxNumbering(
+  entry: FileEntry | undefined,
+  signal?: AbortSignal
+): Promise<DocxNumbering> {
   const definitions = new NumberingDefinitions();
   if (entry) {
     const parser = createDocxXmlParser();
     parser.on('opentag', (tag) => definitions.open(tag));
     parser.on('closetag', (tag) => definitions.close(tag));
-    await readDocxXml(entry, parser);
+    await readDocxXml(entry, parser, { signal });
   }
   return new DocxNumbering(definitions.definitions, definitions.instances);
 }

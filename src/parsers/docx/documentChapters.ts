@@ -13,10 +13,7 @@ export class DocumentChapters {
   private chapterChars = 0;
   private chapterHtmlLength = 0;
 
-  constructor(
-    private readonly pathHash: string,
-    private readonly emit: (chapter: ChapterRecord) => void
-  ) {}
+  constructor(private readonly emit: (chapter: Omit<ChapterRecord, 'pathHash'>) => void) {}
 
   startHeading(title: string, id: string | undefined): number {
     this.emitChapter();
@@ -52,7 +49,6 @@ export class DocumentChapters {
     const html = this.chapterParts.join('');
     if (html.includes(' data-docx-target="')) this.linkedChapters.push(chapterIndex);
     this.emit({
-      pathHash: this.pathHash,
       chapterIndex,
       chapterId,
       title: this.chapterTitle,

@@ -37,3 +37,31 @@ export function readZipEntryBlob(
 ): Promise<Blob> {
   return entry.getData(new BlobWriter(mimeType), { signal });
 }
+
+interface ZipEntryStreamOptions {
+  maxBytes: number;
+  tooLarge: string;
+  signal?: AbortSignal;
+  write: (bytes: Uint8Array) => void | Promise<void>;
+}
+
+export async function streamZipEntry(
+  entry: FileEntry,
+  { maxBytes, tooLarge, signal, write }: ZipEntryStreamOptions
+): Promise<void> {
+  signal?.throwIfAborted();
+  if (entry.uncompressedSize > maxBytes) throw new Error(tooLarge);
+  let size = 0;
+  await entry.getData(
+    new WritableStream<Uint8Array>({
+      write(bytes) {
+        signal?.throwIfAborted();
+        size += bytes.byteLength;
+        if (size > maxBytes) throw new Error(tooLarge);
+        return write(bytes);
+      },
+    }),
+    { signal }
+  );
+  signal?.throwIfAborted();
+}

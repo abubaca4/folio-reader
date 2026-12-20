@@ -1,6 +1,6 @@
 import type { SaxesTagNS } from 'saxes';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import { isDrawingName, relationshipAttribute, wordAttribute } from '../packages/docxPackage';
+import { isDrawingName, relationshipAttribute, wordAttribute } from './docxXml';
 import type { DocumentChapters } from './documentChapters';
 import { bookmarkId, type DocumentNavigation } from './documentNavigation';
 import type { DocumentTable } from './documentTable';

@@ -1,11 +1,6 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import type { SaxesTagNS } from 'saxes';
-import {
-  createDocxXmlParser,
-  isWordName,
-  readDocxXml,
-  wordAttribute,
-} from '../packages/docxPackage';
+import { createDocxXmlParser, isWordName, readDocxXml, wordAttribute } from './docxXml';
 
 export interface RunFormat {
   style?: string;
@@ -80,7 +75,8 @@ function tocLevelFromName(name: string): number | undefined {
 }
 
 export async function readDocxStyles(
-  entry: FileEntry | undefined
+  entry: FileEntry | undefined,
+  signal?: AbortSignal
 ): Promise<Map<string, DocxStyle>> {
   const styles = new Map<string, DocxStyle>();
   if (!entry) return styles;
@@ -110,7 +106,7 @@ export async function readDocxStyles(
     style = undefined;
     styleId = undefined;
   });
-  await readDocxXml(entry, parser);
+  await readDocxXml(entry, parser, { signal });
   return styles;
 }
 

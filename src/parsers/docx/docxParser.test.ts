@@ -1,9 +1,18 @@
 import 'fake-indexeddb/auto';
-import { persistedOutput } from './tests/output';
-import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
-import { describe, expect, it } from 'vitest';
-import { getAsset, getBookChapters, getBookMetadata } from '@/storage/db';
+import { persistedOutput } from '../tests/output';
+import { BlobWriter, TextReader, Uint8ArrayReader, ZipReader, ZipWriter } from '@zip.js/zip.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  getAsset,
+  getBookChapters,
+  getBookMetadata,
+  IndexedDBFallbackFileStore,
+  putChaptersBatch,
+} from '@/storage/db';
+import { ingestFromOpfs } from '../ingestService';
 import { DocxParser, readDocxMetadata } from './docxParser';
+
+vi.mock('@/storage/db', { spy: true });
 
 const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -297,4 +306,173 @@ describe('DOCX ingestion', () => {
       [4, '1', 'Next'],
     ]);
   });
+
+  it('resolves forward links across chapter batches at the staged path', async () => {
+    const link = paragraph(`<w:hyperlink w:anchor="later">${run('Jump')}</w:hyperlink>`);
+    const headings = Array.from(
+      { length: 16 },
+      (_, index) => paragraph(run(`Heading ${index}`), 'Heading1') + link
+    ).join('');
+    const target = paragraph('<w:bookmarkStart w:name="later"/>' + run('Target'), 'Heading1');
+    const blob = await docx(link + headings + target);
+    const pathHash = 'staged-docx';
+    const progress = vi.fn();
+    const book = await new DocxParser().parse({
+      blob,
+      pathHash,
+      fileName: 'book.docx',
+      relativePath: 'books/book.docx',
+      fileSize: blob.size,
+      onProgress: progress,
+    });
+    const chapters = await getBookChapters(pathHash);
+    expect(chapters).toHaveLength(18);
+    for (const chapter of chapters.slice(0, -1)) {
+      const anchor = readHtml(chapter.html).querySelector('a')!;
+      expect(anchor.getAttribute('data-docx-chapter')).toBe('17');
+      expect(anchor.hash).toBe('#docx-bookmark-0');
+    }
+    expect(readHtml(chapters[17]!.html).querySelector('#docx-bookmark-0')).toBeTruthy();
+    expect(book.title).toBe('book');
+    expect(await getBookMetadata(pathHash)).toBeUndefined();
+    expect(progress).not.toHaveBeenCalledWith({ stage: 'saving', percent: 100 });
+  });
+
+  it('closes the package on cancellation during document feeding', async () => {
+    const blob = await docx(paragraph(run('a'.repeat(100_000))));
+    const pathHash = 'cancelled-docx';
+    const controller = new AbortController();
+    const close = vi.spyOn(ZipReader.prototype, 'close');
+    try {
+      await expect(
+        new DocxParser().parse(
+          {
+            blob,
+            pathHash,
+            fileName: 'book.docx',
+            relativePath: 'book.docx',
+            fileSize: blob.size,
+            onProgress: () => controller.abort(),
+          },
+          controller.signal
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(close).toHaveBeenCalledOnce();
+      expect(await getBookMetadata(pathHash)).toBeUndefined();
+      expect(await getBookChapters(pathHash)).toEqual([]);
+    } finally {
+      close.mockRestore();
+    }
+  });
+
+  it('discards a written replacement batch and keeps the active edition on cancellation', async () => {
+    const store = new IndexedDBFallbackFileStore();
+    const fileName = 'rollback-docx.docx';
+    const source = await docx(paragraph(run('Original')));
+    await store.writeFromStream(fileName, source.stream());
+    const request = { opfsKey: fileName, relativePath: fileName, fileName };
+    const first = await ingestFromOpfs(request, store);
+    if (first.kind !== 'book') throw new Error('Expected book');
+    const original = first.metadata;
+    const originalChapters = await getBookChapters(original.pathHash);
+    const replacement = await docx(paragraph(run('Replacement'), 'Heading1').repeat(12));
+    const replacementKey = 'new-rollback-docx';
+    await store.writeFromStream(replacementKey, replacement.stream());
+
+    const controller = new AbortController();
+    const onProgress = vi.fn();
+    const actual = await vi.importActual<typeof import('@/storage/db')>('@/storage/db');
+    let stageHash: string | undefined;
+    const write = vi.mocked(putChaptersBatch).mockImplementationOnce(async (chapters) => {
+      await actual.putChaptersBatch(chapters);
+      stageHash = chapters[0]!.pathHash;
+      expect(stageHash).not.toBe(original.pathHash);
+      expect(await getBookChapters(stageHash)).toHaveLength(8);
+      controller.abort();
+    });
+    try {
+      await expect(
+        ingestFromOpfs(
+          { ...request, opfsKey: replacementKey, signal: controller.signal, onProgress },
+          store
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(stageHash).toBeDefined();
+      expect(await getBookMetadata(stageHash!)).toBeUndefined();
+      expect(await getBookChapters(stageHash!)).toEqual([]);
+      expect(await getBookMetadata(original.pathHash)).toEqual(original);
+      expect(await getBookChapters(original.pathHash)).toEqual(originalChapters);
+      expect(await (await store.getFile(fileName))?.arrayBuffer()).toEqual(
+        await source.arrayBuffer()
+      );
+      expect(onProgress).not.toHaveBeenCalledWith({ stage: 'saving', percent: 100 });
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it.each(['declared size', 'inflated size', 'abort'] as const)(
+    'guards referenced image entries against %s',
+    async (mode) => {
+      const assetId = 'word/media/test.png';
+      const pathHash = 'image-guard-' + mode;
+      const blob = await docx(
+        paragraph('<w:r><w:drawing><a:blip r:embed="picture"/></w:drawing></w:r>'),
+        {
+          'word/_rels/document.xml.rels': `<Relationships xmlns="${PACKAGE_REL_NS}">
+            <Relationship Id="picture" Type="${REL_NS}/image" Target="media/test.png"/>
+            </Relationships>`,
+          [assetId]: new Uint8Array([137, 80, 78, 71]),
+        }
+      );
+      const controller = new AbortController();
+      const tooLarge = 32 * 1024 * 1024 + 1;
+      const imageRead = vi.fn();
+      const getEntries = ZipReader.prototype.getEntriesGenerator;
+      const entries = vi
+        .spyOn(ZipReader.prototype, 'getEntriesGenerator')
+        .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+          for await (const entry of getEntries.call(this, options)) {
+            if (!entry.directory && entry.filename === assetId) {
+              if (mode === 'declared size') entry.uncompressedSize = tooLarge;
+              vi.spyOn(entry, 'getData').mockImplementation(async (stream, options) => {
+                imageRead(options?.signal);
+                if (!(stream instanceof WritableStream)) throw new Error('Expected image stream');
+                if (mode === 'abort') controller.abort();
+                const writer = stream.getWriter();
+                try {
+                  await writer.write(new Uint8Array(mode === 'inflated size' ? tooLarge : 4));
+                  await writer.close();
+                } finally {
+                  writer.releaseLock();
+                }
+              });
+            }
+            yield entry;
+          }
+          return true;
+        });
+      const close = vi.spyOn(ZipReader.prototype, 'close');
+      try {
+        const parsing = new DocxParser().parse(
+          { blob, pathHash, fileName: 'book.docx', relativePath: 'book.docx', fileSize: blob.size },
+          controller.signal
+        );
+        if (mode === 'declared size') {
+          await parsing;
+          expect(imageRead).not.toHaveBeenCalled();
+          expect((await getBookChapters(pathHash))[0]!.html).not.toContain('data-asset');
+        } else {
+          if (mode === 'abort') await expect(parsing).rejects.toMatchObject({ name: 'AbortError' });
+          else await expect(parsing).rejects.toThrow('DOCX image part is too large');
+          expect(imageRead).toHaveBeenCalledExactlyOnceWith(controller.signal);
+        }
+        expect(await getAsset(pathHash, assetId)).toBeUndefined();
+        expect(close).toHaveBeenCalledOnce();
+      } finally {
+        entries.mockRestore();
+        close.mockRestore();
+      }
+    }
+  );
 });

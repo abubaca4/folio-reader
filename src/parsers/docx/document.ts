@@ -1,6 +1,6 @@
 import type { SaxesTagNS } from 'saxes';
 import type { ChapterRecord, TocItem } from '@/types/book';
-import { createDocxXmlParser, isWordName } from '../packages/docxPackage';
+import { createDocxXmlParser, isWordName } from './docxXml';
 import { DocumentChapters } from './documentChapters';
 import { DocumentNavigation } from './documentNavigation';
 import { DocumentParagraphs, type DocumentResources } from './documentParagraphs';
@@ -20,11 +20,10 @@ export class DocxDocument {
   private foundBody = false;
 
   constructor(
-    pathHash: string,
     resources: DocumentResources,
-    emit: (chapter: ChapterRecord) => void
+    emit: (chapter: Omit<ChapterRecord, 'pathHash'>) => void
   ) {
-    this.chapters = new DocumentChapters(pathHash, emit);
+    this.chapters = new DocumentChapters(emit);
     this.table = new DocumentTable((block) => this.chapters.addBlock(block));
     this.paragraphs = new DocumentParagraphs(resources, this.navigation, this.chapters, this.table);
     this.parser.on('opentag', (tag) => this.open(tag));

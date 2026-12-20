@@ -95,7 +95,7 @@ For each card record transitions, checks, remaining work and next step. Compare 
 | F11 | F10 | done | parsers/epubParser → epub. Separate container/OPF, spine, NAV/NCX and cover. Adopt template. Check normalized metadata, weights, nested links and no XHTML or body images loaded at open. |
 | F12 | F11 | done | parsers/epubParser, epubChapterRequest → epub, reader/bookSearchScan. Split sanitizer, chapter and search paths. Check safe markup, fragments, footnotes, SVG references, one image at a time, cancellation and delayed write races. |
 | F13 | F12 | done | parsers/docxDocument, docxStyles, docxNumbering → docx. Decompose event handlers and rendering. Test strict namespaces, headings, bookmarks, forward links, lists, tables, large cells, embedded images and unsafe targets. |
-| F14 | F13 | pending | parsers/docxParser, docxPackage and tests → docx. Adopt template and package helpers. Verify core metadata, strict decoding, DOCTYPE rejection, 32 KiB feeding, actual and declared byte limits, staged link resolution and resource cleanup. |
+| F14 | F13 | done | parsers/docxParser, docxPackage and tests → docx. Adopt template and package helpers. Verify core metadata, strict decoding, DOCTYPE rejection, 32 KiB feeding, actual and declared byte limits, staged link resolution and resource cleanup. |
 | F15 | F14 | pending | parsers/parserClient, ingestService, localImportHelper, bookParseError → import and refresh. Complete extraction and retire transitional adapters. Verify worker, no-worker and dedicated routes, transfer lists, prompts, cancellation, local/cloud history linking and no runtime reverse imports. |
 | F16 | F15 | pending | parsers remaining tests, index, shared test fixtures and directly matching test callers. Split suites and shared setup below limits. Confirm all 113 scoped findings removed by fresh report, no residual parser findings at new paths, no new debt outside, no dead exports or eagerly loaded handlers. |
 | V01 | F16 | pending | root docs/books.md, docs/reader.md and docs/cloud-sync.md, README.md, docs/quality.md and PROGRESS.md. Verify owning guides already updated per card. Document hierarchy versus composition, dependency and bump examples, migration and rollback, new format checklist including capabilities, lazy worker wiring, precache, fixtures and CI. Check links and remove obsolete instructions. |
@@ -280,6 +280,10 @@ F12 active → done. Separated sanitizer, chapter and search paths, preserved gu
 F13 pending → active. Decompose DOCX XML event handlers, styles, lists and rendering while preserving namespace and link rules.
 
 F13 active → done. Separated DOCX document events, rendering, styles, numbering and link resolution. Review cleared code and clarified thresholds between blocks. Six targeted, 715 full tests passed. 11 MB DOCX and TXT retained end text in 267 and 276 chapters before and after. Quality 387 known including 10 parser findings, types, audit, lint, format, links, builds, diff and 11 Chromium offline checks passed. Entry 297.94/85.76 kB. Next F14.
+
+F14 pending → active. Adopt the shared parser lifecycle for DOCX, enforce streaming limits and resolve forward links against staged chapters.
+
+F14 active → done. DOCX adopts shared parser and ZIP helpers with strict decoding, 32 KiB feeds and staged link rewrites. Review verified rollback after eight persisted chapters, image limits and cleanup. 16 DOCX and 725 full tests, quality unchanged 387 known, types, lint, format, audit, links, builds, diff, 11 offline Chromium cases and large DOCX/TXT checks passed. Entry 297.94/85.75 kB. Next F15.
 
 ## Completed Work
 
