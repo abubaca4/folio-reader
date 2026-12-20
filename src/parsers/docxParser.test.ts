@@ -238,6 +238,38 @@ describe('DOCX ingestion', () => {
     expect(content.join('')).toBe(text);
   });
 
+  it('renders strict Word and drawing names while ignoring foreign names and attributes', async () => {
+    const word = 'http://purl.oclc.org/ooxml/wordprocessingml/main';
+    const relationships = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
+    const drawing = 'http://purl.oclc.org/ooxml/drawingml/main';
+    const drawingPosition = 'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing';
+    const main = `<s:document xmlns:s="${word}" xmlns:rel="${relationships}" xmlns:d="${drawing}"
+      xmlns:wp="${drawingPosition}" xmlns:x="urn:other">
+      <s:body><s:p><s:pPr><s:pStyle s:val="strictHeading"/></s:pPr>
+      <s:r><s:rPr><x:b/><s:i/></s:rPr><s:t>Strict heading</s:t><x:t>Ignored</x:t></s:r></s:p>
+      <s:p><s:hyperlink s:anchor="missing"><s:r><s:t>Missing</s:t></s:r></s:hyperlink>
+      <s:r><s:drawing><wp:docPr descr="A &amp; B"/><d:blip x:embed="ignored" rel:embed="picture"/>
+      </s:drawing></s:r></s:p></s:body></s:document>`;
+    const blob = await docx('', {
+      'word/document.xml': main,
+      'word/styles.xml': `<s:styles xmlns:s="${word}"><s:style s:styleId="strictHeading">
+        <s:pPr><s:outlineLvl s:val="1"/></s:pPr></s:style></s:styles>`,
+      'word/_rels/document.xml.rels': `<Relationships xmlns="${PACKAGE_REL_NS}">
+        <Relationship Id="picture" Type="${relationships}/image" Target="media/strict.png"/>
+        </Relationships>`,
+      'word/media/strict.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+    });
+    const book = await importDocx(blob, 'word-strict.docx');
+    const rendered = readHtml((await getBookChapters(book.pathHash))[0]!.html);
+    expect(book.toc).toMatchObject([{ title: 'Strict heading', chapterIndex: 0 }]);
+    expect(rendered.querySelector('h2 > em')?.textContent).toBe('Strict heading');
+    expect(rendered.querySelector('strong')).toBeNull();
+    expect(rendered.textContent).toBe('Strict headingMissing');
+    expect(rendered.querySelector('a')?.getAttributeNames()).toEqual([]);
+    expect(rendered.querySelector('img')?.getAttribute('alt')).toBe('A & B');
+    expect(rendered.querySelector('img')?.getAttribute('data-asset')).toBe('word/media/strict.png');
+  });
+
   it('keeps list starts, formats and nested numbering', async () => {
     const item = (depth: number, text: string) =>
       `<w:p><w:pPr><w:numPr><w:ilvl w:val="${depth}"/>` +

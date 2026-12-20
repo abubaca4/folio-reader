@@ -5,7 +5,7 @@ import {
   isWordName,
   readDocxXml,
   wordAttribute,
-} from './packages/docxPackage';
+} from '../packages/docxPackage';
 
 export interface RunFormat {
   style?: string;
@@ -122,11 +122,11 @@ export function resolveDocxStyle(styles: Map<string, DocxStyle>, id: string): Do
     seen.add(current);
     const style = styles.get(current);
     if (!style) break;
-    chain.unshift(style);
+    chain.push(style);
     current = style.parent;
   }
   const resolved: DocxStyle = { run: {} };
-  for (const style of chain) {
+  for (const style of chain.reverse()) {
     if (style.outline !== undefined) resolved.outline = style.outline;
     if (style.tocLevel !== undefined) resolved.tocLevel = style.tocLevel;
     if (style.alignment !== undefined) resolved.alignment = style.alignment;

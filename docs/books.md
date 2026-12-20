@@ -5,7 +5,11 @@
 - [DOCX](../src/parsers/docxParser.ts) reads the OOXML package directly. Resolve
   TOC hyperlinks to Word bookmarks and use heading styles and outline levels
   for structure. Keep generated internal links local to the reader. Preserve
-  list numbering, tables and supported embedded raster images.
+  list numbering, tables and supported embedded raster images. The namespace-aware
+  [document reader](../src/parsers/docx/document.ts) streams word-processing events
+  into paragraph and table renderers. The chapter writer checks the HTML size
+  before adding each block and records bookmark locations so forward links can
+  be resolved after parsing.
 - [Word 97–2003](../src/parsers/legacyWord/doc/docParser.ts) follows the compound
   file allocation chains to read Word streams. It uses the text piece table
   to decode the main story, applies paragraph and character properties, and

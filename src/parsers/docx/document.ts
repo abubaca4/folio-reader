@@ -1,0 +1,80 @@
+import type { SaxesTagNS } from 'saxes';
+import type { ChapterRecord, TocItem } from '@/types/book';
+import { createDocxXmlParser, isWordName } from '../packages/docxPackage';
+import { DocumentChapters } from './documentChapters';
+import { DocumentNavigation } from './documentNavigation';
+import { DocumentParagraphs, type DocumentResources } from './documentParagraphs';
+import { DocumentTable } from './documentTable';
+
+const SKIPPED_WORD_ELEMENTS = new Set(['del', 'moveFrom', 'txbxContent']);
+
+export class DocxDocument {
+  readonly parser = createDocxXmlParser();
+  readonly chapters: DocumentChapters;
+  readonly navigation = new DocumentNavigation();
+  private readonly paragraphs: DocumentParagraphs;
+  private readonly table: DocumentTable;
+  private readonly stack: string[] = [];
+  private bodyDepth = 0;
+  private skippedDepth = 0;
+  private foundBody = false;
+
+  constructor(
+    pathHash: string,
+    resources: DocumentResources,
+    emit: (chapter: ChapterRecord) => void
+  ) {
+    this.chapters = new DocumentChapters(pathHash, emit);
+    this.table = new DocumentTable((block) => this.chapters.addBlock(block));
+    this.paragraphs = new DocumentParagraphs(resources, this.navigation, this.chapters, this.table);
+    this.parser.on('opentag', (tag) => this.open(tag));
+    this.parser.on('text', (text) => this.text(text));
+    this.parser.on('cdata', (text) => this.text(text));
+    this.parser.on('closetag', () => this.close());
+  }
+
+  get referencedAssets(): ReadonlySet<string> {
+    return this.paragraphs.referencedAssets;
+  }
+
+  private open(tag: SaxesTagNS): void {
+    const parent = this.stack.at(-1);
+    const name = isWordName(tag.uri) ? tag.local : '';
+    this.stack.push(name);
+    const depth = this.stack.length;
+    if (name === 'body' && parent === 'document') {
+      this.bodyDepth = depth;
+      this.foundBody = true;
+    }
+    if (!this.bodyDepth || this.skippedDepth) return;
+    if (SKIPPED_WORD_ELEMENTS.has(name)) {
+      this.skippedDepth = depth;
+      return;
+    }
+    this.table.open(name, parent, tag);
+    this.paragraphs.open(name, parent, this.stack.at(-3), tag);
+  }
+
+  private text(text: string): void {
+    if (!this.skippedDepth) this.paragraphs.text(this.stack.at(-1), text);
+  }
+
+  private close(): void {
+    const depth = this.stack.length;
+    const name = this.stack.pop()!;
+    if (!this.bodyDepth) return;
+    if (depth === this.bodyDepth) this.bodyDepth = 0;
+    if (this.skippedDepth) {
+      if (depth === this.skippedDepth) this.skippedDepth = 0;
+      return;
+    }
+    this.paragraphs.close(name);
+    this.table.close(name);
+  }
+
+  finish(): TocItem[] {
+    if (!this.foundBody) throw new Error('DOCX document body is missing');
+    this.chapters.finish();
+    return this.navigation.finish();
+  }
+}

@@ -2,8 +2,8 @@ import { type FileEntry } from '@zip.js/zip.js';
 import { getChapter, putAssetsBatch, putBookMetadata, putChaptersBatch } from '@/storage/db';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import { escapeHtml } from '@/utils/xmlSanitize';
-import { DocxDocument } from './docxDocument';
-import { readDocxNumbering } from './docxNumbering';
+import { DocxDocument } from './docx/document';
+import { readDocxNumbering } from './docx/docxNumbering';
 import {
   type DocxPackage,
   MAX_DOCUMENT_XML_BYTES,
@@ -14,7 +14,7 @@ import {
   relatedDocxPart,
   resolveDocxPart,
 } from './packages/docxPackage';
-import { readDocxStyles } from './docxStyles';
+import { readDocxStyles } from './docx/docxStyles';
 import { parserVersion } from './core/parserVersion';
 import type { BookFormatParser, ParseContext } from './core/contracts';
 
@@ -119,12 +119,10 @@ export class DocxParser implements BookFormatParser {
     } = ctx;
     return withDocxPackage(ctx.blob, async (parts) => {
       const { entries, documentEntry, corePath } = parts;
-      const { styles, numbering, imagePaths, urls } = await readDocumentResources(parts);
+      const resources = await readDocumentResources(parts);
       const core = await readDocxCoreMetadata(entries.get(corePath));
       const batch: ChapterRecord[] = [];
-      const document = new DocxDocument(pathHash, styles, numbering, imagePaths, urls, (chapter) =>
-        batch.push(chapter)
-      );
+      const document = new DocxDocument(pathHash, resources, (chapter) => batch.push(chapter));
       let lastPercent = -1;
       await readDocxXml(
         documentEntry,
@@ -146,10 +144,10 @@ export class DocxParser implements BookFormatParser {
       await putChaptersBatch(batch.splice(0));
 
       // Forward links can target a bookmark in a chapter that was still being parsed.
-      for (const chapterIndex of document.linkedChapters) {
+      for (const chapterIndex of document.chapters.linkedChapters) {
         const chapter = await getChapter(pathHash, chapterIndex);
         if (!chapter) continue;
-        batch.push({ ...chapter, html: document.resolveLinks(chapter.html) });
+        batch.push({ ...chapter, html: document.navigation.resolveLinks(chapter.html) });
         if (batch.length >= CHAPTER_BATCH_SIZE) await putChaptersBatch(batch.splice(0));
       }
       await putChaptersBatch(batch);
@@ -176,15 +174,15 @@ export class DocxParser implements BookFormatParser {
         annotation: core.description ? escapeHtml(core.description) : undefined,
         year: core.year,
         genres: [],
-        chapterCount: document.chapterIds.length,
-        totalChars: document.totalChars,
+        chapterCount: document.chapters.chapterIds.length,
+        totalChars: document.chapters.totalChars,
         parserVersion: parserVersion('docx'),
         isPinned: false,
         lastOpenedAt: ctx.cachedWithoutReading ? 0 : now,
         cachedWithoutReading: ctx.cachedWithoutReading,
         addedAt: now,
-        chapterIds: document.chapterIds,
-        chapterWeights: document.chapterWeights,
+        chapterIds: document.chapters.chapterIds,
+        chapterWeights: document.chapters.chapterWeights,
         toc,
       };
       await putBookMetadata(metadata);
