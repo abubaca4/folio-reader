@@ -161,8 +161,16 @@ code pages and filters common sidecar files.
   The tokenizer pauses on a writer batch, even in the middle of an input chunk
   or a series of recovered closing tags. Await each `write()` before writing
   the next chunk or calling `close()`, and await `close()` before using the output.
-- [EPUB](../src/parsers/epubParser.ts) reads the container, OPF, spine,
-  NAV/NCX and cover at open. Defer body XHTML and images. On a chapter cache
+- [EPUB](../src/parsers/epub/epubParser.ts) uses the shared parser template for
+  initial open. The [package reader](../src/parsers/epub/package.ts) reads the
+  container and OPF. The [spine](../src/parsers/epub/spine.ts) estimates chapter
+  weights from ZIP entry sizes. [Navigation](../src/parsers/epub/navigation.ts)
+  reads NAV or NCX, with a spine-based fallback, and the
+  [cover reader](../src/parsers/epub/cover.ts) writes only the selected cover.
+  Reject new imports and replacements with no usable linear spine entries
+  before reading navigation or the cover. A rejected replacement preserves the
+  previous readable edition.
+  Defer body XHTML and images. On a chapter cache
   miss, extract and sanitize that chapter and its referenced images in the
   worker. [The chapter loader](../src/reader/chapterLoader.ts) shares in-flight
   work per edition and chapter. Prefetch one neighbor at a time and replace the
