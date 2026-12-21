@@ -183,13 +183,19 @@ code pages and filters common sidecar files.
 - [FB2](../src/parsers/fb2/fb2Parser.ts) uses a tolerant SAX stream. Never build a
   whole-book DOM. The [tokenizer](../src/parsers/xml/tolerantTokenizer.ts) skips
   comments and emits CDATA incrementally. The
-  [stream parser](../src/parsers/tolerantXmlStream.ts) handles malformed tag nesting.
+  [stream parser](../src/parsers/tolerantXmlStream.ts) closes incompatible open
+  elements before a new FB2 block, including across description, body, note and
+  binary boundaries. Recovery keeps compatible nested sections, inline markup
+  and unrecognized extension elements. In a notes body, a new section ID after
+  an unclosed content block can identify a missing note section close.
   Separate handlers collect [description metadata](../src/parsers/fb2/description.ts)
   and [notes](../src/parsers/fb2/notes.ts) and decode
   [base64 assets](../src/parsers/fb2/binary.ts) in chunks. Release each image's
-  buffers after forming its blob. Import and thumbnail extraction can discard one
-  extraneous terminal Base64 quartet with three padding characters after a JPEG
-  end marker, including after a trailing CRLF. Other malformed padding is rejected.
+  buffers after forming its blob. Import and cover extraction ignore stray Base64
+  characters and recover complete bytes between padding markers. Keep image
+  references in reading order, including the cover, so the browser can try
+  decoding the recovered data. Failed cover decoding leaves no thumbnail and
+  uses the normal no-cover view.
   The [section handler](../src/parsers/fb2/sections.ts)
   turns rendered content into chapters and tracks their lengths and TOC entries.
   [Markup handling](../src/parsers/fb2/markup.ts) assigns block markers for navigation.

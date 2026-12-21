@@ -1,6 +1,22 @@
+import { parserVersion } from '@/parsers/core/parserVersion';
+import { putBookMetadata } from '@/storage';
 import type { LocalFileStore } from '@/platform/types';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import { openOrCacheCloudBook } from '../cloudBookLoader';
+
+export async function cachedPdfFixture() {
+  const remote = remoteFixture();
+  const first = await remote.open();
+  if (first.kind !== 'book') throw new Error('Expected book');
+  const cached = {
+    ...first.metadata,
+    format: 'pdf' as const,
+    parserVersion: parserVersion('pdf'),
+    fileName: 'Novel.pdf',
+  };
+  await putBookMetadata(cached);
+  return { remote, cached };
+}
 
 export function createMemoryFileStore(): LocalFileStore {
   const files = new Map<string, Uint8Array>();

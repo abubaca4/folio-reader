@@ -17,6 +17,31 @@ import { SAMPLE_PNG } from '../tests/sampleImage';
 
 beforeEach(resetTestDatabase);
 
+it('keeps damaged front cover and inline images in their reading positions', async () => {
+  const xml =
+    '<FictionBook><description><title-info><book-title>Images</book-title>' +
+    '<coverpage><image href="#cover"/></coverpage></title-info></description>' +
+    '<body><section><p>Before</p><image href="#inline"/><p>After</p></section></body>' +
+    '<binary id="cover" content-type="image/png">???</binary>' +
+    '<binary id="inline" content-type="image/png">YQ===!Yg==</binary></FictionBook>';
+  const store = new IndexedDBFallbackFileStore();
+  await store.writeBytes('broken_images', new TextEncoder().encode(xml));
+  const result = await ingestFromOpfs(
+    { opfsKey: 'broken_images', relativePath: 'local/images.fb2', fileName: 'images.fb2' },
+    store
+  );
+
+  expect(result.kind).toBe('book');
+  if (result.kind !== 'book') return;
+  const { pathHash, coverAssetId } = result.metadata;
+  expect(coverAssetId).toBe('cover');
+  const [front, body] = await getBookChapters(pathHash);
+  expect(front?.html).toContain('data-asset="cover"');
+  expect(body?.html).toMatch(/Before.*data-asset="inline".*After/s);
+  expect((await getAsset(pathHash, 'cover'))?.blob.size).toBe(0);
+  expect(await (await getAsset(pathHash, 'inline'))?.blob.text()).toBe('ab');
+});
+
 it('streams and parses FB2 metadata, nested TOC, chapters, footnotes, and binary images', async () => {
   const store = new IndexedDBFallbackFileStore();
   await store.writeBytes('raw_fb2', new TextEncoder().encode(SAMPLE_FB2));

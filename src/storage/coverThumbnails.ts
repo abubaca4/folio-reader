@@ -5,6 +5,7 @@ import {
   deleteCoverThumbnailsBySourcePathKey,
   getAsset,
   getCoverThumbnail,
+  getFolioDB,
   notifyCoverThumbnailsUpdated,
   putCoverThumbnail,
   subscribeCoverThumbnailsUpdated,
@@ -64,6 +65,7 @@ export function computeThumbnailDimensions(
 }
 
 async function decodeCoverBlob(blob: Blob): Promise<DecodedCoverSource | null> {
+  if (!blob.size) return null;
   if (typeof createImageBitmap === 'function') {
     try {
       const bitmap = await createImageBitmap(blob);
@@ -103,8 +105,8 @@ async function decodeCoverBlob(blob: Blob): Promise<DecodedCoverSource | null> {
         el.onerror = () => reject(new Error('Image decode failed'));
         el.src = url;
       });
-      const w = img.naturalWidth || img.width;
-      const h = img.naturalHeight || img.height;
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
       if (w > 0 && h > 0) {
         return {
           width: w,
@@ -249,40 +251,63 @@ export function resolveCanonicalBookThumbnailId(
   return meta.syncBookId?.trim() || `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
 }
 
+async function updateThumbnailPath(existing: CoverThumbnailRecord, sourcePathKey?: string) {
+  if (!sourcePathKey || sourcePathKey === existing.sourcePathKey) return existing;
+  const patched = { ...existing, sourcePathKey };
+  await putCoverThumbnail(patched);
+  return patched;
+}
+
+async function deleteStaleThumbnail({ bookId, revision, updatedAt }: CoverThumbnailRecord) {
+  const db = await getFolioDB();
+  const tx = db.transaction('coverThumbnails', 'readwrite');
+  const current = await tx.store.get(bookId);
+  const stale = current?.updatedAt === updatedAt && current.revision === revision;
+  if (stale) await tx.store.delete(bookId);
+  await tx.done;
+  if (stale) notifyCoverThumbnailsUpdated();
+}
+
 export async function ensureCoverThumbnailFromBlob(
   bookId: string,
   sourceBlob: Blob,
-  options?: {
-    force?: boolean;
-    sourcePathKey?: string;
-    decode?: (blob: Blob) => Promise<DecodedCoverSource | null>;
-  }
+  options?: CoverThumbnailOptions
 ): Promise<CoverThumbnailRecord | null> {
   const id = bookId.trim();
   if (!id) return null;
+  return ensureCoverThumbnail(id, sourceBlob, await getCoverThumbnail(id), options);
+}
 
+interface CoverThumbnailOptions {
+  force?: boolean;
+  sourcePathKey?: string;
+  decode?: (blob: Blob) => Promise<DecodedCoverSource | null>;
+}
+
+async function ensureCoverThumbnail(
+  id: string,
+  sourceBlob: Blob,
+  existing: CoverThumbnailRecord | undefined,
+  options?: CoverThumbnailOptions
+): Promise<CoverThumbnailRecord | null> {
   const normalizedSourcePathKey = options?.sourcePathKey?.trim().toLowerCase() || undefined;
 
-  if (!options?.force) {
-    const existing = await getCoverThumbnail(id);
-    if (existing) {
-      if (normalizedSourcePathKey && existing.sourcePathKey !== normalizedSourcePathKey) {
-        const patched: CoverThumbnailRecord = {
-          ...existing,
-          sourcePathKey: normalizedSourcePathKey,
-        };
-        await putCoverThumbnail(patched);
-        return patched;
-      }
-      return existing;
-    }
+  if (existing && !options?.force) {
+    return updateThumbnailPath(existing, normalizedSourcePathKey);
   }
 
-  const generated = await generateCoverThumbnailBlob(
-    sourceBlob,
-    options?.decode ? { decode: options.decode } : undefined
-  );
-  if (!generated) return null;
+  let decodeFailed = false;
+  const generated = await generateCoverThumbnailBlob(sourceBlob, {
+    decode: async (blob) => {
+      const decoded = await (options?.decode ?? decodeCoverBlob)(blob);
+      decodeFailed = !decoded;
+      return decoded;
+    },
+  });
+  if (!generated) {
+    if (decodeFailed && existing) await deleteStaleThumbnail(existing);
+    return null;
+  }
 
   const record: CoverThumbnailRecord = {
     bookId: id,
@@ -388,8 +413,18 @@ export async function ensureCoverThumbnailForBook(
   const bookId = canonicalBookId?.trim() || resolveCanonicalBookThumbnailId(meta);
   if (!bookId) return null;
 
+  // Snapshot the thumbnail before reading the asset so a concurrent update survives cleanup.
+  const existing = options?.force ? await getCoverThumbnail(bookId) : undefined;
   const asset = await getAsset(meta.pathHash, meta.coverAssetId);
-  if (!asset?.blob) return null;
+  if (!asset?.blob) {
+    if (existing) await deleteStaleThumbnail(existing);
+    return null;
+  }
 
-  return ensureCoverThumbnailFromBlob(bookId, asset.blob, options);
+  return ensureCoverThumbnail(
+    bookId,
+    asset.blob,
+    options?.force ? existing : await getCoverThumbnail(bookId),
+    options
+  );
 }

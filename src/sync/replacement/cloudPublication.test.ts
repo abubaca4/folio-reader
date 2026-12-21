@@ -14,7 +14,7 @@ import {
   resetFolioDBForTests,
 } from '@/storage';
 import { handleUploadedCloudBookFile, openOrCacheCloudBook } from '../cloudBookLoader';
-import { createMemoryFileStore, remoteFixture, valid } from './cloudFixture';
+import { cachedPdfFixture, createMemoryFileStore, remoteFixture, valid } from './cloudFixture';
 
 describe('cloud edition publication', () => {
   beforeEach(async () => {
@@ -118,12 +118,8 @@ describe('cloud edition publication', () => {
   });
 
   it('remembers only the password from a published PDF edition', async () => {
-    const remote = remoteFixture();
-    const first = await remote.open();
-    if (first.kind !== 'book') throw new Error('Expected book');
-    const pdf = { ...first.metadata, format: 'pdf' as const };
+    const { remote, cached: pdf } = await cachedPdfFixture();
     const { pathHash } = pdf;
-    await putBookMetadata(pdf);
     rememberPdfPassword(pathHash, 'previous');
     let conflict = true;
     let stageHash = '';

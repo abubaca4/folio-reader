@@ -26,6 +26,44 @@ export interface BookPropertiesModalProps {
   onClose: () => void;
 }
 
+function PropertiesCover({
+  book,
+  url,
+  onExpand,
+  onError,
+}: {
+  book: Pick<BookMetadata, 'title'> & { format: string };
+  url: string | null;
+  onExpand: () => void;
+  onError: (url: string) => void;
+}) {
+  const { t } = useI18n();
+  if (!url) {
+    return (
+      <div class="book-cover-placeholder properties-cover properties-cover-placeholder">
+        {book.format.toUpperCase()}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      class="properties-cover-btn"
+      data-testid="properties-cover-btn"
+      aria-label={t('reader.viewCoverFullscreen')}
+      onClick={onExpand}
+    >
+      <img
+        key={url}
+        src={url}
+        alt={book.title}
+        class="properties-cover"
+        onError={() => onError(url)}
+      />
+    </button>
+  );
+}
+
 export function BookPropertiesModal({
   book,
   onTogglePin,
@@ -148,21 +186,16 @@ export function BookPropertiesModal({
 
           <div class="modal-scroll-body">
             <div class="properties-hero">
-              {coverUrl ? (
-                <button
-                  type="button"
-                  class="properties-cover-btn"
-                  data-testid="properties-cover-btn"
-                  aria-label={t('reader.viewCoverFullscreen')}
-                  onClick={() => setCoverExpanded(true)}
-                >
-                  <img src={coverUrl} alt={book.title} class="properties-cover" />
-                </button>
-              ) : (
-                <div class="book-cover-placeholder properties-cover properties-cover-placeholder">
-                  {book.format.toUpperCase()}
-                </div>
-              )}
+              <PropertiesCover
+                book={book}
+                url={coverUrl}
+                onExpand={() => setCoverExpanded(true)}
+                onError={(url) => {
+                  URL.revokeObjectURL(url);
+                  setCoverUrl((current) => (current === url ? null : current));
+                  setCoverExpanded(false);
+                }}
+              />
               <div class="properties-hero-meta">
                 <h2 style={{ margin: '0 0 6px' }}>{book.title}</h2>
                 <p class="muted" style={{ margin: '0 0 8px' }}>

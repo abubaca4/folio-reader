@@ -136,6 +136,9 @@ intact and the link still opens correctly.
   Clicking, tapping or activating the bar from the keyboard opens the jump
   dialog. Touch dragging does not seek.
   Book properties show cached cover, bibliographic data, path and cache state.
+  If the browser cannot display the cover, the library and book properties
+  show the format placeholder. The reader still attempts to display FB2
+  illustrations and front covers in their original positions.
   Only a local copy can appear as cached or pinned. History-only entries show
   the original file size when known, including after eviction. Missing sizes
   appear as unknown.

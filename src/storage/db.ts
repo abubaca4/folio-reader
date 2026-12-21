@@ -38,6 +38,7 @@ export interface RawFileFallbackRecord {
 
 export interface CoverThumbnailRecord {
   bookId: string;
+  revision?: string;
   sourcePathKey?: string;
   blob?: Blob;
   data?: ArrayBuffer;
@@ -625,18 +626,17 @@ export function notifyCoverThumbnailsUpdated(): void {
 export async function putCoverThumbnail(record: CoverThumbnailRecord): Promise<void> {
   const id = record.bookId.trim();
   if (!id) return;
-  const needsArrayBuffer = !supportsBlobStructuredClone();
-  const payload: CoverThumbnailRecord = needsArrayBuffer
-    ? {
-        ...record,
-        bookId: id,
+  const stored = { ...record, bookId: id, revision: crypto.randomUUID() };
+  const payload: CoverThumbnailRecord = supportsBlobStructuredClone()
+    ? stored
+    : {
+        ...stored,
         data:
           record.data ??
           (record.blob && typeof record.blob.arrayBuffer === 'function'
             ? await record.blob.arrayBuffer()
             : undefined),
-      }
-    : { ...record, bookId: id };
+      };
   const db = await getFolioDB();
   await db.put('coverThumbnails', payload);
   notifyCoverThumbnailsUpdated();

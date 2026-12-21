@@ -1,4 +1,5 @@
 import {
+  cachedPdfFixture,
   createMemoryFileStore,
   makeFb2Doc,
   remoteFixture,
@@ -551,12 +552,8 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
   });
 
   it('prompts for an updated PDF password during sync and preserves the old copy on cancel', async () => {
-    const remote = remoteFixture();
-    const first = await remote.open();
-    if (first.kind !== 'book') throw new Error('Expected book');
-    const opfsKey = first.metadata.opfsKey!;
-    const cached = { ...first.metadata, format: 'pdf' as const, fileName: 'Novel.pdf' };
-    await putBookMetadata(cached);
+    const { remote, cached } = await cachedPdfFixture();
+    const opfsKey = cached.opfsKey!;
     rememberPdfPassword(cached.pathHash, 'previous-password');
     const parser = vi
       .spyOn(parserClient, 'importBookFromOpfsFile')

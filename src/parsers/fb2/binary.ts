@@ -1,8 +1,7 @@
 import type { AssetRecord } from '@/types/book';
 import { getAttr } from './attributes';
 
-function decodeBase64(input: string): ArrayBuffer {
-  const bin = atob(input);
+function copyBytes(bin: string): ArrayBuffer {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) {
     bytes[i] = bin.charCodeAt(i);
@@ -10,23 +9,9 @@ function decodeBase64(input: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-function endsWithJpegMarker(chunks: readonly ArrayBuffer[]): boolean {
-  if (!chunks.length) return false;
-  const first = new Uint8Array(chunks[0]!);
-  if (first[0] !== 0xff || first[1] !== 0xd8) return false;
-
-  const tail = new Uint8Array(4);
-  let offset = tail.length;
-  for (let i = chunks.length - 1; i >= 0 && offset > 0; i--) {
-    const bytes = new Uint8Array(chunks[i]!);
-    const start = Math.max(0, bytes.length - offset);
-    offset -= bytes.length - start;
-    tail.set(bytes.subarray(start), offset);
-  }
-  return (
-    (tail[2] === 0xff && tail[3] === 0xd9) ||
-    (tail[0] === 0xff && tail[1] === 0xd9 && tail[2] === 0x0d && tail[3] === 0x0a)
-  );
+function decodePartial(input: string): string {
+  // A lone sextet cannot produce a byte. A pair or triple can be decoded unpadded.
+  return atob(input.length % 4 === 1 ? input.slice(0, -1) : input);
 }
 
 export class Fb2Binary {
@@ -41,39 +26,30 @@ export class Fb2Binary {
   }
 
   write(text: string): void {
-    const cleaned = this.carry + text.replace(/\s+/g, '');
-    if (!cleaned) return;
-    // Keep the terminal quartet until the binary closes. Padding in any
-    // earlier quartet is invalid even if it fell at a previous chunk boundary.
-    const usableLength = cleaned.length - ((cleaned.length - 1) % 4) - 1;
-    const prefix = cleaned.slice(0, usableLength);
-    if (prefix.includes('='))
-      throw new DOMException('Invalid base64 padding', 'InvalidCharacterError');
-    if (prefix) {
-      const bytes = decodeBase64(prefix);
-      if (this.assetId) this.chunks.push(bytes);
+    if (!this.assetId) return;
+    const cleaned = this.carry + text.replace(/[^A-Za-z0-9+/=]+/g, '');
+    let bytes = '';
+    let start = 0;
+    // Padding ends a run. Resume decoding if another run follows malformed
+    // or excess padding, even when the separator spans chunks.
+    for (const match of cleaned.matchAll(/=+/g)) {
+      bytes += decodePartial(cleaned.slice(start, match.index));
+      start = match.index + match[0].length;
     }
-    this.carry = cleaned.slice(usableLength);
+    const end = cleaned.length - ((cleaned.length - start) % 4);
+    if (end > start) bytes += atob(cleaned.slice(start, end));
+    this.carry = cleaned.slice(end);
+    if (bytes) this.chunks.push(copyBytes(bytes));
   }
 
   finish(pathHash: string): AssetRecord | undefined {
-    if (this.carry && !this.hasExtraneousJpegQuartet()) {
-      this.chunks.push(decodeBase64(this.carry));
-    }
     if (!this.assetId) return undefined;
+    if (this.carry.length > 1) this.chunks.push(copyBytes(atob(this.carry)));
     return {
       pathHash,
       assetId: this.assetId,
       mimeType: this.mimeType,
       blob: new Blob(this.chunks, { type: this.mimeType }),
     };
-  }
-
-  private hasExtraneousJpegQuartet(): boolean {
-    return (
-      this.mimeType.trim().toLowerCase() === 'image/jpeg' &&
-      /^[A-Za-z0-9+/]===$/.test(this.carry) &&
-      endsWithJpegMarker(this.chunks)
-    );
   }
 }

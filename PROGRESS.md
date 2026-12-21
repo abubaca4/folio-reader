@@ -7,10 +7,24 @@
 
 ## Active Work Plan
 
-No active implementation cards. The next release step is a master push
-after authorization. Word 6/95 support follows publication.
+No active implementation cards. Word 6/95 support remains separate.
 
 ## Completed Work
+
+### Resilient FB2 images and markup (0.60.4)
+
+R1 images and R2 block recovery done after review and retesting. R3 completed.
+Two plan reviews and independent code reviews completed. The final comparison
+against 6efbb48 (ucANE0) passed 2,536 FB2 inputs, including ZIP members.
+All non-whitespace text, notes and assets matched. Fifteen books gained
+correct span closes and one closed paragraphs before citations. Maroderov
+retained 105 chapters and matched the normalized source. Recovery preserves
+ambiguous nested sections and custom-info before a cover. See [FB2](docs/books.md).
+
+FB2 parser version 6. All 751 tests, quality, types, lint, formatting, audit
+and both builds passed. Startup 292.34 kB raw and 83.94 kB gzip. Sixteen
+offline browser cases passed across both locales, sizes and engines.
+Test data and comparison logs stay local.
 
 ### Storage-free parser and build measurements
 
@@ -34,8 +48,8 @@ Two complete runs on identical inputs (C57MyM and mlkQfD under ignored
 test-results) found 2,669 equal successes, two repaired FB2 files and two
 unchanged Word 6 failures. All 78 assets and section text matched in the
 recovered pair. Maroderov retained 105 chapters and all normalized section
-text. JPEG recovery affects failed imports only. Internal Base64 padding
-is rejected consistently across chunk boundaries. No parser counter bump.
+text. JPEG recovery affected failed imports only. Internal Base64 padding
+was rejected consistently across chunk boundaries. No parser counter bump.
 
 All 642 and 565 timing candidates were checked. Full import crossed both
 thresholds in both runs on 102 files. Only one of 20 isolated retests

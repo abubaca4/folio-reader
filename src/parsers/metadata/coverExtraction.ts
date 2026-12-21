@@ -7,24 +7,14 @@ import {
 } from '../packages/paths';
 import { readZipEntryBlob, withZipReader } from '../packages/zipReader';
 import type { ZipCodepage } from '@/types/book';
-import { xmlAttribute } from '../xml/attributes';
+import { xmlAttribute, xmlLocalName } from '../xml/attributes';
 import { createXmlDecoder, XML_PROLOG_BYTES } from '../xml/encoding';
 import { createXmlParser } from '../xml/events';
 import { extractZipEntryBlob, inspectZipArchive } from '../archive/zipArchive';
 import { Fb2Binary } from '../fb2/binary';
+import { TolerantXmlStreamParser } from '../tolerantXmlStream';
 import { epubRootfilePath, opfMetaAttributes } from './epubMetadata';
 import { readMetadataXml } from './metadataZip';
-
-function base64ToBlob(base64: string, contentType: string): Blob | null {
-  try {
-    const binary = new Fb2Binary({ id: 'cover', 'content-type': contentType || 'image/jpeg' });
-    binary.write(base64);
-    const blob = binary.finish('')?.blob;
-    return blob?.size ? blob : null;
-  } catch {
-    return null;
-  }
-}
 
 function resolveRelativePath(baseDir: string, relHref: string): string {
   const combined = baseDir ? `${baseDir}/${relHref}` : relHref;
@@ -46,26 +36,24 @@ async function extractCoverBlobFromFb2(blob: Blob): Promise<Blob | null> {
 
   let coverId = '';
   let inCoverpage = false;
-  let capturingBinaryId: string | null = null;
-  let capturingMime = 'image/jpeg';
-  const binaryChunks: string[] = [];
+  let capture: { id: string; decoder: Fb2Binary } | undefined;
   let matchedBlob: Blob | null = null;
   // Some books place their cover binary before the reference.
-  const fallbackBinaries = new Map<string, { mime: string; data: string }>();
+  const fallbackBinaries = new Map<string, Blob>();
 
   function selectCover(href: string) {
     const id = href.trim().replace(/^#/, '');
     if (!id || coverId) return;
     coverId = id;
-    const binary = fallbackBinaries.get(id);
-    if (binary) matchedBlob = base64ToBlob(binary.data, binary.mime);
+    matchedBlob = fallbackBinaries.get(id) ?? null;
     fallbackBinaries.clear();
   }
 
-  const parser = createXmlParser(
+  const parser = new TolerantXmlStreamParser(
     {
-      open(name, attrs) {
+      onOpenTag(rawName, attrs) {
         if (matchedBlob) return;
+        const name = xmlLocalName(rawName);
         if (name === 'coverpage') {
           inCoverpage = true;
           return;
@@ -78,33 +66,29 @@ async function extractCoverBlobFromFb2(blob: Blob): Promise<Blob | null> {
           const id = xmlAttribute(attrs, 'id')?.trim();
           if (!id) return;
           if (coverId ? id === coverId : fallbackBinaries.size < 2) {
-            capturingBinaryId = id;
-            capturingMime = xmlAttribute(attrs, 'content-type')?.trim() || 'image/jpeg';
-            binaryChunks.length = 0;
+            const mime = xmlAttribute(attrs, 'content-type')?.trim() || 'image/jpeg';
+            capture = { id, decoder: new Fb2Binary({ id, 'content-type': mime }) };
           }
         }
       },
-      text(txt) {
-        if (capturingBinaryId) {
-          binaryChunks.push(txt);
-        }
+      onText(txt) {
+        capture?.decoder.write(txt);
       },
-      close(name) {
+      onCloseTag(rawName) {
+        const name = xmlLocalName(rawName);
         if (name === 'coverpage') {
           inCoverpage = false;
-        } else if (name === 'binary' && capturingBinaryId) {
-          const joined = binaryChunks.join('');
-          binaryChunks.length = 0;
-          if (coverId && capturingBinaryId === coverId) {
-            matchedBlob = base64ToBlob(joined, capturingMime);
-          } else if (!coverId && fallbackBinaries.size < 2) {
-            fallbackBinaries.set(capturingBinaryId, { mime: capturingMime, data: joined });
-          }
-          capturingBinaryId = null;
+        } else if (name === 'binary' && capture) {
+          const { id, decoder: binary } = capture;
+          capture = undefined;
+          const asset = binary.finish('');
+          if (!asset?.blob.size) return;
+          if (id === coverId) matchedBlob = asset.blob;
+          else if (!coverId) fallbackBinaries.set(id, asset.blob);
         }
       },
     },
-    true
+    { voidTags: new Set(['image']) }
   );
 
   const stream = blob.stream();
@@ -114,15 +98,15 @@ async function extractCoverBlobFromFb2(blob: Blob): Promise<Blob | null> {
       const { done, value } = await reader.read();
       if (done) break;
       if (value && value.byteLength > 0) {
-        parser.write(decoder.decode(value, { stream: true }));
+        await parser.write(decoder.decode(value, { stream: true }));
       }
     }
     if (matchedBlob) {
       await reader.cancel();
     } else {
       const tail = decoder.decode();
-      if (tail) parser.write(tail);
-      parser.close();
+      if (tail) await parser.write(tail);
+      await parser.close();
     }
   } finally {
     reader.releaseLock();

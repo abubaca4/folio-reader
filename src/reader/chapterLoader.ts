@@ -86,10 +86,11 @@ export function prefetchAdjacentChapters(book: BookMetadata, chapterIndex: numbe
 export function hydrateChapterImages(
   container: HTMLElement,
   pathHash: string,
-  onImageLoaded?: () => void
+  onImageSettled?: () => void
 ): () => void {
   let active = true;
   const createdUrls: string[] = [];
+  const listeners = new AbortController();
   const imgs = container.querySelectorAll<HTMLImageElement>('img[data-asset]');
 
   imgs.forEach((img) => {
@@ -99,8 +100,10 @@ export function hydrateChapterImages(
       if (!active || !asset) return;
       const url = URL.createObjectURL(asset.blob);
       createdUrls.push(url);
-      if (onImageLoaded) {
-        img.addEventListener('load', () => onImageLoaded(), { once: true });
+      if (onImageSettled) {
+        const options = { once: true, signal: listeners.signal };
+        img.addEventListener('load', onImageSettled, options);
+        img.addEventListener('error', onImageSettled, options);
       }
       img.src = url;
     });
@@ -108,6 +111,7 @@ export function hydrateChapterImages(
 
   return () => {
     active = false;
+    listeners.abort();
     for (const url of createdUrls) {
       URL.revokeObjectURL(url);
     }

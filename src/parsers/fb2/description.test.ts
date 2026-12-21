@@ -55,4 +55,38 @@ describe('FB2 description', () => {
       year,
     });
   });
+
+  it('closes unfinished metadata sections before reading their siblings', async () => {
+    const { description, parser } = descriptionParser();
+    await parser.write(
+      '<description><title-info><author><first-name>Book Author</first-name></author>' +
+        '<book-title>Book Name<src-title-info><book-title>Source Name' +
+        '<document-info><author><first-name>Document Author</first-name></author><date>2002' +
+        '<publish-info><book-name>Published Name</book-name><year>2005</year></description>'
+    );
+    await parser.close();
+    expect(description.metadata).toEqual({
+      title: 'Book Name',
+      authors: ['Book Author'],
+      genres: [],
+    });
+  });
+
+  it('keeps the title-info cover and language after a series metadata extension', async () => {
+    const { description, parser } = descriptionParser();
+    await parser.write(
+      '<description><title-info><book-title>Book</book-title><sequence name="Series"/>'
+    );
+    await parser.write('<custom-info info-type="sequence-url">series</custom-info>');
+    await parser.write(
+      '<coverpage><image l:href="#cover.png"/></coverpage><lang>ru</lang></title-info></description>'
+    );
+    await parser.close();
+    expect(description.metadata).toMatchObject({
+      title: 'Book',
+      series: 'Series',
+      coverAssetId: 'cover.png',
+      language: 'ru',
+    });
+  });
 });

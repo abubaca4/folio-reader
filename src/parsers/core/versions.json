@@ -49,7 +49,7 @@
   },
   {
     "id": "fb2",
-    "counter": 0,
+    "counter": 1,
     "uses": ["xmlProlog", "language"],
     "format": true
   },

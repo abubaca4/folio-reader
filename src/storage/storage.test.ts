@@ -3,7 +3,12 @@ import { deleteTestDatabases } from '@/storage/tests/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPlatform } from '@/platform';
 import { CacheManager, CacheQuotaExceededError, removeBookPayload } from './cacheManager';
-import { computeThumbnailDimensions, generateCoverThumbnailBlob } from './coverThumbnails';
+import {
+  computeThumbnailDimensions,
+  ensureCoverThumbnailForBook,
+  ensureCoverThumbnailFromBlob,
+  generateCoverThumbnailBlob,
+} from './coverThumbnails';
 import {
   estimateAppServiceData,
   getBookChapters,
@@ -397,6 +402,81 @@ describe('storage & LRU cache manager', () => {
     } finally {
       estSpy.mockRestore();
     }
+  });
+
+  it('preserves a thumbnail written at the same timestamp during a forced decode failure', async () => {
+    const bookId = 'same-cover-id';
+    const record = {
+      bookId,
+      blob: new Blob(['thumbnail'], { type: 'image/webp' }),
+      mimeType: 'image/webp',
+      width: 100,
+      height: 150,
+      updatedAt: 10,
+    } as const;
+    const replacement = new Blob(['broken source'], { type: 'image/png' });
+    await putCoverThumbnail(record);
+    await expect(
+      ensureCoverThumbnailFromBlob(bookId, replacement, {
+        force: true,
+        decode: async () => {
+          throw new Error('decoder interrupted');
+        },
+      })
+    ).rejects.toThrow('decoder interrupted');
+    expect((await getCoverThumbnail(bookId))?.updatedAt).toBe(10);
+
+    expect(
+      await ensureCoverThumbnailFromBlob(bookId, replacement, {
+        force: true,
+        decode: async () => {
+          await putCoverThumbnail({ ...record, width: 101 });
+          return null;
+        },
+      })
+    ).toBeNull();
+    expect(await getCoverThumbnail(bookId)).toMatchObject({ updatedAt: 10, width: 101 });
+
+    expect(
+      await ensureCoverThumbnailFromBlob(bookId, replacement, {
+        force: true,
+        decode: async () => null,
+      })
+    ).toBeNull();
+    expect(await getCoverThumbnail(bookId)).toBeUndefined();
+  });
+
+  it('clears a stale same-ID thumbnail only on forced refresh of a missing asset', async () => {
+    const bookId = 'missing-cover';
+    const meta = { pathHash: 'book-edition', coverAssetId: 'absent.png', syncBookId: bookId };
+    await putCoverThumbnail({
+      bookId,
+      blob: new Blob(['thumbnail'], { type: 'image/webp' }),
+      mimeType: 'image/webp',
+      width: 100,
+      height: 150,
+      updatedAt: 10,
+    });
+    expect(await ensureCoverThumbnailForBook(meta)).toBeNull();
+    expect(await getCoverThumbnail(bookId)).toBeDefined();
+
+    const db = await getFolioDB();
+    const read = db.get.bind(db);
+    const spy = vi.spyOn(db, 'get').mockImplementation(async (store, key) => {
+      if (store === 'assets') throw new Error('asset storage failed');
+      return read(store, key);
+    });
+    try {
+      await expect(ensureCoverThumbnailForBook(meta, bookId, { force: true })).rejects.toThrow(
+        'asset storage failed'
+      );
+      expect(await getCoverThumbnail(bookId)).toBeDefined();
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(await ensureCoverThumbnailForBook(meta, bookId, { force: true })).toBeNull();
+    expect(await getCoverThumbnail(bookId)).toBeUndefined();
   });
 
   it('downscales cover thumbnails within 160x240 as WebP/JPEG (never PNG) and preserves them across book eviction', async () => {

@@ -1,33 +1,10 @@
 import { TolerantXmlTokenizer } from './xml/tolerantTokenizer';
-
-const STRUCTURAL_BOUNDARIES = new Set([
-  'fictionbook',
-  'description',
-  'title-info',
-  'document-info',
-  'publish-info',
-  'body',
-  'section',
-  'annotation',
-]);
-
-const AUTO_CLOSE_P_BOUNDARIES = new Set([
-  'fictionbook',
-  'description',
-  'title-info',
-  'body',
-  'section',
-  'annotation',
-  'title',
-  'epigraph',
-  'cite',
-  'poem',
-  'stanza',
-  'table',
-  'tr',
-  'td',
-  'th',
-]);
+import {
+  fb2OpenTag,
+  fb2RecoveryIndex,
+  inheritSubtitleText,
+  structuralBoundaries,
+} from './xml/fb2Recovery';
 
 interface TolerantXmlHandlers {
   onOpenTag: (name: string, attrs: Record<string, string>) => void | Promise<void>;
@@ -41,7 +18,7 @@ interface TolerantXmlOptions {
 
 export class TolerantXmlStreamParser {
   private readonly tokenizer: TolerantXmlTokenizer;
-  private readonly openStack: string[] = [];
+  private readonly openStack: ReturnType<typeof fb2OpenTag>[] = [];
 
   constructor(
     private readonly handlers: TolerantXmlHandlers,
@@ -49,7 +26,7 @@ export class TolerantXmlStreamParser {
   ) {
     this.tokenizer = new TolerantXmlTokenizer({
       open: (name, attrs, selfClosing) => this.pushOpenTag(name, attrs, selfClosing),
-      text: handlers.onText,
+      text: (text) => this.handleText(text),
       close: (name) => this.handleCloseTag(name),
     });
   }
@@ -63,33 +40,30 @@ export class TolerantXmlStreamParser {
     return pending ? pending.then(() => this.closeThrough(0)) : this.closeThrough(0);
   }
 
+  private handleText(text: string) {
+    const subtitle = this.openStack.at(-1)?.subtitleText;
+    if (subtitle && !subtitle.visible && /\S/.test(text)) subtitle.visible = true;
+    this.handlers.onText(text);
+  }
+
   private pushOpenTag(name: string, attrs: Record<string, string>, selfClosing: boolean) {
-    const lower = name.toLowerCase();
-    const pending = this.autoCloseParagraph(lower);
+    const tag = fb2OpenTag(name.toLowerCase(), attrs);
+    const index = fb2RecoveryIndex(this.openStack, tag);
+    const pending = this.closeThrough(index);
     return pending
-      ? pending.then(() => this.open(name, attrs, selfClosing))
-      : this.open(name, attrs, selfClosing);
+      ? pending.then(() => this.open(name, attrs, tag, selfClosing))
+      : this.open(name, attrs, tag, selfClosing);
   }
 
-  private autoCloseParagraph(lower: string) {
-    // Auto-close unclosed `<p>` / `<v>` if a new `<p>` opens within the same block scope.
-    if (lower === 'p' || lower === 'v') {
-      for (let i = this.openStack.length - 1; i >= 0; i--) {
-        const entry = this.openStack[i]!;
-        if (entry === 'p' || entry === 'v') {
-          return this.closeThrough(i);
-        }
-        if (AUTO_CLOSE_P_BOUNDARIES.has(entry)) {
-          break;
-        }
-      }
-    }
-  }
-
-  private open(name: string, attrs: Record<string, string>, selfClosing: boolean) {
-    const lower = name.toLowerCase();
-    if (!selfClosing && !this.options?.voidTags?.has(lower)) {
-      this.openStack.push(lower);
+  private open(
+    name: string,
+    attrs: Record<string, string>,
+    tag: ReturnType<typeof fb2OpenTag>,
+    selfClosing: boolean
+  ) {
+    if (!selfClosing && !this.options?.voidTags?.has(tag.name)) {
+      inheritSubtitleText(tag, this.openStack.at(-1));
+      this.openStack.push(tag);
       return this.handlers.onOpenTag(name, attrs);
     }
     const pending = this.handlers.onOpenTag(name, attrs);
@@ -100,18 +74,18 @@ export class TolerantXmlStreamParser {
 
   private handleCloseTag(name: string) {
     const lower = name.toLowerCase();
-    const isStructural = STRUCTURAL_BOUNDARIES.has(lower);
+    const isStructural = structuralBoundaries.has(lower);
 
     // Search downward for matching open tag without crossing outer structural boundaries
     // unless closing that structural tag itself.
     let matchIdx = -1;
     for (let i = this.openStack.length - 1; i >= 0; i--) {
-      const entry = this.openStack[i]!;
+      const entry = this.openStack[i]!.name;
       if (entry === lower) {
         matchIdx = i;
         break;
       }
-      if (!isStructural && STRUCTURAL_BOUNDARIES.has(entry)) {
+      if (!isStructural && structuralBoundaries.has(entry)) {
         // Inline/block tag was never opened within the current structural scope: ignore orphan close tag.
         break;
       }
@@ -126,7 +100,7 @@ export class TolerantXmlStreamParser {
 
   private closeThrough(index: number): void | Promise<void> {
     while (this.openStack.length > index) {
-      const pending = this.handlers.onCloseTag(this.openStack.pop()!);
+      const pending = this.handlers.onCloseTag(this.openStack.pop()!.name);
       if (pending) return pending.then(() => this.closeThrough(index));
     }
   }

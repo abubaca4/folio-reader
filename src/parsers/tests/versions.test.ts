@@ -5,7 +5,7 @@ import { versionTotals } from '../core/versionGraph';
 import nodes from '../core/versions.json';
 
 const initial = {
-  fb2: 5,
+  fb2: 6,
   epub: 5,
   docx: 5,
   txt: 5,

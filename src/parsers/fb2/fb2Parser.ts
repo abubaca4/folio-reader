@@ -23,7 +23,6 @@ class FictionBook {
   private target?: Target;
   private rootName?: string;
   private bodyMode?: 'main' | 'notes';
-  private bodyDepth = 0;
   private seenMainBody = false;
   private readableText = false;
 
@@ -96,7 +95,7 @@ class FictionBook {
       return;
     }
     if (name === 'body') return this.openBody(getAttr(attrs, 'name')?.toLowerCase());
-    if (this.bodyMode === 'notes' && this.notes.open(name, attrs)) {
+    if (this.bodyMode === 'notes' && this.notes.open(name, attrs, this.markup.depth === 0)) {
       this.updateTarget();
       return;
     }
@@ -107,7 +106,6 @@ class FictionBook {
   }
 
   private openBody(name?: string) {
-    this.bodyDepth++;
     if (name === 'notes' || name === 'comments') {
       this.bodyMode = 'notes';
       return;
@@ -216,14 +214,13 @@ class FictionBook {
   }
 
   private closeBody() {
-    this.bodyDepth = Math.max(0, this.bodyDepth - 1);
     const write = this.bodyMode === 'main' ? this.sections.finish() : undefined;
     if (write) return write.then(() => this.finishBody());
     this.finishBody();
   }
 
   private finishBody() {
-    if (!this.bodyDepth) this.bodyMode = undefined;
+    this.bodyMode = undefined;
     this.updateTarget();
   }
 }

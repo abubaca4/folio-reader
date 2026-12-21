@@ -24,7 +24,6 @@ const inlineTags = new Map([
   ['tr', 'tr'],
   ['td', 'td'],
   ['th', 'th'],
-  ['a', 'a'],
 ]);
 
 function link(attrs: Record<string, string>) {
@@ -48,6 +47,7 @@ interface BodyBlock {
 export class Fb2Markup {
   depth = 0;
   hasBodyImage = false;
+  private readonly links: ('a' | 'span')[] = [];
 
   open(name: string, attrs: Record<string, string>, body?: BodyBlock): string {
     const block = blocks.get(name);
@@ -62,7 +62,11 @@ export class Fb2Markup {
     if (name === 'empty-line') {
       return `<div class="fb2-empty-line"${this.marker(body)} aria-hidden="true"></div>`;
     }
-    if (name === 'a') return link(attrs);
+    if (name === 'a') {
+      const html = link(attrs);
+      this.links.push(html === '<span>' ? 'span' : 'a');
+      return html;
+    }
     if (name === 'emphasis' && body) body.hasBodyContent = true;
     const tag = inlineTags.get(name);
     return tag ? `<${tag}>` : '';
@@ -74,7 +78,7 @@ export class Fb2Markup {
       this.depth = Math.max(0, this.depth - 1);
       return `</${block[0]}>`;
     }
-    const tag = inlineTags.get(name);
+    const tag = name === 'a' ? this.links.pop() : inlineTags.get(name);
     return tag ? `</${tag}>` : '';
   }
 

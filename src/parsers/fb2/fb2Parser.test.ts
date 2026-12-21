@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { getBookMetadata, getChapter, putChaptersBatch } from '@/storage/db';
+import { getBookFootnotes, getBookMetadata, getChapter, putChaptersBatch } from '@/storage/db';
 import { expect, it, vi } from 'vitest';
 import { TolerantXmlStreamParser } from '../tolerantXmlStream';
 import { Fb2Parser } from './fb2Parser';
@@ -107,4 +107,41 @@ it('resumes recovered closing tags before reading the rest of the chunk', async 
   await parsed;
   await parser.close();
   expect(closed).toEqual(['p', 'section', 'body', 'fictionbook', 'binary']);
+});
+
+it('preserves distinct notes and resumes main text after omitted note and body closes', async () => {
+  const fileName = 'unclosed-notes.fb2';
+  const blob = new Blob([
+    '<FictionBook><body><section id="start"><p>',
+    '<a href="unavailable">Link<a href="#n1" type="note">1</a><a href="#n2">2</a>',
+    '<a href="#n3" type="note">3</a><a href="#detail" type="note">Detail</a>',
+    '<image href="#inline.png"/><style name="emphasis">Inline</style></p>',
+    '<body name="notes"><section id="n1"><title><p>First</p><p>note</p></title>',
+    '<p>First text<strong> stays<section id="n2"><title><p>Second note</p></title>',
+    '<poem><title><p>Verse title</p></title><stanza><v>Verse</v></stanza></poem>',
+    '<p>Second text<section id="n3"><p>Third text</p>',
+    '<section id="detail"><p>Nested detail</p></section><p>Trailing note text</p></section>',
+    '<body><section id="end"><p>Final text</p></section></body></FictionBook>',
+  ]);
+  const book = await new Fb2Parser().parse(context(blob, fileName));
+  expect(book.chapterIds).toEqual(['start', 'end']);
+  const firstChapter = await getChapter(fileName, 0);
+  expect(firstChapter?.html).toContain(
+    '<a href="#fn-n3" data-footnote="n3" class="folio-footnote-ref">3</a>' +
+      '<a href="#fn-detail" data-footnote="detail" class="folio-footnote-ref">Detail</a>' +
+      '<img data-asset="inline.png" alt="" class="folio-book-image" />Inline</p>'
+  );
+  expect(firstChapter?.html).toContain('<span>Link</span><a href="#fn-n1"');
+  expect((await getChapter(fileName, 1))?.html).toContain('Final text');
+  expect(await getBookFootnotes(fileName)).toMatchObject([
+    { noteId: 'n1', title: 'First note', html: '<p>First text<strong> stays</strong></p>' },
+    {
+      noteId: 'n2',
+      title: 'Second note',
+      html:
+        '<div class="fb2-poem"><div class="fb2-poem-title"><p>Verse title</p></div>' +
+        '<div class="fb2-stanza"><p class="fb2-verse">Verse</p></div></div><p>Second text</p>',
+    },
+    { noteId: 'n3', html: '<p>Third text</p><p>Nested detail</p><p>Trailing note text</p>' },
+  ]);
 });

@@ -43,15 +43,18 @@ describe('FB2 binary assets', () => {
   });
 
   it.each([
-    { encoded: encode(jpeg) + 'Z===AAAA', mime: 'image/jpeg' },
-    { encoded: encode(jpeg) + 'ZA==AAAA', mime: 'image/jpeg' },
-    { encoded: encode([0xff, 0xd8, 0x01]) + 'Z===', mime: 'image/jpeg' },
-    { encoded: encode([0x01, 0x02, 0x03, 0x04, 0xff, 0xd9]) + 'Z===', mime: 'image/jpeg' },
-    { encoded: encode(jpeg) + 'Z===', mime: 'image/png' },
+    { encoded: 'Y!W@J\u0000jZ', expected: 'abc' },
+    { encoded: 'YWJjZ===ZGVm', expected: 'abcdef' },
+    { encoded: 'YQ===\r\nYg==Y2Q=', expected: 'abcd' },
+    { encoded: ' = ?==A= ', expected: '' },
   ])(
-    'rejects malformed padding outside a terminal JPEG quartet ($mime: $encoded)',
-    ({ encoded, mime }) => {
-      expect(() => readBinary([...encoded], mime)).toThrow(/invalid (?:base64 padding|character)/i);
+    'recovers bytes across junk or malformed padding in $encoded',
+    async ({ encoded, expected }) => {
+      for (let split = 0; split <= encoded.length; split++) {
+        const parts = [encoded.slice(0, split), encoded.slice(split)];
+        expect(await readBinary(parts, 'image/png').text()).toBe(expected);
+      }
+      expect(await readBinary([...encoded], 'image/png').text()).toBe(expected);
     }
   );
 
@@ -63,5 +66,15 @@ describe('FB2 binary assets', () => {
       'Z===</binary></FictionBook>';
     const blob = await extractCoverBlob(new Blob([xml]), 'cover.fb2', 'auto');
     expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(new Uint8Array(jpeg));
+  });
+
+  it('uses recovered bytes for a cover defined before its reference', async () => {
+    const xml =
+      '<FictionBook><binary id="cover" content-type="image/png">Y!Q==Yg==</binary>' +
+      '<description><title-info><coverpage><image href="#cover"/>' +
+      '</coverpage></title-info></description></FictionBook>';
+    const blob = await extractCoverBlob(new Blob([xml]), 'cover.fb2', 'auto');
+    expect(blob?.type).toBe('image/png');
+    expect(await blob?.text()).toBe('ab');
   });
 });
