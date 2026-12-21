@@ -40,10 +40,21 @@ Every format parser MUST live in its own **lazy-loaded ES chunk** (registered in
 | **`.docx`** | **High** | Extend the [Word parser](books.md) | Map Word footnote references to the reader overlay and expand support for drawing formats. |
 | **`.rtf`** | **Medium** | Incremental tokenizer | Reduce peak memory for large illustrated files. |
 | **`.doc`** | **Medium** | Extend the binary Word parser | Improve floating objects, complex tables and style support. |
+| **Word 6.0/95 `.doc`** | **Medium** | Reuse the [compound file reader](../src/parsers/legacyWord/doc/compoundFile.ts) and add a separate legacy header decoder. | Start with unencrypted, contiguous main text, Windows-1251, paragraph boundaries and field handling. Verify complete text on both local Word 6 samples and test generated fixtures, including invalid ranges. Keep Word 97–2003 coverage. Handle fast saves, pictures, notes and styles separately. |
 | **`.fb3`** (FictionBook 3) | **Low** | Reuse `@zip.js/zip.js` + `saxes` | FB3 is a ZIP package (like EPUB) containing `fb3/description.xml`, `fb3/body.xml`, and `fb3/img/*`. Very close to FB2 semantics (`<section>`, `<title>`, `<note>`), easy to add once needed. |
 | **`.odt`** (OpenDocument Text) | **Low** | Reuse `@zip.js/zip.js` + `saxes` on `content.xml` + `meta.xml` | Standard ZIP + XML (`<text:h text:outline-level>`, `<text:p>`, `<text:note>`). |
 | **`.mobi` / `.azw3` / `.kf8`** | **Low** | Lazy PalmDOC / KF8 binary unpacker (DRM-free only) | Unpacks LZ77/HuffCDIC records into HTML chapters; DRM-protected Kindle files cannot be opened (show clear error). |
 | **`.html` / `.htm` / `.mht`** | **Low** | Sanitized HTML-to-IR converter | Reuse existing chapter sanitizer (`xmlSanitize.ts`) + heading-based TOC extraction. |
+
+#### Follow-up on parser performance
+
+Profile production builds on desktop and mobile using the slowest repeatable
+cases from the [library comparison](books.md). Measure format parsing,
+publication to IndexedDB, cold EPUB chapters and warm reopening separately.
+Compare current build settings with minifier inlining on the same inputs.
+Keep function size limits on TypeScript sources. Check generated JavaScript
+for runtime, bundle size, lazy loading and offline behavior. Require equivalent
+book output and preserve safe replacement before adopting any change.
 
 ### 2.2 Fixed-Layout Formats (Dedicated Canvas / Tile Viewer Mode)
 

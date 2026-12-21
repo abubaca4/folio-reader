@@ -187,7 +187,10 @@ code pages and filters common sidecar files.
   Separate handlers collect [description metadata](../src/parsers/fb2/description.ts)
   and [notes](../src/parsers/fb2/notes.ts) and decode
   [base64 assets](../src/parsers/fb2/binary.ts) in chunks. Release each image's
-  buffers after forming its blob. The [section handler](../src/parsers/fb2/sections.ts)
+  buffers after forming its blob. Import and thumbnail extraction can discard one
+  extraneous terminal Base64 quartet with three padding characters after a JPEG
+  end marker, including after a trailing CRLF. Other malformed padding is rejected.
+  The [section handler](../src/parsers/fb2/sections.ts)
   turns rendered content into chapters and tracks their lengths and TOC entries.
   [Markup handling](../src/parsers/fb2/markup.ts) assigns block markers for navigation.
   The tokenizer pauses on a writer batch, even in the middle of an input chunk
@@ -353,6 +356,32 @@ of an 8+ MB text FB2, uncached EPUB navigation, offline reopen, and restoration
 after inserting a chapter. Exercise eviction of one of two archive members and
 reopening a corrected file after a failed replacement. Keep local fixtures
 under ignored `test-books/`.
+
+Compare the current parser tree with the pre-refactor revision `bb8a159`
+using the [library comparison](../scripts/compare/run.mjs). Run it with
+Node 26, Git, tar and installed dependencies in a checkout containing the
+baseline commit. Inputs stay local. Reports may contain paths and text excerpts.
+
+```powershell
+node scripts/compare/run.mjs F:\webdav\Books --jobs 4
+```
+
+The runner scans subdirectories, reads each source once per comparison and
+compares eager records and deferred content, including every supported ZIP
+member. It writes a fresh ignored `test-results/library-compare-*` directory
+with a `files.jsonl` checkpoint and a `summary.json` coverage report. The
+checkpoint records source and parser identities, timings, archive routes
+and a bounded excerpt around differences. Inspect failures, output differences
+and confirmed slowdowns in stdout or the checkpoint. The timer around the
+format method (`parserMs`) covers the old `ingest` or current `parse` call,
+including writes inside it. Whole import (`ms`) also includes ZIP handling
+and publication. EPUB chapter reads (`lazyMs`) are separate. PDF and DjVu
+comparisons cover import, not page rendering. Both variants use a fresh
+in-memory IndexedDB, so these figures measure Node performance.
+Initial candidates at least 30% and 20 ms slower
+are confirmed with three successful alternating pairs in the same worker.
+Up to four workers confirm different files concurrently. A comparison with
+unreadable sources or failed confirmations leaves coverage marked incomplete.
 
 ## Adding a format
 

@@ -11,19 +11,16 @@ import { xmlAttribute } from '../xml/attributes';
 import { createXmlDecoder, XML_PROLOG_BYTES } from '../xml/encoding';
 import { createXmlParser } from '../xml/events';
 import { extractZipEntryBlob, inspectZipArchive } from '../archive/zipArchive';
+import { Fb2Binary } from '../fb2/binary';
 import { epubRootfilePath, opfMetaAttributes } from './epubMetadata';
 import { readMetadataXml } from './metadataZip';
 
 function base64ToBlob(base64: string, contentType: string): Blob | null {
-  const cleaned = base64.replace(/\s+/g, '');
-  if (!cleaned) return null;
   try {
-    const binary = atob(cleaned);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new Blob([bytes], { type: contentType || 'image/jpeg' });
+    const binary = new Fb2Binary({ id: 'cover', 'content-type': contentType || 'image/jpeg' });
+    binary.write(base64);
+    const blob = binary.finish('')?.blob;
+    return blob?.size ? blob : null;
   } catch {
     return null;
   }

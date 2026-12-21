@@ -7,6 +7,9 @@ import type { TocItem } from '@/types/book';
 import { parserVersion } from '../core/parserVersion';
 import { ingestFromOpfs } from '../import/ingest';
 import { resetTestDatabase } from '@/storage/tests/database';
+import { extractZipEntryBlob, inspectZipArchive } from '../archive/zipArchive';
+import { createXmlDecoder } from '../xml/encoding';
+import { decodeEntities } from '../xml/entities';
 
 const maroderov = '-cherie-_dni_maroderov_46765.zip';
 const amber = '01_Devyat_printsev_Ambera.fb2';
@@ -35,6 +38,26 @@ function flattenToc(items: TocItem[]): TocItem[] {
 
 beforeEach(resetTestDatabase);
 
+// Independent of the parser's tag stack, so even shared recovery bugs are visible.
+async function assertCompleteMainText(html: string) {
+  const archive = new Blob([new Uint8Array(fs.readFileSync(corpusPath(maroderov)))]);
+  const [entry] = await inspectZipArchive(archive);
+  assert(entry);
+  const source = await extractZipEntryBlob(archive, entry.entryIndex);
+  const bytes = new Uint8Array(await source.arrayBuffer());
+  const xml = createXmlDecoder(bytes).decode(bytes);
+  const body = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(xml)?.[1];
+  assert(body);
+  const plain = (markup: string) =>
+    decodeEntities(markup.replace(/<[^>]+>/g, '')).replace(/\s/g, '');
+  // The generated front matter replaces the separate book title before section 1.
+  const firstSection = body.indexOf('<section>');
+  expect(firstSection).toBeGreaterThan(0);
+  const expected = plain(body.slice(firstSection));
+  expect(expected.length).toBeGreaterThan(3_000_000);
+  expect(plain(html) === expected).toBe(true);
+}
+
 it.skipIf(!fs.existsSync(corpusPath(maroderov)))(
   'parses the full Maroderov archive beyond "серебристой пылью"',
   async () => {
@@ -59,6 +82,12 @@ it.skipIf(!fs.existsSync(corpusPath(maroderov)))(
     expect(chapters[103]?.charCount).toBeGreaterThan(1000);
     expect(chapters[104]?.title).toBe('КОНЕЦ');
     expect(chapters[104]?.html).toContain('fanfics.me/fic46765');
+    await assertCompleteMainText(
+      chapters
+        .slice(1)
+        .map((chapter) => chapter.html)
+        .join('')
+    );
   }
 );
 

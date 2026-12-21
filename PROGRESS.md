@@ -7,339 +7,37 @@
 
 ## Active Work Plan
 
-### Parser architecture and safe cache upgrades
-
-**Approved scope.** Migrate all eight parsers incrementally, preserve offline and lazy behavior and make every automatic refresh safe for a previously readable book. The user resumed implementation after the planning handoff at 6cebec2. The audit and design below describe the starting point. See the card table for status and the [books guide](docs/books.md) for current behavior. Deployment and the separate field checks above remain outside this work.
-
-#### Evidence at bb8a159
-
-The working tree was clean. Reviewed the repository rules, [books](docs/books.md), [reader](docs/reader.md), [cloud sync](docs/cloud-sync.md), [quality](docs/quality.md), the prior handoffs, parser and worker paths, storage, sync and reader call sites and their tests. Full `npm.cmd run --silent quality:report -- --json` exited 0. The ignored local report is `test-results/parser-plan-bb8a159.json`. Reproduce it at that revision. There were 207 files, 3,245 functions, mean complexity 4.34, peak 137, 513 known findings, seven advisories and zero new, worse or baseline errors.
-
-Counting each finding once where the primary or related path is `src/parsers` or below it gives **113** known findings.
-
-| Rules | Count | Implication |
-| --- | ---: | --- |
-| Q101 / Q102 | 3 / 1 | FB2 1,044, EPUB 950, DOCX document 543 code lines. 41 direct files against 15. |
-| Q103 / Q104 / Q105 / Q201 | 15 / 1 / 8 / 47 | FB2 ingest 963 lines, open/close complexity 101/98. RTF blocks 137, DOCX open 69, EPUB sanitizer callback 59, local link 45, tolerant drain 43, Word save 36, DOC blocks 33. Also decoder, catalog, PDF, client, ingest and tests. |
-| Q301 / Q302 | 6 / 2 | Catalog and cover share a 173-token block and the same attribute helper. Five token pairs and one AST pair touch test setup, including storage, reader, theme and resumable download fixtures. Check overlap before extraction. |
-| Q401 / Q402 / Q403 | 17 / 3 / 10 | All reported cycle edges run through dynamic registry imports and the runtime version import, via legacyWordBook for DOC/RTF. Client imports two dialogs and DjVu imports the OCR view. Review unused re-exports, eager index registration, XML and archive helpers and Word types against actual entries. |
-
-Related debt outside that count includes the 345-token self-match in djvuBzz, cloud/library file-store test clones, anchor/localHistory matching, oversized db, localHistory, cloudBookLoader and syncEngine, and complexity 64 for cloud open, 54 for position recalculation and 20 for stageBookReplacement. Avoid unrelated cleanup. Split affected functions in place before renames because allowances include paths, function subjects and clone fingerprints. No new direct files in overfull folders.
-
-Reproduce the full inventory with locations and stable IDs in a checkout of `bb8a1597659b12c73f6419971457efb8b922941c` (PowerShell). The same filter tracks the subtree after moves. Also compare the whole report to catch debt displaced elsewhere.
-
-```powershell
-$report = npm.cmd run --silent quality:report -- --json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Quality report failed' }
-$inventory = $report.findings | Where-Object {
-  $_.file -match '^src/parsers(/|$)' -or $_.related.file -match '^src/parsers(/|$)'
-}
-$inventory | Select-Object id,file,line,value,related
-$inventory | Group-Object rule | Select-Object Name,Count
-```
-
-#### Design and boundaries
-
-- A type-only contract and a small data-only catalog under `src/parsers/core/` supply format, suffixes, capabilities, version dependencies and execution mode. A separate `registry/` maps formats to literal dynamic imports. Implementations depend downwards on contracts, version data and helpers. No return import to loaders, sync engine or UI. Keep worker URLs valid on moves. Inject interactive prompts at app composition and render OCR at the reader boundary. The existing eager index, registered-only extension listing, provider filters and picker lists disagree. Distinguish aliases, outer archives and provider-only suffixes. Preserve .djv, .djvu, .fb2.zip and plain ZIP routing. Only FB2, EPUB and TXT are currently selectable ZIP members.
-- Inheritance alone would force unlike XML policies and pull unrelated code into chunks. Composition alone would repeat lifecycle and cleanup. Use **AbstractBookParser** for the template that matches suffixes, creates per-job context, emits bounded progress, invokes the format, awaits all writes and cleanup, validates and returns a metadata candidate with identity, timestamps, cache-only defaults and version. Keep the registry instances stateless. A separate coordinator owns publication and final success progress. A bounded writer for chapters, footnotes and assets supports staged reads for DOCX forward links. No mandatory whole-file or all-chapters return value.
-- **AbstractLegacyWordParser** reads the existing worker byte buffer once and passes the specific block generator and details to the decomposed legacyWordBook builder for bounded chapters, styles, images, HTML, heading fragments, TOC and metadata. RTF details may arrive during iteration. DOC keeps compound streams, piece tables and binary properties. RTF keeps groups, code pages, Unicode escapes and picture controls. **AbstractFixedPageParser** opens a session, checks physical page count, gathers metadata and a bounded valid TOC and always disposes the session. Zero text length and no chapter rows. PDF.js range transport, password loop and destination lookup stay in PDF. DjVu keeps its own worker, range/WASM decoder, NAVM and optional OCR. TXT directly uses the base and a streaming segmenter.
-- Use composed `xml/` and `packages/` services instead of two more base classes. Share existing xmlSanitize primitives, qualified/local names, encoding probes, safe escaping, metadata collectors and resource handling only where semantics match. FB2 uses tolerant incremental events, entity recovery and chunked binary data. EPUB uses saxes without namespaces on individual parts, permissive lookup, OPF, NAV/NCX and deferred sanitized XHTML. DOCX streams strict namespace-aware saxes with fatal decoding, DOCTYPE rejection, part/image limits, relationship restrictions, styles, numbering and tables. Share ZIP configuration, lifetime and path building while retaining distinct lookup and external-link policies. Keep outer ZIP separate. Catalog range reads and early exit, cover-only selection and full ingest can compose the same helpers without invoking each other or loading all formats.
-- Use a serializable, typed dependency graph independent of the class tree. A format's numeric `BookMetadata.parserVersion` sums each reachable stable ID once, including itself. Track visited and current recursion path separately. Base 5, XML, XML Package, LegacyWord and FixedPage 0, individual counters 0 except DjVu 1. XML covers FB2/EPUB/DOCX, XML Package adds only EPUB/DOCX. Include zero-valued composed dependencies by actual persisted effect, e.g. HTML escaping across six text formats, XML prolog detection for FB2/DOCX and language normalization for FB2/EPUB. No parser bump for catalog-only work. Bump the narrowest affected shared node or specific format for output changes, base for all. Never reset descendants or lower totals. Pure refactors keep numbers. During migration leave the existing v5 writer in service until the guarded cutover. Do not enable v6 early.
-- **Refresh** re-reads the live record before deciding and before publishing. Keep source change, cache repair, parser age and TXT preference as independent reasons. Resolve a verified new source first, otherwise combine necessary full work in one pass with the correct decoder. A partial migrator must cover the exact transition and all outstanding work. Automatic version work requires missing version or installed > stored. A higher stored version blocks automatic writes even for combined reasons, including lazy writes, sync and repair. Preserve the readable copy and defer incompatible actions without mislabelling output. Missing raw data keeps existing records and version. Never fetch remotely just to upgrade. Validate eager chapter coverage by indexed keys and on-demand failures, distinguish optional resources, cold EPUB and page-only documents. Bound repair to one attempt per open and edition. Do not scan all text on ordinary opens.
-- **DjVu** currently loses failure information in djvu.worker and the named-link fallback in djvuOutline. For intact same-source 5 → 6 with a valid page count and available bytes, promote a validated populated TOC with legacy true in a guarded metadata-only transaction. Re-read only the outline for false, absent or ambiguous true plus empty TOC, since historical errors could look empty. Distinguish present, confirmed absent, permanently malformed optional NAVM and transient I/O or worker failure, including directory reads. Keep useful valid destinations and scans readable on deterministic malformed input, finish once at 6 for a terminal result. On transient failure retain the previous TOC/version, retry on a later open only and never publish a failed initial parse as current. Other stale transitions use safe full parsing. Remove the legacy field on success, never write it for new records.
-- **Publication** currently spans per-parser writes, ingest cleanup that can delete all owners, prompt cleanup that can unlink raw bytes, and cloud state writes after commit. TXT stages only some paths. commitBookReplacement checks raw key and sometimes hash, insufficient for a second job on the same bytes. Adapt that transaction and TXT's state comparison. Allocate a unique hidden staging key before any write, independent of archive selection. Preserve the real identity for decoder and password lookup. Borrow unchanged OPFS or fallback bytes read-only. Stream new editions once to an owned unique key. Protect the target and archive siblings from quota eviction. Publish validated rows, metadata, local edition token and any remapped state together by cursor, after comparing expected existence, edition, version, source identity, archive member, decoder and relevant state in the same transaction. Preserve live pin, access and sync fields. Abort on conflict, cancellation or quota. Guard deletion, late callbacks, lazy writes and cleanup by ownership and generation. Keep previous raw data until last-owner release after commit. Separate recoverable post-commit side effects from rollback. OPFS, passwords and sync are outside IndexedDB atomicity.
-- **Position and history** use ReaderView, anchor, chapterMetrics, textEncodingAnchors and localHistory. Today readReplacementChapters can materialize all non-TXT chapters and recalculation mainly handles the current anchor. Prepare bounded remapping against staged data before commit. Preserve full phrase priority across renamed/reused chapter IDs, fallback ID/index/block/offset, unresolved anchors, incoming positionContentHash, bookmarks and tombstones, overrides and physical page indices. Keep TXT's independent confirmation time and byte identity, remap by decoded prefixes only on identical bytes and use normalized offsets across changed splits. Retain cache-only status until real open. No new sync entries for background downloads.
-
-#### Execution rules for all cards
-
-Only the two read-only reviews run in parallel (group R). All implementation cards are serial. Paths below are relative to src unless specified. Each code card includes its focused tests, affected import sites, owning guide and link updates, this log, and verified reductions in root quality-baseline.json. Preserve old entry points only while consumed, using type-only or lazy adapters. Keep every commit usable. Follow AGENTS.md for transitions, failed and blocked work, dependent reopening and fresh independent reviews of material plan changes.
-
-For each card record transitions, checks, remaining work and next step. Compare before/after reports by ID, run `npm run quality:prune` for verified stale allowances, inspect reductions only, then run `npm run quality`, lint, format:check, audit, typecheck, targeted watchdog tests and full `npm test`, build and `git diff --check`. Run `npm run build:analyze` for chunk changes. Inspect the actual entry and lazy graph since the budget script only warns. UI changes require en/ru at 390 × 844 and 1280 × 800, keyboard/touch, console and requests. PWA changes require production under a subpath, activation and offline reload. Close sessions and verify only started processes. Documentation-only cards require accuracy, links and diff checks. Commit each verified outcome separately with Conventional Commits. Update package.json and lockfile root together only for shipped changes per AGENTS.md. Keep fixtures, generated reports, secrets and local books out of Git.
-
-#### Cards
-
-| ID | Needs | State | Outcome, file scope and acceptance |
-| --- | --- | --- | --- |
-| P00 | — | done | PROGRESS.md. Record scope, inspected paths, report and proposed sequence. Working tree originally clean at bb8a159. |
-| R1 | P00 | done | Group R, read-only completeness review of this plan against the request. Record findings and resolutions below. |
-| R2 | P00 | done | Group R, read-only consistency review of this plan, dependencies and repository constraints. Record findings and resolutions below. |
-| P01 | R1, R2 | done | PROGRESS.md. Resolve reviews, check links, card order and diff, commit the planning milestone and present it. **Stop before B01.** |
-| B01 | P01 | done | parsers/tests, existing format suites and ignored measurements. Freeze representative normalized metadata, rows, TOC, identities, positions, resource behavior and errors for eight formats. Record cold/warm time, peak memory, loaded chunks, worker and bundle baseline on identical inputs. Track offline import, reopen and lazy loads separately per format and for FB2/EPUB/TXT inside ZIP. Include generated fixtures independent of personal files. |
-| B02 | B01 | done | parsers/core, registry.ts, index.ts, parser imports. Extract type contracts and move the existing v5 constant to a leaf temporarily. Remove eager registration after checking consumers. Verify zero Q401, unchanged parse results, no handler loads for discovery. |
-| B03 | B02 | done | parsers/core, registry, zipArchive, storage/providers, library pickers, sync format filters. Establish exhaustive descriptors and lazy loader map. Test all aliases, extension listing before loading, overrides, concurrent lookup, retry after load failure, outer ZIP, member allowlist and unchanged provider-only filters. |
-| B04 | B03 | done | parsers/core version data and resolver, types/book, version tests. Exercise target 5/6 configuration independently before production cutover. Table-test each individual increment, each family, shared intersections, a diamond and base increment. Unaffected formats stay current. Reject unknowns, missing/duplicate IDs, cycles, negative, fractional or unsafe counters and sums. |
-| B05 | B04 | done | root scripts/quality, package scripts or Pages workflow as needed, docs/quality.md. Enforce resolver/config parity and exact BookFormat coverage in local and CI quality checks. Parse Git data without executing it. Compare every saved counter and effective total against HEAD locally and QUALITY_BASE in CI, including masked decreases, deleted IDs, missing data or bad refs. Test prior global v5 adoption, new zero nodes, valid raises and rejection cases via watchdog. |
-| B06 | B05 | done | parsers/parserClient, djvuParser, workers/djvuProtocol, App, reader and dialog adapters. Inject lazy dialog callbacks and move OCR DOM rendering to the view. Eliminate all three Q402 findings. Test encrypted password retries, cancel, TXT preview, OCR cleanup and noninteractive fallback. |
-| S01 | B06 | done | storage/db and storage/replacement, types/book. Extract guarded commit from commitBookReplacement, preserving callers. Add optional local generation, legacy snapshot checks and state compare-and-swap. Race two same-key jobs, delete/recreate, newer version, state change, pin/touch, abort and forced transaction failure. Verify all stores and last-owner result. |
-| S02 | S01 | done | parsers/import, ingestService, storage/replacement, cacheManager. Introduce hidden per-attempt staging and explicit disposal through the existing cloud stage first. Distinguish borrowed and owned raw handles. Reclaim abandoned jobs only after verifying ownership, including other tabs and ZIP siblings. Test failure before member resolution, midway through batches, after worker loss and on restart. No leaked visible rows, live job deletion, borrowed unlink or additional raw copy. |
-| S03 | S02 | done | parsers/import, parserClient, workers/parser.worker, format write paths. Route staged jobs' writes and DOCX rereads to the stage. Retain the current public intake until its callers migrate. Wait for pending writes before cleanup. Propagate job cancellation and typed errors through worker, ports and fallback. Verify no visibility before completion, no late writes after abort and final progress only after publication. Keep cloud staging single-layer. Test overlapping jobs in the same worker and direct fallback. |
-| S04 | S03 | done | sync/localHistory, reader/anchor and chapterMetrics, parsers/import. Prepare state against staged records with bounded cursor reads. Test inserted and renamed chapters, reused IDs, missing text, incoming new-edition position, shorter scans, bookmark IDs, tombstones and overrides. Verify no all-chapter allocation or eager EPUB body expansion. |
-| S05 | S04 | done | parsers/textEncodingChoice, textEncodingAnchors, txtParser, ingestService, import and storage/replacement. Fold existing TXT swap into the guarded transaction. Test confirmed encoding and timestamp across version-only refresh, newer synced choice plus version, manual edit/cancel, legacy choice, 256 KiB boundary, 1 MiB chunk fingerprint, changed unsampled bytes, ZIP member and cross-segment bookmarks. Reject concurrent progress or preference changes. |
-| S06 | S05 | done | parsers/import, parserClient, ingestService, localImportHelper, pdfPassword, storage/cacheManager, library archive selection. Switch local imports, cached reparses and ZIP selection to guarded publication. Preserve prior raw file on corrupt same-path import and revise the contrary cloudBookLoader.test assertion while rejecting the corrupt candidate. Verify corrected retry, first-open failure, stream replay safety, quota protection, picker cancellation and two members sharing one source. Assert distinct paths, hashes and correct sizes, including single-member outer size. Verify the sibling stays readable after failure, quota abort, successful replacement and cleanup. Verify one raw unlink only after the final owner leaves. |
-| S07 | S06 | done | parsers/epubParser, epubChapterRequest, reader/chapterLoader, workers/parser.worker and storage/replacement. Carry edition through tiny requests and prefetch keys. Guard chapter, note and single-image writes in their transactions. Race delayed extraction with upgrade, equal-version repair and eviction. Verify one in-flight load, bounded prefetch and no stale resurrection. |
-| S08 | S07 | done | sync/bookReplacement, cloudBookLoader, syncEngine, localHistory, parsers/pdfPassword. Share preparation and guarded commit for cloud open, upload and pull. Remove post-commit state overwrites and stale metadata puts. Test validators, account isolation, reused uploads, cancellation and quota retry, changed PDF passwords, offline fallback, delayed sync and cleanup. Preserve credentials locally and publish a new password only for the winning edition. |
-| S09 | S08 | done | sync/cloudBookLoader, cloudFolderDownload, parsers/import, library archive callbacks. Verify single and batch cache-only imports, matching history, partial downloads, managed account isolation, archive member targeting and last-owner eviction. No history, dirty sync, auto-pin or batch eviction for new downloads. Existing history, pins and progress survive replacement. |
-| S10 | S09 | done | parsers/refresh, parserClient, components/reader/ReaderView, reader/chapterLoader and sync replacement callers. Use the same lightweight decision and guarded writer for all reasons, still at v5. Use spies to verify exactly one parse for a stale version alone, and independent source-only, repair-only and TXT-choice-only paths at equal version. Test missing, older by several, equal, higher and combined causes, repeated opens, missing source, empty or corrupt eager rows, cold EPUB, valid fixed pages and cache-only books. On failure open the retained readable copy, report errors appropriately in both locales and never resurrect an evicted one. Persist the missing-raw fixture in IDB separately from the stale caller test. Guard late reader state saves against an edition switch. |
-| S11 | S10 | done | workers/djvu.worker, djvuOutline, djvuProtocol, parsers/djvuParser. Separate terminal and transient outcomes end to end under the existing compatibility path. Test absent NAVM, bad BZZ, valid descendants, named links, transient blob reads and worker failure. Preserve usable scans and optional OCR. |
-| S12 | S11 | done | parsers/core, refresh, all metadata writers, types/book and version consumers including reader tests. Atomically switch to the checked graph and DjVu migrator. Remove global version and legacy flag writes. Test every 5 → 6 flag/TOC combination, metadata-only promotion, zero page decoding for outline-only work, no repeat on empty, transient retry, skipped versions, no raw, race, stale caller and real fresh imports. Seven totals 5, DjVu 6. |
-| F01 | S12 | done | parsers/core, import and concrete parsers. Introduce AbstractBookParser and shared bounded sink, centralize metadata, progress and cleanup using TXT as first adopter. Check standalone and packaged output parity, no new quality IDs, no state shared between concurrent jobs. Apply the template to remaining formats in their own cards. |
-| F02 | F01 | done | parsers/txtParser, textEncoding*, tests → parsers/txt. Split decoder scoring, choice and anchor helpers to limits before moving. Verify streaming, 40,960-unit bound, stable IDs, surrogate/CRLF boundaries, encoding corpus, search and watchdog parity. |
-| F03 | F02 | done | parsers/legacyWordBook, docParser, rtfParser → parsers/legacyWord. Extract AbstractLegacyWordParser and bounded builder. Adopt from both in place. Check chapter/fragment IDs, nearby headings, scene breaks, details populated late, image reuse and no second buffer. |
-| F04 | F03 | done | parsers/docParser, legacyWordCompound and tests → legacyWord/doc. Split compound traversal, properties, runs and field handling. Test compressed/Unicode pieces, hidden stories, images, truncated streams and identical output. |
-| F05 | F04 | done | parsers/rtfParser and legacyWord tests → legacyWord/rtf and family tests. Split group state, destinations, controls, text and picture handling. Test nested formatting, escaped bytes, Unicode skips, image bounds and malformed groups. Remove test helper parameter violation. |
-| F06 | F05 | done | parsers/pdfParser, pdfPassword, djvuParser and tests → fixedPage with PDF/DjVu adapters, reader clients. Adopt shared session template. Test range-only reads, physical anchors and TOC, no chapter rows, repeated password attempts and cancellation, cleanup on all exits, OCR fallback, worker and asset URLs under subpath. |
-| F07 | F06 | done | parsers/catalogHeaderCore, coverExtractionCore, headerMetadata, catalogHeaderPort, coverExtractor → xml and metadata, utils/xmlSanitize. Extract shared name, attribute, prolog and metadata rules. Remove token and AST clones. Test BOM/declaration variants, prefixes, entities, escaped values, partial headers, cover-only extraction, range/stream and worker fallback. |
-| F08 | F07 | done | parsers/zipArchive, epubParser, docxPackage, metadata → packages and archive. Share scoped ZIP access and path primitives. Verify exact DOCX relationship rules, EPUB case/percent/fragment fallbacks, missing resources, no external loads, ZIP code pages and README filtering. Close on every error and preserve range reads. |
-| F09 | F08 | done | parsers/tolerantXmlStream, fb2Parser and tests → fb2. Separate tokenizer, attribute/entity recovery and FB2 description, notes and binary handlers in place first. Test broken XML, split entities/base64, multiple authors, cover, nested notes and bounded memory. |
-| F10 | F09 | done | parsers/fb2Parser → fb2. Finish section, inline, TOC and batch decomposition and adopt template. Test invalid root rollback, nested titles, data-block markers and reading through last chapter of 8+ MB input. Bound outstanding batch writes with backpressure. |
-| F11 | F10 | done | parsers/epubParser → epub. Separate container/OPF, spine, NAV/NCX and cover. Adopt template. Check normalized metadata, weights, nested links and no XHTML or body images loaded at open. |
-| F12 | F11 | done | parsers/epubParser, epubChapterRequest → epub, reader/bookSearchScan. Split sanitizer, chapter and search paths. Check safe markup, fragments, footnotes, SVG references, one image at a time, cancellation and delayed write races. |
-| F13 | F12 | done | parsers/docxDocument, docxStyles, docxNumbering → docx. Decompose event handlers and rendering. Test strict namespaces, headings, bookmarks, forward links, lists, tables, large cells, embedded images and unsafe targets. |
-| F14 | F13 | done | parsers/docxParser, docxPackage and tests → docx. Adopt template and package helpers. Verify core metadata, strict decoding, DOCTYPE rejection, 32 KiB feeding, actual and declared byte limits, staged link resolution and resource cleanup. |
-| F15 | F14 | done | parsers/parserClient, ingestService, localImportHelper, bookParseError → import and refresh. Complete extraction and retire transitional adapters. Verify worker, no-worker and dedicated routes, transfer lists, prompts, cancellation, local/cloud history linking and no runtime reverse imports. |
-| F16 | F15 | done | parsers remaining tests, index, shared test fixtures and directly matching test callers. Split suites and shared setup below limits. Confirm all 113 scoped findings removed by fresh report, no residual parser findings at new paths, no new debt outside, no dead exports or eagerly loaded handlers. |
-| V01 | F16 | done | root docs/books.md, docs/reader.md and docs/cloud-sync.md, README.md, docs/quality.md and PROGRESS.md. Verify owning guides already updated per card. Document hierarchy versus composition, dependency and bump examples, migration and rollback, new format checklist including capabilities, lazy worker wiring, precache, fixtures and CI. Check links and remove obsolete instructions. |
-| V02 | V01 | done | PROGRESS.md and ignored production measurements. Repeat B01 and the full code gates. Compare entry against measured baseline and 300/100 kB raw/gzip budget, cold/warm time and peak memory over repeated same-device trials. Investigate regressions beyond run variation before closing. Verify bounded reads on large TXT, FB2, 275+ MB image EPUB, DOCX and scans, no extra DOC/RTF copy. In Firefox and Chromium at /folio/ test both sizes/locales, installed shell, activate, disconnect, reload and record an offline import, reopen and expected lazy-load trace for each of the eight formats and each supported ZIP member type. Include encrypted PDF, page/anchor recovery, PDF.js data and DjVu WASM. Distinguish service worker precache downloads from module evaluation. Record console/network and cleanup evidence. Reopen affected cards on failure. |
-
-#### Transition log
-
-P00 pending → active → done. Evidence and decisions above. R1/R2 pending → active in parallel. First reviews received. R1 requested traceable finding IDs, isolated refresh reasons and per-format offline/lazy evidence. Added a reproducible inventory (rerun confirmed 113), S10 dispatch assertions and the B01/V02 matrix. R2 found no ordering conflict and requested explicit ZIP co-owner survival and last-owner tests. Added these to S02/S06. Clarified intermediate staging, stale-caller fixtures and reader writes. R1/R2 remain active for independent verification of the revised plan. No implementation started.
-
-R1/R2 active → done. Two fresh read-only reviews of the revision confirmed coverage and consistency with no outstanding findings. P01 pending → active for final documentation and dependency checks.
-
-P01 active → done. Verified 40 unique cards and 40 prerequisite edges in topological order, all relative links in AGENTS.md and PROGRESS.md, and a clean diff check. Planning milestone only. The 36 remaining cards are pending. Stop for user review. On resumption check Git and this log, then begin B01.
-
-User resumed implementation at 6cebec2. B01 pending → active → done. Added six normalized output snapshots and two fixed-page contract cases with decoder doubles. Watchdog 528 passed, lint, formatting, types, audit, quality (513 unchanged), production build and diff passed. Entry 286.12/81.62 kB raw/gzip, 263 precache entries. Local test-results/bench.cjs and bench.log use generated small files in isolated Chromium contexts under /folio/ after activation, network off. File selection to rendered block/canvas and reload to same target in ms, sampled peak page JS heap MiB (10 ms sampling, excludes worker/native memory). FB2 186/95/6, EPUB 179/90/6, TXT 158/89/6, DOCX 177/90/6, DOC 177/88/7, RTF 74/88/6, PDF 280/189/8, DjVu 179/90/6. Single-member ZIP FB2 177/91/6, EPUB 178/89/6, TXT 158/89/6. No failed requests or page errors. Text formats used parser.worker, TXT loaded its prompt, fixed formats used dedicated workers, DjVu also loaded pdfParser via PdfView. Single smoke trial per case, repeat before drawing performance conclusions. Next B02.
-
-B02 pending → active. Extract leaf contracts and v5, then verify runtime graph and lazy discovery.
-
-B02 active → done. First quality probe rejected extra import lines in two large files. Extracted existing FB2 binary and EPUB MIME helpers unchanged. Removed 17 Q401 edges and the unused eager initializer. Pruned 18 allowances and reduced two sizes. Quality 495 known, no new or worse, discovery test and 529 watchdog tests passed, lint, format, types, audit, build, analyze and diff passed. Entry 283.44/80.94 kB plus a 2.08/0.98 kB index chunk. All 11 offline Chromium probes passed again. Output remains v5. Next B03.
-
-B03 pending → active. Unify lightweight descriptors and lazy lookup.
-
-B03 active → done. Shared descriptor and loader tests passed, including overrides, retry, aliases and ZIP eligibility. Split cloud extension label and dedicated worker check after quality probe. Pruned two exports and reduced a file allowance, 493 known. All 531 watchdog tests, quality, lint, formatting, audit, types, build, analysis and diff passed. Entry 283.40/80.91 kB. Offline /folio/ Firefox en/ru 390 × 844 and 1280 × 800 verified identical picker, no overflow, console or asset errors after retry outside sandbox. Chromium passed all 11 probes. Sessions and servers closed. Next B04.
-
-B04 pending → active. Establish the independent target graph without activating it.
-
-B04 active → pending → active → done. Added explicit error assertions after lint feedback. 30 graph tests and 561 total watchdog tests passed. Quality 493 known, lint, format, types, audit, build and diff clean. No production graph activation or bundle delta. Next B05.
-
-B05 pending → active. Check counter and total monotonicity against the quality Git base.
-
-B05 active → done. Wired validation into every quality run before pruning using the existing CI QUALITY_BASE. Verified real pre-graph bb8a159 and HEAD, counter/total regression, missing and invalid data tests. 563 watchdog tests, lint, format, audit, types, quality (493 known), build with unchanged entry and diff passed. Next B06.
-
-B06 pending → active. Remove parser-to-component runtime edges.
-
-B06 active → done. Injected lazy prompt adapter at startup and moved asynchronous OCR rendering and disposal into the reader. Pruned all three Q402 edges. 490 known, 32 focused and 564 full watchdog tests, audit, lint, formatting, types, quality, build, analysis and diff passed. Entry 283.62/81.00 kB. Chromium offline all 11 passed. Firefox automation via filechooser timed out before TXT preview. Offline drop and synthetic input change both opened the dialog and rendered Hello in en/ru at both sizes with no console or request errors. Native picker remains unverified there. Closed browsers and servers. Next S01.
-
-S01 pending → active. Extend the transaction with generation, state and cancellation guards.
-
-S01 active → done. Guarded the existing cloud publication transaction with local generation, edition fields, downgrade and abort checks plus optional state comparison. Eleven focused storage cases and 83 cloud/sync cases passed, 575 total. Quality 490 known, reduced db size allowance to 1138, lint, format, types, audit, build, analysis and diff passed. Entry 284.43/81.37 kB. Local reparse and cloud remapping callers still need staging integration. Next S02.
-
-S02 pending → active. Separate owned and borrowed source lifetimes and give staged jobs a stable private key before member selection.
-
-S02 active → done. Cloud jobs now use a preallocated hidden ID even inside ZIP. Covered borrowed and owned bytes, double discard, abandoned partial rows and live lock exclusion. Recovery deliberately skips unverifiable abandoned jobs on platforms lacking Web Locks. 578 watchdog tests, quality 489 known with three reduced allowances and one removal, lint, format, types, audit, build, analysis and diff passed. Entry 285.85/81.85 kB. Next S03.
-
-S03 pending → active. Verify staged writes and cancellation on the worker and direct routes.
-
-S03 active → pending → active → done. Worker cancellation by job ID and direct abort checks for staged ingestion, bounded FB2 write draining, delayed final progress and tests for two jobs, fallback and rollback. First full run alongside builds missed a mobile scroll offset in reader.test.ts. Isolated case and full watchdog rerun passed without edits (582). Quality 488 known, four lowered allowances and one removed, lint, format, audit, types, build, analysis, 11 Chromium offline cases and diff passed. Entry 286.12/81.97 kB. Next S04, prepare bounded state remapping before publication.
-
-S04 pending → active. Prepare compact anchor and bookmark mappings from staged records with a bounded cursor.
-
-S04 active → pending → active → done. Fixed the initial cloud regression by keeping bookmarks at unchanged locations intact. Shared bounded position mapping covers reused IDs, cold EPUB, received positions and shorter scans. Targeted 87 and full 586 tests passed. Quality 483 known, lint, formatting, types, audit, both builds, 11 Chromium offline cases and diff passed. Entry 286.46/81.99 kB. Next S05.
-
-S05 pending → active. Replace the private TXT swap with guarded publication and verify independent decoder selection.
-
-S05 active → pending → active → done. Removed private TXT swap, resolved complexity gate by separating destination selection and added commit-time progress and decoder guards. ZIP upgrade, fingerprint boundaries, cancellation, concurrent choice, cross-segment anchors and existing tests passed (590). Quality 482 known, lint, format, types, audit, builds, Chromium offline 11, Firefox synthetic TXT input both locales and sizes, diff passed. Entry 286.71/82.06 kB. Next S06.
-
-S06 pending → active. Stage local and cached editions across formats and protect independent ZIP owners.
-
-S06 active → pending → active → done. All local formats publish from private stages, cached refresh checks the caller edition, stream writes never replay, ZIP owners survive quota recovery and cancellation. Preserved cloud single-member rename fallback after a failing WebDAV test. Isolated remote validator tests to stay under the existing file ceiling. 593 tests passed, quality 480 known, lint, format, types, audit, builds, Chromium offline 11, Firefox synthetic input both locales/sizes and diff passed. Entry 287.32/82.43 kB. Next S07.
-
-S07 pending → active. Guard deferred chapter, footnote and image writes using the edition captured at request time.
-
-S07 active → done. Tiny EPUB requests and prefetch keys carry generation. Guarded image writes and chapter/notes publication reject delayed work after upgrade, same-version repair and eviction. 22 targeted and 596 full tests passed. Quality 480 known with lower file allowances, lint, format, types, audit, builds, Chromium offline 11, Firefox synthetic TXT both locales/sizes and diff passed. Entry 287.46/82.43 kB. Next S08.
-
-S08 pending → active. Capture state before cloud transfer, prepare against staged output and commit atomically across cloud callers.
-
-S08 active → pending → active. Independent review found late account checks on first open and upload, stale identity and update events during sync and missing validator coverage. Recheck account and edition at publication and delivery, then rerun targeted and full gates. Initial quality snapshot at 891d10b has 480 known findings.
-
-S08 active → pending → active → done. Fixed rollback rejection and account changes across resumable transfers and cover writes. Independent recheck cleared remaining issues. Shared staged publication for first open, refresh, upload and pull, atomic reading state and edition-checked PDF password. 117 targeted and 605 full tests passed. Quality 469 known, reductions only, lint, format, audit, types, builds and diff passed. Entry 291.54/83.70 kB, lazy parsers intact. Offline Chromium 11 and Firefox TXT both locales/sizes passed after Firefox sandbox retry. Next S09.
-
-S09 pending → active. Verify cache-only downloads, archive targeting and preserved history after S08.
-
-S09 active → pending. Independent review identified interrupted borrowed ZIP cleanup, stale picker targets, renamed archive member mismatch and side effects from cold progress lookup.
-
-S09 pending → active. Fix those cases and verify account isolation, atomic state and archive cleanup before re-review.
-
-S09 active → pending. Re-review found a key collision when a renamed ZIP member and its old name return together, and concurrent deletion of matched progress during cache hydration.
-
-S09 pending → active. Verify distinct member keys and in-transaction history validation for single, folder and picker paths.
-
-S09 active → done. Guarded single and folder cache-only imports, account-bound queues, archive selection and cleanup. Review cleared key collisions and history races, 106 targeted and 10 independent tests passed. Mobile scroll test failed twice under load, passed isolated (51) and all 616 passed via watchdog with four workers. Quality 467 known, lint, formatting, audit, types, builds and diff passed. Entry 292.15/83.90 kB. Chromium offline 11 and Firefox synthetic TXT both locales/sizes passed. Next S10.
-
-S10 pending → active. Unify refresh decisions and guard reader saves while keeping production version 5.
-
-S10 active → pending. Review identified overlapping sync and reader refresh, stale rendered chapters, stale sync callers and missing raw or stalled provider cases.
-
-S10 pending → active. Join source checks, limit the probe and invalidate previous reader content on edition switch. Recheck live versions and availability.
-
-S10 active → pending. Final review caught a missed edition notification between a source timeout and reader subscription.
-
-S10 pending → active. Reconcile the live edition after subscription and test late publication.
-
-S10 active → done. Live version, chapter and encoding checks share one guarded refresh at v5. Reader joins source checks, bounds the wait, reconciles after subscription and rejects old saves. Independent review cleared timeout and shorter book cases. 72 focused and 635 full tests passed with four workers. Quality 464 known, lint, format, audit, types, builds and diff passed. Entry 295.20/84.88 kB. Chromium offline 11 and Firefox TXT both locales/sizes passed. Next S11.
-
-S11 pending → active. Distinguish permanent and transient DjVu outline outcomes while retaining the v5 compatibility path.
-
-S11 active → pending. Review found a cloud fallback gap after optional outline errors and loss of usable destinations in truncated bundles.
-
-S11 pending → active. Protect existing scans and recover complete outline records within available bytes.
-
-S11 active → pending → active → done. Recovered numeric and named destinations from truncated optional structures, guarded v5 refresh on transient failure and verified missing-raw recovery. Fixed eager cloud fallback after a 306.67 kB warning. Independent review and 54 focused, 644 full tests passed. Quality 464 known, two allowances reduced, lint, format, audit, types, builds, 11 offline Chromium cases and diff passed. Entry 295.47/84.98 kB. Next S12.
-
-S12 pending → active. Activate version graph across consumers and migrate DjVu outlines from v5 to v6.
-
-S12 active → pending. Review found incomplete recovery for missing cloud bytes, sparse TOC slots accepted by array validation and an outdated guide anchor.
-
-S12 pending → active. Keep unversioned recovery limited to unavailable raw bytes and compatible versions. Test sparse outlines and fresh production imports.
-
-S12 active → done. Activated the graph and exact DjVu v5 → v6 migration. Review cleared missing-raw recovery and sparse TOC cases. 114 targeted, 656 full, quality 464 known, reductions only, lint, format, types, audit, builds and diff passed. Entry 297.67/85.61 kB. Production Chromium offline IDB after import and reload verified 7 formats at 5, DjVu at 6, all 3 ZIP inputs at 5, no legacy flag or request errors. Next F01.
-
-F01 pending → active. Introduce the shared parser lifecycle and bounded writes using TXT first.
-
-F01 active → pending. Review identified late cancellation on direct compatibility imports and refresh tests still observing the old method.
-
-F01 pending → active. Separate direct and staged cancellation behavior and check actual parse calls in refresh tests.
-
-F01 active → done. AbstractBookParser and per-job bounded writer adopted by TXT. Staged jobs accept cancellation, direct compatibility calls stay unchanged. Review passed after correcting refresh spies. 77 focused and 660 full tests, lint, format, types, audit, quality 463 known, builds, diff and 11 Chromium offline version checks passed. TXT remains lazy, entry 297.67/85.62 kB. Next F02.
-
-F02 pending → active. Split TXT decoder, encoding choice and anchor responsibilities before moving the format and tests.
-
-F02 active → done. Moved TXT and split scoring, choices and anchor grouping. Decoder corpus 38/38, targeted 108 and full 660 passed, independent review clear. Quality 459 known and 35 direct parser files, types, audit, lint, format, links, builds, diff and Chromium offline 11 passed. Entry 297.67/85.62 kB. Next F03.
-
-F03 pending → active. Adopt a common legacy Word template and bounded builder in DOC and RTF without changing saved output.
-
-F03 active → done. Shared one-read DOC/RTF template and bounded builder preserve IDs, details and assets. Review added cancellation checkpoint and rollback test. 50 focused and 663 full tests passed. Quality 456 known, audit, types, lint, format, links, builds, diff and offline Chromium 11 passed. Lazy Word chunk, entry 297.67/85.62 kB. Next F04.
-
-F04 pending → active. Separate compound streams, DOC properties, runs and fields with output parity.
-
-F04 active → done. DOC compound traversal, properties, fields, pieces, images and runs split. Independent review clear, 11 focused tests and parity against fb01ffe passed. Merged Dependabot d08076b separately in 803e041 preserving local manifest. With updated Node types and iconv-lite, 665 full tests, 38/38 encodings, quality 447 known, lint, format, types, audit, builds, diff, links and Chromium offline 11 passed. Entry 297.67/85.62 kB. Next F05.
-
-F05 pending → active. Separate RTF groups, destinations, controls and pictures and move legacy format tests.
-
-F05 active → done. RTF groups, controls, text and bounded pictures separated. Independent review matched 10,000 synthetic cases against HEAD. 18 focused, 672 full, quality 445 known, lint, types, audit, format, builds, links, diff and Chromium offline 11 passed. Entry 297.67/85.61 kB. F04 already removed the test parameter violation. Next F06.
-
-F06 pending → active. Share fixed-page session lifecycle across PDF and DjVu, preserving range reads, password retries, OCR and worker URLs.
-
-F06 active → pending. Review identified indefinite PDF password or metadata waits on cancellation and an unbounded outline traversal.
-
-F06 pending → active. Bound PDF outline work, validate page counts early and cover cancellation after load and during prompts.
-
-F06 active → done. Shared fixed-page lifecycle, bounded outlines and cancellable sessions. Local credential storage remains shared with sync, PDF-specific errors moved to fixedPage. Review cleared. 81 targeted passed. Existing mobile scroll assertion failed under concurrent gates, full standalone rerun passed 680. Quality 443 known, types, audit, lint, formatting, links, builds, diff, 11 Chromium offline checks, Firefox TXT both locales/sizes and encrypted PDF cancel, repeated incorrect password, correct retry and reopen in both browsers passed. Entry 297.71/85.65 kB, separate workers and DjVu WASM. Next F07.
-
-F07 pending → active. Share XML names, attribute, prolog and metadata rules between catalog and cover paths.
-
-F07 active → pending. Review reproduced a long XML declaration with lost Windows-1251 detection and a BOM obscuring an unsupported DOCX encoding.
-
-F07 pending → active. Retain partial declaration detection and strict DOCX label rejection. Verify cover-only early exits.
-
-F07 active → done. Shared XML probe, attributes and catalog/cover collectors. Review confirmed strict DOCX and truncated declaration fixes and single-pull cover cancellation. 41 focused and 692 full tests passed. Quality 429 known, clones removed, types, audit, lint, formatting, links, builds, diff and offline Chromium 11 passed. Entry 297.83/85.71 kB. Next F08.
-
-F08 pending → active. Share ZIP lifetime and path primitives while retaining format-specific resolution and archive policies.
-
-F08 active → pending. Review reproduced missing EPUB package lookup after decoding encoded slash or backslash paths.
-
-F08 pending → active. Restore post-decode path normalization and cover encoded container paths with real ZIP entries.
-
-F08 active → done. Scoped ZIP access with exact DOCX, permissive EPUB and separate outer archive policies. Review verified encoded separator lookup. 75 targeted, 695 full tests, audit, quality 424 known, types, lint, format, links, builds, diff and 11 Chromium offline checks passed. Entry 297.86/85.72 kB. Next F09.
-
-F09 pending → active. Separate tolerant XML tokenization, FB2 attributes, description and binary handlers before moving the parser.
-
-F09 active → pending. Review reproduced a date truncated when its CDATA spans stream chunks.
-
-F09 pending → active. Accumulate split date text while retaining attribute priority, review entity and malformed closing-tag boundaries and repeat checks.
-
-F09 active → done. Separated tolerant XML, binary, notes and description handling. Review confirmed date priority at every split. Recovery caps incomplete entities at 64 characters and malformed closing scans at 512. Extremely padded references beyond the carry limit remain an edge case. 38 focused and 702 full tests, quality 416 known, types, audit, lint, format, links, builds, diff and Chromium offline 11 passed. 9,136,024-byte FB2 reopened offline at chapter 300 via TOC. Entry 297.86/85.72 kB. Next F10.
-
-F10 pending → active. Finish FB2 template adoption, section, inline and TOC composition with bounded queued writes.
-
-F10 active → done. FB2 template and bounded XML checkpoints preserve nested titles, chapter markers and rollback. Review verified serial awaits, documented the tokenizer contract. 37 focused and 705 full tests, quality 405 known with 28 parser findings, types, audit, lint, formatting, builds, links, diff and Chromium offline 11 passed. 9,136,024-byte FB2 reopened to chapter 300 from TOC offline. Entry 297.86/85.73 kB. Next F11.
-
-F11 pending → active. Separate EPUB package, spine, navigation and cover parsing and adopt the shared template.
-
-F11 active → done. EPUB initial template, package, navigation, spine and cover separated. Missing navigation falls back to spine. Empty or entirely non-linear spine is rejected instead of saving zero chapters. Previous reader could not load those chapters. Independent review, 105 targeted, 710 full tests, quality 400 known, types, audit, lint, formatting, links, builds, diff, 11 Chromium offline checks passed. 302 MB EPUB without navigation reopened with 2 of 96 chapters and images materialized. Entry 297.88/85.74 kB. Next F12.
-
-F12 pending → active. Separate EPUB sanitizer, deferred chapter loading and search with guarded individual assets.
-
-F12 active → pending. Review found cancellation did not reach extraction of an outer ZIP member and some existing sanitizer checks had lost coverage.
-
-F12 pending → active. Propagate search cancellation through the outer archive and restore name anchors, heuristic notes and SVG href tests. Preserve inherited output for xml:id-only asides and external #note fragments.
-
-F12 active → done. Separated sanitizer, chapter and search paths, preserved guarded sequential asset writes and propagated cancellation through both archive layers. Re-review clear. 88 focused and 714 full tests, quality 395 known, types, audit, lint, formatting, links, builds, diff, 11 Chromium offline checks and 302 MB EPUB with only two of 96 chapters and images materialized passed. Entry 297.94/85.75 kB. Next F13.
-
-F13 pending → active. Decompose DOCX XML event handlers, styles, lists and rendering while preserving namespace and link rules.
-
-F13 active → done. Separated DOCX document events, rendering, styles, numbering and link resolution. Review cleared code and clarified thresholds between blocks. Six targeted, 715 full tests passed. 11 MB DOCX and TXT retained end text in 267 and 276 chapters before and after. Quality 387 known including 10 parser findings, types, audit, lint, format, links, builds, diff and 11 Chromium offline checks passed. Entry 297.94/85.76 kB. Next F14.
-
-F14 pending → active. Adopt the shared parser lifecycle for DOCX, enforce streaming limits and resolve forward links against staged chapters.
-
-F14 active → done. DOCX adopts shared parser and ZIP helpers with strict decoding, 32 KiB feeds and staged link rewrites. Review verified rollback after eight persisted chapters, image limits and cleanup. 16 DOCX and 725 full tests, quality unchanged 387 known, types, lint, format, audit, links, builds, diff, 11 offline Chromium cases and large DOCX/TXT checks passed. Entry 297.94/85.75 kB. Next F15.
-
-F15 pending → active. Complete import and refresh extraction, retire transitional parser paths and verify worker, fallback and dedicated execution.
-
-F15 active → pending. Review found an incorrect AlReader bridge path and remaining conditional use of the transitional parser method.
-
-F15 pending → active. Verify the bridge bundle independently and require staged parse support across registered formats.
-
-F15 active → done. Split worker transport, prompts, import and refresh. Verified required staged parse and Node AlReader bridge with generated FB2 and EPUB. 80 focused, 728 full tests, quality 384 known, types, audit, lint, format, builds, links, diff, offline Chromium 11 and no-worker 9, encrypted PDF in both browsers, Firefox TXT both locales and sizes passed. Entry 291.91/83.80 kB. Next F16.
-
-F16 pending → active. Split remaining parser suites and verify all scoped findings and lazy boundaries.
-
-F16 active → done. Split integration suites, shared database cleanup and verified all eight lazy loaders. Independent review confirmed assertion parity. Primary and related paths now 0 of 113, including storage clone. Removed 8 allowances and lowered 1. Quality 376 known, no regressions. Focused 321 passed on retry after known scroll timing failure, all five local FB2 cases ran. Full 732, audit, lint, format, types, links, diff, both builds and 11 offline checks passed, entry 291.91/83.80 kB. Next V01.
-
-V01 pending → active. Verify architecture, migration and extension instructions across owning guides.
-
-V01 active → pending. Review identified overly broad rollback and reader wait descriptions.
-
-V01 pending → active. Qualify downgrade protection, uncached EPUB chapters and pending refresh behavior.
-
-V01 active → done. Verified hierarchy, composition, counter examples, migration, rollback and extension checklist across five guides. Independent review confirmed corrected refresh timing and downgrade protection. Relative links, heading anchors and diff passed. Next V02.
-
-V02 pending → active. Repeat the production offline matrix, benchmarks, large file probes and full gates.
-
-#### V02 production evidence
-
-- Watchdog 732/732 passed with four workers. Quality 376 known, seven advisories, zero new, worse or baseline errors. Lint, formatting, types, audit (zero vulnerabilities), both builds and diff passed. Entry 291.91/83.80 kB raw/gzip against B01 286.12/81.62 and limits 300/100. Precache 292 entries, previously 263.
-- Installed the service worker and verified manifest and cached shell under /folio/ in fresh browser contexts. Disconnected after activation and reloaded under worker control. Firefox and Chromium each passed 44 import and reopen cases across en-US and ru-RU at 390 × 844 and 1280 × 800. The first run ended during Chromium after Firefox finished. Repeated all Chromium cases separately. Ignored logs in test-results/v02matrix-full.log (Firefox) and v02matrix-chromium.log. This covers browser installation of the shell only. Native OS installation and physical Android remain untested.
-- Precache includes lazy chunks. Offline library traces showed no format parser or worker startup. Worker resource timings, page responses and rendered content confirmed FB2, EPUB, TXT, DOCX, DOC and RTF each used the shared worker with only the selected format handler. ZIP FB2, EPUB and TXT also loaded the archive handler. All nine cached reopens avoided the parser worker. PDF and DjVu used their respective dedicated workers again on reopen. DjVu loaded its WASM. Verified offline bytes against build hashes for DjVu WASM and representatives of PDF.js CMaps, fonts, ICC and WASM via explicit fetches. The PDF sample did not need all those assets for rendering.
-- No application request failures or console errors. Firefox logged eight PDF microtask ordering warnings and 40 blocked service worker update checks. No offline application fetch reached the server. Both browsers recovered page 2 of an encrypted PDF after cancellation, two wrong passwords and a successful entry. Passwords stayed out of book metadata. Both recovered FB2 chapter 300. Initial navigation probes timed out. The PDF probe reloaded before persistence. Both repeats explicitly awaited the saved IndexedDB anchor. Chromium used 9,136,024 bytes of FB2, Firefox 454,024.
-- Chromium fixed-page source probes used generated scans. A 48-page 113,267,506-byte PDF read 6,312,754 bytes on open and 10,769,202 total through rendering first and last pages. A 125,829,478-byte bundled DjVu with blank pages and skipped padding read 197,342 bytes including outline, first and last page and OCR. Neither decoder read the whole source. An optional Firefox scan probe exited before navigation. DOC and RTF still buffer input once. The legacy Word builder and parser tests check buffer identity and read counts.
-
-- The Chromium probe in test-results/v02scan-text.cjs observed file streams into OPFS in chunks up to 2 MiB and no whole-source array buffers. TXT streamed 11,216,011 bytes into 276 chapters. FB2 used 64 KiB decoder inputs. DOCX streamed 11,144,157 bytes of XML in 341 decoder inputs up to 32 KiB for 267 chapters. TXT and DOCX retained the final marker. The generated 302,190,382-byte EPUB without navigation used 91,925 bytes of parser reads at import and another 6,450,626 for two chapters and two images. Offline reopen confirmed two of 96 chapters materialized and a decoded 1024-pixel image.
-
-#### V02 paired performance
-
-Rebuilt B01 at e57ccf6 in an ignored directory with the current dependency installation. The two changed dev dependencies were shared. An initial timing server served .mjs with the wrong MIME type, invalidating its PDF runs. Replaced that series with six pairs per case, alternating build order per format in Chromium 159 on the same computer. All 132 offline trials passed. See local test-results/v02bench-module.cjs and v02bench-final.jsonl. Each column gives B01 → current medians. Cold is selection to first block or canvas and warm is reload to the same target. Wall timings include Playwright polling. DOM marks measure file input change or navigation start to insertion, before final paint. Heap is sampled peak page JS in MiB at 10 ms intervals, excluding workers and native memory.
-
-| Case | Cold wall ms | Warm wall ms | Cold DOM ms | Warm DOM ms | Cold heap | Warm heap |
-| --- | --- | --- | --- | --- | --- | --- |
-| FB2 | 132 → 179 | 95 → 95 | 80 → 80 | 53 → 47 | 6.7 → 6.9 | 8.6 → 9.0 |
-| EPUB | 179 → 180 | 95 → 96 | 83 → 104 | 48 → 48 | 6.8 → 6.9 | 8.7 → 8.8 |
-| TXT | 189 → 189 | 95 → 94 | 180 → 180 | 52 → 53 | 6.9 → 7.0 | 8.7 → 8.9 |
-| DOCX | 180 → 181 | 95 → 95 | 80 → 96 | 47 → 46 | 6.7 → 6.9 | 8.8 → 9.0 |
-| DOC | 179 → 179 | 95 → 96 | 80 → 81 | 53 → 48 | 7.1 → 7.2 | 8.7 → 9.0 |
-| RTF | 180 → 179 | 93 → 93 | 80 → 81 | 48 → 48 | 6.7 → 6.8 | 8.9 → 9.1 |
-| PDF | 282 → 282 | 196 → 198 | 225 → 242 | 127 → 141 | 8.3 → 8.4 | 11.7 → 11.8 |
-| DjVu | 182 → 180 | 146 → 98 | 114 → 113 | 90 → 82 | 6.8 → 7.1 | 8.8 → 9.0 |
-| ZIP FB2 | 179 → 180 | 93 → 95 | 80 → 97 | 47 → 47 | 6.8 → 6.9 | 8.6 → 8.8 |
-| ZIP EPUB | 182 → 181 | 95 → 95 | 104 → 105 | 46 → 54 | 6.9 → 7.0 | 8.7 → 8.8 |
-| ZIP TXT | 188 → 159 | 95 → 95 | 180 → 147 | 53 → 52 | 6.9 → 7.1 | 8.7 → 8.9 |
-
-The FB2 wall jump disappears at DOM insertion. EPUB and DOCX have repeatable cold overhead on tiny files in both series. EPUB worker traces show 15 resources versus eight. The chapter request now loads its own four resources late, after staged import. DOCX loads nine versus six, with last response at 9–11 ms versus 8–9 ms. ZIP FB2 loads ten versus seven. PDF and ZIP FB2 also had cold shifts of about 17 ms with some faster pairs. PDF now loads separate session and abstract parser modules. PDF warm ranges overlap (125–157 versus 129–157 ms). Extra requests alone do not explain all timing differences. Retain lazy separation and guarded publication with these measured costs. Page heap medians increased by at most 0.4 MiB. These synthetic timings do not predict low-end device latency.
-
-V02 active → done. Independent review reproduced all benchmark medians and verified the 88 reopen traces. Browser launchers reported shutdown, probe ports 4186–4189, 4191, 4192 and 4194 had no listeners, and the temporary build junction was removed. Fresh report confirms zero scoped findings. GitHub master d08076b is an ancestor of local HEAD. All 40 parser cards are done. No release or push. Physical Android and authorized provider field checks remain separate.
+No active implementation cards.
 
 ## Completed Work
+
+### Library comparison and FB2 recovery (0.60.3)
+
+L1–L3 done after two plan reviews, implementation review and fixes.
+[Comparison tools](docs/books.md) paired bb8a159 with the working tree.
+Two complete runs on identical inputs (C57MyM and mlkQfD under ignored
+test-results) found 2,669 equal successes, two repaired FB2 files and two
+unchanged Word 6 failures. All 78 assets and section text matched in the
+recovered pair. Maroderov retained 105 chapters and all normalized section
+text. JPEG recovery affects failed imports only. Internal Base64 padding
+is rejected consistently across chunk boundaries. No parser counter bump.
+
+All 642 and 565 timing candidates were checked. Full import crossed both
+thresholds in both runs on 102 files. Only one of 20 isolated retests
+confirmed a format-method slowdown. Cached opening does not repeat import.
+Quality 375 known with no regressions, 742 watchdog tests passed with four
+workers after intermittent reader scroll assertions under default load.
+Types, lint, formatting, audit, both builds and budget passed.
+
+### Parser architecture and safe cache upgrades
+
+All 40 cards are complete. The full plan and verification log remain in
+`PROGRESS.md` at `e51a772`. The [books guide](docs/books.md) covers the eight
+lazy parsers, version counters, staged replacement and cache recovery.
+The production matrix passed 88 offline cases across Firefox and Chromium,
+both locales and two viewport sizes. Physical Android and live provider
+checks remain open. See the [roadmap](docs/ROADMAP.md) for Word 6/95 and
+production performance follow-ups.
 
 ### Delegation rules
 

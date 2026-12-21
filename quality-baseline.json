@@ -375,7 +375,6 @@
     "Q403|src/workers/cloudSearchCore.ts|types CloudSearchWorkerSetDatasetMessage": 1,
     "Q403|src/workers/cloudSearchCore.ts|types PreparedCatalogEntry": 1,
     "Q403|src/workers/cloudSearchCore.ts|types PreparedFileEntry": 1,
-    "Q403|src/workers/djvuProtocol.ts|types DjvuTextZone": 1,
-    "Q404|scripts/import-alreader.mjs|unlisted esbuild": 1
+    "Q403|src/workers/djvuProtocol.ts|types DjvuTextZone": 1
   }
 }
