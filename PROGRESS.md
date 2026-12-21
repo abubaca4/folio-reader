@@ -11,6 +11,17 @@ No active implementation cards. Word 6/95 support remains separate.
 
 ## Completed Work
 
+### Mobile Recent source line (0.60.6)
+
+M2 pending → active → done. Both plan reviews and independent code review
+cleared. Firefox EN/RU at 390×844 confirmed the source below progress with
+normal, wrapped and missing dates, a 4px author gap and a 44px menu. Tested
+cache, pin and absent badge variants on a rendered row. Geometry at 768×800
+and 1280×800 matched 0.60.5. No console or asset errors. All 752 tests,
+quality, types, lint, formatting, audit, build and bundle budget passed.
+Extracted RecentBookSource to resolve complexity and tightened the baseline.
+No remaining M2 work.
+
 ### Mobile Recent alignment (0.60.5)
 
 M1 pending → active → done. Both plan reviews cleared after including the

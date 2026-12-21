@@ -168,6 +168,44 @@ function renderSourceIcon(providerType: string | undefined) {
   return <LocalFileIcon className="cloud-source-icon" />;
 }
 
+function RecentBookSource({
+  item,
+  t,
+}: {
+  item: UnifiedHistoryItem;
+  t: ReturnType<typeof useI18n>['t'];
+}) {
+  const isLocal = isLocalOriginItem(item);
+  return (
+    <span class="recent-book-source">
+      {item.isCached && (
+        <span
+          class={item.isPinned ? 'badge-pinned' : 'badge-cached-green'}
+          data-testid="book-status-cached"
+        >
+          {item.isPinned ? t('library.pinned') : t('library.cached')}
+        </span>
+      )}
+      <span
+        class={isLocal ? 'badge-local-source' : 'badge-cloud-source'}
+        title={
+          isLocal
+            ? t('library.sourceLocalBadge')
+            : item.providerType === 'dropbox'
+              ? 'Dropbox'
+              : t('library.sourceCloudBadge')
+        }
+        data-testid={
+          item.isCached ? 'book-status-source' : isLocal ? 'book-status-local' : 'book-status-cloud'
+        }
+        data-source-type={item.providerType ?? (item.isCached || isLocal ? 'local' : 'cloud')}
+      >
+        {renderSourceIcon(item.providerType)}
+      </span>
+    </span>
+  );
+}
+
 function formatBookLookupHint(item: Pick<UnifiedHistoryItem, 'title' | 'fileName'>): string {
   const title = item.title?.trim();
   const fileName = item.fileName?.trim();
@@ -1737,56 +1775,7 @@ export function LibraryView({
                               {item.fileSize ? (
                                 <span class="recent-book-size">{formatBytes(item.fileSize)}</span>
                               ) : null}
-                              {item.isCached ? (
-                                <>
-                                  <span
-                                    class={item.isPinned ? 'badge-pinned' : 'badge-cached-green'}
-                                    data-testid="book-status-cached"
-                                  >
-                                    {item.isPinned ? t('library.pinned') : t('library.cached')}
-                                  </span>
-                                  <span
-                                    class={
-                                      isLocalOriginItem(item)
-                                        ? 'badge-local-source'
-                                        : 'badge-cloud-source'
-                                    }
-                                    title={
-                                      isLocalOriginItem(item)
-                                        ? t('library.sourceLocalBadge')
-                                        : item.providerType === 'dropbox'
-                                          ? 'Dropbox'
-                                          : t('library.sourceCloudBadge')
-                                    }
-                                    data-testid="book-status-source"
-                                    data-source-type={item.providerType ?? 'local'}
-                                  >
-                                    {renderSourceIcon(item.providerType)}
-                                  </span>
-                                </>
-                              ) : isLocalOriginItem(item) ? (
-                                <span
-                                  class="badge-local-source"
-                                  title={t('library.sourceLocalBadge')}
-                                  data-testid="book-status-local"
-                                  data-source-type="local"
-                                >
-                                  <LocalFileIcon className="cloud-source-icon" />
-                                </span>
-                              ) : (
-                                <span
-                                  class="badge-cloud-source"
-                                  title={
-                                    item.providerType === 'dropbox'
-                                      ? 'Dropbox'
-                                      : t('library.sourceCloudBadge')
-                                  }
-                                  data-testid="book-status-cloud"
-                                  data-source-type={item.providerType ?? 'cloud'}
-                                >
-                                  {renderSourceIcon(item.providerType)}
-                                </span>
-                              )}
+                              <RecentBookSource item={item} t={t} />
                             </div>
                           </div>
 

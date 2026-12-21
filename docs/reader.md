@@ -175,7 +175,8 @@ intact and the link still opens correctly.
   progress, last read and cache or provider status. Show the format on cover
   placeholders and in properties. On narrow screens the title spans up to
   two lines, with the actions button in the lower corner. Keep progress and
-  the last read date directly below the author even without a cache badge.
+  the last read date directly below the author. Put the source icon on the
+  next line, alongside the cache or pin badge when present.
   Group copies by content hash, `bookId`, or canonical cloud path
   (provider + account-compatible label + relative path including any
   `::member`) — different editions of one book collapse into one row,

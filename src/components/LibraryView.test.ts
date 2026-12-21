@@ -585,20 +585,17 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       expect(host.querySelector('[data-testid="book-row-cloud:bk_cloud_only"]')).not.toBeNull();
     });
 
-    // Slim cache bar + Recent Books header + both local cached and cloud-only rows present
-    expect(
-      host.querySelector('[data-testid="book-row-local-dune"] [data-testid="book-status-cached"]')
-    ).not.toBeNull();
+    // Each source icon follows the progress and date in a separate group.
     expect(
       host.querySelector(
-        '[data-testid="book-row-cloud:bk_cloud_only"] [data-testid="book-status-cloud"]'
+        '[data-testid="book-row-cloud:bk_cloud_only"] .book-row-status-meta > strong + span + .recent-book-source > [data-testid="book-status-cloud"]'
       )
     ).not.toBeNull();
 
-    // Cached row shows Cached badge AND source icon; uncached EPUB placeholder shows 'EPUB'
+    // The cache badge shares the source icon's group.
     expect(
       host.querySelector(
-        '[data-testid="book-row-local-dune"] [data-testid="book-status-source"][data-source-type="local"]'
+        '[data-testid="book-row-local-dune"] .recent-book-source > [data-testid="book-status-cached"] + [data-testid="book-status-source"][data-source-type="local"]'
       )
     ).not.toBeNull();
     expect(
@@ -2280,7 +2277,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     const solarisRow = host.querySelector(
       '[data-testid="book-row-cloud:bk_local_cross"]'
     ) as HTMLElement;
-    expect(solarisRow.querySelector('[data-testid="book-status-local"]')).not.toBeNull();
+    expect(
+      solarisRow.querySelector('.recent-book-source > [data-testid="book-status-local"]')
+    ).not.toBeNull();
     expect(solarisRow.querySelector('[data-testid="book-status-cloud"]')).toBeNull();
 
     // Tapping uncached local-origin row with NO connected cloud sources skips dialog and triggers file picker directly.

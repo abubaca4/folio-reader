@@ -492,6 +492,9 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     expect(mobile).toMatch(
       /\.recent-book-row \.book-row-status-meta\s*\{[^}]*align-self:\s*start;/
     );
+    expect(mobile).toMatch(
+      /\.recent-book-source\s*\{[^}]*display:\s*flex;[^}]*flex-basis:\s*100%;/
+    );
   });
 
   it('configures viewport-fit=cover and safe-area-inset protection across bottom bar, drawers, modals, and extended fullscreen CSS', () => {

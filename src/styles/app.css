@@ -327,13 +327,6 @@
   text-overflow: ellipsis;
 }
 
-.book-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 .slim-cache-bar {
   display: flex;
   align-items: center;
@@ -455,6 +448,10 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.recent-book-source {
+  display: contents;
 }
 
 .cached-view-switch,
@@ -2486,6 +2483,13 @@
     display: none;
   }
 
+  .recent-book-source {
+    display: flex;
+    align-items: center;
+    gap: inherit;
+    flex-basis: 100%;
+  }
+
   .recent-book-row .book-row-compact-actions {
     grid-area: 3 / 3 / 4 / 4;
     align-self: end;
@@ -2494,10 +2498,6 @@
   .recent-book-row .icon-only-btn {
     min-width: 44px;
     min-height: 44px;
-  }
-
-  .book-row-actions {
-    width: 100%;
   }
 
   .tap-grid-config {
