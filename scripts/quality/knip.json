@@ -5,6 +5,7 @@
     "src/workers/*.worker.ts",
     "scripts/*.mjs",
     "scripts/compare/run.mjs",
+    "scripts/compare/bench.mjs",
     "scripts/quality/check.mjs"
   ],
   "project": ["src/**/*.{ts,tsx,js,jsx}", "scripts/**/*.{mjs,js,ts}", "*.config.ts"],

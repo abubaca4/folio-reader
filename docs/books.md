@@ -383,6 +383,55 @@ are confirmed with three successful alternating pairs in the same worker.
 Up to four workers confirm different files concurrently. A comparison with
 unreadable sources or failed confirmations leaves coverage marked incomplete.
 
+Use the [parser benchmark](../scripts/compare/bench.mjs) with a complete
+checkpoint and its companion `summary.json`. Pass a local copy of the same
+library. The benchmark verifies each selected source against its checkpoint
+SHA-256 before parsing.
+
+```powershell
+node scripts/compare/bench.mjs path/to/books test-results/library-compare-EXAMPLE/files.jsonl
+node scripts/compare/bench.mjs path/to/books test-results/library-compare-EXAMPLE/files.jsonl --variants all
+```
+
+The benchmark selects up to three successful, output-equivalent books per
+format. It ranks confirmed parser delays first, confirmed import delays
+second, and observed parser delays third. Each group is sorted by delay in
+milliseconds. Single-book ZIPs count toward the member's format. The report
+counts multi-member archives separately because their checkpoint timings
+cover the whole archive. It records formats with fewer than three comparable
+files and counts observed ties and speedups.
+
+The default pair compares the old revision and working tree with esbuild.
+`--variants all` adds four Terser variants of the working tree. The
+`off` variant disables explicit inlining, single-use function reduction and
+variable reduction. The `single` variant enables function and variable
+reduction with `inline: 0`. The `short` and `inline` variants keep those
+reductions and set `inline: 1` and `inline: 3` respectively. Level 1 permits
+inlining simple functions. Level 3 also permits functions with arguments
+and local variables. Terser applies these options as optimizer heuristics.
+
+Compare `single`, `short` and `inline` to isolate the inline setting. Comparing
+with `off` also measures changes in variable reduction. TypeScript has no
+force-inline compiler option. Terser recognizes `/*@__INLINE__*/` before a
+call if the annotation survives earlier transforms. Inspect emitted worker
+code and measure runtime before relying on any annotation.
+
+The parser gets preloaded book bytes and retains output records by reference
+in memory. Outer ZIP extraction, output digesting, IndexedDB writes and
+publication are outside the measurement. EPUB timings cover initial import
+only. After one warmup per variant, timed rounds rotate variant order
+and compare normalized output hashes. `--samples` defaults to twelve rounds.
+It accepts at least ten rounds and must be a multiple of the variant count.
+
+Each run writes `report.json` under an ignored
+`test-results/parser-bench-*` directory. It contains raw samples and
+per-file medians and ranges, paired differences relative to current esbuild,
+and the median and range of file medians per format. Selected paths are
+local to the report. The report also records the Git HEAD, tool versions,
+and hashes of emitted parser and DjVu worker bundles. These Node figures
+measure the parser call. Use
+production Vite builds to measure shipped chunk sizes and browser behavior.
+
 ## Adding a format
 
 1. Add the [book type](../src/types/book.ts) and a

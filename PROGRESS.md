@@ -7,9 +7,24 @@
 
 ## Active Work Plan
 
-No active implementation cards.
+No active implementation cards. The next release step is a master push
+after authorization. Word 6/95 support follows publication.
 
 ## Completed Work
+
+### Storage-free parser and build measurements
+
+P1–P3 done after two plan reviews and implementation review. The
+[benchmark](docs/books.md) selected 17 files in seven formats. Two 12-round
+runs (Z4bBmt, COWlnN) verified all 2,448 timed results. The median change in
+per-book parsing time versus current esbuild was −0.04% for Terser single-use
+reduction, +0.41% at inline level 1 and +0.15% at level 3. Keep esbuild and
+the 300/100 kB startup budget. The production entry is 291.91/83.80 kB.
+See the [roadmap](docs/ROADMAP.md) for future work.
+
+Release checks against remote d08076b passed, including strict clean install,
+audit, quality, types, lint, formatting, 742 watchdog tests and both builds.
+No push or deployment. Timing reports and personal inputs stay out of Git.
 
 ### Library comparison and FB2 recovery (0.60.3)
 

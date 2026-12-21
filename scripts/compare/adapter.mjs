@@ -1,4 +1,3 @@
-﻿import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { configure } from '@zip.js/zip.js';
 import { execFileSync } from 'node:child_process';
@@ -15,7 +14,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(import.meta.url);
 const oldRevision = 'bb8a159';
 
-function assetPlugin(djvuWorker) {
+export function assetPlugin(djvuWorker) {
   return {
     name: 'node-parser-assets',
     setup(builder) {
@@ -50,6 +49,21 @@ function assetPlugin(djvuWorker) {
   };
 }
 
+export function bundleDjvuWorker(dir, options, outfile) {
+  return build({
+    ...options,
+    entryPoints: [path.join(dir, 'src/workers/djvu.worker.ts')],
+    outfile,
+    banner: {
+      js: [
+        'import { parentPort } from "node:worker_threads";',
+        'globalThis.self = { postMessage: (message, transfer) => parentPort.postMessage(message, transfer) };',
+      ].join('\n'),
+    },
+    footer: { js: 'parentPort.on("message", (data) => self.onmessage({ data }));' },
+  });
+}
+
 async function bundleTree(dir, side, output) {
   const old = side === 'old';
   const outfile = path.join(output, side + '.mjs');
@@ -64,18 +78,7 @@ async function bundleTree(dir, side, output) {
     plugins: [assetPlugin(worker)],
   };
   await Promise.all([
-    build({
-      ...options,
-      entryPoints: [path.join(dir, 'src/workers/djvu.worker.ts')],
-      outfile: worker,
-      banner: {
-        js: [
-          'import { parentPort } from "node:worker_threads";',
-          'globalThis.self = { postMessage: (message, transfer) => parentPort.postMessage(message, transfer) };',
-        ].join('\n'),
-      },
-      footer: { js: 'parentPort.on("message", (data) => self.onmessage({ data }));' },
-    }),
+    bundleDjvuWorker(dir, options, worker),
     build({
       ...options,
       stdin: {
@@ -108,15 +111,20 @@ async function bundleTree(dir, side, output) {
   return outfile;
 }
 
-export async function prepare() {
+export async function prepareOutput(prefix) {
   const results = path.join(root, 'test-results');
   await mkdir(results, { recursive: true });
-  const output = await mkdtemp(path.join(results, 'parser-comparison-'));
+  const output = await mkdtemp(path.join(results, prefix));
   const oldTree = path.join(output, 'baseline');
   await mkdir(oldTree);
   const archive = path.join(output, 'baseline.tar');
   execFileSync('git', ['archive', '--output=' + archive, oldRevision, 'src'], { cwd: root });
   execFileSync('tar', ['-xf', archive, '-C', oldTree], { cwd: root });
+  return { output, oldTree };
+}
+
+export async function prepare() {
+  const { output, oldTree } = await prepareOutput('parser-comparison-');
   const [old, current] = await Promise.all([
     bundleTree(oldTree, 'old', output),
     bundleTree(root, 'new', output),
@@ -124,7 +132,7 @@ export async function prepare() {
   return { old, new: current };
 }
 
-class WebWorker {
+export class WebWorker {
   constructor(url, options) {
     this.worker = new NodeWorker(url, { name: options?.name });
     this.worker.on('message', (data) => this.onmessage?.({ data }));
@@ -322,6 +330,7 @@ function installParserTimer(registry, method) {
 }
 
 export async function load(paths) {
+  await import('fake-indexeddb/auto');
   configure({ useWebWorkers: false });
   globalThis.Worker = WebWorker;
   const [old, current] = await Promise.all([
