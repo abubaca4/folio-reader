@@ -486,6 +486,14 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     });
   });
 
+  it('top-aligns Recent progress beside the mobile menu even without a cache badge', () => {
+    const css = fs.readFileSync(path.join(__dirname, 'app.css'), 'utf8');
+    const mobile = css.split('@media (max-width: 767px) {')[1]?.split('@media')[0];
+    expect(mobile).toMatch(
+      /\.recent-book-row \.book-row-status-meta\s*\{[^}]*align-self:\s*start;/
+    );
+  });
+
   it('configures viewport-fit=cover and safe-area-inset protection across bottom bar, drawers, modals, and extended fullscreen CSS', () => {
     const rootDir = path.resolve(__dirname, '../..');
     const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');

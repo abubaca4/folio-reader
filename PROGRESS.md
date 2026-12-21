@@ -11,6 +11,17 @@ No active implementation cards. Word 6/95 support remains separate.
 
 ## Completed Work
 
+### Mobile Recent alignment (0.60.5)
+
+M1 pending → active → done. Both plan reviews cleared after including the
+reader guide, wrapping checks and line-neutral CSS. Independent diff review
+found no issues. Firefox EN/RU at 390×844 measured a 4px gap below the author
+with the cache badge present or removed from the rendered row (previously
+16.5px without it). Mobile wrapping and 44px menu passed. Desktop geometry
+at 1280×800 stayed unchanged. No console or asset errors. All 752 tests,
+quality, types, lint, formatting, audit, build and bundle budget passed.
+No remaining M1 work.
+
 ### Resilient FB2 images and markup (0.60.4)
 
 R1 images and R2 block recovery done after review and retesting. R3 completed.

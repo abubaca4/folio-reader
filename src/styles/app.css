@@ -2456,6 +2456,7 @@
 
   .recent-book-row .book-row-info {
     display: contents;
+    overflow-wrap: anywhere;
   }
 
   .recent-book-open {
@@ -2474,12 +2475,11 @@
 
   .recent-book-author {
     grid-area: 2 / 2 / 3 / 4;
-    overflow-wrap: anywhere;
   }
 
   .recent-book-row .book-row-status-meta {
     grid-area: 3 / 2 / 4 / 3;
-    overflow-wrap: anywhere;
+    align-self: start;
   }
 
   .recent-book-size {
