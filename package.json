@@ -1,6 +1,6 @@
 {
   "name": "folio-reader",
-  "version": "0.62.1",
+  "version": "0.62.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,6 +13,9 @@
     "format:check": "oxfmt --check src scripts vite.config.ts vitest.config.ts",
     "audit": "npm audit --include=dev --audit-level=low",
     "verify": "node scripts/verify.mjs",
+    "telemetry": "node scripts/telemetry.mjs",
+    "docs:check": "node scripts/docs-verdict.mjs",
+    "hooks:install": "node scripts/docs-install-hook.mjs",
     "quality": "node scripts/quality/check.mjs",
     "quality:structure": "node scripts/quality/check.mjs structure --report",
     "quality:complexity": "node scripts/quality/check.mjs complexity --report",
@@ -22,6 +25,7 @@
     "quality:prune": "node scripts/quality/check.mjs --prune",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "node scripts/run-tests-with-timeout.mjs",
+    "perf": "node scripts/perf.mjs",
     "test:raw": "vitest run",
     "test:watch": "vitest",
     "gen:test-books": "node scripts/generate-test-books.mjs"

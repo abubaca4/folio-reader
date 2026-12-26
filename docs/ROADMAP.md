@@ -6,14 +6,16 @@ This roadmap covers proposed providers, formats and native builds. See the
 
 ## Field verification
 
-- On a physical low-end Android device, check reader touch behavior,
-  including pinch zoom, page gestures and the library upload picker.
-- On an authorized test deployment, verify handoff between two devices
+- At the mobile viewport in the [browser checks](quality.md#browser-checks),
+  check reader touch behavior, including pinch zoom and page gestures, and
+  exercise the library upload picker.
+- On an authorized test deployment, verify handoff between browser sessions
   using a live provider. Upload a book, change chapters and switch the
   metadata catalog flag. Check live OneDrive sign-in and silent renewal.
-- Measure large-file performance and memory on desktop and Android,
-  including a 275+ MB EPUB. With production builds below a subpath, test
-  offline reload and cached book reopening in Firefox and Edge.
+- Run the [synthetic reading and sync checks](performance.md). For large-file
+  changes, measure performance and memory with a 275+ MB EPUB in the browser.
+  With production builds below a subpath, test offline reload and cached book
+  reopening in Firefox and Edge.
 
 ---
 

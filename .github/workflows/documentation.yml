@@ -1,0 +1,38 @@
+name: Documentation decisions
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  decisions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout commit history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Check documentation decisions
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if [[ "$BASE" =~ ^0+$ && "$BRANCH" != "$DEFAULT_BRANCH" ]]; then
+            BASE="refs/remotes/origin/$DEFAULT_BRANCH"
+          fi
+          node scripts/docs-verdict.mjs --range "$BASE" "$HEAD_SHA"

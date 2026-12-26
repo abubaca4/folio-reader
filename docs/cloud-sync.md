@@ -132,8 +132,10 @@ unmount cleanup before releasing a held dirty write or resetting the engine.
 Flush after uploads that recalculate progress and after debounced chapter changes
 (30-second throttle). Pull on return to visibility with throttling. Schedule
 the next dirty sync 60 seconds after any completed cycle, including manual
-status-bar sync. Preserve pending edits offline or on network failure and
-retry when connectivity returns.
+status-bar sync. An offline tick or one without a selected provider just
+schedules the next tick. A configured online tick counts queue rows before
+loading any entries. Preserve pending edits offline or on network failure
+and retry when connectivity returns.
 
 ## Downloads and replacement
 

@@ -9,7 +9,7 @@ Check its relative links and keep it below 32,768 bytes on disk.
   [progress](PROGRESS.md). Reconcile the plan with the request and actual
   diff. Preserve unrelated work. Undo only your own changes.
 - Read the relevant [guides](README.md#project-documentation), source and
-  tests before changing behavior. Update the owning guide in the same change.
+  tests before changing behavior.
 
 ## Planning and progress
 
@@ -27,15 +27,23 @@ Check its relative links and keep it below 32,768 bytes on disk.
 
 ## Delegation and review
 
-- The lead owns the plan, progress, verification and commits. Assign
-  implementation to a `worker` with fresh context and keep direct lead edits
-  exceptional. Reuse the worker for sequential cards and send fixes back to
-  the worker who made the change. Start fresh for a new task, a distinct
-  subsystem or context pressure. Hand off the goal, constraints, paths, state
-  and remaining checks. Use an `explorer` for heavy investigations.
-- Use at most two concurrent subagents for independent work with separate file
-  scopes. Use each role's configured model and effort. Ask for concise findings,
-  evidence and risks. Keep full logs local and reuse prior investigations.
+- The lead owns the plan, progress, verification and commits. Before editing,
+  reserve direct lead edits for an obvious isolated replacement at a known
+  site that needs no investigation. Only a typo, a matching locale string pair,
+  an existing CSS literal or a small documentation correction qualifies. Keep
+  it to one intention without splitting the work. Use a worker for any change to
+  logic or data, a refactor, or work with release or configuration risk. Stop
+  and hand off as soon as the edit grows beyond the exception.
+- Assign other implementation to a `worker` with fresh context. Keep the
+  handoff short and self-contained across models. Give the goal, constraints,
+  useful locations, current state and remaining checks. Reuse the worker for
+  sequential cards and send fixes back to the worker who made the change.
+  Start fresh for a new task, a distinct subsystem or context pressure. Use an
+  `explorer` for heavy investigations.
+- Scope work by outcome, constraints and relevant hints. Coordinate overlapping
+  edits when running work in parallel. Use at most two concurrent subagents for
+  independent work. Use each role's configured model and effort. Ask for concise
+  findings, evidence and risks. Keep full logs local and reuse prior investigations.
 - For complex or risky work, give one fresh read-only `reviewer` the request,
   constraints and plan location. Review completeness and consistency and
   resolve findings before implementation. Repeat when requirements or
@@ -78,7 +86,9 @@ Check its relative links and keep it below 32,768 bytes on disk.
   processes you started. For PWA changes, serve the production build under
   a subpath and reload offline after service worker activation.
 - Default to one Conventional Commit per verified task. Exclude unrelated
-  edits, secrets, local books and generated output. For shipped changes
-  only, update the package and lockfile root versions together. Bump minor
-  and reset patch for features, patch for fixes, polish or performance.
+  edits, secrets, local books and generated output. Resolve the
+  [documentation decision](docs/documentation.md) and pass its check before
+  committing applicable changes. Never bypass commit checks. For shipped
+  changes only, update the package and lockfile root versions together. Bump
+  minor and reset patch for features, patch for fixes, polish or performance.
   Reserve major bumps for breaking changes after 1.0.

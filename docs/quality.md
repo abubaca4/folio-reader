@@ -23,6 +23,15 @@ After a fix, rerun the affected checks. Use `npm run --silent verify -- --analyz
 for a final run that includes bundle analysis. Summarize statuses and any
 actionable findings, with local log paths for further diagnosis.
 
+## Focused workloads and commit checks
+
+Run `npm run perf` for the focused synthetic reading and sync workloads.
+See the [performance guide](performance.md) for the recorded counters and
+production startup budget. For local Codex usage by commit, run
+`npm run telemetry`. See the [usage guide](telemetry.md) for attribution and
+coverage. Record the [documentation decision](documentation.md) for each
+applicable commit and pass its check before committing.
+
 ## Browser checks
 
 After verification builds the app, start `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort`.
@@ -194,8 +203,8 @@ offset immediately after each event.
 
 ## Requests for staged work
 
-Give the agent one stage, a scope and a stopping point. Replace the examples
-with the relevant rule, directory and plan IDs.
+Give the agent one stage, its outcome, constraints, useful locations and a
+stopping point. Replace the examples with the relevant rule and plan IDs.
 
 1. **Tighten control.** “Measure the impact of reducing Q201 from 15 to 12.
    Show newly affected functions and propose regression fixtures. Keep the
@@ -204,13 +213,14 @@ with the relevant rule, directory and plan IDs.
    Group overlapping reports, inspect both callers, identify false positives
    and rank fixes by risk and benefit. Do not change files.”
 3. **Plan.** “Record the goal and verification checklist in PROGRESS.md.
-   For complex reader changes, include card IDs, file scopes, prerequisites
-   and measurable acceptance. Have one reviewer check the complex plan
-   for completeness and consistency and resolve findings.”
-4. **Execute.** “Resume the next eligible card with the existing worker.
-   Verify affected reading modes and prune proven reductions. Review the
-   full diff when the changes are ready, verify the final candidate once
-   and record the result. Clear PROGRESS.md when the plan is complete.”
+   For complex reader changes, include card IDs, outcomes, constraints,
+   prerequisites and measurable acceptance. Have one reviewer check the
+   complex plan for completeness and consistency and resolve findings.”
+4. **Execute.** “Give the worker the next eligible card and a short handoff.
+   Reuse the worker for sequential cards. Verify affected reading modes and
+   prune proven reductions. Review the full diff, verify the final candidate
+   once and record the result. Resolve the documentation decision and clear
+   PROGRESS.md when the plan is complete.”
 5. **Enforce.** “Once the preview shows no new blockers, enable the agreed
    threshold, test both sides of the limit, update this guide and verify CI
    commands without increasing any allowance.”

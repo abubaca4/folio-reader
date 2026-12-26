@@ -1,4 +1,5 @@
 src/** text=auto eol=lf
 scripts/** text=auto eol=lf
+.githooks/** text eol=lf
 quality-baseline.json text eol=lf
 *.config.ts text eol=lf

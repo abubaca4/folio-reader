@@ -290,6 +290,10 @@ function isNetworkOrOfflineError(err: unknown): boolean {
   return false;
 }
 
+async function countPendingSyncItems() {
+  return (await getFolioDB()).count('syncQueue');
+}
+
 async function encodeJsonGzip(value: unknown, compute: HeavyComputeAdapter): Promise<Uint8Array> {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   return compute.gzipCompress(bytes);
@@ -530,8 +534,7 @@ export class CloudSyncEngine {
       pathHash,
       createdAt: this.now(),
     });
-    const queue = await listSyncQueue();
-    this.updateStatus({ pendingCount: queue.length });
+    this.updateStatus({ pendingCount: await countPendingSyncItems() });
   }
 
   async markSettingsDirty(): Promise<void> {
@@ -539,8 +542,7 @@ export class CloudSyncEngine {
       type: QUEUE_TYPE_SETTINGS,
       createdAt: this.now(),
     });
-    const queue = await listSyncQueue();
-    this.updateStatus({ pendingCount: queue.length });
+    this.updateStatus({ pendingCount: await countPendingSyncItems() });
   }
 
   async markProgressIndexDirty(): Promise<void> {
@@ -548,8 +550,7 @@ export class CloudSyncEngine {
       type: QUEUE_TYPE_PROGRESS_INDEX,
       createdAt: this.now(),
     });
-    const queue = await listSyncQueue();
-    this.updateStatus({ pendingCount: queue.length });
+    this.updateStatus({ pendingCount: await countPendingSyncItems() });
   }
 
   async markAssetsDirty(): Promise<void> {
@@ -557,8 +558,7 @@ export class CloudSyncEngine {
       type: QUEUE_TYPE_CUSTOM_ASSETS,
       createdAt: this.now(),
     });
-    const queue = await listSyncQueue();
-    this.updateStatus({ pendingCount: queue.length });
+    this.updateStatus({ pendingCount: await countPendingSyncItems() });
   }
 
   async resolveBookSyncIdentity(
@@ -1188,8 +1188,7 @@ export class CloudSyncEngine {
   }
 
   async flushIfDirty(): Promise<SyncCycleResult> {
-    const queue = await listSyncQueue();
-    if (queue.length === 0) {
+    if ((await countPendingSyncItems()) === 0) {
       return {
         outcome: 'noop-clean',
         lastSyncAt: this.status.lastSyncAt,
@@ -1207,8 +1206,7 @@ export class CloudSyncEngine {
    * dirty items skipped by the throttle stay queued for the periodic tick.
    */
   async flushIfDirtyThrottled(minIntervalMs = 30_000): Promise<SyncCycleResult> {
-    const queue = await listSyncQueue();
-    if (queue.length === 0) {
+    if ((await countPendingSyncItems()) === 0) {
       return {
         outcome: 'noop-clean',
         lastSyncAt: this.status.lastSyncAt,
@@ -1239,7 +1237,9 @@ export class CloudSyncEngine {
     }
     this.timerId = setTimeout(() => {
       this.timerId = null;
-      void this.flushIfDirty().finally(() => this.schedulePeriodicSync());
+      const flush = this.isOnline() && this.getSyncProvider() ? this.flushIfDirty() : undefined;
+      if (flush) void flush.finally(() => this.schedulePeriodicSync());
+      else this.schedulePeriodicSync();
     }, this.syncIntervalMs);
   }
 

@@ -52,6 +52,9 @@ npm run format:check # Verify formatting without writing
 npm run audit       # Check runtime and development dependencies online
 npm run typecheck   # Strict TypeScript check (app + Vite/node config)
 npm test            # Run Vitest unit tests under timeout watchdog
+npm run perf        # Run synthetic reader and sync workloads
+npm run telemetry   # Report local Codex usage for the latest attributable commit
+npm run hooks:install # Install the documentation decision hook
 npm run build       # Build relocatable static bundle + PWA assets to dist/
 npm run build:analyze # Emit a bundle treemap to dist/stats.html (gitignored)
 npm run gen:test-books # Generate synthetic large test books into test-books/ (gitignored)
@@ -227,6 +230,9 @@ scripts and the quality baseline. Documentation-only pushes skip deployment.
 
 The [quality guide](docs/quality.md) covers architectural limits, reports,
 baseline reductions and the workflow for planning and verifying fixes.
+See the [performance checks](docs/performance.md), the [local Codex usage
+report](docs/telemetry.md) and [documentation decisions](docs/documentation.md)
+for their commands and verification rules.
 
 The engineering guides cover [book ingestion and storage](docs/books.md),
 [reader and library behavior](docs/reader.md), and [cloud sync](docs/cloud-sync.md).
