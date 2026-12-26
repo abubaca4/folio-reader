@@ -1,4 +1,4 @@
-import type { JSX } from 'preact';
+import type { CSSProperties, TargetedPointerEvent } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { createBackgroundObjectUrl } from '@/storage/customAssets';
@@ -145,7 +145,7 @@ function VisualSlider({ labelId, min, max, step, value, onValue }: StepperProps)
     initial: number;
     direction: 'pending' | 'vertical' | 'horizontal';
   } | null>(null);
-  const adjustAt = (event: JSX.TargetedPointerEvent<HTMLDivElement>) => {
+  const adjustAt = (event: TargetedPointerEvent<HTMLDivElement>) => {
     const { left, width } = event.currentTarget.getBoundingClientRect();
     if (width <= 0) return;
     const raw = min + ((event.clientX - left) / width) * (max - min);
@@ -246,7 +246,7 @@ export function SettingsRange({ mobile, visual, onValue, labelId, ...props }: Ra
   );
 }
 
-function fontStyle(font: FontStyleSettings, size: number): JSX.CSSProperties {
+function fontStyle(font: FontStyleSettings, size: number): CSSProperties {
   return {
     fontFamily: font.fontFamily,
     fontSize: `${size}px`,

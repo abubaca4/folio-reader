@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { h, render } from 'preact';
+import { act } from 'preact/test-utils';
 import { expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { ReaderView } from '@/components/reader/ReaderView';
@@ -116,7 +117,7 @@ it('records an explicit open and keeps its date through resume, repair and page 
     expect(touch).toHaveBeenCalledOnce();
     expect((await getBookMetadata(book.pathHash))?.lastOpenedAt).toBe(explicitOpen);
 
-    render(null, host);
+    await act(() => render(null, host));
     vi.spyOn(window.performance, 'getEntriesByType').mockReturnValue([
       { type: 'reload' } as PerformanceNavigationTiming,
     ]);
@@ -128,7 +129,7 @@ it('records an explicit open and keeps its date through resume, repair and page 
     expect((await getBookMetadata(book.pathHash))?.lastOpenedAt).toBe(explicitOpen);
   } finally {
     releaseChapter?.();
-    render(null, host);
+    await act(() => render(null, host));
     host.remove();
     window.history.replaceState(null, '', originalUrl);
     resetCloudSyncEngineForTests();
@@ -189,7 +190,7 @@ it.each([
         expect(host.querySelector('.reader-prose')?.textContent).toContain('Cached chapter text');
       });
     } finally {
-      render(null, host);
+      await act(() => render(null, host));
       host.remove();
       resetCloudSyncEngineForTests();
       vi.restoreAllMocks();
@@ -212,7 +213,7 @@ it.each([
     mountReader(book, host);
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe(message));
   } finally {
-    render(null, host);
+    await act(() => render(null, host));
     host.remove();
     refresh.mockRestore();
   }
@@ -300,7 +301,7 @@ it('opens the winning edition if a timed-out update publishes while translation 
   } finally {
     finishUpdate();
     finishTranslation();
-    render(null, host);
+    await act(() => render(null, host));
     host.remove();
     resetCloudSyncEngineForTests();
     vi.restoreAllMocks();
@@ -415,7 +416,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
       host.querySelector<HTMLButtonElement>('[data-testid="prev-chapter-btn"]')!.click();
       await vi.waitFor(() => expect(markDirty).toHaveBeenCalledWith(book.pathHash));
 
-      render(null, host);
+      await act(() => render(null, host));
       expect((await getBookState(book.pathHash))?.anchor?.chapterIndex).toBe(0);
       expect(closeFlush).not.toHaveBeenCalled();
       releaseQueue();
@@ -423,7 +424,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
       expect(chapterFlush).toHaveBeenCalledTimes(1);
     } finally {
       releaseQueue();
-      render(null, host);
+      await act(() => render(null, host));
       host.remove();
       resetCloudSyncEngineForTests();
       vi.restoreAllMocks();

@@ -11,6 +11,43 @@ No active implementation cards. Reading Word 6/95 remains separate.
 
 ## Completed Work
 
+### Upgrade Preact and isolate reader sync tests (0.62.1)
+
+Goal: upgrade to Preact 11.3.0 and preserve reader synchronization guarantees.
+Sequential.
+
+- R1 pending, no prerequisites. package.json, package-lock.json, src/ and
+  docs/cloud-sync.md. Reproduce readerSync and type failures on 11, diagnose
+  timing vs runtime behavior, adapt tests without weakening close/flush
+  assertions and fix necessary compatibility issues. Verify repeated targeted
+  watchdog runs, typecheck, resolved dependency tree and independent review.
+- R2 pending, requires R1. Root versions 0.62.1 and PROGRESS.md. Verify
+  quality, lint, formatting, audit, full watchdog suite, build and analyzed
+  bundle budgets, Firefox and Chromium reader smoke in EN/RU at both
+  repository sizes with console and asset checks, links and diff. Commit.
+
+Plan reviews (coverage and consistency) resolved by clarifying R2 checks:
+strict npm ci, production subpath on secure loopback, controlled offline
+reload and cached book reopen. R2 owns only version fields of package.json
+and package-lock.json plus progress. Reopen R1 for compatibility failures
+and repeat R2. R1 pending → active. Reproduced early paginated close flush
+and eight type diagnostics. Include README.md in R1 to retire its Preact 11
+migration warning. Next: isolate the ordering issue and verify.
+
+R1 active → done. Deferred cleanup from the preceding reader hit the next
+engine. Await act on unmount. Four 10/10 runs and combined library/reader
+62/62 passed. A temporary premature flush failed all three modes. Restored,
+reviewer confirmed 10/10 and cleared diff. Typecheck and npm ls passed
+with one Preact 11.3.0. R2 pending → active. Next: clean install and gates.
+
+R2 active → done. Strict ci installed 488 packages. Audit clean, lint,
+format, typecheck, quality (zero new or worse), watchdog 842/842, build
+and build:analyze passed. Entry 286.34 kB raw / 82.20 kB gzip. Firefox
+and Edge, EN/RU at 390 × 844 and 1280 × 800 passed /folio/ controlled
+offline reload, FB2 import, scroll and offline reopen without console or
+asset errors. Browser cleanup, local links and diff checked. Ready to
+commit. No remaining migration work.
+
 ### Show and block during automatic PWA updates (0.62.0)
 
 Goal: give readers visible installation progress and prevent accidental input

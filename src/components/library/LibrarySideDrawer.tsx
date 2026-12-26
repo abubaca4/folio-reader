@@ -97,7 +97,7 @@ export function LibrarySideDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <aside
+      <div
         class="reader-drawer card"
         role="dialog"
         aria-modal="true"
@@ -247,7 +247,7 @@ export function LibrarySideDrawer({
             </div>
           </>
         )}
-      </aside>
+      </div>
     </div>
   );
 }

@@ -77,8 +77,8 @@ reload after Workbox changes. Review new install scripts with
 `npm install-scripts ls` before granting a version-specific approval.
 
 Keep TypeScript on 6.x while the quality scripts use the classic compiler
-API. Before adopting Preact 11, verify the reader saves chapter changes
-before flushing on close in all three modes with
+API. When updating Preact, verify that all three reading modes persist
+chapter changes and finish queuing them for sync before flushing on close with
 `npm test -- src/reader/readerSync.test.ts`.
 
 Drop real `.fb2` / `.epub` files into `test-books/` for local stress testing. The dev server exposes that folder at `__dev-test-books/` only outside production builds — the endpoint and the library picker entry are compiled out of production bundles, so deployed builds never request the manifest.

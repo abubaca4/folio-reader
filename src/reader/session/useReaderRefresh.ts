@@ -31,7 +31,7 @@ export function useReaderRefresh(
   const { t } = useI18n();
   const [revision, setRevision] = useState(0);
   const attempted = useRef(false);
-  const requested = useRef<{ book: BookMetadata; chapter: number }>();
+  const requested = useRef<{ book: BookMetadata; chapter: number } | undefined>(undefined);
   const recordBookOpen = useBookOpenRecorder(pathHash, automaticResume);
 
   const repairChapter = useCallback((book: BookMetadata, chapter: number) => {

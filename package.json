@@ -1,6 +1,6 @@
 {
   "name": "folio-reader",
-  "version": "0.62.0",
+  "version": "0.62.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -39,7 +39,7 @@
     "djvu-rs": "0.46.0",
     "idb": "^8.0.2",
     "pdfjs-dist": "6.5.438",
-    "preact": "^10.29.8",
+    "preact": "^11.3.0",
     "saxes": "^6.0.0"
   },
   "devDependencies": {

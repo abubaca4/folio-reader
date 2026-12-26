@@ -126,8 +126,10 @@ direction. Allow cancellation before changing anything. When keeping cached
 books during a switch, preserve their existing reading history even if this
 device only downloaded the file.
 
-Persist locally before flushing on hide, page hide and reader close. Flush
-after uploads that recalculate progress and after debounced chapter changes
+Persist locally and wait for the pending dirty write before flushing on hide,
+page hide and reader close. Reader integration tests flush Preact's deferred
+unmount cleanup before releasing a held dirty write or resetting the engine.
+Flush after uploads that recalculate progress and after debounced chapter changes
 (30-second throttle). Pull on return to visibility with throttling. Schedule
 the next dirty sync 60 seconds after any completed cycle, including manual
 status-bar sync. Preserve pending edits offline or on network failure and

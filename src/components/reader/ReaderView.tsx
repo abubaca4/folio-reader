@@ -264,11 +264,11 @@ export function ReaderView({
 
   const articleFrameRef = useRef<HTMLDivElement>(null);
   const saveTimerRef = useRef<number | null>(null);
-  const stateWriteRef = useRef<Promise<void>>();
+  const stateWriteRef = useRef<Promise<void> | undefined>(undefined);
   const toastTimerRef = useRef<number | null>(null);
   const bookRef = useRef<BookMetadata | null>(null);
   const bookmarksRef = useRef<BookmarkItem[]>([]);
-  const bookmarkTombstonesRef = useRef<BookStateRecord['bookmarkTombstones']>();
+  const bookmarkTombstonesRef = useRef<BookStateRecord['bookmarkTombstones']>(undefined);
   const unsavedPosition = useRef(false);
   const chapterIndexRef = useRef(0);
   const readerShellRef = useRef<HTMLDivElement>(null);
