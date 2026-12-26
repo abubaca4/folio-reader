@@ -1,4 +1,5 @@
 import type { BookFormat } from '@/types/book';
+import { diagnosticExtensions } from '../signatures/extensions';
 
 interface Descriptor {
   extensions: readonly string[];
@@ -24,6 +25,7 @@ for (const format of Object.keys(formats) as BookFormat[]) {
 
 export const bookExtensions = [...suffixes.keys(), '.zip', '.fb2.zip'] as const;
 export const bookAccept = bookExtensions.join(',');
+export const bookOpenAccept = [...new Set([...bookExtensions, ...diagnosticExtensions])].join(',');
 
 export function inferBookFormatFromFileName(name: string): BookFormat | undefined {
   const lower = name.toLowerCase();

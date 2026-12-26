@@ -1,5 +1,15 @@
 import type { ZipBookEntry } from '../archive/zipArchive';
 import type { IngestRequest } from './ingestRequest';
+import { UnsupportedFormatError } from './unsupportedFormatError';
+
+async function checkSignature(req: IngestRequest, blob: Blob, fileName: string) {
+  const { detectUnsupportedFormat } = await import('../signatures');
+  const format = await detectUnsupportedFormat(blob, fileName, {
+    allowTextDocuments: !/\.txt$/i.test(fileName),
+  });
+  req.signal?.throwIfAborted();
+  if (format) throw new UnsupportedFormatError(format);
+}
 
 export async function resolveSource(req: IngestRequest, rawBlob: Blob) {
   const lower = req.fileName.toLowerCase();
@@ -9,8 +19,16 @@ export async function resolveSource(req: IngestRequest, rawBlob: Blob) {
     const { inspectZipArchive, extractZipEntryBlob } = await import('../archive/zipArchive');
     const codepage = req.zipCodepage ?? 'auto';
     req.onProgress?.({ stage: 'reading', percent: 5 });
-    const entries = await inspectZipArchive(rawBlob, codepage);
+    const checkOuterSignature = () => {
+      if (hasExplicitMember(req)) return;
+      return checkSignature(req, rawBlob, req.fileName);
+    };
+    const entries = await inspectZipArchive(rawBlob, codepage).catch(async (error: unknown) => {
+      await checkOuterSignature();
+      throw error;
+    });
     if (entries.length === 0) {
+      await checkOuterSignature();
       throw new Error(`Archive "${req.fileName}" contains no supported books`);
     }
 
@@ -34,6 +52,7 @@ export async function resolveSource(req: IngestRequest, rawBlob: Blob) {
     }
 
     const blob = await extractZipEntryBlob(rawBlob, chosen.entryIndex);
+    await checkSignature(req, blob, chosen.fileName);
     const virtualPath = `${baseArchivePath}::${chosen.decodedPath}`;
 
     return {
@@ -46,6 +65,7 @@ export async function resolveSource(req: IngestRequest, rawBlob: Blob) {
       blob,
     };
   }
+  await checkSignature(req, rawBlob, req.fileName);
   return {
     kind: 'source' as const,
     relativePath: req.relativePath,
@@ -55,6 +75,14 @@ export async function resolveSource(req: IngestRequest, rawBlob: Blob) {
     multiple: false,
     blob: rawBlob,
   };
+}
+
+function hasExplicitMember(req: IngestRequest) {
+  return (
+    req.archiveEntryIndex !== undefined ||
+    req.requireExactArchiveMember ||
+    Boolean(req.archiveInnerPath && !req.stageHash)
+  );
 }
 
 function selectMember(req: IngestRequest, entries: ZipBookEntry[]) {

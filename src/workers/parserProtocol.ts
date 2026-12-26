@@ -35,4 +35,4 @@ export type WorkerOutboundMessage<K extends keyof ParserJobs = keyof ParserJobs>
   | { id: string; type: 'progress'; progress: ParseProgress }
   | { id: string; type: 'search-progress'; done: number; total: number }
   | { id: string; type: 'result'; result: ParserJobs[K]['result'] }
-  | { id: string; type: 'error'; message: string; name?: string };
+  | { id: string; type: 'error'; message: string; name?: string; unsupportedFormat?: string };

@@ -16,6 +16,7 @@ import {
   type LocaleMeta,
   useI18n,
 } from './i18n';
+import { showBookOpenError } from './i18n/bookOpenError';
 import { importSingleLocalFile, linkImportedLocalBook } from './parsers/import/localFile';
 import { loadSavedZipCodepage } from './parsers/import/zipCodepage';
 import { importArchiveEntryFromOpfs } from './parsers/import/client';
@@ -224,12 +225,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
             lastOpenedPathHash = res.metadata.pathHash;
           }
         } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') continue;
-          setGlobalDropError(
-            t('library.parseError', {
-              message: err instanceof Error ? err.message : String(err),
-            })
-          );
+          showBookOpenError(err, t, setGlobalDropError);
         } finally {
           setGlobalDropBusyLabel(null);
         }
@@ -266,12 +262,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
         navigateTo({ name: 'reader', pathHash: linked.pathHash });
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setGlobalDropError(
-        t('library.parseError', {
-          message: err instanceof Error ? err.message : String(err),
-        })
-      );
+      showBookOpenError(err, t, setGlobalDropError);
     } finally {
       setGlobalDropBusyLabel(null);
     }

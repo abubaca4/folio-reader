@@ -16,6 +16,55 @@ malformed streaming XML, EPUB defers XHTML sanitization, and DOCX streams
 strict namespace-aware parts with inflation limits. Header and cover readers
 reuse individual helpers and can stop before full ingestion.
 
+## Unsupported format signatures
+
+The [signature detector](../src/parsers/signatures/index.ts) identifies formats
+from their bytes and container structure. Local imports and individual cloud
+opens report the identified format in the current locale. The
+[diagnostic suffixes](../src/parsers/signatures/extensions.ts) expand local
+file selection and cloud browsing. Upload, archive member eligibility and
+catalog indexing use their existing rules.
+
+The [book open error handler](../src/i18n/bookOpenError.ts) gives the picker,
+drag-and-drop, archive selection, cloud opens and reader refreshes the same
+localized format message, including when a parse error wraps the diagnostic.
+Each view supplies its banner or toast and any fallback for other failures.
+Cancelled opens stay silent.
+
+Probe a source before beginning local replacement or parsing. For a ZIP
+collection, preserve the member picker and honor an explicitly selected
+member. If an automatic ZIP open or cached member refresh fails to find a
+supported member, try the outer signature before returning the archive error.
+TXT inputs may contain markup, text-document headers or printable magic
+prefixes as plain text. Confirm binary bytes before treating a printable
+prefix as a binary signature in TXT.
+
+- Read up to 4 KiB initially. In OLE compound files, read up to 256 sectors
+  for the directory, allocation tables and Word header. The Word File Information
+  Block identifies Word 1.0, 2.0, 6.0 and 95. Use the shared Word 6/95 name
+  for the ambiguous FIB version `0x68`. Word 97–2003 follows its existing
+  parser path. [Word binary format](https://www.loc.gov/preservation/digital/formats/digformatspecs/Word97-2007BinaryFileFormat%28doc%29Specification.pdf#page=134)
+- Use Palm database record offsets to recognize PalmDOC, eReader, Plucker,
+  iSilo and zText. A MOBI header can identify KF8 and a Print Replica marker
+  can identify AZW4. The shared MOBI, AZW and PRC signature identifies their
+  family. Topaz, KFX, LIT and Sony BBeB have distinct binary signatures.
+  [MOBI format](https://wiki.mobileread.com/wiki/MOBI)
+- Look for declared FB3 parts or a namespaced description at the canonical
+  path alongside the body in ZIP. Also recognize OpenDocument and legacy
+  OpenOffice packages by media type, and OOXML variants and XPS by declared
+  parts. Cap the ZIP probe at 1 MiB of reads and 4,096 entries, and inspect
+  only small package markers. [FB3 schemas](https://github.com/gribuser/fb3)
+- Identify CBZ by image entries with a CBZ suffix or a ComicInfo marker.
+  RAR, 7-Zip and TAR signatures identify the archive family, including their
+  use as comic containers. Gzip, XZ and Bzip2 identify the compression
+  wrapper. Also recognize CHM, HTML, MHTML, PostScript, WordPerfect, Write
+  and selected legacy Office and Works documents.
+
+The [signature fixtures](../src/parsers/signatures/signatures.test.ts) exercise
+renamed files, truncated headers, ambiguous signatures and existing supported
+formats. A probe that reaches its limit, encounters malformed structure or
+lacks a recognizable signature yields no format name.
+
 ## Word, RTF, PDF and DjVu
 
 - [DOCX](../src/parsers/docx/docxParser.ts) reads the OOXML package directly. Resolve

@@ -26,6 +26,7 @@ import {
   type CoverThumbnailRecord,
   evictDirectoryCachePrefix,
   formatCloudError,
+  filterBrowsableCloudEntries,
   getAllCoverThumbnails,
   getCachedDirectoryListing,
   getConnectionStore,
@@ -196,10 +197,6 @@ export function saveCloudSort(sort: CloudSortState): void {
   } catch {
     // Ignore storage write errors.
   }
-}
-
-function filterSupportedEntries(items: readonly CloudFileEntry[]): CloudFileEntry[] {
-  return items.filter((item) => item.isFolder || isSupportedCloudBookFileName(item.name));
 }
 
 export function sortCloudEntries(
@@ -495,7 +492,7 @@ export function CloudBrowserView({
         if (loadSeqRef.current !== seq) return null;
         if (cached) {
           hadCached = true;
-          setEntries(filterSupportedEntries(cached.entries));
+          setEntries(filterBrowsableCloudEntries(cached.entries));
           setLoading(false);
           setIsUpdating(true);
         } else {
@@ -513,7 +510,7 @@ export function CloudBrowserView({
       try {
         const live = await activeSource.listDirectory(normalized);
         if (loadSeqRef.current !== seq) return null;
-        const filtered = filterSupportedEntries(live);
+        const filtered = filterBrowsableCloudEntries(live);
         await putCachedDirectoryListing(
           activeSourceId,
           normalized,
@@ -718,7 +715,7 @@ export function CloudBrowserView({
             flat.push(...rec.entries);
           }
         }
-        setCachedSubfolderEntries(filterSupportedEntries(flat));
+        setCachedSubfolderEntries(filterBrowsableCloudEntries(flat));
       })
       .catch(() => {
         if (active) setCachedSubfolderEntries([]);
@@ -803,7 +800,7 @@ export function CloudBrowserView({
         .searchFiles(trimmed, currentPath)
         .then((found) => {
           if (searchSeqRef.current !== mySeq) return;
-          setRemoteSearchResults(filterSupportedEntries(found));
+          setRemoteSearchResults(filterBrowsableCloudEntries(found));
         })
         .catch((err) => {
           if (searchSeqRef.current !== mySeq) return;
@@ -891,7 +888,7 @@ export function CloudBrowserView({
           try {
             const live = await activeProv.listDirectory(target.relativePath);
             if (controller.signal.aborted) return;
-            const filtered = filterSupportedEntries(live);
+            const filtered = filterBrowsableCloudEntries(live);
             await putCachedDirectoryListing(activeSourceId, target.relativePath, filtered, {
               eTag: target.eTag,
               mtime: target.mtime,

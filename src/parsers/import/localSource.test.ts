@@ -10,8 +10,9 @@ import {
   IndexedDBFallbackFileStore,
   listBooks,
 } from '@/storage/db';
-import { importBookStream, importArchiveEntryFromOpfs } from './client';
+import { importBookStream, importArchiveEntryFromOpfs, importBookFromOpfsFile } from './client';
 import { importStoredSource, releaseUnownedSource } from './localSource';
+import { getUnsupportedFormat } from './bookParseError';
 
 const store = new IndexedDBFallbackFileStore();
 const source = { fileName: 'group.zip', relativePath: 'local/group.zip' };
@@ -97,4 +98,94 @@ it('does not replay a consumed stream after quota failure', async () => {
   } finally {
     write.mockRestore();
   }
+});
+
+it.each(['old.doc', 'old.txt', 'old.zip', 'old.bin'])(
+  'identifies Word 6 before parsing %s and releases the rejected source',
+  async (fileName) => {
+    const word6 = new Uint8Array(32);
+    word6.set([0xdc, 0xa5, 0x65, 0x00]);
+    await expect(
+      importBookStream({
+        fileName,
+        relativePath: `local/${fileName}`,
+        stream: new Blob([word6]).stream(),
+      })
+    ).rejects.toMatchObject({ format: 'Microsoft Word 6.0' });
+    expect(await listBooks()).toEqual([]);
+    expect(await store.listKeys()).toEqual([]);
+  }
+);
+
+async function fb3Package(withTextMember = false) {
+  const zip = new ZipWriter(new BlobWriter());
+  await zip.add(
+    'fb3/description.xml',
+    new TextReader('<fb3-description xmlns="http://www.fictionbook.org/FictionBook3/description"/>')
+  );
+  await zip.add('fb3/body.xml', new TextReader('<fb3-body/>'));
+  if (withTextMember) await zip.add('notes.txt', new TextReader('<html>This is literal text'));
+  return zip.close();
+}
+
+it.each(['old.fb3', 'old.txt', 'old.zip'])(
+  'identifies an FB3 package named %s',
+  async (fileName) => {
+    const blob = await fb3Package();
+    await expect(
+      importBookStream({
+        fileName,
+        relativePath: `local/${fileName}`,
+        stream: blob.stream(),
+      })
+    ).rejects.toMatchObject({ format: 'FictionBook 3 (FB3)' });
+  }
+);
+
+it('preserves selected archive members containing literal HTML', async () => {
+  const blob = await fb3Package(true);
+  const opfsKey = 'mixed-package';
+  await store.writeFromStream(opfsKey, blob.stream());
+  const result = await importBookFromOpfsFile({
+    ...source,
+    opfsKey,
+    archiveEntryIndex: 2,
+  });
+  expect(result.kind).toBe('book');
+  if (result.kind !== 'book') return;
+  expect(result.metadata.fileName).toBe('notes.txt');
+  expect((await getChapter(result.metadata.pathHash, 0))?.html).toContain('&lt;html&gt;');
+});
+
+it.each(['TPZ0 is the signature', 'BZh9 begins the stream', 'ITOLITLS identifies an ebook'])(
+  'opens TXT with a printable signature lookalike: %s',
+  async (line) => {
+    const opfsKey = 'plain-text';
+    await store.writeFromStream(opfsKey, new Blob([line]).stream());
+    const result = await importBookFromOpfsFile({
+      fileName: 'notes.txt',
+      relativePath: 'local/notes.txt',
+      opfsKey,
+    });
+    expect(result.kind).toBe('book');
+    if (result.kind !== 'book') return;
+    expect((await getChapter(result.metadata.pathHash, 0))?.html).toContain(line);
+  }
+);
+
+it('keeps the generic error when no signature is proven', async () => {
+  const zip = new ZipWriter(new BlobWriter());
+  await zip.add('data.bin', new TextReader('raw data'));
+  const blob = await zip.close();
+  await expect(importBookStream({ ...source, stream: blob.stream() })).rejects.toThrow(
+    'contains no supported books'
+  );
+  const fileName = 'named.mobi';
+  const error = await importBookStream({
+    fileName,
+    relativePath: `local/${fileName}`,
+    stream: new Blob(['unknown data']).stream(),
+  }).catch((failure: unknown) => failure);
+  expect(error).toEqual(new Error('Unsupported book format: named.mobi'));
+  expect(getUnsupportedFormat(error)).toBeUndefined();
 });

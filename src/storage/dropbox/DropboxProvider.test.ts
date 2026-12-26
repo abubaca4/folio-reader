@@ -810,7 +810,7 @@ describe('DropboxProvider', () => {
     }
   });
 
-  it('implements native searchFiles via /2/files/search_v2 filtering to folders and supported book formats', async () => {
+  it('implements native searchFiles via /2/files/search_v2 for folders and browsable formats', async () => {
     const tokenStorage = createMockStorage({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'valid-token',
@@ -883,8 +883,8 @@ describe('DropboxProvider', () => {
                 metadata: {
                   '.tag': 'file',
                   id: 'id:file-messiah',
-                  name: 'Dune Messiah.epub',
-                  path_display: '/Library/SciFi/Dune Messiah.epub',
+                  name: 'Dune Messiah.fb3',
+                  path_display: '/Library/SciFi/Dune Messiah.fb3',
                   size: 8192,
                   server_modified: '2026-11-02T12:00:00Z',
                 },
@@ -921,7 +921,7 @@ describe('DropboxProvider', () => {
     expect(results.map((r) => [r.name, r.relativePath, r.isFolder])).toEqual([
       ['Dune Series', 'SciFi/Dune Series', true],
       ['Dune.fb2.zip', 'SciFi/Dune.fb2.zip', false],
-      ['Dune Messiah.epub', 'SciFi/Dune Messiah.epub', false],
+      ['Dune Messiah.fb3', 'SciFi/Dune Messiah.fb3', false],
     ]);
   });
 

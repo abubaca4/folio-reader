@@ -1,3 +1,4 @@
+import { UnsupportedFormatError } from '@/parsers/import/unsupportedFormatError';
 import { headerPagesFromPort } from '@/parsers/metadata/catalogHeaderPort';
 import { IndexedDBFallbackFileStore } from '@/storage/db';
 import { OPFSFileStore } from '@/storage/opfsStore';
@@ -99,5 +100,6 @@ function reportFailure(id: string, error: unknown) {
     type: 'error',
     name: known ? error.name : undefined,
     message: known ? error.message : String(error),
+    unsupportedFormat: error instanceof UnsupportedFormatError ? error.format : undefined,
   });
 }

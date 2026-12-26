@@ -4,6 +4,8 @@ import { expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { BookParseError } from '@/parsers/import/bookParseError';
+import { UnsupportedFormatError } from '@/parsers/import/unsupportedFormatError';
+import * as cachedBook from '@/parsers/refresh/cachedBook';
 import * as parserClient from '@/parsers/refresh/translateTextState';
 import { parserVersion } from '@/parsers/core/parserVersion';
 import {
@@ -134,57 +136,85 @@ it('records an explicit open and keeps its date through resume, repair and page 
   }
 });
 
-it('continues reading a cached chapter when the updated edition fails to parse', async () => {
-  const book: BookMetadata = {
-    pathHash: 'reader-cached-edition',
-    relativePath: 'book.fb2',
-    fileName: 'book.fb2',
-    format: 'fb2',
-    parserVersion: parserVersion('fb2'),
-    title: 'Book',
-    authors: [],
-    genres: [],
-    isPinned: true,
-    addedAt: 1,
-    lastOpenedAt: 1,
-    chapterCount: 1,
-    chapterWeights: [100],
-    chapterIds: ['chapter'],
-    totalChars: 100,
-    fileSize: 1024,
-    toc: [],
-  };
+const readerEdition: BookMetadata = {
+  pathHash: 'reader-cached-edition',
+  relativePath: 'book.fb2',
+  fileName: 'book.fb2',
+  format: 'fb2',
+  parserVersion: parserVersion('fb2'),
+  title: 'Book',
+  authors: [],
+  genres: [],
+  isPinned: true,
+  addedAt: 1,
+  lastOpenedAt: 1,
+  chapterCount: 1,
+  chapterWeights: [100],
+  chapterIds: ['chapter'],
+  totalChars: 100,
+  fileSize: 1024,
+  toc: [],
+};
+const wordError = new UnsupportedFormatError('Microsoft Word 6/95');
+const wordDiagnostic = 'Microsoft Word 6/95 is not yet supported.';
+
+it.each([
+  [new BookParseError(readerEdition.fileName, 'Malformed edition'), 'new edition'],
+  [new BookParseError(readerEdition.fileName, wordError), wordDiagnostic],
+  [wordError, wordDiagnostic],
+])(
+  'continues reading a cached chapter when the updated edition fails: %s',
+  async (error, message) => {
+    const book = readerEdition;
+    await putBookMetadata(book);
+    await putChaptersBatch([
+      {
+        pathHash: book.pathHash,
+        chapterIndex: 0,
+        chapterId: 'chapter',
+        title: 'Chapter',
+        html: '<p data-block="0">Cached chapter text</p>',
+        charCount: 100,
+        cumulativeCharOffset: 0,
+        blockCount: 1,
+      },
+    ]);
+    const engine = configureCloudSyncEngine({ getSyncProvider: () => null });
+    vi.spyOn(engine, 'checkRemoteBookUpdate').mockRejectedValue(error);
+    const host = document.body.appendChild(document.createElement('div'));
+    try {
+      mountReader(book, host);
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="reader-toast"]')?.textContent).toContain(message);
+        expect(host.querySelector('.reader-prose')?.textContent).toContain('Cached chapter text');
+      });
+    } finally {
+      render(null, host);
+      host.remove();
+      resetCloudSyncEngineForTests();
+      vi.restoreAllMocks();
+    }
+  }
+);
+
+it.each([
+  [new BookParseError(readerEdition.fileName, wordError), wordDiagnostic],
+  [
+    new DOMException('Storage transaction ended', 'AbortError'),
+    'AbortError: Storage transaction ended',
+  ],
+] as const)('shows a reader open banner for %s', async (error, message) => {
+  const book = { ...readerEdition, pathHash: 'reader-failed-open' };
   await putBookMetadata(book);
-  await putChaptersBatch([
-    {
-      pathHash: book.pathHash,
-      chapterIndex: 0,
-      chapterId: 'chapter',
-      title: 'Chapter',
-      html: '<p data-block="0">Cached chapter text</p>',
-      charCount: 100,
-      cumulativeCharOffset: 0,
-      blockCount: 1,
-    },
-  ]);
-  const engine = configureCloudSyncEngine({ getSyncProvider: () => null });
-  vi.spyOn(engine, 'checkRemoteBookUpdate').mockRejectedValue(
-    new BookParseError(book.fileName, 'Malformed edition')
-  );
+  const refresh = vi.spyOn(cachedBook, 'ensureLatestParserVersion').mockRejectedValue(error);
   const host = document.body.appendChild(document.createElement('div'));
   try {
     mountReader(book, host);
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="reader-toast"]')?.textContent).toContain(
-        'new edition'
-      );
-      expect(host.querySelector('.reader-prose')?.textContent).toContain('Cached chapter text');
-    });
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe(message));
   } finally {
     render(null, host);
     host.remove();
-    resetCloudSyncEngineForTests();
-    vi.restoreAllMocks();
+    refresh.mockRestore();
   }
 });
 

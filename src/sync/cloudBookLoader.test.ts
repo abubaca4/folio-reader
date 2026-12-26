@@ -625,7 +625,7 @@ describe('cloudBookLoader remote version tracking & cache refresh', () => {
       getPersistedProgressIndex(),
       getBookMetadata(pathHash),
     ]);
-    await expect(open(invalid)).rejects.toThrow('Expected a FictionBook document');
+    await expect(open(invalid)).rejects.toThrow('Unsupported book format: HTML / XHTML');
     expect(await getPlatform().fileStore.listKeys()).toEqual([retained?.opfsKey]);
     expect(await getBookMetadata(pathHash)).toEqual(retained);
     expect(await getPersistedProgressIndex()).toEqual(before);

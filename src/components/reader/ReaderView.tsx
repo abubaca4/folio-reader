@@ -20,7 +20,7 @@ import {
   TocIcon,
 } from '@/components/icons';
 import { getRegisteredLocales, type LanguagePreference, useI18n } from '@/i18n';
-import { BookParseError } from '@/parsers/import/bookParseError';
+import { formatReaderBookOpenFallback, showBookOpenError } from '@/i18n/bookOpenError';
 import { translateTextState } from '@/parsers/refresh/translateTextState';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
@@ -603,15 +603,13 @@ export function ReaderView({
         void getCloudSyncEngine()?.pullOpenedBookState(meta, baseUpdatedAt);
         void refreshed.checkSource?.(meta);
       } catch (err) {
-        if (active) {
-          setBook(null);
-          setErrorMsg(
-            err instanceof BookParseError
-              ? t('library.unreadableBook', { name: err.fileName })
-              : String(err)
-          );
-          setLoading(false);
-        }
+        if (!active) return;
+        setBook(null);
+        showBookOpenError(err, t, setErrorMsg, {
+          fallback: formatReaderBookOpenFallback,
+          showAbortError: true,
+        });
+        setLoading(false);
       }
     })();
 

@@ -1,11 +1,11 @@
 import { wordView } from './binary';
 
-const END_OF_CHAIN = 0xfffffffe;
+export const END_OF_CHAIN = 0xfffffffe;
 const FREE_SECTOR = 0xffffffff;
 const DIRECTORY_ENTRY_BYTES = 128;
-const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+export const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-function invalidCompoundFile(): never {
+export function invalidCompoundFile(): never {
   throw new Error('Invalid Word compound file');
 }
 
@@ -40,7 +40,7 @@ interface DirectoryEntry {
   size: number;
 }
 
-function readDirectory(directory: Uint8Array, version: number) {
+export function readDirectory(directory: Uint8Array, version: number) {
   if (directory.length < DIRECTORY_ENTRY_BYTES || directory[66] !== 5) invalidCompoundFile();
 
   const directoryView = wordView(directory);
@@ -75,6 +75,18 @@ function readDirectory(directory: Uint8Array, version: number) {
   return { root, entries };
 }
 
+export function readCompoundSectorSize(header: DataView) {
+  const version = header.getUint16(26, true);
+  const sectorShift = header.getUint16(30, true);
+  if (
+    !((version === 3 && sectorShift === 9) || (version === 4 && sectorShift === 12)) ||
+    header.getUint16(28, true) !== 0xfffe ||
+    header.getUint16(32, true) !== 6
+  )
+    invalidCompoundFile();
+  return 2 ** sectorShift;
+}
+
 /** Read the root streams of a Compound File Binary container (MS-CFB). */
 export class WordCompoundFile {
   private readonly sectorSize: number;
@@ -95,17 +107,8 @@ export class WordCompoundFile {
     }
     const header = wordView(file);
     const version = header.getUint16(26, true);
-    const sectorShift = header.getUint16(30, true);
-    const miniSectorShift = header.getUint16(32, true);
-    if (
-      !((version === 3 && sectorShift === 9) || (version === 4 && sectorShift === 12)) ||
-      header.getUint16(28, true) !== 0xfffe ||
-      miniSectorShift !== 6
-    )
-      invalidCompoundFile();
-
-    this.sectorSize = 2 ** sectorShift;
-    this.miniSectorSize = 2 ** miniSectorShift;
+    this.sectorSize = readCompoundSectorSize(header);
+    this.miniSectorSize = 64;
     this.miniCutoff = header.getUint32(56, true);
     this.sectorCount = Math.floor(file.length / this.sectorSize) - 1;
     this.fat = this.readFat(header);

@@ -1,5 +1,5 @@
 import { offerCloudArchive, useArchiveChoice } from './archive/useArchiveChoice';
-import { bookAccept, formats } from '@/parsers/core/formats';
+import { bookOpenAccept, formats } from '@/parsers/core/formats';
 import { Fragment, type ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -19,6 +19,8 @@ import { getCloudRecentHistory, type UnifiedHistoryItem } from '@/components/lib
 import { type DevTestBookItem, LibrarySideDrawer } from '@/components/library/LibrarySideDrawer';
 import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { useI18n } from '@/i18n';
+import { showBookOpenError } from '@/i18n/bookOpenError';
+import { formatCloudBookOpenFallback } from '@/i18n/cloudBookOpenError';
 import type { IngestResult, ParseProgress, ZipBookEntry } from '@/parsers';
 import { linkImportedLocalBook } from '@/parsers/import/localFile';
 import { loadSavedZipCodepage, saveZipCodepage } from '@/parsers/import/zipCodepage';
@@ -33,7 +35,6 @@ import {
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import {
   CacheManager,
-  CloudStorageError,
   deleteCoverThumbnailForBook,
   formatCloudError,
   getConnectionStore,
@@ -53,7 +54,6 @@ import { createHistoryAccountResolver, historyArchiveMember } from '@/sync/histo
 import { getProgressLastOpenedAt } from '@/sync/bookIdentity';
 import { isNewerBookEdition } from '@/sync/localHistory';
 import {
-  DownloadInterruptedError,
   getCloudSyncEngine,
   hasRemoteBookVersionChanged,
   matchBookIdentity,
@@ -800,11 +800,6 @@ export function LibraryView({
     };
   }, [refreshLibrary]);
 
-  const parseError = (err: unknown) =>
-    t('library.parseError', {
-      message: err instanceof Error ? err.message : String(err),
-    });
-
   const parsingProgress = (intent: OpenIntent, name: string) => (prog: ParseProgress) => {
     if (intent.current())
       setBusyLabel(t('library.parsingProgress', { name, percent: prog.percent }));
@@ -857,8 +852,7 @@ export function LibraryView({
         });
         await handleIngestResult(intent, result, files.length === 1, i === 0 ? match : null);
       } catch (err) {
-        if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError')) {
-          setErrorMsg(parseError(err));
+        if (intent.current() && showBookOpenError(err, t, setErrorMsg)) {
           await refreshLibrary();
         }
       } finally {
@@ -891,8 +885,7 @@ export function LibraryView({
           });
           await handleIngestResult(intent, result, true);
         } catch (err) {
-          if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError'))
-            setErrorMsg(parseError(err));
+          if (intent.current()) showBookOpenError(err, t, setErrorMsg);
         } finally {
           if (intent.current()) setBusyLabel(null);
         }
@@ -928,8 +921,7 @@ export function LibraryView({
         await handleIngestResult(intent, result, true);
       }
     } catch (err) {
-      if (intent.current() && !(err instanceof DOMException && err.name === 'AbortError'))
-        setErrorMsg(parseError(err));
+      if (intent.current()) showBookOpenError(err, t, setErrorMsg);
     } finally {
       if (intent.current()) setBusyLabel(null);
     }
@@ -1072,26 +1064,11 @@ export function LibraryView({
         navigateTo({ name: 'reader', pathHash: res.metadata.pathHash });
       }
     } catch (err) {
-      if (!intent.current() || (err instanceof DOMException && err.name === 'AbortError')) {
-        return;
-      }
-      console.error('[LibraryView] Cloud open failed:', err);
-      if (err instanceof BookParseError) {
-        setErrorMsg(t('library.unreadableBook', { name: err.fileName }));
-        await refreshLibrary();
-      } else if (err instanceof DownloadInterruptedError) {
-        setErrorMsg(
-          t('library.downloadInterrupted', {
-            percent: err.percent,
-            downloaded: formatBytes(err.downloadedBytes),
-            total: err.totalSize > 0 ? formatBytes(err.totalSize) : '?',
-          })
-        );
-      } else if (err instanceof CloudStorageError || err instanceof TypeError) {
-        setErrorMsg(formatCloudError(err, t));
-      } else {
-        setErrorMsg(parseError(err));
-      }
+      if (!intent.current()) return;
+      const shown = showBookOpenError(err, t, setErrorMsg, {
+        fallback: formatCloudBookOpenFallback,
+      });
+      if (shown && err instanceof BookParseError) await refreshLibrary();
     } finally {
       if (intent.current()) {
         setBusyLabel(null);
@@ -1367,7 +1344,7 @@ export function LibraryView({
         ref={fileInputRef}
         type="file"
         multiple
-        accept={bookAccept}
+        accept={bookOpenAccept}
         class="sr-only"
         data-testid="file-input"
         onClick={() => {

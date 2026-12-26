@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
+import { showBookOpenError } from '@/i18n/bookOpenError';
 import { BookParseError } from '@/parsers/import/bookParseError';
 import { ensureLatestParserVersion } from '@/parsers/refresh/cachedBook';
 import { getCloudSyncEngine } from '@/sync/currentEngine';
@@ -51,8 +52,13 @@ export function useReaderRefresh(
       let checkedSource = false;
       const checkSource = (edition: BookMetadata) =>
         engine?.checkRemoteBookUpdate(edition).catch((error: unknown) => {
-          if (isActive() && error instanceof BookParseError)
-            showToast(t('reader.bookUpdateUnreadable', { name: error.fileName }));
+          if (!isActive()) return;
+          showBookOpenError(error, t, showToast, {
+            fallback: (failure, translate) =>
+              failure instanceof BookParseError
+                ? translate('reader.bookUpdateUnreadable', { name: failure.fileName })
+                : null,
+          });
         });
       const metadata = await ensureLatestParserVersion(book, {
         repairChapter: chapter,
@@ -64,7 +70,10 @@ export function useReaderRefresh(
           if (isActive()) attempted.current = true;
         },
         onFailure: (error) => {
-          if (isActive()) showToast(t('reader.cachedRefreshFailed', { name: error.fileName }));
+          if (!isActive()) return;
+          showBookOpenError(error, t, showToast, {
+            fallback: () => t('reader.cachedRefreshFailed', { name: error.fileName }),
+          });
         },
       });
       return { metadata, checkSource: checkedSource ? undefined : checkSource };

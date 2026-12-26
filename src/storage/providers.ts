@@ -1,4 +1,5 @@
 import { bookExtensions } from '@/parsers/core/formats';
+import { diagnosticSuffix } from '@/parsers/signatures/extensions';
 export type KnownBookProviderType = 'local' | 'dropbox' | 'webdav' | 'onedrive';
 export type KnownSyncProviderType = 'dropbox' | 'gdrive-appdata' | 'webdav' | 'onedrive';
 export type ProviderType = KnownBookProviderType | KnownSyncProviderType | (string & {});
@@ -25,6 +26,14 @@ const SUPPORTED_CLOUD_BOOK_EXTENSIONS = [...bookExtensions, '.7z', '.rar'] as co
 export function isSupportedCloudBookFileName(name: string): boolean {
   const lower = name.trim().toLowerCase();
   return SUPPORTED_CLOUD_BOOK_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+export function isBrowsableCloudBookFileName(name: string): boolean {
+  return isSupportedCloudBookFileName(name) || diagnosticSuffix(name.trim()) !== undefined;
+}
+
+export function filterBrowsableCloudEntries(items: readonly CloudFileEntry[]): CloudFileEntry[] {
+  return items.filter((item) => item.isFolder || isBrowsableCloudBookFileName(item.name));
 }
 
 export interface RangeDownloadOptions {

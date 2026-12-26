@@ -1,4 +1,5 @@
 import type { TranslationKey } from './en';
+import { bookOpenErrorRu } from './bookOpenErrorMessages';
 import { readerRefreshRu } from './readerRefresh';
 
 export const ru: Record<TranslationKey, string> = {
@@ -77,9 +78,7 @@ export const ru: Record<TranslationKey, string> = {
   'library.codepageWin1251': 'Windows-1251',
   'library.archiveMultiTitle': 'Выберите книгу из архива: {name}',
   'library.parsingProgress': 'Обработка {name} ({percent}%)...',
-  'library.parseError': 'Не удалось открыть книгу: {message}',
-  'library.unreadableBook':
-    'Не удалось прочитать «{name}». Проверьте файл или попробуйте другую копию. История чтения сохранена.',
+  ...bookOpenErrorRu,
   ...readerRefreshRu,
   'library.unreadableUpload':
     'Файл «{name}» загружен, но прочитать его как книгу не удалось. Загрузите исправленную копию. История чтения сохранена.',

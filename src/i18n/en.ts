@@ -1,3 +1,4 @@
+import { bookOpenErrorEn } from './bookOpenErrorMessages';
 import { readerRefreshEn } from './readerRefresh';
 
 export const en = {
@@ -76,9 +77,7 @@ export const en = {
   'library.codepageWin1251': 'Windows-1251',
   'library.archiveMultiTitle': 'Select book from archive: {name}',
   'library.parsingProgress': 'Parsing {name} ({percent}%)...',
-  'library.parseError': 'Failed to open book: {message}',
-  'library.unreadableBook':
-    'Could not read “{name}”. Check the file or try another copy. Your reading history has not been removed.',
+  ...bookOpenErrorEn,
   ...readerRefreshEn,
   'library.unreadableUpload':
     '“{name}” was uploaded, but could not be read as a book. Upload a corrected copy. Your reading history has not been removed.',

@@ -1,6 +1,11 @@
 import { loaders } from '../registry/loaders';
-import { archiveMemberFormat, bookAccept, usesDedicatedWorker } from '../core/formats';
-import { isSupportedCloudBookFileName } from '@/storage/providers';
+import {
+  archiveMemberFormat,
+  bookAccept,
+  bookOpenAccept,
+  usesDedicatedWorker,
+} from '../core/formats';
+import { isBrowsableCloudBookFileName, isSupportedCloudBookFileName } from '@/storage/providers';
 import { expect, it, vi } from 'vitest';
 import { inferBookFormatFromFileName, parserRegistry } from '../registry';
 
@@ -48,6 +53,13 @@ it('separates picker, archive and provider suffixes', () => {
   for (const suffix of ['.7z', '.rar']) {
     expect(isSupportedCloudBookFileName('a' + suffix)).toBe(true);
     expect(bookAccept).not.toContain(suffix);
+  }
+  for (const suffix of ['.fb3', '.azw3', '.mobi', '.odt']) {
+    expect(bookOpenAccept.split(',')).toContain(suffix);
+    expect(bookAccept.split(',')).not.toContain(suffix);
+    expect(isBrowsableCloudBookFileName('BOOK' + suffix.toUpperCase())).toBe(true);
+    expect(isSupportedCloudBookFileName('book' + suffix)).toBe(false);
+    expect(archiveMemberFormat('book' + suffix)).toBeUndefined();
   }
   for (const suffix of bookAccept.split(',')) {
     const name = 'book' + suffix.toUpperCase();

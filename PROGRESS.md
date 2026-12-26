@@ -7,9 +7,72 @@
 
 ## Active Work Plan
 
-No active implementation cards. Word 6/95 support remains separate.
+No active implementation cards. Reading Word 6/95 remains separate.
 
 ## Completed Work
+
+### Recognize unsupported books and unify open errors (0.61.0)
+
+Goal: identify unsupported books and documents by content and tell the
+reader the format in EN/RU. No new reading support. Sequential, no parallel edits.
+
+- F1 done, no prerequisites. src/parsers/signatures and legacyWord/doc,
+  tests, docs/books.md. Bounded reusable recognition including raw and compound
+  early Word through 6/95, FB3 packages, Palm/Kindle generations, common
+  document, ebook, comic and archive formats. Verify positive, renamed,
+  ambiguous, truncated and supported controls. Only claim evidenced versions.
+- F2 done, requires F1. Import, workers, library UI, locales, tests and
+  docs/books.md. Route recognized errors through local and existing cloud
+  open paths, allow local selection separately from supported extensions.
+  Preserve archive selection, unknown fallback, supported reads and rollback.
+  Verify localized messages and import behavior with watchdog regressions.
+- F2a done, requires F2. Centralize user-facing open failure handling
+  in src/i18n with one shared handler for App drop, LibraryView local
+  picker and cloud opens, selection of archive members, ReaderView and
+  reader/session refresh. Update tests and docs/books.md. Verify identical
+  localized diagnostics for direct and wrapped errors, preserving per-view
+  presentation, cancellation and generic fallback, and lazy cloud imports.
+- F3 done, requires F2a. Package roots, progress and verification. Minor
+  feature bump, independent diff review, quality, types, watchdog, build,
+  budget and chunk analysis, Firefox EN/RU mobile and desktop, offline
+  subpath for changed lazy assets, check diff and commit verified work.
+
+Both reviews resolved. Completeness: document specific fixtures for Word
+1/2/6/95, FB3 ZIP, PalmDOC, MOBI/AZW/PRC, KF8, Topaz, ODT, CHM,
+CBZ/CBR, RAR/7z and shared family fallbacks. Consistency: reuse package
+helpers, check renamed .txt and .zip before parsing, preserve explicit
+members and mixed ZIPs. Generic ZIPs without eligible members keep their
+archive message unless identified as a package. Separate browse eligibility
+(local and cloud) from upload/catalog/sync. F1 pending → active.
+F1 active → done. Review fixes cover ambiguous 0x68, initial MIME
+headers, XPS defaults and FB3 namespace validation. 96 targeted checks
+passed. Corpus of 2,673 identified both real Word 6 documents and passed
+the other 2,671. F2 pending → active. Wire picker export and import errors.
+F2 active → done. Review covered browse vs catalog and worker transport.
+Resolved inherited archive refresh, printable TXT lookalikes, reader
+update messages and the global drop route found during Firefox smoke.
+68 targeted checks and 62 reader/cloud checks passed. F3 pending → active.
+Verify both local routes offline and prune reduced quality allowances.
+F3 active → pending after request for a unified handler. Initial build,
+817 tests, 48 Firefox offline checks and reductions passed. Recheck after
+F2a. Next review the amendment, then implement the unified handler.
+Both amendment reviews complete. F2a pending → active. Verify identical
+recognized messages through picker/drop and simulated cloud routes in
+both locales. Keep interrupted download, provider and unreadable fallbacks.
+Preserve the history-only eligibility toast where there are no bytes to
+open and no import error. Do not infer a signature from history metadata.
+F2a active → done. Review preserved active reader storage abort diagnostics
+and kept chapter fetching unchanged. 72 targeted tests passed including
+simulated cloud browser opens in both locales. F3 pending → active.
+F3 active → done. Quality passed with 11 lower allowances, none raised.
+Lint, format, types, audit, watchdog (826 tests), build, analysis and
+relative links passed. Entry 282.07 kB raw, 80.75 kB gzip. 314 precached
+entries. 96 offline checks after service worker activation under /folio/
+passed in Firefox and Edge, EN/RU at 390 × 844 and 1280 × 800. Compared
+file input and drag-and-drop messages, including two real Word 6 samples,
+FB3, MOBI and renamed files. Firefox used a simulated input change, Edge
+used Playwright's file chooser. No failed assets, console errors or leftover
+browser sessions. Live provider and physical device checks remain separate.
 
 ### Dependency refresh and mobile scroll tests (0.60.8)
 

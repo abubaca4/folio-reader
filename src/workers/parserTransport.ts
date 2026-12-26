@@ -1,9 +1,23 @@
 import type { ParseProgress } from '@/parsers/core/contracts';
+import { UnsupportedFormatError } from '@/parsers/import/unsupportedFormatError';
 import type { SearchBookOptions } from '@/reader/bookSearchScan';
 import type { ParserJobs, ParserRequest, WorkerOutboundMessage } from './parserProtocol';
 
 let workerInstance: Worker | null = null;
 let msgCounter = 0;
+
+function decodeFailure({
+  message,
+  name,
+  unsupportedFormat,
+}: Extract<WorkerOutboundMessage, { type: 'error' }>) {
+  if (unsupportedFormat) return new UnsupportedFormatError(unsupportedFormat);
+  return name === 'AbortError' ||
+    name === 'QuotaExceededError' ||
+    name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    ? new DOMException(message, name)
+    : new Error(message);
+}
 
 export function getParserWorker(): Worker | null {
   if (typeof Worker === 'undefined') {
@@ -54,14 +68,7 @@ export function dispatch<K extends keyof ParserJobs>(
         resolve(event.data.result);
       } else if (event.data.type === 'error') {
         cleanup();
-        const { message, name } = event.data;
-        reject(
-          name === 'AbortError' ||
-            name === 'QuotaExceededError' ||
-            name === 'NS_ERROR_DOM_QUOTA_REACHED'
-            ? new DOMException(message, name)
-            : new Error(message)
-        );
+        reject(decodeFailure(event.data));
       }
     };
     const handleError = (err: ErrorEvent) => {

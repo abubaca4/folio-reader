@@ -5,7 +5,7 @@ import {
   type CloudFileEntry,
   formatHttpRangeHeader,
   formatSourceUri,
-  isSupportedCloudBookFileName,
+  isBrowsableCloudBookFileName,
   joinRelativePosixPath,
   normalizeRelativePosixPath,
   parseContentRangeHeader,
@@ -1124,7 +1124,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       if (!item) continue;
       if (item['.tag'] === 'folder') {
         out.push(this.mapMetadataToCloudEntry(item));
-      } else if (item['.tag'] === 'file' && isSupportedCloudBookFileName(item.name)) {
+      } else if (item['.tag'] === 'file' && isBrowsableCloudBookFileName(item.name)) {
         out.push(this.mapMetadataToCloudEntry(item));
       }
     }
