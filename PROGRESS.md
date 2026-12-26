@@ -11,6 +11,39 @@ No active implementation cards. Reading Word 6/95 remains separate.
 
 ## Completed Work
 
+### Upgrade TypeScript to 7.1.2 (tooling only)
+
+Goal: upgrade TypeScript to stable 7.1.2 and resolve migration failures.
+Sequential. Reading Word 6/95 remains separate.
+
+- T1 pending, no prerequisites. package.json, package-lock.json, tsconfigs,
+  scripts/quality, README.md, docs/quality.md and affected source/tests only.
+  Verify both projects use tsc 7, preserve classic API checks with compatible
+  tooling if needed, resolve diagnostics and verify quality, watchdog coverage
+  and independent diff review without relaxing checks.
+- T2 pending, requires T1. PROGRESS.md and verification only. Confirm clean
+  install, lint, formatting, audit, typecheck, quality, full watchdog, build
+  and budget, links and diff check. Commit tooling-only update without bump.
+  Reopen T1 and reset T2 for migration failures.
+
+Plan reviews resolved (completeness and consistency): explicitly verify a
+real @/ import in the dependency graph and tsc selection after CI-style
+npm ci --strict-allow-scripts --no-audit. If shipped code changes, apply
+paired patch bump and relevant UI/PWA and chunk analysis checks.
+T1 pending → active. npm confirms 7.1.2. Next: migrate and verify tooling.
+
+T1 active → done. Clean install confirmed the classic API dependency
+can claim the tsc shim (6.0.3). Both configs pass with the explicit 7.1.2
+entry point. All 785 edges into src match the previous graph including
+src/platform/web.ts → src/storage/db.ts. Quality watchdog 10/10 passed,
+no baseline change. Independent diff review cleared.
+
+T2 pending → active → done. Verified strict npm ci with --prefer-offline,
+audit (0 vulnerabilities), lint, format, quality (0 new or worse), typecheck,
+842/842 watchdog tests, production build and budget (286.34 kB, 82.20 kB
+gzip), relative links and diff check. No runtime changes or version bump.
+No remaining migration work.
+
 ### Upgrade Preact and isolate reader sync tests (0.62.1)
 
 Goal: upgrade to Preact 11.3.0 and preserve reader synchronization guarantees.

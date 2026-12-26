@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import { readFileSync } from 'node:fs';
 import { hash, isTest, limits } from './config.mjs';
 

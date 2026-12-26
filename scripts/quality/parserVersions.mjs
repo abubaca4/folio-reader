@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import { versionTotals } from '../../src/parsers/core/versionGraph.ts';
 import { readJson } from './tools.mjs';
 

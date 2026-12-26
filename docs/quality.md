@@ -52,6 +52,13 @@ tests separately. One pair can be reported by multiple detectors. Structural
 similarity cannot prove equivalence. Check scope, side effects, cancellation
 and error behavior before sharing an implementation.
 
+TypeScript 7 runs both project typechecks and supplies the compiler API for
+the dependency graph. The normalized clone check and parser version check use
+`@typescript/typescript6` for the classic AST API. The typecheck script runs
+the TypeScript 7 entry point directly because the classic API package pulls in
+another `tsc` binary. Keep the AST analysis compatible with the existing
+baseline when updating either compiler package.
+
 ## Reading and reducing debt
 
 The [baseline](../quality-baseline.json) stores only existing mandatory

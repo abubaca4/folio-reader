@@ -76,8 +76,9 @@ once the upstream ranges resolve cleanly. Verify the precache and offline
 reload after Workbox changes. Review new install scripts with
 `npm install-scripts ls` before granting a version-specific approval.
 
-Keep TypeScript on 6.x while the quality scripts use the classic compiler
-API. When updating Preact, verify that all three reading modes persist
+`npm run typecheck` uses TypeScript 7 for both projects. The [architecture
+checks](docs/quality.md) also use the TypeScript 6 compiler API for AST analysis.
+When updating Preact, verify that all three reading modes persist
 chapter changes and finish queuing them for sync before flushing on close with
 `npm test -- src/reader/readerSync.test.ts`.
 
