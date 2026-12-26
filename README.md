@@ -76,8 +76,8 @@ once the upstream ranges resolve cleanly. Verify the precache and offline
 reload after Workbox changes. Review new install scripts with
 `npm install-scripts ls` before granting a version-specific approval.
 
-`npm run typecheck` uses TypeScript 7 for both projects. The [architecture
-checks](docs/quality.md) also use the TypeScript 6 compiler API for AST analysis.
+TypeScript 7 runs both project typechecks and supplies the AST for the
+[architecture checks](docs/quality.md).
 When updating Preact, verify that all three reading modes persist
 chapter changes and finish queuing them for sync before flushing on close with
 `npm test -- src/reader/readerSync.test.ts`.

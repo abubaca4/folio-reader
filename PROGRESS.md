@@ -11,6 +11,38 @@ No active implementation cards. Reading Word 6/95 remains separate.
 
 ## Completed Work
 
+### Migrate quality checks to TypeScript 7
+
+Goal: migrate repository analysis scripts to TypeScript 7 only. Sequential.
+
+- TS7A pending, no prerequisites. scripts/quality including tests, package.json,
+  package-lock.json, README.md, docs/quality.md. Remove classic packages,
+  restore tsc, migrate both checks, preserve diagnostics, function locations,
+  clone detection and parser counters, and release native resources. Verify
+  watchdog regressions, compare existing results, quality without baseline
+  increases and independent diff review.
+- TS7B pending, requires TS7A. PROGRESS.md and verification only. Verify strict
+  clean npm ci, only TS7 and local tsc, lint, formatting, audit, quality,
+  typecheck, full watchdog, build/budget, links and diff. Reopen TS7A and
+  reset TS7B for failures. Commit tooling only.
+
+Both plan reviews resolved. Unique IDs, unchanged baseline. Captured full
+JSON at 1366bbf plus 6766 function records and 1914 fingerprints outside
+scripts/quality. Compare IDs, values, locations and hashes, explain tooling
+deltas. Verify Unicode offsets, malformed input (CLI exit 2 without hanging),
+current and legacy parser versions and cleanup. TS7A pending → active.
+TS7A active → done. Review cleared. Watchdog 13/13, CLI malformed input
+exit 2 with filename, quality passed. All 6766 function records and 1914
+fingerprints matched after preserving BOM positions, JSX token boundaries
+and class heritage normalization. TS7B pending → active. Clean strict npm ci
+installed 489 packages. Only TypeScript 7.1.2 remains. Next: final gates.
+
+TS7B active → done. All 377 findings identical, baseline unchanged. Actual
+Oxlint byte spans identified outer and inner functions with BOM and Unicode.
+Lint, format, audit (zero vulnerabilities), quality, typecheck, 845/845
+watchdog tests, build and budget (286.34 kB, 82.20 kB gzip), links and diff
+passed. No runtime changes, version bump or remaining migration tasks.
+
 ### Upgrade TypeScript to 7.1.2 (tooling only)
 
 Goal: upgrade TypeScript to stable 7.1.2 and resolve migration failures.

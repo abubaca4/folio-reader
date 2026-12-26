@@ -19,7 +19,7 @@
     "quality:dependencies": "node scripts/quality/check.mjs dependencies --report",
     "quality:report": "node scripts/quality/check.mjs --report",
     "quality:prune": "node scripts/quality/check.mjs --prune",
-    "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.node.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "node scripts/run-tests-with-timeout.mjs",
     "test:raw": "vitest run",
     "test:watch": "vitest",
@@ -45,7 +45,6 @@
   "devDependencies": {
     "@preact/preset-vite": "^2.9.3",
     "@types/node": "^26.6.12",
-    "@typescript/typescript6": "^6.0.2",
     "dependency-cruiser": "18.9.1",
     "esbuild": "0.28.2",
     "fake-indexeddb": "^6.0.0",

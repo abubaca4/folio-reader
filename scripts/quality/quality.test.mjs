@@ -5,7 +5,7 @@ import { finding, limits } from './config.mjs';
 import { boundaries } from './dependencies.mjs';
 import { astClones } from './duplicates.mjs';
 import { structure } from './structure.mjs';
-import { parse } from './syntax.mjs';
+import { fingerprints, parse } from './syntax.mjs';
 import { toolJson } from './tools.mjs';
 
 const item = (value = 18, name = 'read', line = 1) =>
@@ -76,10 +76,12 @@ describe('architecture diagnostics', () => {
     ).toEqual([]);
   });
   it('normalizes local names while retaining properties and separating tests', () => {
-    const sample = (name, prop = 'size') =>
+    const sample = (name, prop = 'size', parent = 'A') =>
       'function read(' +
       name +
-      '){\n' +
+      '){\nclass Wrapper extends ' +
+      parent +
+      ' {}\n' +
       Array.from({ length: 14 }, (_, i) => 'consume(' + name + '.' + prop + ', ' + i + ');').join(
         '\n'
       ) +
@@ -90,13 +92,40 @@ describe('architecture diagnostics', () => {
     add('b.ts', sample('file', 'width'));
     add('a.test.ts', sample('file'));
     expect(astClones(index)).toEqual([]);
-    add('c.ts', sample('document'));
+    add('c.ts', sample('document', 'size', 'B'));
     expect(astClones(index)).toMatchObject([
       { rule: 'Q302', file: 'c.ts', related: [{ file: 'a.ts' }] },
     ]);
   });
   it('fails closed on malformed input and failed analyzers', () => {
-    expect(() => parse('broken.ts', 'function {')).toThrow(/broken.ts/);
+    expect(() => parse('broken.ts', 'function f() { const n = ; }')).toThrow(
+      'broken.ts: Expression expected.'
+    );
+    expect(() => parse('broken.mjs', '/*')).toThrow("broken.mjs: '*/' expected.");
     expect(() => toolJson('oxlint/bin/oxlint', ['--invalid-quality-option'])).toThrow(/failed/);
+  });
+  it('finds the innermost function using Oxlint byte offsets', () => {
+    const text =
+      '\uFEFF// Header\r\nfunction outer() { const note = "\u0416\u{1F600}"; function inner() { return note; } }';
+    const info = parse('unicode.ts', text);
+    const offset = Buffer.byteLength(text.slice(0, text.indexOf('return')));
+    expect(info.enclosing({ offset, line: 2 })).toMatchObject({
+      name: 'outer / inner',
+      line: 2,
+      start: text.indexOf('function inner'),
+      end: text.lastIndexOf('} }') + 1,
+    });
+  });
+  it('preserves normalized closing tags and fragments in JSX fingerprints', () => {
+    const text = [
+      'function render() {',
+      '  return <>',
+      ...Array.from({ length: 10 }, (_, i) => '    <span key={' + i + '}>Label</span>'),
+      '  </>;',
+      '}',
+    ].join('\n');
+    expect(fingerprints(parse('view.tsx', text))).toMatchObject([
+      { name: 'render', tokens: 150, key: 'code:e5fda38a16c4aa5c855b' },
+    ]);
   });
 });

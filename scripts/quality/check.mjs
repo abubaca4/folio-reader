@@ -1,6 +1,6 @@
 import { checkParserVersions } from './parserVersions.mjs';
 import { limits, sourceFiles } from './config.mjs';
-import { parse } from './syntax.mjs';
+import { parseFiles } from './syntax.mjs';
 import { structure } from './structure.mjs';
 import { metrics } from './metrics.mjs';
 import { duplicates } from './duplicates.mjs';
@@ -18,9 +18,7 @@ const matches = (item) => item.id.startsWith(groups[group] ?? '');
 
 async function scan() {
   const files = sourceFiles();
-  const index = new Map(
-    files.filter((file) => !file.endsWith('.css')).map((file) => [file, parse(file)])
-  );
+  const index = parseFiles(files.filter((file) => !file.endsWith('.css')));
   const { issues, stats } = metrics(index);
   const items = identify([
     ...issues,

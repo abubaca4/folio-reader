@@ -1,6 +1,7 @@
-import ts from '@typescript/typescript6';
+import * as ts from 'typescript/ast';
 import { readFileSync } from 'node:fs';
 import { hash, isTest, limits } from './config.mjs';
+import { withCompiler, withSource } from './compiler.mjs';
 
 function functionName(node) {
   if (node.name) return node.name.getText();
@@ -32,26 +33,56 @@ function indexFunctions(source) {
         line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
       });
     }
-    ts.forEachChild(node, (child) => visit(child, scope));
+    node.forEachChild((child) => visit(child, scope));
   }
   visit(source, '');
   return functions;
 }
 
-export function parse(file, text = readFileSync(file, 'utf8')) {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  if (source.parseDiagnostics.length)
-    throw Error(file + ': ' + source.parseDiagnostics[0].messageText);
-  const functions = indexFunctions(source);
+function locateFunction(text, functions, starts) {
   const bytes = Buffer.from(text);
-  const starts = [0];
-  for (let i = 0; i < bytes.length; i++) if (bytes[i] === 10) starts.push(i + 1);
-  function enclosing({ offset, line }) {
-    const pos =
-      source.getLineStarts()[line - 1] + bytes.toString('utf8', starts[line - 1], offset).length;
-    return functions.findLast((fn) => fn.start <= pos && pos < fn.end);
+  const byteStarts = [0];
+  for (let i = 1; i < starts.length; i++) {
+    byteStarts.push(byteStarts[i - 1] + Buffer.byteLength(text.slice(starts[i - 1], starts[i])));
   }
-  return { file, source, functions, enclosing, test: isTest(file) };
+  return ({ offset, line }) => {
+    const start = byteStarts[line - 1];
+    const end = byteStarts[line] ?? bytes.length;
+    // Oxlint uses UTF-8 offsets. Decode a single line when its line numbering matches the AST.
+    const pos =
+      start <= offset && offset < end
+        ? starts[line - 1] + bytes.toString('utf8', start, offset).length
+        : bytes.toString('utf8', 0, offset).length;
+    return functions.findLast((fn) => fn.start <= pos && pos < fn.end);
+  };
+}
+
+function parseSource(api, file, text) {
+  return withSource(api, file, text, (source) => {
+    const indexed = indexFunctions(source);
+    const test = isTest(file);
+    const clones = collectFingerprints(file, source, indexed, test);
+    const functions = indexed.map(({ name, suite, start, end, line }) => ({
+      name,
+      suite,
+      start,
+      end,
+      line,
+    }));
+    const enclosing = locateFunction(text, functions, source.getLineStarts());
+    return { file, test, functions, clones, enclosing };
+  });
+}
+
+export function parseFiles(files) {
+  return withCompiler(
+    (api) =>
+      new Map(files.map((file) => [file, parseSource(api, file, readFileSync(file, 'utf8'))]))
+  );
+}
+
+export function parse(file, text = readFileSync(file, 'utf8')) {
+  return withCompiler((api) => parseSource(api, file, text));
 }
 
 // Preserve property keys, calls to external APIs, literals and operators.
@@ -59,15 +90,19 @@ export function parse(file, text = readFileSync(file, 'utf8')) {
 function canonical(body, params) {
   const locals = new Map();
   function declare(node) {
-    if ((ts.isParameter(node) || ts.isVariableDeclaration(node)) && ts.isIdentifier(node.name))
+    if (
+      (ts.isParameterDeclaration(node) || ts.isVariableDeclaration(node)) &&
+      ts.isIdentifier(node.name)
+    )
       locals.set(node.name.text, locals.size);
-    ts.forEachChild(node, declare);
+    node.forEachChild(declare);
   }
   params.forEach(declare);
   declare(body);
   const tokens = [];
   function walk(node) {
-    if (ts.isTypeNode(node)) return;
+    // Preserve the type filter for heritage clauses and instantiation expressions.
+    if (ts.isTypeNode(node) || ts.isExpressionWithTypeArguments(node)) return;
     const children = node.getChildren();
     if (children.length) {
       children.forEach(walk);
@@ -83,13 +118,15 @@ function canonical(body, params) {
       locals.has(text) &&
       !property &&
       !ts.isShorthandPropertyAssignment(parent);
-    tokens.push(local ? locals.get(text) : text);
+    // Keep the existing token boundaries for JSX closing tags and fragments.
+    if (node.kind === ts.SyntaxKind.LessThanSlashToken) tokens.push('<', '/');
+    else tokens.push(local ? locals.get(text) : text);
   }
   walk(body);
   return tokens;
 }
 
-export function fingerprints({ file, source, functions, test }) {
+function collectFingerprints(file, source, functions, test) {
   const results = [];
   for (const fn of functions) {
     const { node, line } = fn;
@@ -106,4 +143,8 @@ export function fingerprints({ file, source, functions, test }) {
     });
   }
   return results;
+}
+
+export function fingerprints({ clones }) {
+  return clones;
 }

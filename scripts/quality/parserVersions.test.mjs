@@ -29,6 +29,13 @@ it('accepts adoption from the global counter and rejects missing Git data', () =
   );
   expect(() => checkParserVersions('unknown')).toThrow(/Git base/);
 });
+it('rejects malformed or missing BookFormat source and accepts the current graph', () => {
+  expect(() => previousVersions(() => "export type BookFormat = 'book' | ;")).toThrow(
+    'src/types/book.ts: Type expected.'
+  );
+  expect(() => previousVersions(() => undefined)).toThrow('Missing src/types/book.ts');
+  expect(() => checkParserVersions()).not.toThrow();
+});
 it('checks individual counters even when totals grow', () => {
   const previous = graph(5, 2, 1);
   checkMonotonic(graph(6, 2, 1), previous);

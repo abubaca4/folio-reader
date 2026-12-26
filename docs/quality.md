@@ -53,11 +53,11 @@ similarity cannot prove equivalence. Check scope, side effects, cancellation
 and error behavior before sharing an implementation.
 
 TypeScript 7 runs both project typechecks and supplies the compiler API for
-the dependency graph. The normalized clone check and parser version check use
-`@typescript/typescript6` for the classic AST API. The typecheck script runs
-the TypeScript 7 entry point directly because the classic API package pulls in
-another `tsc` binary. Keep the AST analysis compatible with the existing
-baseline when updating either compiler package.
+the dependency graph, function locations, normalized clone checks and parser
+version checks. The quality scan batches source files in one native compiler
+session and releases each source after collecting locations and fingerprints.
+Keep the AST analysis compatible with the existing baseline when updating
+TypeScript.
 
 ## Reading and reducing debt
 

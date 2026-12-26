@@ -1,23 +1,28 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import ts from '@typescript/typescript6';
+import * as ts from 'typescript/ast';
 import { versionTotals } from '../../src/parsers/core/versionGraph.ts';
+import { withCompiler, withSource } from './compiler.mjs';
 import { readJson } from './tools.mjs';
 
 const config = 'src/parsers/core/versions.json';
 const types = 'src/types/book.ts';
 
 function bookFormats(text) {
-  const file = ts.createSourceFile(types, text, ts.ScriptTarget.Latest);
-  const alias = file.statements.find(
-    (node) => ts.isTypeAliasDeclaration(node) && node.name.text === 'BookFormat'
+  if (text === undefined) throw Error('Missing ' + types);
+  return withCompiler((api) =>
+    withSource(api, types, text, (file) => {
+      const alias = file.statements.find(
+        (node) => ts.isTypeAliasDeclaration(node) && node.name.text === 'BookFormat'
+      );
+      if (!alias || !ts.isUnionTypeNode(alias.type)) throw Error('Expected BookFormat union');
+      return alias.type.types.map((node) => {
+        if (!ts.isLiteralTypeNode(node) || !ts.isStringLiteral(node.literal))
+          throw Error('Expected literal book format');
+        return node.literal.text;
+      });
+    })
   );
-  if (!alias || !ts.isUnionTypeNode(alias.type)) throw Error('Expected BookFormat union');
-  return alias.type.types.map((node) => {
-    if (!ts.isLiteralTypeNode(node) || !ts.isStringLiteral(node.literal))
-      throw Error('Expected literal book format');
-    return node.literal.text;
-  });
 }
 
 function validate(nodes, formats) {
