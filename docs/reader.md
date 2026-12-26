@@ -129,7 +129,10 @@ intact and the link still opens correctly.
   restores the previous expansion state and brings the current chapter into view.
   Keep EPUB fragment IDs during sanitization. Resolve the decoded fragment
   after the destination renders in all modes. Fall back to the chapter start.
-- Search from the current position or book start. Keep snippets and previous
+- Load the [search scanner](../src/reader/bookSearchScan.ts) on demand in
+  the parser worker and in the main-thread fallback. Keep imports from the
+  reader interface type-only until a search starts.
+  Search from the current position or book start. Keep snippets and previous
   and next matches. [EPUB search](../src/parsers/epub/search.ts) reads one
   chapter at a time, using cached HTML when available. It shares the chapter
   sanitizer for cold XHTML, skips image extraction and cache writes, and

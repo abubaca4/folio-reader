@@ -249,7 +249,14 @@ ordinary launch with an empty route can resume the last book automatically.
   readable offline and ask for a source for missing books. Keep WebDAV book
   payloads and resumable downloads separate across account changes.
 - [OneDrive Personal](../src/storage/onedrive/OneDriveProvider.ts) uses MSAL
-  redirect and PKCE. Default to writable `approot/Books` with AppFolder scope.
+  Browser 5 with a top-level PKCE redirect and the registered SPA URL.
+  Pass the captured response to MSAL with `navigateToLoginRequestUrl: false`
+  so Folio can restore the initiating route. MSAL uses browser-only auth
+  and polls the passive same-origin callback during silent iframe renewal.
+  Allow up to 30 days to migrate older MSAL cache entries. OneDrive may
+  require reconnecting when the older account is outside that window or the
+  browser can no longer decrypt its cache. Token expiration still applies.
+  Default to writable `approot/Books` with AppFolder scope.
   Do not duplicate the Books prefix. Honor saved subpaths and legacy drive
   mode. Request consent before expanding drive read or write access and
   reauthorize on client ID changes. Sync stays in the app folder. Initial

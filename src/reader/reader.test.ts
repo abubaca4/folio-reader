@@ -106,6 +106,20 @@ async function waitForReaderLoaded(container: HTMLElement): Promise<void> {
   );
 }
 
+function mockMobileChromeHeights(headerHeight: number, bottomHeight: number) {
+  return vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    if (this.classList.contains('reader-bottom-chrome')) return bottomHeight;
+    return this.getAttribute('data-testid') === 'reader-compact-header' ? headerHeight : 0;
+  });
+}
+
+function renderAppShell(host: HTMLElement): HTMLElement {
+  render(h(App, { needRefresh: false }), host);
+  return host.querySelector<HTMLElement>('.app-shell')!;
+}
+
 describe('reader metrics, anchoring, search & settings', () => {
   beforeEach(async () => {
     await new Promise((r) => setTimeout(r, 0));
@@ -1382,20 +1396,9 @@ describe('reader metrics, anchoring, search & settings', () => {
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
     saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
 
-    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-      configurable: true,
-      get() {
-        const el = this as HTMLElement;
-        if (el.classList?.contains('reader-bottom-chrome')) return 76;
-        const testId = el.getAttribute?.('data-testid');
-        if (testId === 'reader-compact-header') return 26;
-        return 0;
-      },
-    });
-
-    const host = document.createElement('div');
-    document.body.appendChild(host);
+    const chromeHeights = mockMobileChromeHeights(26, 76);
+    const listen = vi.spyOn(window, 'addEventListener');
+    const host = document.body.appendChild(document.createElement('div'));
 
     try {
       render(
@@ -1415,9 +1418,9 @@ describe('reader metrics, anchoring, search & settings', () => {
           expect(shell!.classList.contains('reader-shell-collapsible')).toBe(true);
           expect(shell!.classList.contains('reader-shell-document-scroll')).toBe(true);
           expect(shell!.style.getPropertyValue('--mobile-bottom-h')).toBe('76px');
-          // The window-scroll listener lives in ChapterScrollView: dispatching
-          // scroll before it mounts would be missed (flaky under load).
           expect(host.querySelector('[data-testid="chapter-scroll-reader"]')).not.toBeNull();
+          // Preact runs the listener's effect after committing the scroller DOM.
+          expect(listen).toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true });
         },
         { timeout: 5000, interval: 10 }
       );
@@ -1439,9 +1442,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       render(null, host);
       host.remove();
       Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
-      if (origOffsetH) {
-        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetH);
-      }
+      listen.mockRestore();
+      chromeHeights.mockRestore();
     }
   });
 
@@ -1938,25 +1940,12 @@ describe('reader metrics, anchoring, search & settings', () => {
     saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
     window.location.hash = `#/reader/${meta.pathHash}`;
 
-    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-      configurable: true,
-      get() {
-        const el = this as HTMLElement;
-        if (el.classList?.contains('reader-bottom-chrome')) return 96;
-        const testId = el.getAttribute?.('data-testid');
-        if (testId === 'reader-compact-header') return 26;
-        return 0;
-      },
-    });
-
-    const host = document.createElement('div');
-    document.body.appendChild(host);
+    const chromeHeights = mockMobileChromeHeights(26, 96);
+    const listen = vi.spyOn(window, 'addEventListener');
+    const host = document.body.appendChild(document.createElement('div'));
 
     try {
-      render(h(App, { needRefresh: false }), host);
-
-      const appShell = host.querySelector('.app-shell') as HTMLElement;
+      const appShell = renderAppShell(host);
       // The document-scroll class only appears once the book metadata has
       // loaded from IndexedDB (isDocumentScroll requires a loaded book), so
       // wait for it instead of a fixed sleep that races on slow CI runners.
@@ -1964,16 +1953,15 @@ describe('reader metrics, anchoring, search & settings', () => {
         () => {
           expect(appShell.classList.contains('app-shell-document-scroll')).toBe(true);
           expect(appShell.classList.contains('app-shell-collapsible')).toBe(true);
-          // Same precondition as the scroll-chrome test: the scroll listener
-          // is owned by ChapterScrollView, so wait until it has mounted.
           expect(host.querySelector('[data-testid="chapter-scroll-reader"]')).not.toBeNull();
+          expect(listen).toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true });
+          expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('26px');
+          expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('96px');
         },
         { timeout: 5000, interval: 20 }
       );
       // Unified bottom app bar is hidden in Reader view; compact header fixed at top (26px) + retractable bottom bar chrome (96px).
       expect(host.querySelector('[data-testid="app-bottom-bar"]')).toBeNull();
-      expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('26px');
-      expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('96px');
 
       document.documentElement.scrollTop = 60;
       window.dispatchEvent(new Event('scroll'));
@@ -1995,9 +1983,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       host.remove();
       window.location.hash = origHash;
       Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
-      if (origOffsetH) {
-        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetH);
-      }
+      listen.mockRestore();
+      chromeHeights.mockRestore();
     }
   });
 
@@ -2046,25 +2033,12 @@ describe('reader metrics, anchoring, search & settings', () => {
     window.location.hash = `#/reader/${meta.pathHash}`;
     document.documentElement.scrollTop = 0;
 
-    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-      configurable: true,
-      get() {
-        const el = this as HTMLElement;
-        if (el.classList?.contains('reader-bottom-chrome')) return 90;
-        const testId = el.getAttribute?.('data-testid');
-        if (testId === 'reader-compact-header') return 240;
-        return 0;
-      },
-    });
-
-    const host = document.createElement('div');
-    document.body.appendChild(host);
+    const chromeHeights = mockMobileChromeHeights(240, 90);
+    const listen = vi.spyOn(window, 'addEventListener');
+    const host = document.body.appendChild(document.createElement('div'));
 
     try {
-      render(h(App, { needRefresh: false }), host);
-
-      const appShell = host.querySelector('.app-shell') as HTMLElement;
+      const appShell = renderAppShell(host);
       // The chrome metrics land as soon as the book (and its header/bottom
       // bars) render, which can beat the async chapter load that mounts the
       // scroller — wait for both so slow CI does not query a null scroller.
@@ -2073,6 +2047,7 @@ describe('reader metrics, anchoring, search & settings', () => {
           expect(appShell.style.getPropertyValue('--doc-chrome-h')).toBe('240px');
           expect(appShell.style.getPropertyValue('--mobile-bottom-h')).toBe('90px');
           expect(host.querySelector('[data-testid="chapter-scroll-reader"]')).not.toBeNull();
+          expect(listen).toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true });
         },
         { timeout: 5000, interval: 10 }
       );
@@ -2152,9 +2127,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       window.location.hash = origHash;
       Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
       Object.defineProperty(window, 'innerHeight', { value: origInnerHeight, configurable: true });
-      if (origOffsetH) {
-        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetH);
-      }
+      listen.mockRestore();
+      chromeHeights.mockRestore();
     }
   });
 

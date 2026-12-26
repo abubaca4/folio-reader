@@ -68,12 +68,18 @@ assertions specific to individual branches of a test matrix.
 
 CI runs the registry audit separately so any advisory, including low severity
 or dev-only findings, fails the build. Review updates and rerun the checks
-before merging. Avoid forced downgrades. The scoped `glob` and `css-what`
-overrides in [package.json](package.json) cover Workbox and the prerender
-selector parser. Recheck them when updating their parents and remove them
+before merging. Avoid forced downgrades. The scoped `glob` and `node-html-parser`
+overrides in [package.json](package.json) cover Workbox and the Preact
+prerender plugin. The latter brings in patched `domutils` through `css-select`.
+Recheck them when updating their parents and remove them
 once the upstream ranges resolve cleanly. Verify the precache and offline
 reload after Workbox changes. Review new install scripts with
 `npm install-scripts ls` before granting a version-specific approval.
+
+Keep TypeScript on 6.x while the quality scripts use the classic compiler
+API. Before adopting Preact 11, verify the reader saves chapter changes
+before flushing on close in all three modes with
+`npm test -- src/reader/readerSync.test.ts`.
 
 Drop real `.fb2` / `.epub` files into `test-books/` for local stress testing. The dev server exposes that folder at `__dev-test-books/` only outside production builds — the endpoint and the library picker entry are compiled out of production bundles, so deployed builds never request the manifest.
 

@@ -11,6 +11,69 @@ No active implementation cards. Word 6/95 support remains separate.
 
 ## Completed Work
 
+### Dependency refresh and mobile scroll tests (0.60.8)
+
+Goal: clear npm warnings, upgrade to current compatible releases and fix
+intermittent scroll test failures under full load. Word 6/95 stays separate.
+Sequential cards, no parallel edits.
+
+- S1 done, no prerequisites. Trace mobile scroll failures in reader
+  tests and relevant src, fix the race, document in docs/quality.md.
+  Verify repeated targeted watchdog runs under load, preserve assertions.
+- S2 done, requires S1. Update package files, affected source, configs,
+  tests and guides. Verify strict clean install, audit, dependency tree,
+  explain any outdated packages, preserve offline and provider behavior.
+- S3 done, requires S2. Verify independent diff review, quality, lint,
+  format, types, repeated default full watchdog runs, build and budget,
+  analyze chunk changes, browser matrix and offline subpath for UI/PWA
+  impacts. Patch both root versions for shipped changes before checks.
+  Record evidence here and commit verified work.
+
+Both reviews complete. S1 pending → active. Require reproduction or
+deterministic regression, full watchdog alongside build before and after
+updates, then a second default pass. Reopen failed inputs and dependents.
+S2 check upgrade groups, Node/npm CI policy, install scripts, clean output,
+zero npm run audit findings (initially 5 high via domutils), npm outdated
+including pins and evidence for exceptions. Check offline on Vite changes.
+
+S1 active → done. Concurrent build reproduced App 0px instead of 60px
+(756/757). Wait for passive listener in three cases. Three targeted runs
+of 51 and concurrent full suite 757/757 passed. Review clear. Prune
+reduced quality allowances during verification. S2 pending → active.
+
+S2 active → done. 0.60.8 root versions. Node 26.15.1 npm 11.21.3
+strict ci clean (488 packages), npm ls --all clean, npm run audit zero,
+only reviewed esbuild 0.28.2 script. Scoped parser override resolves
+domutils 4.1.2. npm outdated exceptions: Preact 11.3.0 failed two
+readerSync close/flush cases twice and types, 10.29.8 passed all six.
+TypeScript 6.0.3 retains the classic AST API used in scripts/quality,
+7.1.2 exports only version metadata at root. OneDrive 64 tests passed.
+S3 pending → active. Verify clean tree builds, browser matrix and reviews.
+
+S3 active → pending. Reopen S2 done → active. Quality flagged the
+Vite callback length. Extracted chunk groups and dropped an unused runtime
+re-export that defeated dynamic search loading in Vite 8. Recheck gates.
+
+S2 active → done. Build analysis passes with separate scanner,
+no new or worse quality findings. S3 pending → active.
+
+S3 active → pending. S2 done → active. Review flagged MSAL 5
+dropping older-schema accounts after five days before silent renewal.
+Check aged migration or retain MSAL 4. Other changes cleared review.
+
+S2 active → done. Real MSAL synthetic schema-2 migration via
+initialize/getAccount: ten-day record lost at default five, preserved
+at thirty, 31-day record expired. Documented 30-day choice and added
+option coverage. OneDrive tests 64/64. S3 pending → active.
+
+S3 active → done. Reviews clear. Quality, lint, formatting, types, links,
+diff checks, build and analysis pass. Two default runs passed 758/758,
+one alongside build. Startup 281.45 kB raw / 80.52 kB gzip. All 110
+runtime assets checked in precache. Firefox and Edge offline /folio/
+reload, FB2 import and scroll passed EN/RU 390×844 and 1280×800 with
+no failed assets, console errors or leftover browser processes. Live
+OneDrive login and silent renewal remain field checks.
+
 ### Recent open dates (0.60.7)
 
 Goal: Only user opens should advance Recent when refreshing an existing book.

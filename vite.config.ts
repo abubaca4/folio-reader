@@ -178,6 +178,13 @@ function pdfjsAssetsPlugin(): Plugin {
   };
 }
 
+const chunkGroups = [
+  { name: 'vendor-preact', test: /\/node_modules\/preact\// },
+  { name: 'vendor-idb', test: /\/node_modules\/idb\// },
+  { name: 'cloud-dropbox', test: /\/src\/storage\/dropbox\// },
+  { name: 'cloud-webdav', test: /\/src\/storage\/webdav\// },
+];
+
 export default defineConfig(({ mode }) => {
   const analyze = process.env.ANALYZE === 'true';
   // Local test-book streaming stays out of production bundles so release builds
@@ -236,6 +243,8 @@ export default defineConfig(({ mode }) => {
         ],
       },
       injectManifest: {
+        // The worker is registered as a classic script and has no module imports at runtime.
+        rollupFormat: 'iife',
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,wasm,bcmap,pfb,ttf,icc}'],
         globIgnores: ['stats.html'],
       },
@@ -272,19 +281,12 @@ export default defineConfig(({ mode }) => {
     // Web API floor: OPFS + CompressionStream require Chrome/Edge 108+, Firefox 113+, Safari 16.4+.
     build: {
       target: ['es2020', 'chrome108', 'edge108', 'firefox113', 'safari16.4'],
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id) {
-            if (id.includes('node_modules/preact')) return 'vendor-preact';
-            if (id.includes('node_modules/idb')) return 'vendor-idb';
-            if (id.includes('/src/storage/dropbox/')) return 'cloud-dropbox';
-            if (id.includes('/src/storage/webdav/')) return 'cloud-webdav';
-            return undefined;
-          },
+          codeSplitting: { groups: chunkGroups },
         },
       },
     },
-    esbuild: mode === 'production' ? { drop: ['debugger'] } : undefined,
     plugins,
   };
 });

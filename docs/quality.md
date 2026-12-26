@@ -97,6 +97,15 @@ build used in CI. Run `npm run build:analyze` when changing lazy chunks.
 See the [version rules](books.md#parser-output-versions) and the
 [format checklist](books.md#adding-a-format).
 
+## Reader integration tests
+
+Before dispatching a synthetic window scroll, wait for the real listener to
+register and for the chrome measurements the assertion depends on. Preact
+commits the chapter viewport and measures chrome in layout effects, then
+registers the scroll listener in a passive effect. The mobile chrome tests
+observe window listener registration with a call-through spy and check the
+offset immediately after each event.
+
 ## Requests for staged work
 
 Give the agent one stage, a scope and a stopping point. Replace the examples

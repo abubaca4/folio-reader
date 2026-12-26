@@ -31,9 +31,10 @@ function getClient(clientId: string, redirectUri: string): Promise<PublicClientA
       clientId,
       authority: 'https://login.microsoftonline.com/consumers',
       redirectUri,
-      navigateToLoginRequestUrl: false,
     },
-    cache: { cacheLocation: BrowserCacheLocation.LocalStorage },
+    cache: { cacheLocation: BrowserCacheLocation.LocalStorage, cacheRetentionDays: 30 },
+    // Silent renewal uses the existing passive, same-origin SPA callback.
+    system: { allowPlatformBroker: false, enableLegacyPolling: true },
   });
   const ready = client
     .initialize()
@@ -68,7 +69,10 @@ export async function finishOneDriveLogin(
   response: string
 ): Promise<{ accountId: string; canReadDrive: boolean; canWriteBooks: boolean }> {
   const client = await getClient(clientId, redirectUri);
-  const result = await client.handleRedirectPromise(response);
+  const result = await client.handleRedirectPromise({
+    hash: response,
+    navigateToLoginRequestUrl: false,
+  });
   if (!result?.account?.homeAccountId || !result.accessToken) {
     throw Object.assign(new Error('Missing Microsoft account or access token'), {
       errorCode: 'incomplete_token_response',

@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Configuration } from '@azure/msal-browser';
 import { finishOneDriveLogin, getOneDriveToken, startOneDriveLogin } from './oneDriveAuth';
 
 const msal = vi.hoisted(() => ({
   account: { homeAccountId: 'personal-account', username: 'test-user' },
+  configure: vi.fn(),
   getAccount: vi.fn(),
   initialize: vi.fn(async () => {}),
   loginRedirect: vi.fn(async () => {}),
@@ -19,6 +21,10 @@ vi.mock('@azure/msal-browser', () => ({
     loginRedirect = msal.loginRedirect;
     handleRedirectPromise = msal.handleRedirectPromise;
     acquireTokenSilent = msal.acquireTokenSilent;
+
+    constructor(configuration: Configuration) {
+      msal.configure(configuration);
+    }
   },
 }));
 
@@ -33,7 +39,33 @@ beforeEach(() => {
   msal.getAccount.mockReturnValue(msal.account);
 });
 
-describe('OneDrive MSAL scopes', () => {
+describe('OneDrive MSAL', () => {
+  it('handles the response at the registered SPA URL and lets Folio restore its route', async () => {
+    const callbackUri = 'https://reader.test/folio/oauth/';
+    const callback = '#code=test-code&state=test-state';
+    msal.handleRedirectPromise.mockResolvedValueOnce({
+      account: msal.account,
+      accessToken: 'test-token',
+      scopes: [appFolder],
+    });
+
+    await finishOneDriveLogin(clientId, callbackUri, callback);
+
+    expect(msal.configure).toHaveBeenCalledExactlyOnceWith({
+      auth: {
+        clientId,
+        authority: 'https://login.microsoftonline.com/consumers',
+        redirectUri: callbackUri,
+      },
+      cache: { cacheLocation: 'localStorage', cacheRetentionDays: 30 },
+      system: { allowPlatformBroker: false, enableLegacyPolling: true },
+    });
+    expect(msal.handleRedirectPromise).toHaveBeenCalledExactlyOnceWith({
+      hash: callback,
+      navigateToLoginRequestUrl: false,
+    });
+  });
+
   it('requests only the app-folder Graph scope on sign-in and renewal in app mode', async () => {
     await startOneDriveLogin(clientId, redirectUri, undefined, false, 'app');
     expect(msal.loginRedirect).toHaveBeenCalledExactlyOnceWith(
