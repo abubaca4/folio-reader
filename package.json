@@ -12,6 +12,7 @@
     "format": "oxfmt --write src scripts vite.config.ts vitest.config.ts",
     "format:check": "oxfmt --check src scripts vite.config.ts vitest.config.ts",
     "audit": "npm audit --include=dev --audit-level=low",
+    "verify": "node scripts/verify.mjs",
     "quality": "node scripts/quality/check.mjs",
     "quality:structure": "node scripts/quality/check.mjs structure --report",
     "quality:complexity": "node scripts/quality/check.mjs complexity --report",

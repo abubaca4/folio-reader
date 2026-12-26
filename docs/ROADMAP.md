@@ -4,6 +4,17 @@ This roadmap covers proposed providers, formats and native builds. See the
 [cloud sync guide](cloud-sync.md) for current provider behavior and the
 [book ingestion guide](books.md) for supported formats and large-file checks.
 
+## Field verification
+
+- On a physical low-end Android device, check reader touch behavior,
+  including pinch zoom, page gestures and the library upload picker.
+- On an authorized test deployment, verify handoff between two devices
+  using a live provider. Upload a book, change chapters and switch the
+  metadata catalog flag. Check live OneDrive sign-in and silent renewal.
+- Measure large-file performance and memory on desktop and Android,
+  including a 275+ MB EPUB. With production builds below a subpath, test
+  offline reload and cached book reopening in Firefox and Edge.
+
 ---
 
 ## 1. Browser-Compatible Cloud Storage Matrix (Zero-Backend SPA)

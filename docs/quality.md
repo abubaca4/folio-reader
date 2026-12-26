@@ -1,9 +1,88 @@
-# Architecture checks
+# Verification and architecture checks
+
+## Repository verification
+
+Run `npm run verify` for lint, formatting, architecture, typecheck,
+watchdog tests, production build with the startup bundle budget, and the
+online registry audit. The checks run sequentially and print one status
+line each. Tests include pass and fail counts when available. Any failed
+check yields a nonzero exit code and displays diagnostics and the log
+location. Build warnings, including budget warnings, fail verification.
+
+Select one or more checks with `npm run verify -- quality tests`. The
+available names are `lint`, `format`, `quality`, `typecheck`, `tests`,
+`build`, and `audit`. Use `npm run verify -- --analyze` to replace the
+normal build with the bundle analysis build in the full run. Use
+`npm run verify -- build --analyze` to run the analyzed build alone.
+For a focused test run, use `npm test -- <file>` through the same watchdog.
+
+Full logs and the Vitest JSON report are saved under an ignored
+`test-results/verify-*` directory for each run. Use targeted checks while
+editing and run `npm run --silent verify` once for the final candidate.
+After a fix, rerun the affected checks. Use `npm run --silent verify -- --analyze`
+for a final run that includes bundle analysis. Summarize statuses and any
+actionable findings, with local log paths for further diagnosis.
+
+## Browser checks
+
+After verification builds the app, start `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort`.
+Use Firefox by default and Edge when requested or when checking Chromium.
+Run grouped assertions for both locales at 390 × 844 and 1280 × 800.
+The following function can be passed directly to the Playwright MCP code
+tool. Extend it with assertions for the changed behavior.
+
+```js
+async (page) => {
+  const browser = page.context().browser();
+  const failures = [];
+  for (const locale of ['en', 'ru']) {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+      const label = `${locale} ${viewport.width}×${viewport.height}`;
+      const context = await browser.newContext({ locale, viewport });
+      try {
+        const tab = await context.newPage();
+        const fail = (message) => failures.push(`${label} ${message}`);
+        tab.on('pageerror', (error) => fail(error.message));
+        tab.on('console', (message) => {
+          if (message.type() === 'error') fail(message.text());
+        });
+        tab.on('requestfailed', (request) => fail(`${request.failure().errorText} ${request.url()}`));
+        tab.on('response', (response) => {
+          if (response.status() >= 400) fail(`${response.status()} ${response.url()}`);
+        });
+        await tab.goto('http://127.0.0.1:4173');
+        await tab.getByTestId('library-view').waitFor();
+        const actual = await tab.evaluate(() => ({
+          lang: document.documentElement.lang,
+          overflow: document.documentElement.scrollWidth > window.innerWidth,
+        }));
+        if (actual.lang !== locale) fail(`document language is ${actual.lang}`);
+        if (actual.overflow) fail('horizontal overflow');
+      } catch (error) {
+        failures.push(`${label} ${error.message}`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  if (failures.length) throw Error([...new Set(failures)].join('\n'));
+  return 'PASS library in both locales at both viewport sizes';
+}
+```
+
+For PWA changes, serve the production build at an HTTPS subpath or a secure
+loopback subpath. Wait for the service worker to control the page, then
+reload with networking disabled and exercise the affected offline flow.
+Keep detailed diagnostics and screenshots under `test-results/` and return
+compact results. Capture screenshots when verifying visual behavior or
+diagnosing a failure. Close browser sessions and stop the preview server,
+then verify cleanup of the processes you started.
+
+## Architecture gate
 
 Run `npm run quality` from the repository root. It analyzes the working tree
 without editing it. A passing run can still have known debt. The [Pages
 workflow](../.github/workflows/deploy-pages.yml) enforces the same gate.
-Keep running lint, formatting, audit, typecheck, watchdog tests and build.
 
 | Command | Purpose |
 | --- | --- |
@@ -99,8 +178,8 @@ dependencies fails the command even if other counters rise. A base from before
 the graph must provide its legacy numeric PARSER_VERSION. Missing data and
 invalid references fail closed. No baseline allowance can bypass this check.
 For format changes, run `npm test -- src/parsers/tests` for the discovery,
-lifecycle and version suites, then run the full watchdog and production
-build used in CI. Run `npm run build:analyze` when changing lazy chunks.
+lifecycle and version suites, then verify the final candidate. Include
+`-- --analyze` in the verification run when changing lazy chunks.
 See the [version rules](books.md#parser-output-versions) and the
 [format checklist](books.md#adding-a-format).
 
@@ -124,12 +203,14 @@ with the relevant rule, directory and plan IDs.
 2. **Triage.** “Generate the JSON report. Review Q301–Q303 in the reader.
    Group overlapping reports, inspect both callers, identify false positives
    and rank fixes by risk and benefit. Do not change files.”
-3. **Plan.** “Prepare a reviewed plan in PROGRESS.md for confirmed reader
-   duplicates. Include IDs, file boundaries, prerequisites, regression
-   tests and measurable acceptance. Stop after independent plan reviews.”
-4. **Execute.** “Resume that plan, complete the next eligible card, verify
-   both reading modes, prune only proven reductions, run all repository
-   checks, record evidence and commit. Stop after that card.”
+3. **Plan.** “Record the goal and verification checklist in PROGRESS.md.
+   For complex reader changes, include card IDs, file scopes, prerequisites
+   and measurable acceptance. Have one reviewer check the complex plan
+   for completeness and consistency and resolve findings.”
+4. **Execute.** “Resume the next eligible card with the existing worker.
+   Verify affected reading modes and prune proven reductions. Review the
+   full diff when the changes are ready, verify the final candidate once
+   and record the result. Clear PROGRESS.md when the plan is complete.”
 5. **Enforce.** “Once the preview shows no new blockers, enable the agreed
    threshold, test both sides of the limit, update this guide and verify CI
    commands without increasing any allowance.”

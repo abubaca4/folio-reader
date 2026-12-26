@@ -43,6 +43,7 @@ Use Node.js 26 with npm 11.21.3 or later to match the install policy.
 ```bash
 npm ci --strict-allow-scripts --no-audit
 npm run dev         # Start Vite dev server
+npm run verify      # Run all repository checks with compact output
 npm run lint        # Oxlint, including hooks and Vitest assertions
 npm run quality     # Block new or increased architecture findings
 npm run quality:report # Include known debt and suggestions
@@ -55,6 +56,10 @@ npm run build       # Build relocatable static bundle + PWA assets to dist/
 npm run build:analyze # Emit a bundle treemap to dist/stats.html (gitignored)
 npm run gen:test-books # Generate synthetic large test books into test-books/ (gitignored)
 ```
+
+Use `npm run verify -- quality tests` for selected checks and
+`npm run verify -- --analyze` when changing lazy chunks. The runner keeps
+full logs under `test-results/`. See the [verification guide](docs/quality.md#repository-verification).
 
 The [Pages workflow](.github/workflows/deploy-pages.yml) runs audit, lint,
 format verification, architecture checks, typecheck, watchdog tests and the production build on

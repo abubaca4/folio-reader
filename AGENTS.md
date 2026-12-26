@@ -10,45 +10,42 @@ Check its relative links and keep it below 32,768 bytes on disk.
   diff. Preserve unrelated work. Undo only your own changes.
 - Read the relevant [guides](README.md#project-documentation), source and
   tests before changing behavior. Update the owning guide in the same change.
-- Use the planning workflow for requested plans, multi-step changes and
-  coordinated work.
 
-## Delegation
+## Planning and progress
 
-- The lead owns planning, delegation, progress, verification and commits.
-  Limit direct edits to small, self-contained changes. Delegate substantial
-  work even on sequential cards. Subagents stay within their assigned scope.
-- Choose roles explicitly. Use `explorer` for file discovery and tracing
-  behavior, `worker` for implementation, refactoring and tests, `reviewer`
-  for independent plan and code reviews, and `default` for other execution
-  tasks. Use each role's configured model and effort without overrides.
-- Use at most two concurrent subagents. Start with fresh context and send
-  only the goal, constraints, relevant paths and acceptance checks. Request
-  concise results with evidence and risks. Avoid repeating investigations
-  or copying full logs into the lead's context.
-- Before accepting substantial code changes, have a separate `reviewer`
-  inspect the diff. Send fixes back to the worker and verify the result.
-  If a required role is unavailable, report the gap.
+- Before implementing a task, the lead writes the goal and a checklist with
+  verification under **Active Work Plan** in `PROGRESS.md`. A short checklist
+  covers simple and ordinary work. For complex work, give each card an ID,
+  outcome, scope, prerequisites, state and acceptance checks. Mark independent
+  work explicitly and keep prerequisites acyclic.
+- Start work when its prerequisites are done. Mark it done after its checks
+  pass. Record milestone transitions, evidence, blockers and the next step.
+  When resuming, compare the plan with the working tree and reopen affected
+  cards if their inputs or acceptance checks have changed.
+- Keep only active work and its handoff in `PROGRESS.md`. After verified
+  completion, set it to `No active tasks.` and use Git for completed history.
 
-## Planning workflow
+## Delegation and review
 
-1. The lead saves the goal and cards under **Active Work Plan** in
-   `PROGRESS.md` before implementation. Preserve prior work and handoffs.
-2. Each card has one outcome, ID, file scope, prerequisite IDs, state and
-   testable acceptance criteria. Keep dependencies acyclic. Mark parallel
-   groups explicitly. Never modify another active card's inputs or outputs.
-3. Assign two independent read-only `reviewer` agents to every plan and
-   material revision, one for completeness and one for consistency. Give
-   each only the request, constraints and plan location, with no prior chat.
-   Record and resolve findings before implementation. If subagents are
-   unavailable, flag the review as outstanding. A self-check cannot close it.
-4. Move `pending → active` only after all prerequisites are `done`.
-5. Move `active → done` only after verifying acceptance. Return failed cards
-   to `pending`. For `blocked` cards record the cause and remedy, then return
-   to `pending` when cleared. Reopen dependents affected by changed inputs.
-6. The lead records each transition, evidence, remaining work and next
-   action on disk. On resume, verify progress against the tree and pick
-   eligible cards.
+- The lead owns the plan, progress, verification and commits. Assign
+  implementation to a `worker` with fresh context and keep direct lead edits
+  exceptional. Reuse the worker for sequential cards and send fixes back to
+  the worker who made the change. Start fresh for a new task, a distinct
+  subsystem or context pressure. Hand off the goal, constraints, paths, state
+  and remaining checks. Use an `explorer` for heavy investigations.
+- Use at most two concurrent subagents for independent work with separate file
+  scopes. Use each role's configured model and effort. Ask for concise findings,
+  evidence and risks. Keep full logs local and reuse prior investigations.
+- For complex or risky work, give one fresh read-only `reviewer` the request,
+  constraints and plan location. Review completeness and consistency and
+  resolve findings before implementation. Repeat when requirements or
+  architecture change materially.
+- The lead reviews the whole diff once and rechecks fixes. Prioritize defects
+  by severity and leave stylistic preferences to existing conventions. Use a fresh
+  independent reviewer for substantial code written by the lead, data-loss
+  risk, complex migrations, major authentication or sync changes, or a diff
+  too large for reliable lead review. Add intermediate reviews only when
+  they prevent costly rework. Report any required review that remains open.
 
 ## Development principles
 
@@ -67,18 +64,20 @@ Check its relative links and keep it below 32,768 bytes on disk.
 ## Verification and commits
 
 - For documentation alone, check accuracy, links and `git diff --check`.
-- Run `npm run quality` for code and follow the [quality guide](docs/quality.md).
-  Never increase the baseline to pass a check.
-- For code, run `npm run typecheck`, `npm test` and `npm run build`. Run tests
-  only through the watchdog (`npm test -- <file>` for targeted runs). Check
-  the bundle budget and run `npm run build:analyze` for chunk changes.
-  Add regression tests for fixes. Prefer observable conditions over sleeps.
+- During implementation, use targeted checks and run tests through the
+  watchdog with `npm test -- <file>`. Add regression tests for fixes and
+  prefer observable conditions over sleeps.
+- For code, run `npm run --silent verify` once for the final candidate. Use
+  `-- --analyze` for chunk changes. After fixes, rerun affected checks and
+  keep full logs local. Follow the [quality guide](docs/quality.md) and never
+  increase the baseline to pass a check.
 - For UI changes, check both locales at 390 × 844 and 1280 × 800, console
   errors and failed assets. Default to Playwright Firefox. Use Edge on
-  request or for Chromium checks. Close sessions and verify cleanup of
-  only the processes you started. For PWA changes, test the production
-  build under a subpath and reload offline after service worker activation.
-- Commit verified milestones with Conventional Commits. Exclude unrelated
+  request or for Chromium checks. Group assertions and use screenshots when
+  visual behavior matters. Close sessions and verify cleanup of only the
+  processes you started. For PWA changes, serve the production build under
+  a subpath and reload offline after service worker activation.
+- Default to one Conventional Commit per verified task. Exclude unrelated
   edits, secrets, local books and generated output. For shipped changes
   only, update the package and lockfile root versions together. Bump minor
   and reset patch for features, patch for fixes, polish or performance.
