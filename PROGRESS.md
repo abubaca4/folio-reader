@@ -11,6 +11,56 @@ No active implementation cards. Reading Word 6/95 remains separate.
 
 ## Completed Work
 
+### Show and block during automatic PWA updates (0.62.0)
+
+Goal: give readers visible installation progress and prevent accidental input
+until automatic reload. Sequential.
+
+- P1 pending, no prerequisites. src/sw.ts, src/main.tsx, new src/pwa/
+  modules, styles, EN/RU, tests and README.md. Report completed shell files
+  including reuse across four installers to scoped clients. Show accessible
+  modal progress over library and reader in controlled tabs only during
+  replacement, including late observers. Block pointer, keyboard shortcuts
+  and touch. Preserve first install, activation, automatic reload and offline
+  behavior. Release on failure or stalled updates. Verify watchdog regressions
+  for progress, input and recovery plus independent code review.
+- P2 pending, requires P1. Package and lock root minor bump, ignored browser
+  harness and evidence here. Verify quality, lint, formatting, typecheck,
+  watchdog suite, analysis, production budget, links and diff. Test /folio/
+  production replacement, two tabs, failure and offline reload in Firefox
+  and Chromium, EN/RU at both required sizes. Check console, assets and
+  process cleanup. Commit verified change.
+
+Both reviews accepted. P1 pending → active. Document first rollout. Ignore
+stale events across retries, bound stalls, cover native dialogs and capture
+shortcuts. P2 checks cold install hidden, legacy → feature auto-reload then
+feature → next, blocking through file completion to reload.
+P1 parallel group: worker side src/sw.ts + sw.test.ts and client side
+remaining P1 files. Client sends 'folio-update-progress' with a MessagePort
+to installing worker, receives { completed, total } snapshots. Next verify P1.
+P1 active. Worker watchdog 5 passed. Firefox /folio/ smoke showed progress
+and recovery over native encoding dialog but missed reload on successful
+retry after 503. Workbox drops its external update listener. Verify a
+deduplicated activated fallback and retry before closing P1.
+P1 retry passed on both engines in two tabs, including one further update.
+Independent review found ongoing drag and pending long-press input. Extended
+P1 to the reader long-press hook and its regression. Block movement, release
+capture and skip selection inside inert app. 67 targeted checks passed.
+P1 active → pending due to reader test size gate. P1 pending → active to
+isolate hook test and rerun checks. No change to baseline limits.
+P1 active → done. Gesture regression in dialog integration suite, reader
+suite restored. 17 worker and UI watchdog checks passed, quality clear.
+P2 pending → active. Verify final 0.62.0 build and full suite.
+
+P2 active → done. 842 watchdog tests, typecheck, lint, formatting, quality,
+audit, relative links, diff, analysis and production build passed. Startup
+286.34 kB raw / 82.20 kB gzip, 314 precached entries. Firefox and Edge
+passed /folio/ EN/RU at 390 × 844 and 1280 × 800. Checked first install,
+legacy rollout, two tabs, native prompt, 503 recovery, retry and subsequent
+update with one reload each, blocking through pagehide, and offline reload
+with lazy Settings. No unexpected console or asset errors. Browser and
+server closed, process cleanup verified. Ready for normal deployment.
+
 ### Recognize unsupported books and unify open errors (0.61.0)
 
 Goal: identify unsupported books and documents by content and tell the

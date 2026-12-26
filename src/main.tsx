@@ -4,24 +4,44 @@ import { useEffect, useState } from 'preact/hooks';
 import { registerSW } from 'virtual:pwa-register';
 import { syncDocumentLanguage } from './i18n';
 import { App } from './App';
+import { observeUpdate, type UpdateState } from './pwa/observeUpdate';
+import { createUpdateDialog } from './pwa/updateDialog';
 import './styles/tokens.css';
 import './styles/app.css';
 
 syncDocumentLanguage();
 
-function Root() {
+function Root({ showUpdate }: { showUpdate: (state: UpdateState) => void }) {
   const [needRefresh, setNeedRefresh] = useState(false);
   const [updateSW, setUpdateSW] = useState<((reloadPage?: boolean) => Promise<void>) | null>(null);
 
   useEffect(() => {
+    let active = true;
+    let reloadRequested = false;
+    let stopObserving: (() => void) | undefined;
+    const reload = () => {
+      if (reloadRequested) return;
+      reloadRequested = true;
+      window.location.reload();
+    };
     const update = registerSW({
       immediate: true,
+      onNeedReload: reload,
       onNeedRefresh() {
         setNeedRefresh(true);
       },
+      onRegisteredSW(_url, registration) {
+        if (active && registration) {
+          stopObserving = observeUpdate(registration, navigator.serviceWorker, showUpdate, reload);
+        }
+      },
     });
     setUpdateSW(() => update);
-  }, []);
+    return () => {
+      active = false;
+      stopObserving?.();
+    };
+  }, [showUpdate]);
 
   return (
     <App
@@ -43,5 +63,7 @@ const silentOAuthFrame =
   });
 const container = document.getElementById('app');
 if (container && !silentOAuthFrame) {
-  render(<Root />, container);
+  const updateDialog = createUpdateDialog(container);
+  import.meta.hot?.dispose(updateDialog.dispose);
+  render(<Root showUpdate={updateDialog.show} />, container);
 }

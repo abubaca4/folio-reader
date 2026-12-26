@@ -1,10 +1,12 @@
 import type { TranslationKey } from './en';
 import { bookOpenErrorRu } from './bookOpenErrorMessages';
 import { readerRefreshRu } from './readerRefresh';
+import { updateProgressRu } from './updateProgress';
 
 export const ru: Record<TranslationKey, string> = {
   'app.name': 'Folio Reader',
   'app.tagline': 'Автономная читалка электронных книг',
+  ...updateProgressRu,
   'nav.library': 'Библиотека',
   'nav.reader': 'Чтение',
   'nav.settings': 'Настройки',
@@ -541,8 +543,6 @@ export const ru: Record<TranslationKey, string> = {
   'font.systemSans': 'Системный без засечек',
   'font.palatino': 'Palatino с засечками',
   'font.monospace': 'Courier моноширинный',
-  'pwa.updateAvailable': 'Доступно обновление — перезагрузите страницу',
-  'pwa.reload': 'Обновить',
   'cloudError.INSUFFICIENT_SPACE':
     'В вашем {provider} закончилось место. Освободите место в {provider}, чтобы продолжить синхронизацию.',
   'cloudError.AUTH_EXPIRED': 'Сессия {provider} истекла. Подключитесь заново в настройках облака.',

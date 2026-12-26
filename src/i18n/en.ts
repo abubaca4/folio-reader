@@ -1,9 +1,11 @@
 import { bookOpenErrorEn } from './bookOpenErrorMessages';
 import { readerRefreshEn } from './readerRefresh';
+import { updateProgressEn } from './updateProgress';
 
 export const en = {
   'app.name': 'Folio Reader',
   'app.tagline': 'Offline-first e-book reader',
+  ...updateProgressEn,
   'nav.library': 'Library',
   'nav.reader': 'Reader',
   'nav.settings': 'Settings',
@@ -533,8 +535,6 @@ export const en = {
   'font.systemSans': 'System Sans',
   'font.palatino': 'Palatino Serif',
   'font.monospace': 'Courier Monospace',
-  'pwa.updateAvailable': 'Update available — reload to apply',
-  'pwa.reload': 'Reload',
   'cloudError.INSUFFICIENT_SPACE':
     'Your {provider} storage is full. Free up space in {provider} to continue syncing.',
   'cloudError.AUTH_EXPIRED': '{provider} session expired. Please reconnect in Cloud Connections.',

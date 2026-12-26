@@ -168,7 +168,7 @@ export function useTouchLongPressSelection(
         timerRef.current = null;
         if (!touchPointRef.current.active) return;
         const targetEl = containerRef.current;
-        if (!targetEl) return;
+        if (!targetEl || targetEl.closest('[inert]')) return;
 
         longPressJustSelectedAtRef.current = Date.now();
         suppressTapUntilRef.current = Date.now() + 500;

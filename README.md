@@ -200,6 +200,13 @@ share the precache. Unchanged files are reused. All four must finish before
 activation and automatic reload. Only the full manifest controls cleanup and
 routing. Keep the worker URL at `sw.js` relative to the deployment directory.
 
+Controlled tabs show installation progress for replacement workers and pause
+input until automatic reload. The file count includes both newly cached and
+reused shell files. A failed installation or 30 seconds without progress
+or a worker state change returns control to the current shell. On the first
+rollout of this feature, tabs still running the previous shell get the dialog
+on their next update after reloading into the new shell.
+
 The [Pages workflow](.github/workflows/deploy-pages.yml) runs the development
 checks on pull requests to `main` and `master`. It also publishes `dist/` on
 manual runs and on matching pushes to those branches, including changes to
