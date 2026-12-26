@@ -2,6 +2,10 @@
 
 ## Document navigation
 
+- Recent dates and order follow explicit opens, including opens synced from
+  other devices. Older synced entries use their original history timestamp.
+  Progress saves, automatic startup resume, page reloads and reader refreshes
+  keep the last open date.
 - In paginated mode, change the target revision for a new navigation request.
   Recreating the target object with the same revision must not reset a page turn.
   The translator returned by `useI18n` reads the current locale without changing

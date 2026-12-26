@@ -17,9 +17,13 @@ import {
   listBookStates,
 } from '@/storage';
 import * as replacement from '@/storage/replacement/commit';
-import { cacheCloudFolderBook, openOrCacheCloudBook } from '../cloudBookLoader';
+import {
+  cacheCloudFolderBook,
+  handleUploadedCloudBookFile,
+  openOrCacheCloudBook,
+} from '../cloudBookLoader';
 import { computeSampledContentHash } from '../bookIdentity';
-import type { CloudSyncEngine } from '../syncEngine';
+import { CloudSyncEngine } from '../syncEngine';
 import { createMemoryFileStore, remoteFixture, valid } from './cloudFixture';
 
 async function makeArchive(names = ['one.fb2', 'two.fb2']) {
@@ -43,6 +47,77 @@ describe('cloud cache downloads', () => {
     vi.restoreAllMocks();
     await clearFolioDBDataForTests();
     resetFolioDBForTests();
+  });
+
+  it.each(['start-empty', 'use-cloud'] as const)(
+    'keeps reading history attached to a cache-only book after switching with %s',
+    async (strategy) => {
+      const read = remoteFixture();
+      const unread = remoteFixture('Unread.fb2');
+      const target = {
+        ...unread.provider,
+        sourceId: 'webdav:other',
+        readSyncFile: async () => null,
+        writeSyncFile: vi.fn(),
+        deleteSyncFile: vi.fn(),
+      };
+      const engine = new CloudSyncEngine({ getSyncProvider: () => target });
+      await putPersistedProgressIndex([
+        {
+          bookId: 'read',
+          contentHash: '',
+          pathSuffix: 'Books/Novel.fb2',
+          fileName: 'Novel.fb2',
+          sourceUri: 'reader@webdav:/Books/Novel.fb2',
+          p: 40,
+          t: 200,
+          stateUpdatedAt: 200,
+          lastOpenedAt: 100,
+        },
+      ]);
+      await openOrCacheCloudBook(cacheOptions(read));
+      await openOrCacheCloudBook(cacheOptions(unread));
+      expect(await listBooks()).toMatchObject([
+        { cachedWithoutReading: true, lastOpenedAt: 0 },
+        { cachedWithoutReading: true, lastOpenedAt: 0 },
+      ]);
+
+      expect(await engine.switchSyncBackend(target, strategy)).toMatchObject({ outcome: 'synced' });
+      expect(await getPersistedProgressIndex()).toMatchObject([
+        { bookId: 'read', lastOpenedAt: 100, p: 40, stateUpdatedAt: 200 },
+      ]);
+    }
+  );
+
+  it('keeps the original open date when an upload replaces a cloud-only edition', async () => {
+    const remote = remoteFixture();
+    const file = remote.replace(valid.replace('Readable paragraph', 'New edition'));
+    const history = {
+      bookId: 'read',
+      contentHash: '',
+      pathSuffix: 'Books/Novel.fb2',
+      fileName: 'Novel.fb2',
+      sourceId: remote.provider.sourceId,
+      sourceUri: 'reader@webdav:/Books/Novel.fb2',
+      p: 40,
+      t: 200,
+      stateUpdatedAt: 200,
+      lastOpenedAt: 100,
+    };
+    await putPersistedProgressIndex([history]);
+    expect(
+      await handleUploadedCloudBookFile({
+        file,
+        entry: remote.entry(),
+        sourceProvider: remote.provider,
+        progressIndex: [history],
+      })
+    ).toMatchObject({ updatedHistoryOrCache: true });
+
+    expect(await listBooks()).toMatchObject([{ syncBookId: 'read', lastOpenedAt: 100 }]);
+    const [updated] = await getPersistedProgressIndex();
+    expect(updated).toMatchObject({ bookId: 'read', lastOpenedAt: 100 });
+    expect(updated?.t).toBeGreaterThan(history.t);
   });
 
   it.each(['single', 'folder'])(

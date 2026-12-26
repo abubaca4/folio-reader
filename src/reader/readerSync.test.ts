@@ -1,19 +1,23 @@
 import 'fake-indexeddb/auto';
 import { h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
+import { App } from '@/App';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { BookParseError } from '@/parsers/import/bookParseError';
 import * as parserClient from '@/parsers/refresh/translateTextState';
 import { parserVersion } from '@/parsers/core/parserVersion';
 import {
   getBookState,
+  getBookMetadata,
   getFolioDB,
+  getPersistedProgressIndex,
   loadReaderSettings,
   putBookMetadata,
   putBookState,
   putChaptersBatch,
   saveReaderSettings,
 } from '@/storage';
+import { CacheManager } from '@/storage/cacheManager';
 import { configureCloudSyncEngine, resetCloudSyncEngineForTests } from '@/sync';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import * as chapterLoader from './chapterLoader';
@@ -30,6 +34,105 @@ function mountReader(book: BookMetadata, host: HTMLElement) {
     host
   );
 }
+
+it('records an explicit open and keeps its date through resume, repair and page reload', async () => {
+  const book: BookMetadata = {
+    pathHash: 'recent-open-session',
+    relativePath: 'local/resume.fb2',
+    fileName: 'resume.fb2',
+    format: 'fb2',
+    parserVersion: parserVersion('fb2'),
+    title: 'Resume',
+    authors: [],
+    genres: [],
+    isPinned: false,
+    addedAt: 1,
+    lastOpenedAt: 10,
+    chapterCount: 1,
+    chapterWeights: [100],
+    chapterIds: ['chapter'],
+    totalChars: 100,
+    fileSize: 1024,
+    toc: [],
+  };
+  await putBookMetadata(book);
+  await putChaptersBatch([
+    {
+      pathHash: book.pathHash,
+      chapterIndex: 0,
+      chapterId: 'chapter',
+      title: 'Chapter',
+      html: '<p data-block="0">Resume chapter text</p>',
+      charCount: 100,
+      cumulativeCharOffset: 0,
+      blockCount: 1,
+    },
+  ]);
+  const originalUrl = window.location.href;
+  const touch = vi.spyOn(CacheManager.prototype, 'touchBookOpened');
+  const loadChapter = vi.spyOn(chapterLoader, 'loadBookChapter');
+  const host = document.body.appendChild(document.createElement('div'));
+  let releaseChapter!: () => void;
+  try {
+    window.history.replaceState(null, '', '/folio/');
+    render(h(App, { needRefresh: false }), host);
+    await vi.waitFor(() =>
+      expect(host.querySelector('.reader-prose')?.textContent).toContain('Resume chapter text')
+    );
+    expect(touch).not.toHaveBeenCalled();
+
+    window.location.hash = '#/library';
+    const row = await vi.waitFor(() => {
+      const item = host.querySelector<HTMLElement>('[data-testid="book-row-recent-open-session"]');
+      expect(item).not.toBeNull();
+      return item!;
+    });
+    const pendingChapter = new Promise<void>((resolve) => {
+      releaseChapter = resolve;
+    });
+    loadChapter.mockImplementationOnce(async () => {
+      await pendingChapter;
+      return undefined;
+    });
+    row.click();
+    const explicitOpen = await vi.waitFor(async () => {
+      const current = await getBookMetadata(book.pathHash);
+      expect(current?.lastOpenedAt).toBeGreaterThan(book.lastOpenedAt);
+      expect(await getPersistedProgressIndex()).toContainEqual(
+        expect.objectContaining({
+          bookId: current?.syncBookId,
+          lastOpenedAt: current?.lastOpenedAt,
+        })
+      );
+      return current!.lastOpenedAt;
+    });
+    releaseChapter();
+    await vi.waitFor(() => {
+      expect(loadChapter).toHaveBeenCalledTimes(3);
+      expect(host.querySelector('.reader-prose')?.textContent).toContain('Resume chapter text');
+    });
+    expect(touch).toHaveBeenCalledOnce();
+    expect((await getBookMetadata(book.pathHash))?.lastOpenedAt).toBe(explicitOpen);
+
+    render(null, host);
+    vi.spyOn(window.performance, 'getEntriesByType').mockReturnValue([
+      { type: 'reload' } as PerformanceNavigationTiming,
+    ]);
+    render(h(App, { needRefresh: false }), host);
+    await vi.waitFor(() =>
+      expect(host.querySelector('.reader-prose')?.textContent).toContain('Resume chapter text')
+    );
+    expect(touch).toHaveBeenCalledOnce();
+    expect((await getBookMetadata(book.pathHash))?.lastOpenedAt).toBe(explicitOpen);
+  } finally {
+    releaseChapter?.();
+    render(null, host);
+    host.remove();
+    window.history.replaceState(null, '', originalUrl);
+    resetCloudSyncEngineForTests();
+    vi.restoreAllMocks();
+  }
+});
 
 it('continues reading a cached chapter when the updated edition fails to parse', async () => {
   const book: BookMetadata = {

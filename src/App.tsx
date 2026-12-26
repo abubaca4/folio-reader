@@ -22,9 +22,11 @@ import { importArchiveEntryFromOpfs } from './parsers/import/client';
 import type { ZipBookEntry } from './parsers';
 import {
   type AppRoute,
-  formatHashRoute,
+  getInitialAppRoute,
   navigateTo,
   parseHashRoute,
+  replaceStartupReaderUrl,
+  resolveHashChangeRoute,
   resolveStartupRoute,
   setScrollRestorationForRoute,
 } from './router/hashRouter';
@@ -112,9 +114,7 @@ export interface AppProps {
 export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppProps) {
   const { t, preference, setPreference } = useI18n();
   const [settings, updateSettings] = useReaderSettings();
-  const [route, setRoute] = useState<AppRoute>(() =>
-    typeof window !== 'undefined' ? parseHashRoute(window.location.hash) : { name: 'library' }
-  );
+  const [route, setRoute] = useState(getInitialAppRoute);
   const [isReaderFullscreen, setIsReaderFullscreen] = useState(false);
   const [isMobileCollapsible, setIsMobileCollapsible] = useState(false);
   const [isDocumentScroll, setIsDocumentScroll] = useState(false);
@@ -442,16 +442,10 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
       });
       if (!active) return;
       if (window.location.hash.replace(/^#\/?/, '').trim()) return;
-      setRoute(startupRoute);
+      setRoute({ ...startupRoute, automaticResume: true });
       if (startupRoute.name === 'reader') {
         setIsReaderFullscreen(false);
-        const targetHash = formatHashRoute(startupRoute);
-        try {
-          window.history.replaceState?.(null, '', targetHash);
-        } catch {
-          window.location.hash = targetHash;
-        }
-        if (window.location.hash === targetHash) setScrollRestorationForRoute(startupRoute);
+        replaceStartupReaderUrl(startupRoute);
       }
     })();
 
@@ -482,7 +476,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
     const onHashChange = () => {
       const nextRoute = parseHashRoute(window.location.hash);
       setScrollRestorationForRoute(nextRoute);
-      setRoute(nextRoute);
+      setRoute((current) => resolveHashChangeRoute(current, nextRoute));
       if (nextRoute.name !== 'reader') {
         handleFullscreenChange(false);
       }
@@ -663,6 +657,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
         {route.name === 'reader' && (
           <LazyReaderView
             pathHash={route.pathHash}
+            automaticResume={route.automaticResume}
             themeMode={settings.themeMode}
             onCycleTheme={() =>
               updateSettings((prev) => ({

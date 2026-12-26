@@ -28,17 +28,23 @@ export interface ProgressIndexEntry {
   author?: string;
   /** Reading progress percent (0.00 - 100.00) */
   p: number;
-  /** Last read UTC timestamp (ms) */
+  /** Latest history activity UTC timestamp (ms), retained for legacy clients. */
   t: number;
+  /** Latest user open UTC timestamp (ms). Older history entries fall back to t. */
+  lastOpenedAt?: number;
   /** Composite reading position anchor */
   anchor?: ReadingAnchor;
   /** Bookmarks saved by the user */
   bookmarks?: BookmarkItem[];
   bookmarkTombstones?: Record<string, number>;
-  /** State timestamp, independent of the last-opened history timestamp `t`. */
+  /** Reading-state timestamp, independent of the last user open. */
   stateUpdatedAt?: number;
   /** Per-book typographic / layout overrides */
   perBookOverrides?: Record<string, unknown>;
+}
+
+export function getProgressLastOpenedAt(entry: ProgressIndexEntry): number {
+  return entry.lastOpenedAt ?? entry.t;
 }
 
 export interface BookIdentityQuery {
@@ -107,10 +113,7 @@ export function findProgressTextEncoding(
   return best;
 }
 
-export function mergeProgressTextEncoding(
-  preferred: ProgressIndexEntry,
-  other: ProgressIndexEntry
-) {
+export function mergeProgressMetadata(preferred: ProgressIndexEntry, other: ProgressIndexEntry) {
   const identity = preferred.contentHash ? preferred : other;
   const textEncodingFingerprint =
     identity.textEncodingFingerprint ??
@@ -121,6 +124,7 @@ export function mergeProgressTextEncoding(
     textEncodingFingerprint
   );
   return {
+    lastOpenedAt: Math.max(getProgressLastOpenedAt(preferred), getProgressLastOpenedAt(other)),
     textEncoding: choice?.textEncoding,
     textEncodingUpdatedAt: choice?.textEncodingUpdatedAt,
     textEncodingFingerprint,

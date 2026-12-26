@@ -11,6 +11,39 @@ No active implementation cards. Word 6/95 support remains separate.
 
 ## Completed Work
 
+### Recent open dates (0.60.7)
+
+Goal: Only user opens should advance Recent when refreshing an existing book.
+Sequential cards, no parallel edits.
+
+- R1 done, no prerequisites. Trace and fix replacement and technical
+  opens in src (storage, sync, import, reader and library as needed), tests
+  and owning docs. Verify unchanged Recent date and ordering including
+  synced progress, preserved position migration and fresh explicit opens.
+- R2 done, requires R1. Verify independent diff review, quality, types,
+  watchdog tests, build and budget, UI matrix if affected. Patch version
+  in package.json and package-lock.json and commit verified changes.
+
+Both reviews complete. R1 pending → active. Verify newer progress and
+metadata independently of cached and cloud-only dates/order, legacy fallback,
+cache-only exclusion, mounted refresh, failed replacement and retry, and
+successful user open. R2 bumps both versions before final verification.
+R1 active → pending → active. Firefox reproduced the wrong date on 0.60.6.
+52 replacement tests passed. Diff review found reload of a resumed URL
+counted as an open and backend switching dropped previously synced history
+for cache-only copies. R1 active → done after both fixes, 106 targeted
+sync/storage tests, 68 UI/router tests and 7 focused reruns including reload.
+R2 pending → active → pending after a mobile scroll assertion failed under
+concurrent build load. R2 pending → active → done. Standalone watchdog
+passed all 757 tests. Re-review cleared both fixes. Deliberate in-app Back
+to the reader counts as user navigation. Offline Firefox EN/RU 390×844
+and 1280×800 at /folio/ preserved the original date and 42% progress,
+including resume and reload, then advanced on explicit open. No console
+or asset errors or leftover test browsers. Quality, lint, formatting,
+types, build, analysis and budget passed. Baseline tightened. Separate
+follow-up: npm audit reports five high findings in the existing domutils
+development dependency chain. No dependency changes in this fix.
+
 ### Mobile Recent source line (0.60.6)
 
 M2 pending → active → done. Both plan reviews and independent code review

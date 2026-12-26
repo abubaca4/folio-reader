@@ -714,7 +714,7 @@ describe('CloudSyncEngine', () => {
     const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
     expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
     expect(await engine.readRemoteProgressIndexBundle(provider)).toMatchObject({
-      entries: [{ p: 40, t: 600, stateUpdatedAt: 200 }],
+      entries: [{ p: 40, t: 600, stateUpdatedAt: 200, lastOpenedAt: 600 }],
       tombstones: {},
     });
     expect(await getBookState(book.pathHash)).toMatchObject({ percent: 40 });
@@ -727,7 +727,7 @@ describe('CloudSyncEngine', () => {
     provider.files.set(PROGRESS_INDEX_PATH, gzipSync(JSON.stringify([{ ...local, t: 20, p: 30 }])));
     const engine = new CloudSyncEngine({ getSyncProvider: () => provider, compute: nodeCompute });
     expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
-    expect(await getPersistedProgressIndex()).toMatchObject([{ p: 30 }]);
+    expect(await getPersistedProgressIndex()).toMatchObject([{ p: 30, lastOpenedAt: 20 }]);
   });
 
   it('syncs an explicit TXT encoding independently of the winning reading position', async () => {
@@ -765,7 +765,7 @@ describe('CloudSyncEngine', () => {
 
     expect((await engine.flushIfDirty()).outcome).toBe('synced');
     const entries = await engine.readRemoteProgressIndex(provider);
-    expect(entries).toMatchObject([{ p: 60, stateUpdatedAt: 400 }]);
+    expect(entries).toMatchObject([{ p: 60, stateUpdatedAt: 400, lastOpenedAt: 100 }]);
     expect(findProgressTextEncoding(entries, book.contentHash)).toEqual({
       textEncoding: 'windows-1251',
       textEncodingUpdatedAt: 300,

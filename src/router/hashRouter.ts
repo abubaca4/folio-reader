@@ -3,6 +3,25 @@ export type AppRoute =
   | { name: 'reader'; pathHash?: string }
   | { name: 'settings' };
 
+export type AppViewRoute = AppRoute & { automaticResume?: boolean };
+
+export function getInitialAppRoute(): AppViewRoute {
+  if (typeof window === 'undefined') return { name: 'library' };
+  const route = parseHashRoute(window.location.hash);
+  if (route.name !== 'reader') return route;
+  const navigation = window.performance?.getEntriesByType?.('navigation')[0] as
+    | PerformanceNavigationTiming
+    | undefined;
+  const automaticResume = navigation?.type === 'reload' || navigation?.type === 'back_forward';
+  return { ...route, automaticResume };
+}
+
+export function resolveHashChangeRoute(current: AppViewRoute, next: AppRoute): AppViewRoute {
+  return current.name === 'reader' && next.name === 'reader' && current.pathHash === next.pathHash
+    ? current
+    : next;
+}
+
 export function parseCloudHashRoute(hash: string): { sourceId: string; path: string } | null {
   const cleaned = hash.replace(/^#\/?/, '').trim();
   if (!cleaned.startsWith('cloud/')) {
@@ -109,6 +128,16 @@ export function navigateTo(route: AppRoute): void {
     window.location.hash = target;
     if (window.location.hash === target) setScrollRestorationForRoute(route);
   }
+}
+
+export function replaceStartupReaderUrl(route: Extract<AppRoute, { name: 'reader' }>): void {
+  const targetHash = formatHashRoute(route);
+  try {
+    window.history.replaceState?.(null, '', targetHash);
+  } catch {
+    window.location.hash = targetHash;
+  }
+  if (window.location.hash === targetHash) setScrollRestorationForRoute(route);
 }
 
 export async function resolveStartupRoute(

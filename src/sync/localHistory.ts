@@ -12,7 +12,7 @@ import type { BookMetadata, BookStateRecord, ReadingAnchor } from '@/types/book'
 import {
   computeSampledContentHash,
   matchBookIdentity,
-  mergeProgressTextEncoding,
+  mergeProgressMetadata,
   normalizeFileName,
   normalizePathSuffix,
   type ProgressIndexEntry,
@@ -220,6 +220,7 @@ export function buildLocalProgressIndexEntry(
     author: meta.authors[0] || undefined,
     p: Math.round((state?.percent ?? 0) * 100) / 100,
     t: Math.max(meta.lastOpenedAt || 0, state?.updatedAt || 0, meta.addedAt || 0),
+    lastOpenedAt: meta.lastOpenedAt,
     anchor: state?.anchor,
     stateUpdatedAt: state?.updatedAt ?? 0,
     bookmarks: state?.bookmarks,
@@ -348,13 +349,13 @@ export async function upsertLocalProgressIndexForBook(
     Object.assign(
       nextEntry,
       mergeBookmarks(prevEntry, nextEntry),
-      mergeProgressTextEncoding(nextEntry, prevEntry)
+      mergeProgressMetadata(nextEntry, prevEntry)
     );
   if (loserEntry)
     Object.assign(
       nextEntry,
       mergeBookmarks(loserEntry, nextEntry),
-      mergeProgressTextEncoding(nextEntry, loserEntry)
+      mergeProgressMetadata(nextEntry, loserEntry)
     );
   const filtered = existingList.filter(
     (e) => e.bookId !== bookId && e.bookId !== loserEntry?.bookId

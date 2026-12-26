@@ -54,8 +54,9 @@ import type { SyncedReaderSettings } from '@/types/reader';
 import { type AssetSyncResult, syncCustomAssetsWithProvider } from './assetSync';
 import {
   computeSampledContentHash,
+  getProgressLastOpenedAt,
   matchBookIdentity,
-  mergeProgressTextEncoding,
+  mergeProgressMetadata,
   type ProgressIndexEntry,
 } from './bookIdentity';
 import { mergeBookmarks, resolveStateConflict } from './conflictResolution';
@@ -198,6 +199,33 @@ function entryToBookStateRecord(pathHash: string, entry: ProgressIndexEntry): Bo
   };
 }
 
+function retainCachedHistory(
+  meta: BookMetadata,
+  state: BookStateRecord | undefined,
+  bookId: string,
+  contentHash: string,
+  previous: ProgressIndexEntry | undefined
+) {
+  const openedInHistory = previous && getProgressLastOpenedAt(previous) > 0;
+  if ((meta.cachedWithoutReading || (!state && !meta.lastOpenedAt)) && !openedInHistory) return;
+  const entry = buildLocalProgressIndexEntry(
+    meta,
+    state ??
+      (previous
+        ? entryToBookStateRecord(meta.pathHash, previous)
+        : {
+            pathHash: meta.pathHash,
+            updatedAt: meta.lastOpenedAt,
+            percent: 0,
+            syncBookId: bookId,
+          }),
+    bookId,
+    contentHash || previous?.contentHash || ''
+  );
+  if (previous) Object.assign(entry, mergeProgressMetadata(entry, previous));
+  return entry;
+}
+
 function parseProgressIndexPayload(
   parsed:
     | ProgressIndexEntry[]
@@ -327,7 +355,7 @@ function mergeProgressEntry(
     stateUpdatedAt: winner.stateUpdatedAt ?? winner.t,
     anchor: winner.anchor,
     ...mergeBookmarks(base, incoming),
-    ...mergeProgressTextEncoding(winner, loser),
+    ...mergeProgressMetadata(winner, loser),
     perBookOverrides: winner.perBookOverrides ?? loser.perBookOverrides,
   };
 }
@@ -738,7 +766,7 @@ export class CloudSyncEngine {
                 ? {
                     ...entry,
                     ...mergeBookmarks(ack, entry),
-                    ...mergeProgressTextEncoding(entry, ack),
+                    ...mergeProgressMetadata(entry, ack),
                   }
                 : entry
           );
@@ -795,7 +823,7 @@ export class CloudSyncEngine {
       if (state) placeholders.delete(bookId);
       else if (!existing || (existing.stateUpdatedAt === 0 && !existing.p && !existing.anchor))
         placeholders.add(bookId);
-      const built = this.buildProgressIndexEntry(
+      const built = buildLocalProgressIndexEntry(
         updatedMeta,
         state ?? (existing && entryToBookStateRecord(book.pathHash, existing)),
         bookId,
@@ -837,7 +865,7 @@ export class CloudSyncEngine {
                 ...other,
                 t: Math.max(entry.t, other.t),
                 stateUpdatedAt: other.stateUpdatedAt ?? other.t,
-                ...mergeProgressTextEncoding(other, entry),
+                ...mergeProgressMetadata(other, entry),
               }
             : mergeProgressEntry(entry, other, ancestors.get(id) ?? sessionBases.get(id));
         }
@@ -1003,15 +1031,6 @@ export class CloudSyncEngine {
       }
     }
     return [];
-  }
-
-  private buildProgressIndexEntry(
-    meta: BookMetadata,
-    state: BookStateRecord | undefined,
-    bookId: string,
-    contentHash: string
-  ): ProgressIndexEntry {
-    return buildLocalProgressIndexEntry(meta, state, bookId, contentHash);
   }
 
   private async syncSettingsWithProvider(
@@ -1438,25 +1457,14 @@ export class CloudSyncEngine {
         for (const meta of localBooks) {
           const st = stateByHash.get(meta.pathHash);
           const { bookId, contentHash, updatedMeta } = await this.resolveBookSyncIdentity(meta, []);
-          const prevEntry = prevByBookId.get(bookId);
-          const localEntry = this.buildProgressIndexEntry(
+          const entry = retainCachedHistory(
             updatedMeta,
-            st ?? {
-              pathHash: updatedMeta.pathHash,
-              updatedAt: prevEntry?.stateUpdatedAt ?? prevEntry?.t ?? updatedMeta.lastOpenedAt ?? 0,
-              percent: prevEntry?.p ?? 0,
-              anchor: prevEntry?.anchor,
-              bookmarks: prevEntry?.bookmarks,
-              bookmarkTombstones: prevEntry?.bookmarkTombstones,
-              syncBookId: bookId,
-              perBookOverrides: prevEntry?.perBookOverrides,
-            },
+            st,
             bookId,
-            contentHash || prevEntry?.contentHash || ''
+            contentHash,
+            prevByBookId.get(bookId)
           );
-          if (prevEntry)
-            Object.assign(localEntry, mergeProgressTextEncoding(localEntry, prevEntry));
-          cachedOnlyEntries.push(localEntry);
+          if (entry) cachedOnlyEntries.push(entry);
         }
 
         await this.commitHistory(
@@ -1531,21 +1539,12 @@ export class CloudSyncEngine {
             remoteBundle.entries
           );
           const existingRemote = nextMap.get(bookId);
-          const prevEntry = prevByBookId.get(bookId);
-          const localEntry = this.buildProgressIndexEntry(
+          const localEntry = retainCachedHistory(
             updatedMeta,
-            st ?? {
-              pathHash: updatedMeta.pathHash,
-              updatedAt: prevEntry?.stateUpdatedAt ?? prevEntry?.t ?? updatedMeta.lastOpenedAt ?? 0,
-              percent: prevEntry?.p ?? 0,
-              anchor: prevEntry?.anchor,
-              bookmarks: prevEntry?.bookmarks,
-              bookmarkTombstones: prevEntry?.bookmarkTombstones,
-              syncBookId: bookId,
-              perBookOverrides: prevEntry?.perBookOverrides,
-            },
+            st,
             bookId,
-            contentHash || prevEntry?.contentHash || ''
+            contentHash,
+            prevByBookId.get(bookId)
           );
           if (existingRemote) {
             const adopted = entryToBookStateRecord(updatedMeta.pathHash, existingRemote);
@@ -1560,10 +1559,7 @@ export class CloudSyncEngine {
               this.recordSessionBaseUpdatedAt(meta.pathHash, adopted.updatedAt);
               this.emitRemoteStateAdopted(adopted, st);
             }
-          } else if (
-            remoteBundle.tombstones[bookId] === undefined ||
-            localEntry.t > remoteBundle.tombstones[bookId]!
-          ) {
+          } else if (localEntry && localEntry.t > (remoteBundle.tombstones[bookId] ?? -Infinity)) {
             nextMap.set(bookId, localEntry);
           }
         }
@@ -1751,7 +1747,7 @@ export class CloudSyncEngine {
           if (localTs <= tombAt) continue;
           delete nextTombstones[bookId];
         }
-        const localEntry = this.buildProgressIndexEntry(
+        const localEntry = buildLocalProgressIndexEntry(
           updatedMeta,
           effectiveState,
           bookId,
@@ -1764,7 +1760,7 @@ export class CloudSyncEngine {
                 ...existing,
                 t: Math.max(existing.t, localTs),
                 stateUpdatedAt: existing.stateUpdatedAt ?? existing.t,
-                ...mergeProgressTextEncoding(existing, localEntry),
+                ...mergeProgressMetadata(existing, localEntry),
               }
             : existing
               ? mergeProgressEntry(localEntry, existing)

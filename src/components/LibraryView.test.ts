@@ -374,16 +374,16 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     ]);
     expect(headings()).toEqual(['Pinned', 'Other books']);
 
-    // Refresh after reads in both groups. Each moves inside its own section.
+    // Progress saves preserve open order within each section.
     await putBookState({ pathHash: 'ordinary-0', updatedAt: 200, percent: 5 });
     await putBookState({ pathHash: 'pin-older', updatedAt: 300, percent: 8 });
     render(null, host);
     await renderLibrary();
     expect(rows().slice(0, 4)).toEqual([
-      'book-row-pin-older',
       'book-row-pin-newer',
-      'book-row-ordinary-0',
+      'book-row-pin-older',
       'book-row-ordinary-40',
+      'book-row-ordinary-39',
     ]);
 
     for (const hash of ['pin-older', 'pin-newer']) {
@@ -400,9 +400,9 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     }
     expect(headings()).toEqual([]);
     expect(rows().slice(0, 3)).toEqual([
-      'book-row-pin-older',
-      'book-row-ordinary-0',
       'book-row-ordinary-40',
+      'book-row-ordinary-39',
+      'book-row-ordinary-38',
     ]);
   });
 

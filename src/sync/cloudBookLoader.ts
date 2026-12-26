@@ -24,6 +24,7 @@ import {
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
 import {
   computeSampledContentHash,
+  getProgressLastOpenedAt,
   matchBookIdentity,
   matchRemoteEntryProgress,
   type ProgressIndexEntry,
@@ -430,7 +431,6 @@ export async function handleUploadedCloudBookFile(params: {
 
   if (matchedProgress) {
     const { localRelPath, expectedPathHash: expectedHash } = location;
-    const nowMs = Date.now();
     const syntheticExisting: BookMetadata = {
       pathHash: expectedHash,
       opfsKey: `raw_${expectedHash}_${entry.name}`,
@@ -445,8 +445,8 @@ export async function handleUploadedCloudBookFile(params: {
       totalChars: Math.max(1000, matchedProgress.entry.fileSize ?? file.size),
       fileSize: matchedProgress.entry.fileSize ?? file.size,
       isPinned: false,
-      lastOpenedAt: matchedProgress.entry.t || nowMs,
-      addedAt: nowMs,
+      lastOpenedAt: getProgressLastOpenedAt(matchedProgress.entry),
+      addedAt: Date.now(),
       sourceId: sourceProvider.sourceId,
       sourceUri,
       syncBookId: matchedProgress.entry.bookId,

@@ -3,6 +3,23 @@ import type { BookMetadata, ChapterRecord } from '@/types/book';
 
 export const VIRTUAL_CHARS_PER_PAGE = 1024;
 
+export function hasChapterToc(
+  book: BookMetadata | null,
+  fixedPages: boolean,
+  noSections: boolean
+): boolean {
+  if (!book) return false;
+  if (fixedPages) return book.toc.length > 0;
+  const firstItem = book.toc[0];
+  return (
+    !noSections &&
+    (book.chapterCount > 1 ||
+      book.toc.length > 1 ||
+      !!firstItem?.children.length ||
+      (book.format !== 'fb2' && !!firstItem?.anchorId))
+  );
+}
+
 export interface BookChapterMetrics {
   fixedPages?: boolean;
   chapterCount: number;

@@ -5,6 +5,7 @@ import { ensureLatestParserVersion } from '@/parsers/refresh/cachedBook';
 import { getCloudSyncEngine } from '@/sync/currentEngine';
 import type { BookMetadata } from '@/types/book';
 import { hasEagerChapters } from '../chapterLoader';
+import { useBookOpenRecorder } from './useBookOpenRecorder';
 
 async function settledBeforeTimeout(work: Promise<unknown> | undefined) {
   if (!work) return true;
@@ -21,11 +22,16 @@ async function settledBeforeTimeout(work: Promise<unknown> | undefined) {
   }
 }
 
-export function useReaderRefresh(showToast: (message: string) => void) {
+export function useReaderRefresh(
+  showToast: (message: string) => void,
+  pathHash: string | undefined,
+  automaticResume?: boolean
+) {
   const { t } = useI18n();
   const [revision, setRevision] = useState(0);
   const attempted = useRef(false);
   const requested = useRef<{ book: BookMetadata; chapter: number }>();
+  const recordBookOpen = useBookOpenRecorder(pathHash, automaticResume);
 
   const repairChapter = useCallback((book: BookMetadata, chapter: number) => {
     if (!hasEagerChapters(book) || attempted.current || chapter < 0 || chapter >= book.chapterCount)
@@ -66,5 +72,5 @@ export function useReaderRefresh(showToast: (message: string) => void) {
     [showToast, t]
   );
 
-  return { revision, refreshForOpen, repairChapter, reloadBook: setRevision };
+  return { revision, refreshForOpen, repairChapter, reloadBook: setRevision, recordBookOpen };
 }

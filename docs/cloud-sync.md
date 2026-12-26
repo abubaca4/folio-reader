@@ -99,7 +99,10 @@ Missing entries alone never imply deletion.
    If both moved and content hashes do not conflict, prefer the greater
    percentage. Break remaining ties or edition conflicts by reading-state
    time (`stateUpdatedAt`, falling back to `t`). Adopt the winning anchor.
-   Merely opening a book updates recency without resetting progress.
+   Merge `lastOpenedAt` independently by latest user open and use it to order
+   Recent, falling back to `t` for legacy history. Opening a book preserves its
+   progress. Replacing an edition or refreshing its metadata and position
+   preserves its last-opened date.
 2. Merge bookmarks separately by stable ID and latest `createdAt`. Retain the
    latest deletion time for each ID in `bookmarkTombstones`. Suppress deleted
    IDs even when an offline device returns. Never reuse IDs.
@@ -119,7 +122,9 @@ account removes its baseline and falls back to local. [Probe a new backend](../s
 before switching. Abort on errors. Pull directly if local history is empty.
 For an empty destination offer local upload or starting with empty cloud
 history. If both have history, offer merge or explicit replacement in either
-direction. Allow cancellation before changing anything.
+direction. Allow cancellation before changing anything. When keeping cached
+books during a switch, preserve their existing reading history even if this
+device only downloaded the file.
 
 Persist locally before flushing on hide, page hide and reader close. Flush
 after uploads that recalculate progress and after debounced chapter changes

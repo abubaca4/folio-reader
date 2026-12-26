@@ -3,7 +3,14 @@ import { translateTextState } from '@/parsers/refresh/translateTextState';
 import { getBookChapters, getBookMetadata } from '@/storage/db';
 import { isSameCachedEdition } from '@/storage/replacement/commit';
 import { readCachedEdition } from '@/sync/replacement/openedEdition';
-import type { BookMetadata, BookStateRecord } from '@/types/book';
+import type { BookMetadata, BookStateRecord, ReadingAnchor } from '@/types/book';
+
+export function getAnchorSignature(
+  anchor?: Pick<ReadingAnchor, 'chapterIndex' | 'blockIndex' | 'charOffset'>
+): string | null {
+  if (!anchor) return null;
+  return `${anchor.chapterIndex}:${anchor.blockIndex}:${anchor.charOffset}`;
+}
 
 export async function readReaderEdition(requested: BookMetadata, isActive: () => boolean) {
   while (isActive()) {

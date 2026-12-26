@@ -1,5 +1,5 @@
 import { offerCloudArchive, useArchiveChoice } from './archive/useArchiveChoice';
-import { bookAccept, formats, inferBookFormatFromFileName } from '@/parsers/core/formats';
+import { bookAccept, formats } from '@/parsers/core/formats';
 import { Fragment, type ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -15,6 +15,7 @@ import { lazyView } from '@/components/lazyView';
 import { BookContextMenu } from '@/components/library/BookContextMenu';
 import { BookCoverThumb } from '@/components/library/BookCoverThumb';
 import { CachedBooksView } from '@/components/library/CachedBooksView';
+import { getCloudRecentHistory, type UnifiedHistoryItem } from '@/components/library/recentHistory';
 import { type DevTestBookItem, LibrarySideDrawer } from '@/components/library/LibrarySideDrawer';
 import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
 import { useI18n } from '@/i18n';
@@ -49,6 +50,7 @@ import {
 } from '@/storage';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import { createHistoryAccountResolver, historyArchiveMember } from '@/sync/historySource';
+import { getProgressLastOpenedAt } from '@/sync/bookIdentity';
 import { isNewerBookEdition } from '@/sync/localHistory';
 import {
   DownloadInterruptedError,
@@ -78,17 +80,6 @@ const LazyCloudConnectionsModal = lazyView(() =>
   import('@/components/library/CloudConnectionsModal').then((m) => m.CloudConnectionsModal)
 );
 
-function inferFormatFromName(fileName: string, explicitFormat?: string): string {
-  const explicit = explicitFormat?.trim().toLowerCase();
-  if (explicit === 'djv') return 'djvu';
-  if (explicit) return explicit;
-  const known = inferBookFormatFromFileName(fileName);
-  if (known) return known;
-  const extMatch = /\.([a-z0-9]{1,8})$/i.exec(fileName);
-  if (extMatch?.[1]) return extMatch[1].toLowerCase();
-  return 'file';
-}
-
 function isSupportedReaderFormat(format: string): boolean {
   const lower = format.trim().toLowerCase();
   return Object.prototype.hasOwnProperty.call(formats, lower);
@@ -109,29 +100,6 @@ function rememberLibraryScroll(path: string | null) {
   libraryScrollPositions.set(path, window.scrollY);
   if (libraryScrollPositions.size > 32)
     libraryScrollPositions.delete(libraryScrollPositions.keys().next().value!);
-}
-
-interface UnifiedHistoryItem {
-  copies?: UnifiedHistoryItem[];
-  key: string;
-  title: string;
-  author?: string;
-  format: string;
-  fileSize?: number;
-  percent: number;
-  lastReadAt: number;
-  isCached: boolean;
-  isPinned: boolean;
-  localBook?: BookMetadata;
-  contentHash?: string;
-  syncedContentHash?: string;
-  bookId?: string;
-  sourceId?: string;
-  sourceUri?: string;
-  archiveInnerPath?: string;
-  relativePath?: string;
-  fileName: string;
-  providerType?: string;
 }
 
 function historyBookId(item: UnifiedHistoryItem): string | undefined {
@@ -623,7 +591,8 @@ export function LibraryView({
             )
           : null;
       const syncedEntry = matched?.entry;
-      if (book.cachedWithoutReading && !syncedEntry && !localState) continue;
+      const syncedOpenedAt = syncedEntry ? getProgressLastOpenedAt(syncedEntry) : 0;
+      if (book.cachedWithoutReading && !syncedOpenedAt) continue;
       if (syncedEntry) {
         matchedIndexEntries.add(syncedEntry);
       }
@@ -631,7 +600,7 @@ export function LibraryView({
       const localPct = localState?.percent ?? 0;
       const localUpdated = localState?.updatedAt ?? 0;
       const remotePct = syncedEntry?.p ?? 0;
-      const remoteUpdated = syncedEntry?.t ?? 0;
+      const remoteUpdated = syncedEntry?.stateUpdatedAt ?? syncedEntry?.t ?? 0;
       const useRemoteMeta = remoteUpdated > localUpdated;
 
       const parsedUri = book.sourceUri ? parseSourceUri(book.sourceUri) : null;
@@ -650,7 +619,7 @@ export function LibraryView({
         format: book.format,
         fileSize: book.fileSize,
         percent: Math.round((useRemoteMeta ? remotePct : localPct) * 10) / 10,
-        lastReadAt: Math.max(book.lastOpenedAt || 0, localUpdated, remoteUpdated),
+        lastReadAt: Math.max(book.lastOpenedAt || 0, syncedOpenedAt),
         isCached: true,
         isPinned: book.isPinned,
         localBook: book,
@@ -666,47 +635,7 @@ export function LibraryView({
       });
     }
 
-    // Merge cloud-only / uncached history entries directly from progress-index.json.gz
-    const cloudHistory: UnifiedHistoryItem[] = [];
-    for (const idx of idxList) {
-      if (matchedIndexEntries.has(idx)) continue;
-      const parsedUri = idx.sourceUri ? parseSourceUri(idx.sourceUri) : null;
-      const member = historyArchiveMember(idx);
-      const rawRelPath = parsedUri
-        ? stripLocalCloudCachePrefix(parsedUri.relativePath)
-        : idx.pathSuffix
-          ? stripLocalCloudCachePrefix(idx.pathSuffix)
-          : undefined;
-      const cleanRelPath =
-        member && rawRelPath ? `${rawRelPath.split('::')[0]}::${member}` : rawRelPath;
-      const displayFileName = (member ?? cleanRelPath)?.split('/').pop()?.trim() || idx.fileName;
-      cloudHistory.push({
-        key: `cloud:${idx.bookId}${member ? `::${member}` : ''}`,
-        title: idx.title || displayFileName,
-        author: idx.author,
-        format: inferFormatFromName(displayFileName, idx.format),
-        fileSize: idx.fileSize,
-        percent: Math.round(idx.p * 10) / 10,
-        lastReadAt: idx.t,
-        isCached: false,
-        isPinned: false,
-        contentHash: idx.contentHash || undefined,
-        syncedContentHash: idx.contentHash || undefined,
-        bookId: idx.bookId,
-        sourceId: idx.sourceId,
-        sourceUri: idx.sourceUri,
-        archiveInnerPath: member,
-        relativePath: cleanRelPath,
-        fileName: displayFileName,
-        providerType:
-          parsedUri?.providerType ??
-          (idx.sourceId ? idx.sourceId.split(':')[0] : undefined) ??
-          (idx.providerHashes && Object.keys(idx.providerHashes).length > 0
-            ? Object.keys(idx.providerHashes)[0]
-            : 'local'),
-      });
-    }
-
+    const cloudHistory = getCloudRecentHistory(idxList, matchedIndexEntries);
     const combined = [...merged, ...cloudHistory].sort((a, b) => b.lastReadAt - a.lastReadAt);
     // The same book opened from two sources (e.g. WebDAV + OneDrive), or cached
     // again after an edition/source-identity change, can leave two rows. Merge

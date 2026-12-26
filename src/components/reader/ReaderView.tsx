@@ -30,6 +30,7 @@ import {
   computeGlobalPercent,
   getVirtualPageNumber,
   globalPercentToLocation,
+  hasChapterToc,
   virtualPageToLocation,
 } from '@/reader/chapterMetrics';
 import {
@@ -39,7 +40,11 @@ import {
 } from '@/reader/scrollChrome';
 import { isTouchOrMobileViewport } from '@/reader/tapZones';
 import { saveReaderState } from '@/reader/session/saveReaderState';
-import { readReaderEdition, reconcileReaderEdition } from '@/reader/session/readReaderEdition';
+import {
+  getAnchorSignature,
+  readReaderEdition,
+  reconcileReaderEdition,
+} from '@/reader/session/readReaderEdition';
 import {
   activeReaderChapter,
   readerEditionKey,
@@ -123,6 +128,7 @@ export type ThemeCycleMode = 'light' | 'dark' | 'auto';
 
 export interface ReaderViewProps {
   pathHash?: string;
+  automaticResume?: boolean;
   themeMode: ThemeCycleMode;
   onCycleTheme: () => void;
   isFullscreen: boolean;
@@ -131,13 +137,6 @@ export interface ReaderViewProps {
   onMobileCollapsibleChange?: (collapsible: boolean) => void;
   onDocumentScrollChange?: (documentScroll: boolean) => void;
   remoteStateCandidate?: BookStateRecord | null;
-}
-
-function getAnchorSignature(
-  anchor?: Pick<ReadingAnchor, 'chapterIndex' | 'blockIndex' | 'charOffset'>
-): string | null {
-  if (!anchor) return null;
-  return `${anchor.chapterIndex}:${anchor.blockIndex}:${anchor.charOffset}`;
 }
 
 function findTocTitle(items: TocItem[], targetIndex: number): string | undefined {
@@ -155,6 +154,7 @@ function findTocTitle(items: TocItem[], targetIndex: number): string | undefined
 
 export function ReaderView({
   pathHash,
+  automaticResume,
   themeMode,
   onCycleTheme,
   isFullscreen,
@@ -225,16 +225,7 @@ export function ReaderView({
   const fixedPages = !!book && isFixedPageFormat(book.format);
   const noSections =
     isPlainText || (!!book && !book.toc.length && ['doc', 'docx', 'rtf'].includes(book.format));
-  const firstTocItem = book?.toc[0];
-  const hasToc =
-    !!book &&
-    (fixedPages
-      ? book.toc.length > 0
-      : !noSections &&
-        (book.chapterCount > 1 ||
-          book.toc.length > 1 ||
-          !!firstTocItem?.children.length ||
-          (book.format !== 'fb2' && !!firstTocItem?.anchorId)));
+  const hasToc = hasChapterToc(book, fixedPages, noSections);
   const [showSearch, setShowSearch] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
@@ -528,7 +519,11 @@ export function ReaderView({
     []
   );
 
-  const { revision, refreshForOpen, repairChapter, reloadBook } = useReaderRefresh(showToast);
+  const { revision, refreshForOpen, repairChapter, reloadBook, recordBookOpen } = useReaderRefresh(
+    showToast,
+    pathHash,
+    automaticResume
+  );
 
   useEffect(() => {
     let active = true;
@@ -603,8 +598,7 @@ export function ReaderView({
         setChapterIndex(startChapter);
         setContinuousBaseChapter(startChapter);
         setNavTarget(initial);
-        await new CacheManager().touchBookOpened(meta.pathHash);
-        await upsertLocalProgressIndexForBook(meta, savedState).catch(() => {});
+        await recordBookOpen(meta.pathHash, savedState);
 
         void getCloudSyncEngine()?.pullOpenedBookState(meta, baseUpdatedAt);
         void refreshed.checkSource?.(meta);
@@ -630,7 +624,7 @@ export function ReaderView({
       }
       void persistBookStateNow().then(() => getCloudSyncEngine()?.flushIfDirty());
     };
-  }, [pathHash, persistBookStateNow, revision, refreshForOpen, t]);
+  }, [pathHash, persistBookStateNow, recordBookOpen, revision, refreshForOpen, t]);
 
   // Load current chapter for Paginated and Chapter Scroll modes.
   useEffect(() => {
