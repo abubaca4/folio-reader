@@ -1,4 +1,5 @@
 import sampleSizes from './sampleSizes.json' with { type: 'json' };
+import { summarizeTimings } from './statistics.mjs';
 
 const { browserPageTurns } = sampleSizes;
 
@@ -50,8 +51,8 @@ async function openBook(page, url) {
   });
 }
 
-async function measureTurn(page) {
-  await page.evaluate(() => {
+async function observeTurn(page, key, timed) {
+  await page.evaluate((timed) => {
     const readPosition = () => {
       const columns = document.querySelector('[data-testid="paginated-columns"]');
       const heading = columns?.querySelector('h2')?.textContent;
@@ -63,15 +64,17 @@ async function measureTurn(page) {
     window.folioPerformanceTurn = new Promise((resolve) => {
       let frame;
       const onKey = () => {
-        const start = performance.now();
+        const start = timed ? performance.now() : 0;
         const observe = () => {
           const current = readPosition();
           // Wait through a paint opportunity once the new position is ready.
-          frame = requestAnimationFrame(current && current !== before ? finish : observe);
+          frame = requestAnimationFrame(
+            current && current !== before ? () => finish(current) : observe
+          );
         };
-        const finish = () => {
+        const finish = (position) => {
           clearTimeout(timeout);
-          resolve(performance.now() - start);
+          resolve({ before, position, elapsed: timed ? performance.now() - start : null });
         };
         frame = requestAnimationFrame(observe);
       };
@@ -82,12 +85,11 @@ async function measureTurn(page) {
       }, 8_000);
       window.addEventListener('keydown', onKey, { capture: true, once: true });
     });
-  });
-  await page.keyboard.press('ArrowRight');
-  const elapsed = await page.evaluate(() => window.folioPerformanceTurn);
-  if (elapsed === null)
-    throw Error('Timed out waiting for the paginated reader to present its next page.');
-  return elapsed;
+  }, timed);
+  await page.keyboard.press(key);
+  const result = await page.evaluate(() => window.folioPerformanceTurn);
+  if (!result) throw Error('Timed out waiting for the paginated reader to present its next page.');
+  return result;
 }
 
 export async function measureBrowserTurns(browser, url) {
@@ -104,11 +106,16 @@ export async function measureBrowserTurns(browser, url) {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     await openBook(page, url);
-    let total = 0;
+    const forward = await observeTurn(page, 'ArrowRight', false);
+    const back = await observeTurn(page, 'ArrowLeft', false);
+    if (back.position !== forward.before)
+      throw Error('Browser warmup did not return to the initial paginated reader position.');
+    const turns = [];
     for (let turn = 0; turn < browserPageTurns; turn++) {
-      total += await measureTurn(page);
+      const { elapsed } = await observeTurn(page, 'ArrowRight', true);
+      turns.push(elapsed);
     }
-    return { turnWallMs: total / browserPageTurns };
+    return { turnWallMs: summarizeTimings(turns).median };
   } finally {
     await context.close();
   }

@@ -6,6 +6,11 @@ workloads, counters and informational local timings.
 
 The watchdog checks work counts and outcomes. The production build enforces
 the bundle budget. GitHub runs these deterministic checks without timing.
+The focused local command runs one untimed warmup and five measured runs
+per scenario in the same process, resetting reader or sync state between
+runs. It reports the median and median absolute deviation (MAD) in
+milliseconds, with operation counters from the first measured run. Short
+phases can report zero CPU time when the clock resolution is too coarse.
 
 ## Local paired comparison
 
@@ -19,14 +24,14 @@ application code from both sides.
 
 The command snapshots both sides before running either, then uses the current
 workloads and installed dependencies for both. It records a warmup on each
-side, then five pairs with baseline immediately before candidate. Each
-Node reader sample repeats each of the three scenarios 16 times in its
-test process. Each repeat mounts a fresh reader with a cleared saved
-position. Each Node sync sample batches 8,000 idle queue checks and 600
-virtual-clock chapter updates. This gives short phases more time to register
-on the CPU clock. Node timings are total milliseconds per phase across the
-batch. The focused `npm run perf` workloads still run each regular scenario
-once.
+side outside the five pairs, then measures each pair with baseline immediately
+before candidate. In each Node reader process, each of the three scenarios
+runs once untimed, followed by 16 measured runs. Each run mounts a fresh
+reader with a cleared saved position. Each Node sync process runs the
+standard scenario untimed before measuring 8,000 idle queue checks and 600
+virtual-clock chapter updates. The measured batch starts with an empty
+queue. Batching gives short phases more time to register on the CPU clock.
+Node timings are total milliseconds per phase across the measured runs.
 
 Node measures process CPU usage and monotonic elapsed time. CPU usage sums
 user and system time across the process and can exceed elapsed time when
@@ -43,15 +48,17 @@ incomplete. Deterministic check failures remain blocking.
 To measure local noise, run `npm run --silent perf:compare -- --base HEAD`
 from a clean tree on an idle machine. This measures identical application
 sources on both sides. Inspect the paired deltas relative to the baseline
-for each metric. One run shows the spread for that session. The fixed
-baseline-first order can pick up drift in temperature or background load
+for each metric. The report includes the median and MAD for baseline,
+candidate and paired differences. MAD is the median distance from the
+median. The advisory uses the paired median and includes its MAD as context.
+The fixed baseline-first order can pick up drift in temperature or background load
 across the pairs, and the advisory is a heuristic.
 
 The [Firefox sample](performance-browser.md) runs when Playwright and its
 matching browser are available locally. Set `FOLIO_PLAYWRIGHT_PATH` to an
 existing Playwright installation or pass `-- --no-browser` for Node only.
 The comparison never starts in CI or downloads a browser. Sample sizes, the
-warmup, raw paired measurements and medians are saved to
+warmup, raw paired measurements and statistics are saved to
 `test-results/perf-compare-*/report.json`. The command cleans up the source
 snapshots and any browser build scratch space.
 

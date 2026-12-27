@@ -1,14 +1,12 @@
-import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { collectPairs, parseTimings } from './performance/measurements.mjs';
+import { runNodeWorkloads } from './performance/nodeWorkloads.mjs';
 import sampleSizes from './performance/sampleSizes.json' with { type: 'json' };
 import { prepareSources, selectSources } from './performance/snapshots.mjs';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
-const run = promisify(execFile);
 
 class TimingTimeout extends Error {}
 
@@ -25,25 +23,11 @@ function options(args) {
 }
 
 async function measureNode(source, dir, label) {
-  const args = [
-    'scripts/run-tests-with-timeout.mjs',
-    'src/reader/performance/reading.test.ts',
-    'src/sync/performance/sync.test.ts',
-    '--disableConsoleIntercept',
-    '--maxWorkers=1',
-    '--pool=forks',
-  ];
   let output;
   try {
-    output = await run(process.execPath, args, {
-      cwd,
-      env: {
-        ...process.env,
-        FORCE_COLOR: '0',
-        FOLIO_PERF_REPORT: '1',
-        FOLIO_PERF_SOURCE: path.join(source, 'src'),
-        FOLIO_PERF_TIMING_ONLY: '1',
-      },
+    output = await runNodeWorkloads({
+      FOLIO_PERF_SOURCE: path.join(source, 'src'),
+      FOLIO_PERF_TIMING_ONLY: '1',
     });
     return parseTimings(output.stdout);
   } catch (error) {
@@ -108,9 +92,9 @@ function printResult(report) {
   const slower = Object.entries(metrics).filter(([, result]) => result.slowdown);
   if (!slower.length)
     console.log(`No slowdown advisory across ${Object.keys(metrics).length} metrics.`);
-  for (const [name, { deltaMs }] of slower) {
+  for (const [name, { deltaMs, deltaMadMs }] of slower) {
     console.log(
-      `Slowdown advisory for ${name}. Paired median increased by ${deltaMs.toFixed(1)} ms.`
+      `Slowdown advisory for ${name}. Paired median increased by ${deltaMs.toFixed(1)} ms (MAD ${deltaMadMs.toFixed(1)} ms).`
     );
   }
   return slower.length > 0;
@@ -122,7 +106,7 @@ async function compare({ requestedBase, noBrowser }) {
   mkdirSync(results, { recursive: true });
   const dir = mkdtempSync(path.join(results, 'perf-compare-'));
   const scratch = path.join(dir, 'sources');
-  const report = { version: 2, sources, nodeVersion: process.version, sampleSizes };
+  const report = { version: 3, sources, nodeVersion: process.version, sampleSizes };
   const signal = new AbortController();
   const interrupt = () => signal.abort();
   const checked = (measure) => (side, label) => {

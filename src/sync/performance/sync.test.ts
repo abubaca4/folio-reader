@@ -4,6 +4,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, it, vi } from 'vitest';
 import {
   IndexedDBFallbackFileStore,
+  clearFolioDBDataForTests,
   listSyncQueue,
   putBookMetadata,
   putBookState,
@@ -11,9 +12,16 @@ import {
 import type { SyncProvider } from '@/storage/providers';
 import { CloudSyncEngine, DEFAULT_SYNC_INTERVAL_MS, PROGRESS_INDEX_PATH } from '@/sync/syncEngine';
 import sampleSizes from '../../../scripts/performance/sampleSizes.json';
-import { reportWorkload, startTiming, timingOnly } from '../../utils/testTiming';
+import {
+  reportEnabled,
+  reportWorkload,
+  startTiming,
+  timingOnly,
+  workloadSamples,
+} from '../../utils/testTiming';
 
-const { nodeSyncChapterUpdates, nodeSyncIdleChecks } = sampleSizes;
+const { nodeQuickRepeats, nodeSyncChapterUpdates, nodeSyncIdleChecks } = sampleSizes;
+const repeats = timingOnly ? [0] : workloadSamples(nodeQuickRepeats);
 
 function fakeCloud() {
   const files = new Map<string, Uint8Array>();
@@ -114,12 +122,13 @@ async function timeSyncBatch(
   editedProgress: () => number | undefined
 ) {
   // Short phases can read as zero CPU on Windows. Batch the actual sync operations.
+  expect(await listSyncQueue()).toHaveLength(0);
   const beforeIdle = flushCount();
-  const idleElapsed = startTiming();
+  const idleElapsed = startTiming(1);
   for (let check = 0; check < nodeSyncIdleChecks; check++) await engine.flushIfDirty();
   const idle = idleElapsed();
   expect(flushCount() - beforeIdle).toBe(nodeSyncIdleChecks);
-  const burstElapsed = startTiming();
+  const burstElapsed = startTiming(1);
   await readingBurst(nodeSyncChapterUpdates, (ms) => vi.setSystemTime(Date.now() + ms));
   const burst = burstElapsed();
   await engine.flushIfDirty();
@@ -132,7 +141,8 @@ async function timeSyncBatch(
   };
 }
 
-it('bounds sync work while idle, reading, hidden, and recovering from a network failure', async () => {
+async function exerciseSync(sample: number) {
+  if (reportEnabled && !timingOnly) await clearFolioDBDataForTests();
   await seedHistory();
   const { engine, provider, state, connection, compress, isOnline } = observeCycles();
   const warmup = await engine.syncNow({ forcePull: true });
@@ -174,7 +184,7 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   try {
     expect(DEFAULT_SYNC_INTERVAL_MS).toBe(60_000);
-    const idleElapsed = startTiming();
+    const idleElapsed = startTiming(sample);
     for (let minute = 0; minute < 5; minute++) await advanceMinute();
     const idleTiming = idleElapsed();
     expect(flush).toHaveBeenCalledTimes(5);
@@ -189,7 +199,7 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
     };
 
     await vi.advanceTimersByTimeAsync(30_001);
-    const burstElapsed = startTiming();
+    const burstElapsed = startTiming(sample);
     await readingBurst(12, vi.advanceTimersByTimeAsync);
     const burstTiming = burstElapsed();
     expect(historyWrites()).toBe(1);
@@ -270,13 +280,28 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
       requestsSinceFailure: requests(),
       historyWritesSinceFailure: historyWrites(),
     };
-    const batch = timingOnly
-      ? await timeSyncBatch(engine, () => flush.mock.calls.length, readingBurst, editedProgress)
-      : { timings: { idle: idleTiming, burst: burstTiming } };
-    reportWorkload('sync', { ...counters, ...batch });
+    // The full scenario above warms queue checks and reading updates in this process.
+    reportWorkload('sync', sample, {
+      ...counters,
+      timings: { idle: idleTiming, burst: burstTiming },
+    });
+    if (timingOnly) {
+      const batch = await timeSyncBatch(
+        engine,
+        () => flush.mock.calls.length,
+        readingBurst,
+        editedProgress
+      );
+      reportWorkload('sync', 1, batch);
+    }
   } finally {
     stop();
     vi.useRealTimers();
     vi.restoreAllMocks();
   }
-});
+}
+
+it.for(repeats)(
+  'bounds sync work while idle, reading, hidden, and recovering from a network failure %#',
+  exerciseSync
+);

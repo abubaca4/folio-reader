@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runComparison } from '../perf-compare.mjs';
 import { prepareBrowser } from '../performance/browser.mjs';
-import { parseTimings } from '../performance/measurements.mjs';
+import { parseTimings, summarizeWorkloads } from '../performance/measurements.mjs';
 import sampleSizes from '../performance/sampleSizes.json' with { type: 'json' };
 
 const { runNode } = vi.hoisted(() => ({ runNode: vi.fn() }));
@@ -27,7 +27,7 @@ vi.mock('../performance/snapshots.mjs', () => ({
 
 vi.mock('../performance/browser.mjs', () => ({ prepareBrowser: vi.fn() }));
 
-function nodeOutput(ms) {
+function nodeOutput(ms, quick = false) {
   const timing = { cpuMs: ms, wallMs: ms };
   const output = {
     paginated: { open: timing, turn: timing },
@@ -39,16 +39,27 @@ function nodeOutput(ms) {
     stdout: Object.entries(output)
       .flatMap(([name, timings]) => {
         const sync = name === 'sync';
-        const sample = sync
-          ? {
-              timings,
-              idleChecks: sampleSizes.nodeSyncIdleChecks,
-              chapterUpdates: sampleSizes.nodeSyncChapterUpdates,
-            }
-          : { timings };
-        return Array(sync ? 1 : sampleSizes.nodeReaderRepeats).fill(
-          `[performance] ${name} ${JSON.stringify(sample)}`
-        );
+        const counters =
+          sync && !quick
+            ? {
+                timings,
+                idleChecks: sampleSizes.nodeSyncIdleChecks,
+                chapterUpdates: sampleSizes.nodeSyncChapterUpdates,
+              }
+            : { timings, operations: 10 };
+        const repeats = quick
+          ? sampleSizes.nodeQuickRepeats
+          : sync
+            ? 1
+            : sampleSizes.nodeReaderRepeats;
+        return [
+          `[performance] ${name} {"sample":0,"operations":999}`,
+          ...Array.from(
+            { length: repeats },
+            (_, index) =>
+              `[performance] ${name} ${JSON.stringify({ sample: index + 1, ...counters })}`
+          ),
+        ];
       })
       .join('\n'),
   };
@@ -82,14 +93,38 @@ describe('Node timing output', () => {
 
   it('rejects missing and extra reader samples, incomplete sync work and missing timing fields', () => {
     const { stdout } = nodeOutput(20);
-    const [first, ...remaining] = stdout.split('\n');
-    expect(() => parseTimings(remaining.join('\n'))).toThrow(/paginated samples/);
+    const [warmup, first, ...remaining] = stdout.split('\n');
+    expect(() => parseTimings([warmup, ...remaining].join('\n'))).toThrow(/paginated samples/);
     expect(() => parseTimings(`${stdout}\n${first}`)).toThrow(/paginated samples/);
+    expect(() => parseTimings([first, first, ...remaining].join('\n'))).toThrow(
+      /missing paginated warmup/
+    );
     expect(() => parseTimings(stdout.replace(/"idleChecks":\d+/, '"idleChecks":1'))).toThrow(
       /Incomplete sync timing batch/
     );
     expect(() => parseTimings(stdout.replace('"cpuMs":20', '"cpuMs":null'))).toThrow(
       /paginated.open/
+    );
+  });
+
+  it('uses only measured quick samples for median and MAD and shows a measured workload counter', () => {
+    const { stdout } = nodeOutput(20, true);
+    const varied = stdout.replace(
+      /^(\[performance\] paginated \{"sample":)([1-5])(,.*)$/gm,
+      (_, start, sample, tail) =>
+        start + sample + tail.replaceAll(':20', `:${[19, 20, 21, 22, 400][sample - 1]}`)
+    );
+    const result = summarizeWorkloads(varied);
+    expect(result.paginated).toEqual({
+      timings: {
+        open: { cpuMs: { median: 21, mad: 1 }, wallMs: { median: 21, mad: 1 } },
+        turn: { cpuMs: { median: 21, mad: 1 }, wallMs: { median: 21, mad: 1 } },
+      },
+      counters: { operations: 10 },
+    });
+    const first = varied.split('\n')[0];
+    expect(() => summarizeWorkloads(`${varied}\n${first}`)).toThrow(
+      /Expected one paginated warmup/
     );
   });
 });
@@ -101,7 +136,7 @@ describe('paired comparison command', () => {
     prepareBrowser.mockResolvedValue({ measure, close });
     expect(await runComparison([])).toBe(0);
     expect(console.log).toHaveBeenCalledWith(
-      'Slowdown advisory for turnWallMs. Paired median increased by 10.0 ms.'
+      'Slowdown advisory for turnWallMs. Paired median increased by 10.0 ms (MAD 0.0 ms).'
     );
     expect(console.log).toHaveBeenCalledWith(rerun);
     expect(console.error).not.toHaveBeenCalled();

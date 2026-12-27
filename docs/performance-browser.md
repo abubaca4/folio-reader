@@ -15,9 +15,11 @@ long chapters and mixed markup. Every sample starts a new context at
 390 × 844 with the English locale, paginated layout and page-turn animations
 disabled. The contexts block service workers and requests to other origins.
 
-`turnWallMs` averages 30 successive keyboard turns. The page measures from
-keydown to the frame after it observes a changed page offset or chapter
-heading. This gives the browser a paint opportunity and includes frame
+`turnWallMs` is the median of 30 successive forward keyboard turns. Each
+page first turns forward and back without measuring, then checks that the
+reader returned to its initial page offset and chapter heading. The page
+measures from keydown to the frame after it observes a changed page offset
+or chapter heading. This gives the browser a paint opportunity and includes frame
 scheduling. It excludes browser startup, book import and driver time between
 turns. Firefox browser CPU is unavailable through Playwright. Node CPU in the
 paired report covers the Node workloads.

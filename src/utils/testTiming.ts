@@ -1,10 +1,14 @@
-const reportEnabled =
+export const reportEnabled =
   process.env.FOLIO_PERF_REPORT === '1' && !process.env.CI && !process.env.GITHUB_ACTIONS;
 
 export const timingOnly = reportEnabled && process.env.FOLIO_PERF_TIMING_ONLY === '1';
 
-export function startTiming() {
-  if (!reportEnabled) return () => undefined;
+export function workloadSamples(measured: number) {
+  return reportEnabled ? Array.from({ length: measured + 1 }, (_, index) => index) : [1];
+}
+
+export function startTiming(sample: number) {
+  if (!reportEnabled || sample === 0) return () => undefined;
   const wall = process.hrtime.bigint();
   const cpu = process.cpuUsage();
   return () => {
@@ -14,6 +18,7 @@ export function startTiming() {
   };
 }
 
-export function reportWorkload(name: string, counters: Record<string, unknown>) {
-  if (reportEnabled) console.info(`[performance] ${name} ${JSON.stringify(counters)}`);
+export function reportWorkload(name: string, sample: number, counters: Record<string, unknown>) {
+  if (reportEnabled)
+    console.info(`[performance] ${name} ${JSON.stringify({ sample, ...counters })}`);
 }

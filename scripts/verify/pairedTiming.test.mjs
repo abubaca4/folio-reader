@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectPairs, summarizePairs } from '../performance/measurements.mjs';
 import { prepareSources, selectSources } from '../performance/snapshots.mjs';
+import { summarizeTimings } from '../performance/statistics.mjs';
 
 let repo;
 
@@ -58,12 +59,12 @@ function fixture() {
 describe('adjacent samples', () => {
   it('warms each side and runs five sequential base/candidate pairs', async () => {
     let active = false;
-    const measure = vi.fn(async () => {
+    const measure = vi.fn(async (side, label) => {
       expect(active).toBe(false);
       active = true;
       await Promise.resolve();
       active = false;
-      return { readCpuMs: 10 };
+      return { readCpuMs: label === 'warmup' && side === 'candidate' ? 1000 : 10 };
     });
     const result = await collectPairs(measure);
     expect(measure.mock.calls).toEqual(
@@ -73,7 +74,12 @@ describe('adjacent samples', () => {
       ])
     );
     expect(result.pairs).toHaveLength(5);
-    expect(result.metrics.readCpuMs.slowdown).toBe(false);
+    expect(result.warmup.candidate.readCpuMs).toBe(1000);
+    expect(result.metrics.readCpuMs).toMatchObject({
+      candidateMs: 10,
+      deltaMadMs: 0,
+      slowdown: false,
+    });
   });
 
   it('uses the paired median, both floors and at least four increases for the advisory', () => {
@@ -100,8 +106,11 @@ describe('adjacent samples', () => {
     ]);
     expect(result.readCpuMs).toEqual({
       baseMs: 100,
+      baseMadMs: 0,
       candidateMs: 125,
+      candidateMadMs: 0,
       deltaMs: 25,
+      deltaMadMs: 0,
       positivePairs: 4,
       slowdown: true,
     });
@@ -109,6 +118,33 @@ describe('adjacent samples', () => {
     expect(result.readWallMs.slowdown).toBe(false);
     expect(result.idleCpuMs.slowdown).toBe(false);
     expect(result.idleWallMs.slowdown).toBe(false);
+  });
+
+  it('reports the dispersion of paired differences with a negative delta and an outlier', () => {
+    const result = summarizePairs(
+      [10, 11, 12, 13, 14].map((wallMs, index) => ({
+        base: { wallMs },
+        candidate: { wallMs: [5, 12, 15, 20, 200][index] },
+      }))
+    );
+    expect(result.wallMs).toMatchObject({
+      baseMs: 12,
+      baseMadMs: 1,
+      candidateMs: 15,
+      candidateMadMs: 5,
+      deltaMs: 3,
+      deltaMadMs: 4,
+      slowdown: false,
+    });
+  });
+
+  it('rejects invalid warmup results before starting the measured pairs', async () => {
+    const measure = vi
+      .fn()
+      .mockResolvedValueOnce({ wallMs: 10 })
+      .mockResolvedValueOnce({ cpuMs: 10 });
+    await expect(collectPairs(measure)).rejects.toThrow('Unexpected metrics at warmup-candidate');
+    expect(measure).toHaveBeenCalledTimes(2);
   });
 
   it('rejects missing samples and stops on a failed measurement without retrying', async () => {
@@ -125,6 +161,13 @@ describe('adjacent samples', () => {
     await expect(collectPairs(measure)).rejects.toThrow('failed');
     expect(measure).toHaveBeenCalledTimes(2);
   });
+});
+
+it('computes the median and median absolute deviation for odd and even sample counts', () => {
+  expect(summarizeTimings([300, 10, 8, 4, 6])).toEqual({ median: 8, mad: 2 });
+  expect(summarizeTimings([100, 4, 8, 6])).toEqual({ median: 7, mad: 2 });
+  expect(() => summarizeTimings([])).toThrow('Invalid timing samples');
+  expect(() => summarizeTimings([Number.NaN])).toThrow('Invalid timing samples');
 });
 
 describe('source snapshots', () => {
@@ -166,10 +209,13 @@ describe('source snapshots', () => {
   });
 });
 
-it('skips CI before parsing arguments or preparing sources', () => {
-  const output = execFileSync(process.execPath, ['scripts/perf-compare.mjs', '--invalid'], {
-    encoding: 'utf8',
-    env: { ...process.env, CI: 'true' },
-  });
-  expect(output).toMatch(/Skipped local performance comparison in CI/);
-});
+it.each(['CI', 'GITHUB_ACTIONS'])(
+  'skips %s before parsing arguments or preparing sources',
+  (flag) => {
+    const output = execFileSync(process.execPath, ['scripts/perf-compare.mjs', '--invalid'], {
+      encoding: 'utf8',
+      env: { ...process.env, CI: '', GITHUB_ACTIONS: '', [flag]: 'true' },
+    });
+    expect(output).toMatch(/Skipped local performance comparison in CI/);
+  }
+);
