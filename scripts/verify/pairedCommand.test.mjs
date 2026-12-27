@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runComparison } from '../perf-compare.mjs';
 import { prepareBrowser } from '../performance/browser.mjs';
+import { parseTimings } from '../performance/measurements.mjs';
+import sampleSizes from '../performance/sampleSizes.json' with { type: 'json' };
 
 const { runNode } = vi.hoisted(() => ({ runNode: vi.fn() }));
 const base = '7a5070b7d7c3aea3a44b066d91ae4020f146d4b3';
@@ -35,7 +37,19 @@ function nodeOutput(ms) {
   };
   return {
     stdout: Object.entries(output)
-      .map(([name, timings]) => `[performance] ${name} ${JSON.stringify({ timings })}`)
+      .flatMap(([name, timings]) => {
+        const sync = name === 'sync';
+        const sample = sync
+          ? {
+              timings,
+              idleChecks: sampleSizes.nodeSyncIdleChecks,
+              chapterUpdates: sampleSizes.nodeSyncChapterUpdates,
+            }
+          : { timings };
+        return Array(sync ? 1 : sampleSizes.nodeReaderRepeats).fill(
+          `[performance] ${name} ${JSON.stringify(sample)}`
+        );
+      })
       .join('\n'),
   };
 }
@@ -52,6 +66,32 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+});
+
+describe('Node timing output', () => {
+  it('sums every reader repeat and keeps the total from each sync batch', () => {
+    const { stdout } = nodeOutput(20);
+    const metrics = parseTimings(stdout.replace('"cpuMs":20', '"cpuMs":0'));
+    expect(metrics).toMatchObject({
+      'paginated.open.cpuMs': 20 * (sampleSizes.nodeReaderRepeats - 1),
+      'paginated.open.wallMs': 20 * sampleSizes.nodeReaderRepeats,
+      'sync.idle.cpuMs': 20,
+      'sync.burst.wallMs': 20,
+    });
+  });
+
+  it('rejects missing and extra reader samples, incomplete sync work and missing timing fields', () => {
+    const { stdout } = nodeOutput(20);
+    const [first, ...remaining] = stdout.split('\n');
+    expect(() => parseTimings(remaining.join('\n'))).toThrow(/paginated samples/);
+    expect(() => parseTimings(`${stdout}\n${first}`)).toThrow(/paginated samples/);
+    expect(() => parseTimings(stdout.replace(/"idleChecks":\d+/, '"idleChecks":1'))).toThrow(
+      /Incomplete sync timing batch/
+    );
+    expect(() => parseTimings(stdout.replace('"cpuMs":20', '"cpuMs":null'))).toThrow(
+      /paginated.open/
+    );
+  });
 });
 
 describe('paired comparison command', () => {

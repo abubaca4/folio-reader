@@ -19,26 +19,41 @@ application code from both sides.
 
 The command snapshots both sides before running either, then uses the current
 workloads and installed dependencies for both. It records a warmup on each
-side, then three pairs with baseline immediately before candidate. Node
-measurements use a monotonic wall clock and process CPU usage. The paired
-sync sample batches 1,500 idle queue checks and 120 virtual-clock chapter
-updates so the operations have more time to register on the CPU clock.
-Elapsed time includes scheduling and varies by machine load.
+side, then five pairs with baseline immediately before candidate. Each
+Node reader sample repeats each of the three scenarios 16 times in its
+test process. Each repeat mounts a fresh reader with a cleared saved
+position. Each Node sync sample batches 8,000 idle queue checks and 600
+virtual-clock chapter updates. This gives short phases more time to register
+on the CPU clock. Node timings are total milliseconds per phase across the
+batch. The focused `npm run perf` workloads still run each regular scenario
+once.
 
-An advisory needs a paired median increase of at least 30% and 5 ms for
-elapsed time or 20% and 5 ms for CPU. The CPU minimum is 20 ms on Windows
-because short operations can differ by one clock tick. A zero CPU baseline
-cannot trigger an advisory. A slowdown leaves the command successful and
-prints a rerun command pinned to the same baseline. Rerun explicitly when
-the PC is idle. Failed workloads or missing measurements make the comparison
+Node measures process CPU usage and monotonic elapsed time. CPU usage sums
+user and system time across the process and can exceed elapsed time when
+threads run in parallel. On Windows, short phases can differ by one CPU
+clock tick. Elapsed time includes scheduling and varies with machine load.
+An advisory needs an increase in at least four of the five pairs and a paired
+median increase of at least 30% and 5 ms for elapsed time or 20% and 5 ms
+for CPU. The CPU minimum is 20 ms on Windows. A zero CPU baseline cannot
+trigger an advisory. A slowdown leaves the command successful and prints
+a rerun command pinned to the same baseline. Rerun explicitly when the
+PC is idle. Failed workloads or incomplete samples make the comparison
 incomplete. Deterministic check failures remain blocking.
+
+To measure local noise, run `npm run --silent perf:compare -- --base HEAD`
+from a clean tree on an idle machine. This measures identical application
+sources on both sides. Inspect the paired deltas relative to the baseline
+for each metric. One run shows the spread for that session. The fixed
+baseline-first order can pick up drift in temperature or background load
+across the pairs, and the advisory is a heuristic.
 
 The [Firefox sample](performance-browser.md) runs when Playwright and its
 matching browser are available locally. Set `FOLIO_PLAYWRIGHT_PATH` to an
 existing Playwright installation or pass `-- --no-browser` for Node only.
-The comparison never starts in CI or downloads a browser. Raw samples and
-medians are saved to `test-results/perf-compare-*/report.json`. The command
-cleans up the source snapshots and any browser build scratch space.
+The comparison never starts in CI or downloads a browser. Sample sizes, the
+warmup, raw paired measurements and medians are saved to
+`test-results/perf-compare-*/report.json`. The command cleans up the source
+snapshots and any browser build scratch space.
 
 ## Synthetic books
 

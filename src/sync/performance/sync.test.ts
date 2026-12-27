@@ -10,7 +10,10 @@ import {
 } from '@/storage';
 import type { SyncProvider } from '@/storage/providers';
 import { CloudSyncEngine, DEFAULT_SYNC_INTERVAL_MS, PROGRESS_INDEX_PATH } from '@/sync/syncEngine';
+import sampleSizes from '../../../scripts/performance/sampleSizes.json';
 import { reportWorkload, startTiming, timingOnly } from '../../utils/testTiming';
+
+const { nodeSyncChapterUpdates, nodeSyncIdleChecks } = sampleSizes;
 
 function fakeCloud() {
   const files = new Map<string, Uint8Array>();
@@ -104,6 +107,31 @@ function observeCycles() {
   return { engine, provider, state, connection, compress, isOnline };
 }
 
+async function timeSyncBatch(
+  engine: CloudSyncEngine,
+  flushCount: () => number,
+  readingBurst: (chapters: number, advanceClock: (ms: number) => unknown) => Promise<void>,
+  editedProgress: () => number | undefined
+) {
+  // Short phases can read as zero CPU on Windows. Batch the actual sync operations.
+  const beforeIdle = flushCount();
+  const idleElapsed = startTiming();
+  for (let check = 0; check < nodeSyncIdleChecks; check++) await engine.flushIfDirty();
+  const idle = idleElapsed();
+  expect(flushCount() - beforeIdle).toBe(nodeSyncIdleChecks);
+  const burstElapsed = startTiming();
+  await readingBurst(nodeSyncChapterUpdates, (ms) => vi.setSystemTime(Date.now() + ms));
+  const burst = burstElapsed();
+  await engine.flushIfDirty();
+  expect(editedProgress()).toBe(((nodeSyncChapterUpdates - 1) % 100) + 1);
+  expect(await listSyncQueue()).toHaveLength(0);
+  return {
+    idleChecks: nodeSyncIdleChecks,
+    chapterUpdates: nodeSyncChapterUpdates,
+    timings: { idle, burst },
+  };
+}
+
 it('bounds sync work while idle, reading, hidden, and recovering from a network failure', async () => {
   await seedHistory();
   const { engine, provider, state, connection, compress, isOnline } = observeCycles();
@@ -129,27 +157,13 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
     await putBookState({ pathHash, updatedAt: Date.now(), percent });
     await engine.markBookStateDirty(pathHash);
   };
-  const readingBurst = async (chapters: number) => {
+  const readingBurst = async (chapters: number, advanceClock: (ms: number) => unknown) => {
     for (let chapter = 0; chapter < chapters; chapter++) {
       await edit((chapter % 100) + 1);
       await engine.flushIfDirtyThrottled();
-      await vi.advanceTimersByTimeAsync(2_000);
+      await advanceClock(2_000);
     }
   };
-  const timingBatch = async () => {
-    // Short phases can read as zero CPU on Windows. Batch the actual sync operations.
-    const idleElapsed = startTiming();
-    for (let minute = 0; minute < 1500; minute++) await engine.flushIfDirty();
-    const idle = idleElapsed();
-    const burstElapsed = startTiming();
-    await readingBurst(120);
-    const burst = burstElapsed();
-    await engine.flushIfDirty();
-    expect(editedProgress()).toBe(20);
-    expect(await listSyncQueue()).toHaveLength(0);
-    return { idle, burst };
-  };
-
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const flush = vi.spyOn(engine, 'flushIfDirty');
   const stop = engine.startLifecycleListeners();
@@ -176,14 +190,18 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
 
     await vi.advanceTimersByTimeAsync(30_001);
     const burstElapsed = startTiming();
-    await readingBurst(12);
+    await readingBurst(12, vi.advanceTimersByTimeAsync);
     const burstTiming = burstElapsed();
     expect(historyWrites()).toBe(1);
     expect(compress.mock.calls.length).toBeLessThanOrEqual(2);
     expect(requests()).toBeLessThanOrEqual(7);
     // One queue scan per coalescing write plus the work in the completed cycle.
     if (!timingOnly) expect(queue.reads).toBeLessThanOrEqual(16);
-    const burst = { requests: requests(), historyWrites: historyWrites(), queueReads: queue.reads };
+    const burst = {
+      requests: requests(),
+      historyWrites: historyWrites(),
+      queueReads: queue.reads,
+    };
     expect(await listSyncQueue()).toHaveLength(1);
 
     visibility.mockReturnValue('hidden');
@@ -252,8 +270,10 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
       requestsSinceFailure: requests(),
       historyWritesSinceFailure: historyWrites(),
     };
-    const timings = timingOnly ? await timingBatch() : { idle: idleTiming, burst: burstTiming };
-    reportWorkload('sync', { ...counters, timings });
+    const batch = timingOnly
+      ? await timeSyncBatch(engine, () => flush.mock.calls.length, readingBurst, editedProgress)
+      : { timings: { idle: idleTiming, burst: burstTiming } };
+    reportWorkload('sync', { ...counters, ...batch });
   } finally {
     stop();
     vi.useRealTimers();

@@ -1,6 +1,8 @@
-const TURN_COUNT = 12;
+import sampleSizes from './sampleSizes.json' with { type: 'json' };
 
-const chapterLengths = [3, 5, 120, 8, 48];
+const { browserPageTurns } = sampleSizes;
+
+const chapterLengths = [3, 5, 240, 8, 48];
 const paragraph =
   'The trail followed the river past the orchard and up toward the old stone bridge.';
 const book = `<?xml version="1.0" encoding="UTF-8"?>
@@ -103,10 +105,10 @@ export async function measureBrowserTurns(browser, url) {
     page.setDefaultTimeout(15_000);
     await openBook(page, url);
     let total = 0;
-    for (let turn = 0; turn < TURN_COUNT; turn++) {
+    for (let turn = 0; turn < browserPageTurns; turn++) {
       total += await measureTurn(page);
     }
-    return { turnWallMs: total / TURN_COUNT };
+    return { turnWallMs: total / browserPageTurns };
   } finally {
     await context.close();
   }

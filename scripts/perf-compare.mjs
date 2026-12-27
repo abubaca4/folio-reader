@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { collectPairs, parseTimings } from './performance/measurements.mjs';
+import sampleSizes from './performance/sampleSizes.json' with { type: 'json' };
 import { prepareSources, selectSources } from './performance/snapshots.mjs';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
@@ -121,7 +122,7 @@ async function compare({ requestedBase, noBrowser }) {
   mkdirSync(results, { recursive: true });
   const dir = mkdtempSync(path.join(results, 'perf-compare-'));
   const scratch = path.join(dir, 'sources');
-  const report = { version: 1, sources, nodeVersion: process.version };
+  const report = { version: 2, sources, nodeVersion: process.version, sampleSizes };
   const signal = new AbortController();
   const interrupt = () => signal.abort();
   const checked = (measure) => (side, label) => {

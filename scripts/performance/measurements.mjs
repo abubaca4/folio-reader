@@ -1,4 +1,8 @@
-const repetitions = 3;
+import sampleSizes from './sampleSizes.json' with { type: 'json' };
+
+const { nodeReaderRepeats, nodeSyncChapterUpdates, nodeSyncIdleChecks } = sampleSizes;
+const repetitions = 5;
+const minimumPositivePairs = 4;
 const floors = {
   cpuMs: process.platform === 'win32' ? 20 : 5,
   wallMs: 5,
@@ -28,6 +32,7 @@ function valid(value) {
 }
 
 export function summarizePairs(pairs) {
+  if (pairs.length !== repetitions) throw Error(`Expected ${repetitions} timing pairs.`);
   const names = new Set(
     pairs.flatMap(({ base, candidate }) => [...Object.keys(base), ...Object.keys(candidate)])
   );
@@ -39,38 +44,55 @@ export function summarizePairs(pairs) {
       if (![...base, ...candidate].every(valid)) throw Error(`Invalid or missing timing: ${name}.`);
       const baseMs = median(base);
       const candidateMs = median(candidate);
-      const deltaMs = median(candidate.map((value, index) => value - base[index]));
+      const deltas = candidate.map((value, index) => value - base[index]);
+      const deltaMs = median(deltas);
+      const positivePairs = deltas.filter((delta) => delta > 0).length;
       const cpu = name.toLowerCase().endsWith('cpums');
       const ratio = cpu ? floors.cpuRatio : floors.wallRatio;
       const absoluteMs = cpu ? floors.cpuMs : floors.wallMs;
-      const slowdown = (!cpu || baseMs > 0) && deltaMs >= absoluteMs && deltaMs >= baseMs * ratio;
-      return [name, { baseMs, candidateMs, deltaMs, slowdown }];
+      const slowdown =
+        positivePairs >= minimumPositivePairs &&
+        (!cpu || baseMs > 0) &&
+        deltaMs >= absoluteMs &&
+        deltaMs >= baseMs * ratio;
+      return [name, { baseMs, candidateMs, deltaMs, positivePairs, slowdown }];
     })
   );
 }
 
 const workloads = {
-  paginated: ['open', 'turn'],
-  continuous: ['open', 'scroll'],
-  illustrated: ['open', 'navigation'],
-  sync: ['idle', 'burst'],
+  paginated: { operations: ['open', 'turn'], repeats: nodeReaderRepeats },
+  continuous: { operations: ['open', 'scroll'], repeats: nodeReaderRepeats },
+  illustrated: { operations: ['open', 'navigation'], repeats: nodeReaderRepeats },
+  sync: { operations: ['idle', 'burst'], repeats: 1 },
 };
 
 export function parseTimings(stdout) {
-  const profiles = new Map(
-    [...stdout.matchAll(/^\[performance\] (\w+) (\{[^\r\n]*\})/gm)].map(([, name, data]) => [
-      name,
-      JSON.parse(data).timings,
-    ])
+  const profiles = Map.groupBy(
+    stdout.matchAll(/^\[performance\] (\w+) (\{[^\r\n]*\})/gm),
+    ([, name]) => name
   );
   const metrics = {};
-  for (const [name, operations] of Object.entries(workloads)) {
+  for (const [name, { operations, repeats }] of Object.entries(workloads)) {
+    const records = profiles.get(name) ?? [];
+    if (records.length !== repeats)
+      throw Error(`Expected ${repeats} ${name} samples, got ${records.length}.`);
+    const samples = records.map(([, , data]) => JSON.parse(data));
+    if (name === 'sync') {
+      const [{ idleChecks, chapterUpdates }] = samples;
+      if (idleChecks !== nodeSyncIdleChecks || chapterUpdates !== nodeSyncChapterUpdates)
+        throw Error('Incomplete sync timing batch.');
+    }
     for (const operation of operations) {
-      const timing = profiles.get(name)?.[operation];
-      if (!valid(timing?.cpuMs) || !valid(timing?.wallMs))
+      const timings = samples.map((sample) => sample.timings?.[operation]);
+      if (!timings.every((timing) => valid(timing?.cpuMs) && valid(timing?.wallMs)))
         throw Error(`Missing CPU or wall timing for ${name}.${operation}.`);
-      metrics[`${name}.${operation}.cpuMs`] = timing.cpuMs;
-      metrics[`${name}.${operation}.wallMs`] = timing.wallMs;
+      for (const unit of ['cpuMs', 'wallMs']) {
+        metrics[`${name}.${operation}.${unit}`] = timings.reduce(
+          (total, timing) => total + timing[unit],
+          0
+        );
+      }
     }
   }
   return metrics;

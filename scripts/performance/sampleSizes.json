@@ -1,0 +1,6 @@
+{
+  "nodeReaderRepeats": 16,
+  "nodeSyncIdleChecks": 8000,
+  "nodeSyncChapterUpdates": 600,
+  "browserPageTurns": 30
+}

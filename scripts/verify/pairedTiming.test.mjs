@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { collectPairs, parseTimings, summarizePairs } from '../performance/measurements.mjs';
+import { collectPairs, summarizePairs } from '../performance/measurements.mjs';
 import { prepareSources, selectSources } from '../performance/snapshots.mjs';
 
 let repo;
@@ -56,7 +56,7 @@ function fixture() {
 }
 
 describe('adjacent samples', () => {
-  it('warms each side and runs three sequential base/candidate pairs', async () => {
+  it('warms each side and runs five sequential base/candidate pairs', async () => {
     let active = false;
     const measure = vi.fn(async () => {
       expect(active).toBe(false);
@@ -67,39 +67,57 @@ describe('adjacent samples', () => {
     });
     const result = await collectPairs(measure);
     expect(measure.mock.calls).toEqual(
-      ['warmup', 'pair-1', 'pair-2', 'pair-3'].flatMap((label) => [
+      ['warmup', 'pair-1', 'pair-2', 'pair-3', 'pair-4', 'pair-5'].flatMap((label) => [
         ['base', label],
         ['candidate', label],
       ])
     );
-    expect(result.pairs).toHaveLength(3);
+    expect(result.pairs).toHaveLength(5);
     expect(result.metrics.readCpuMs.slowdown).toBe(false);
   });
 
-  it('uses the paired median and both floors for the advisory', () => {
-    const base = { readCpuMs: 100, readWallMs: 100, idleCpuMs: 0, idleWallMs: 1 };
-    const candidate = { readCpuMs: 125, readWallMs: 125, idleCpuMs: 31, idleWallMs: 4 };
+  it('uses the paired median, both floors and at least four increases for the advisory', () => {
+    const base = {
+      readCpuMs: 100,
+      readWallMs: 100,
+      idleCpuMs: 0,
+      idleWallMs: 1,
+      noisyCpuMs: 100,
+    };
+    const candidate = {
+      readCpuMs: 125,
+      readWallMs: 125,
+      idleCpuMs: 31,
+      idleWallMs: 4,
+      noisyCpuMs: 150,
+    };
     const result = summarizePairs([
       { base, candidate },
       { base, candidate },
-      { base, candidate: { ...candidate, readCpuMs: 0, readWallMs: 300 } },
+      { base, candidate },
+      { base, candidate: { ...candidate, noisyCpuMs: 100 } },
+      { base, candidate: { ...candidate, readCpuMs: 0, noisyCpuMs: 50 } },
     ]);
     expect(result.readCpuMs).toEqual({
       baseMs: 100,
       candidateMs: 125,
       deltaMs: 25,
+      positivePairs: 4,
       slowdown: true,
     });
+    expect(result.noisyCpuMs).toMatchObject({ deltaMs: 50, positivePairs: 3, slowdown: false });
     expect(result.readWallMs.slowdown).toBe(false);
     expect(result.idleCpuMs.slowdown).toBe(false);
     expect(result.idleWallMs.slowdown).toBe(false);
   });
 
   it('rejects missing samples and stops on a failed measurement without retrying', async () => {
-    expect(() => summarizePairs([{ base: { readCpuMs: 10 }, candidate: {} }])).toThrow(
+    const sample = { readCpuMs: 10 };
+    const pair = { base: sample, candidate: sample };
+    expect(() => summarizePairs([pair])).toThrow(/Expected 5 timing pairs/);
+    expect(() => summarizePairs([pair, pair, pair, pair, { base: sample, candidate: {} }])).toThrow(
       /missing timing/
     );
-    expect(() => parseTimings('[performance] paginated {"timings":{}}')).toThrow(/paginated.open/);
     const measure = vi
       .fn()
       .mockResolvedValueOnce({ readCpuMs: 1 })
