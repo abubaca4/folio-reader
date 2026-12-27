@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectPairs, parseTimings } from './performance/measurements.mjs';
+import { collectPairs, isElapsedMetric, parseTimings } from './performance/measurements.mjs';
 import { runNodeWorkloads } from './performance/nodeWorkloads.mjs';
 import sampleSizes from './performance/sampleSizes.json' with { type: 'json' };
 import { prepareSources, selectSources } from './performance/snapshots.mjs';
@@ -84,14 +84,17 @@ function printRerun(base, noBrowser) {
 }
 
 function printResult(report) {
-  const metrics = {
+  const metrics = Object.entries({
     ...report.node.metrics,
     ...report.browser.metrics,
-  };
+  });
   if (report.browser.skipped) console.log(`Browser skipped. ${report.browser.skipped}`);
-  const slower = Object.entries(metrics).filter(([, result]) => result.slowdown);
+  const elapsed = metrics.filter(([name]) => isElapsedMetric(name));
+  const slower = elapsed.filter(([, result]) => result.slowdown);
   if (!slower.length)
-    console.log(`No slowdown advisory across ${Object.keys(metrics).length} metrics.`);
+    console.log(
+      `No slowdown advisory across ${elapsed.length} elapsed metrics. Recorded ${metrics.length - elapsed.length} CPU metrics for diagnostics.`
+    );
   for (const [name, { deltaMs, deltaMadMs }] of slower) {
     console.log(
       `Slowdown advisory for ${name}. Paired median increased by ${deltaMs.toFixed(1)} ms (MAD ${deltaMadMs.toFixed(1)} ms).`

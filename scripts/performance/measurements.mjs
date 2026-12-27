@@ -5,13 +5,13 @@ const { nodeQuickRepeats, nodeReaderRepeats, nodeSyncChapterUpdates, nodeSyncIdl
   sampleSizes;
 const repetitions = 5;
 const minimumPositivePairs = 4;
+const minimumWallIncreaseMs = 5;
+const minimumWallIncreaseRatio = 0.3;
 const units = ['cpuMs', 'wallMs'];
-const floors = {
-  cpuMs: process.platform === 'win32' ? 20 : 5,
-  wallMs: 5,
-  cpuRatio: 0.2,
-  wallRatio: 0.3,
-};
+
+export function isElapsedMetric(name) {
+  return name.toLowerCase().endsWith('wallms');
+}
 
 export async function collectPairs(measure) {
   const warmupBase = await measureSide(measure, 'base', 'warmup');
@@ -62,14 +62,11 @@ export function summarizePairs(pairs) {
       const deltas = candidate.map((value, index) => value - base[index]);
       const { median: deltaMs, mad: deltaMadMs } = summarizeTimings(deltas);
       const positivePairs = deltas.filter((delta) => delta > 0).length;
-      const cpu = name.toLowerCase().endsWith('cpums');
-      const ratio = cpu ? floors.cpuRatio : floors.wallRatio;
-      const absoluteMs = cpu ? floors.cpuMs : floors.wallMs;
       const slowdown =
+        isElapsedMetric(name) &&
         positivePairs >= minimumPositivePairs &&
-        (!cpu || baseMs > 0) &&
-        deltaMs >= absoluteMs &&
-        deltaMs >= baseMs * ratio;
+        deltaMs >= minimumWallIncreaseMs &&
+        deltaMs >= baseMs * minimumWallIncreaseRatio;
       return [
         name,
         {

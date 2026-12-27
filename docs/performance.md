@@ -33,16 +33,15 @@ virtual-clock chapter updates. The measured batch starts with an empty
 queue. Batching gives short phases more time to register on the CPU clock.
 Node timings are total milliseconds per phase across the measured runs.
 
-Node measures process CPU usage and monotonic elapsed time. CPU usage sums
-user and system time across the process and can exceed elapsed time when
-threads run in parallel. On Windows, short phases can differ by one CPU
-clock tick. Elapsed time includes scheduling and varies with machine load.
-An advisory needs an increase in at least four of the five pairs and a paired
-median increase of at least 30% and 5 ms for elapsed time or 20% and 5 ms
-for CPU. The CPU minimum is 20 ms on Windows. A zero CPU baseline cannot
-trigger an advisory. A slowdown leaves the command successful and prints
-a rerun command pinned to the same baseline. Rerun explicitly when the
-PC is idle. Failed workloads or incomplete samples make the comparison
+Node measures process CPU usage and monotonic elapsed time in the same pass.
+CPU usage sums user and system time across the process and can exceed elapsed
+time when threads run in parallel. On Windows, short phases can differ by
+one CPU clock tick. CPU timings serve as diagnostics in the report. Elapsed
+time includes scheduling and varies with machine load. An elapsed-time advisory
+needs an increase in at least four of the five pairs and a paired median
+increase of at least 30% and 5 ms. A slowdown leaves the command successful
+and prints a rerun command pinned to the same baseline. Rerun explicitly when
+the PC is idle. Failed workloads or incomplete samples make the comparison
 incomplete. Deterministic check failures remain blocking.
 
 To measure local noise, run `npm run --silent perf:compare -- --base HEAD`

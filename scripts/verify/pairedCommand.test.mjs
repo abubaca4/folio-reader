@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runComparison } from '../perf-compare.mjs';
 import { prepareBrowser } from '../performance/browser.mjs';
@@ -27,8 +28,8 @@ vi.mock('../performance/snapshots.mjs', () => ({
 
 vi.mock('../performance/browser.mjs', () => ({ prepareBrowser: vi.fn() }));
 
-function nodeOutput(ms, quick = false) {
-  const timing = { cpuMs: ms, wallMs: ms };
+function nodeOutput({ cpuMs = 20, wallMs = 20, quick = false } = {}) {
+  const timing = { cpuMs, wallMs };
   const output = {
     paginated: { open: timing, turn: timing },
     continuous: { open: timing, scroll: timing },
@@ -71,7 +72,7 @@ beforeEach(() => {
   vi.stubEnv('GITHUB_ACTIONS', undefined);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  runNode.mockResolvedValue(nodeOutput(20));
+  runNode.mockResolvedValue(nodeOutput());
 });
 
 afterEach(() => {
@@ -81,7 +82,7 @@ afterEach(() => {
 
 describe('Node timing output', () => {
   it('sums every reader repeat and keeps the total from each sync batch', () => {
-    const { stdout } = nodeOutput(20);
+    const { stdout } = nodeOutput();
     const metrics = parseTimings(stdout.replace('"cpuMs":20', '"cpuMs":0'));
     expect(metrics).toMatchObject({
       'paginated.open.cpuMs': 20 * (sampleSizes.nodeReaderRepeats - 1),
@@ -92,7 +93,7 @@ describe('Node timing output', () => {
   });
 
   it('rejects missing and extra reader samples, incomplete sync work and missing timing fields', () => {
-    const { stdout } = nodeOutput(20);
+    const { stdout } = nodeOutput();
     const [warmup, first, ...remaining] = stdout.split('\n');
     expect(() => parseTimings([warmup, ...remaining].join('\n'))).toThrow(/paginated samples/);
     expect(() => parseTimings(`${stdout}\n${first}`)).toThrow(/paginated samples/);
@@ -108,7 +109,7 @@ describe('Node timing output', () => {
   });
 
   it('uses only measured quick samples for median and MAD and shows a measured workload counter', () => {
-    const { stdout } = nodeOutput(20, true);
+    const { stdout } = nodeOutput({ quick: true });
     const varied = stdout.replace(
       /^(\[performance\] paginated \{"sample":)([1-5])(,.*)$/gm,
       (_, start, sample, tail) =>
@@ -130,7 +131,52 @@ describe('Node timing output', () => {
 });
 
 describe('paired comparison command', () => {
-  it('prints the paired increase and pinned rerun while exiting successfully on slowdown', async () => {
+  it('records a CPU-only increase without a slowdown advisory or rerun prompt', async () => {
+    runNode.mockImplementation(async (_command, _args, { env }) =>
+      nodeOutput({ cpuMs: env.FOLIO_PERF_SOURCE.startsWith('candidate') ? 80 : 20 })
+    );
+    const measure = vi.fn(async () => ({ turnWallMs: 20 }));
+    prepareBrowser.mockResolvedValue({ measure, close: vi.fn() });
+    expect(await runComparison([])).toBe(0);
+    expect(console.log).toHaveBeenCalledWith(
+      'No slowdown advisory across 9 elapsed metrics. Recorded 8 CPU metrics for diagnostics.'
+    );
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('Slowdown advisory for'));
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('please rerun'));
+    expect(console.log).not.toHaveBeenCalledWith(rerun);
+    expect(console.error).not.toHaveBeenCalled();
+    expect(runNode).toHaveBeenCalledTimes(12);
+    expect(measure).toHaveBeenCalledTimes(12);
+    const [, data] = writeFileSync.mock.lastCall;
+    const { node } = JSON.parse(data);
+    expect(node.pairs[0]).toMatchObject({
+      base: { 'sync.idle.cpuMs': 20, 'sync.idle.wallMs': 20 },
+      candidate: { 'sync.idle.cpuMs': 80, 'sync.idle.wallMs': 20 },
+    });
+    expect(node.metrics['sync.idle.cpuMs']).toMatchObject({
+      baseMs: 20,
+      candidateMs: 80,
+      deltaMs: 60,
+      deltaMadMs: 0,
+      positivePairs: 5,
+      slowdown: false,
+    });
+  });
+
+  it('prints the Node elapsed slowdown and pinned Node-only rerun', async () => {
+    runNode.mockImplementation(async (_command, _args, { env }) =>
+      nodeOutput({ wallMs: env.FOLIO_PERF_SOURCE.startsWith('candidate') ? 40 : 20 })
+    );
+    expect(await runComparison(['--no-browser'])).toBe(0);
+    expect(console.log).toHaveBeenCalledWith(
+      'Slowdown advisory for sync.idle.wallMs. Paired median increased by 20.0 ms (MAD 0.0 ms).'
+    );
+    expect(console.log).toHaveBeenCalledWith(rerun + ' --no-browser');
+    expect(console.error).not.toHaveBeenCalled();
+    expect(prepareBrowser).not.toHaveBeenCalled();
+  });
+
+  it('prints the browser elapsed slowdown and pinned rerun', async () => {
     const measure = vi.fn(async (side) => ({ turnWallMs: side === 'base' ? 10 : 20 }));
     const close = vi.fn();
     prepareBrowser.mockResolvedValue({ measure, close });

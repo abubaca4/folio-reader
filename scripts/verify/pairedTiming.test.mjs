@@ -82,42 +82,35 @@ describe('adjacent samples', () => {
     });
   });
 
-  it('uses the paired median, both floors and at least four increases for the advisory', () => {
-    const base = {
-      readCpuMs: 100,
-      readWallMs: 100,
-      idleCpuMs: 0,
-      idleWallMs: 1,
-      noisyCpuMs: 100,
-    };
-    const candidate = {
-      readCpuMs: 125,
-      readWallMs: 125,
-      idleCpuMs: 31,
-      idleWallMs: 4,
-      noisyCpuMs: 150,
-    };
-    const result = summarizePairs([
-      { base, candidate },
-      { base, candidate },
-      { base, candidate },
-      { base, candidate: { ...candidate, noisyCpuMs: 100 } },
-      { base, candidate: { ...candidate, readCpuMs: 0, noisyCpuMs: 50 } },
-    ]);
-    expect(result.readCpuMs).toEqual({
-      baseMs: 100,
-      baseMadMs: 0,
-      candidateMs: 125,
-      candidateMadMs: 0,
-      deltaMs: 25,
-      deltaMadMs: 0,
+  it('keeps CPU statistics for a consistent increase without raising an advisory', () => {
+    const result = summarizePairs(
+      [100, 101, 102, 103, 104].map((cpuMs, index) => ({
+        base: { 'paginated.open.cpuMs': cpuMs },
+        candidate: { 'paginated.open.cpuMs': [0, 151, 162, 183, 300][index] },
+      }))
+    );
+    expect(result['paginated.open.cpuMs']).toEqual({
+      baseMs: 102,
+      baseMadMs: 1,
+      candidateMs: 162,
+      candidateMadMs: 21,
+      deltaMs: 60,
+      deltaMadMs: 20,
       positivePairs: 4,
-      slowdown: true,
+      slowdown: false,
     });
-    expect(result.noisyCpuMs).toMatchObject({ deltaMs: 50, positivePairs: 3, slowdown: false });
-    expect(result.readWallMs.slowdown).toBe(false);
-    expect(result.idleCpuMs.slowdown).toBe(false);
-    expect(result.idleWallMs.slowdown).toBe(false);
+  });
+
+  it.each([
+    ['both thresholds with four increases', 100, [130, 130, 130, 130, 0], true],
+    ['the absolute threshold', 10, [14, 14, 14, 14, 14], false],
+    ['the relative threshold', 100, [129, 129, 129, 129, 129], false],
+    ['the number of increases', 100, [140, 140, 140, 100, 90], false],
+  ])('checks elapsed time against %s', (_, baseline, candidates, slowdown) => {
+    const result = summarizePairs(
+      candidates.map((wallMs) => ({ base: { wallMs: baseline }, candidate: { wallMs } }))
+    );
+    expect(result.wallMs.slowdown).toBe(slowdown);
   });
 
   it('reports the dispersion of paired differences with a negative delta and an outlier', () => {
