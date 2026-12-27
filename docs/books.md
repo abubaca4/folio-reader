@@ -41,9 +41,12 @@ prefix as a binary signature in TXT.
 
 - Read up to 4 KiB initially. In OLE compound files, read up to 256 sectors
   for the directory, allocation tables and Word header. The Word File Information
-  Block identifies Word 1.0, 2.0, 6.0 and 95. Use the shared Word 6/95 name
-  for the ambiguous FIB version `0x68`. Word 97–2003 follows its existing
-  parser path. [Word binary format](https://www.loc.gov/preservation/digital/formats/digformatspecs/Word97-2007BinaryFileFormat%28doc%29Specification.pdf#page=134)
+  Block identifies Word 1.0, 2.0, 6.0 and 95. A compound file with a `.doc`
+  suffix and a supported Word 6/95 header proceeds to the DOC parser. Raw
+  headers, unsupported variants and legacy Word documents with other suffixes
+  retain their format diagnostics. Use the shared Word 6/95 name for the
+  ambiguous FIB version `0x68`.
+  [Word binary format](https://www.loc.gov/preservation/digital/formats/digformatspecs/Word97-2007BinaryFileFormat%28doc%29Specification.pdf#page=134)
 - Use Palm database record offsets to recognize PalmDOC, eReader, Plucker,
   iSilo and zText. A MOBI header can identify KF8 and a Print Replica marker
   can identify AZW4. The shared MOBI, AZW and PRC signature identifies their
@@ -79,6 +82,15 @@ lacks a recognizable signature yields no format name.
   file allocation chains to read Word streams. It uses the text piece table
   to decode the main story, applies paragraph and character properties, and
   emits visible field results and inline raster pictures.
+- [Word 6.0 and Word 95](../src/parsers/legacyWord/doc/word6Header.ts) use the
+  same compound file reader and a separate fixed header for Windows FIB
+  versions `0x65`, `0x66`, `0x68` and `0x69`. The reader uses
+  `fcMin`, `fcMac` and `ccpText` to validate the contiguous main story
+  and decodes it in chunks. Windows-1251 is selected for recognized Cyrillic
+  language IDs. Windows-1252 is the fallback. The DOC controls preserve
+  paragraphs, line breaks and visible field results. Output is plain text
+  with other stories, pictures and styles omitted. Fast saves, encrypted
+  documents, Macintosh files and multibyte variants are unsupported.
 - [RTF](../src/parsers/legacyWord/rtf/rtfParser.ts) reads controls from the source
   bytes and restores the parent group when each group closes. It decodes byte
   runs using font and document code pages, applies Unicode fallback skips and

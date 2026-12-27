@@ -1,3 +1,4 @@
+import { word6Version } from '../legacyWord/doc/word6Header';
 import { byteView } from './bytes';
 
 /** Match documented wIdent/nFib combinations in a File Information Block. */
@@ -10,8 +11,7 @@ export function detectEarlyWord(bytes: Uint8Array) {
   if (identifier === 0xa5db && version === 0x2d) return 'Microsoft Word 2.0';
   // Early Macintosh FIBs use big-endian fields.
   if (view.getUint32(0) === 0xfe370023) return 'Microsoft Word 5.0 for Macintosh';
-  if (identifier !== 0xa5dc && identifier !== 0xa5ec) return undefined;
-  switch (version) {
+  switch (word6Version(bytes)) {
     case 0x65:
     case 0x66:
       return 'Microsoft Word 6.0';

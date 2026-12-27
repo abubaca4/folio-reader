@@ -6,6 +6,8 @@ Open Word, RTF, PDF and DjVu documents directly. ZIP and FB2.ZIP archives suppor
 FB2, EPUB and TXT members. Word and RTF text adapts to the reader's font and
 screen size. Use the contents menu to jump to headings or follow links in a
 Word-generated DOCX table of contents. Complex print layouts can differ from Word.
+Windows Word 6.0 and Word 95 DOC files saved in full open as plain text with
+paragraph breaks and visible field results.
 
 PDF and DjVu display one page at a time. Tall diagrams open at full width.
 Use the horizontal arrows to fit the width or press the percentage button

@@ -1,6 +1,6 @@
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { describe, expect, it, vi } from 'vitest';
-import { syntheticDoc } from '../legacyWord/doc/docFixture';
+import { syntheticDoc, syntheticWord6 } from '../legacyWord/doc/docFixture';
 import { detectUnsupportedFormat } from './index';
 
 function fixture(size: number, header: string) {
@@ -92,6 +92,27 @@ describe('unsupported format signatures', () => {
     await expect(detectUnsupportedFormat(blob, 'renamed.doc')).resolves.toBe('Microsoft Word 6.0');
     expect(fullRead).not.toHaveBeenCalled();
     expect(slice.mock.calls.every(([start, end]) => end! - start! <= 4096)).toBe(true);
+  });
+
+  it('allows supported Word 95 DOC and recognizes the same compound file when renamed', async () => {
+    const blob = await syntheticWord6({ version: 0x69 });
+    await expect(detectUnsupportedFormat(blob, 'book.DOC')).resolves.toBeUndefined();
+    for (const name of ['book.txt', 'book.zip', 'book.bin']) {
+      await expect(detectUnsupportedFormat(blob, name)).resolves.toBe('Microsoft Word 95');
+    }
+  });
+
+  it.each([0x0100, 0x0004])('identifies Word 6 DOC with unsupported flags %i', async (flags) => {
+    const blob = await syntheticWord6({ flags });
+    await expect(detectUnsupportedFormat(blob, 'book.doc')).resolves.toBe('Microsoft Word 6.0');
+  });
+
+  it('identifies Macintosh Word stored in a compound file', async () => {
+    const blob = await syntheticWord6({
+      version: 0x68,
+      changeHeader: (fib) => fib.setUint8(18, 1),
+    });
+    await expect(detectUnsupportedFormat(blob, 'book.doc')).resolves.toBe('Microsoft Word 6/95');
   });
 
   it.each([

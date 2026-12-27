@@ -103,7 +103,7 @@ export class WordCompoundFile {
 
   constructor(private readonly file: Uint8Array) {
     if (file.length < 512 || !CFB_SIGNATURE.every((byte, index) => file[index] === byte)) {
-      throw new Error('Expected a Word 97–2003 binary DOC file');
+      throw new Error('Expected a Word binary DOC file');
     }
     const header = wordView(file);
     const version = header.getUint16(26, true);

@@ -2,10 +2,11 @@ import type { ParseJob } from '../../core/abstractBookParser';
 import { AbstractLegacyWordParser } from '../abstractLegacyWordParser';
 import { invalidDoc } from './binary';
 import { WordCompoundFile } from './compoundFile';
-import { docBlocks } from './blocks';
+import { docBlocks, word6Blocks } from './blocks';
 import { readFib } from './fileInformation';
 import { readPropertyRanges } from './properties';
 import { readTextPieces } from './textPieces';
+import { readWord6Fib } from './word6Header';
 
 export class DocParser extends AbstractLegacyWordParser {
   readonly format = 'doc' as const;
@@ -14,6 +15,11 @@ export class DocParser extends AbstractLegacyWordParser {
     const file = new WordCompoundFile(bytes);
     const doc = file.getStream('WordDocument');
     if (!doc) invalidDoc();
+    const word6 = readWord6Fib(doc, doc.length);
+    if (word6) {
+      if ('error' in word6) throw new Error(word6.error);
+      return { blocks: word6Blocks(doc, word6, job) };
+    }
     const fib = readFib(doc);
     const table = file.getStream(fib.tableName);
     if (!table) invalidDoc();

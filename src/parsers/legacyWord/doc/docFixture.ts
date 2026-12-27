@@ -1,3 +1,5 @@
+import iconv from 'iconv-lite';
+
 export function syntheticDoc({ formatted = false, truncatedTable = false } = {}): Blob {
   const sectorSize = 512;
   const file = new ArrayBuffer(13 * sectorSize);
@@ -123,4 +125,50 @@ function writePicture(view: DataView, data: number): void {
   view.setUint16(data + 70, 0xf01e, true);
   view.setUint32(data + 72, 25, true);
   new Uint8Array(view.buffer).set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], data + 93);
+}
+
+export async function syntheticWord6({
+  main = 'Книга\r',
+  footnotes = '',
+  version = 0x65,
+  lid = 0x0419,
+  flags = 0,
+  changeHeader = (_fib: DataView) => {},
+} = {}): Promise<Blob> {
+  const sectorSize = 512;
+  const firstWordSector = 4;
+  const wordStream = (firstWordSector + 1) * sectorSize;
+  const textStart = 768;
+  const story = iconv.encode(main + footnotes, lid === 0x0419 ? 'windows-1251' : 'windows-1252');
+  const wordSectors = Math.max(8, Math.ceil((textStart + story.length) / sectorSize));
+  const bytes = new Uint8Array(wordStream + wordSectors * sectorSize);
+  const template = new Uint8Array(await syntheticDoc().arrayBuffer());
+  bytes.set(template.subarray(0, wordStream));
+
+  const view = new DataView(bytes.buffer);
+  const entry = sectorSize + 128;
+  view.setUint32(entry + 72, 0xffffffff, true); // WordDocument is the only reachable stream.
+  view.setUint32(entry + 120, wordSectors * sectorSize, true);
+  const lastSector = firstWordSector + wordSectors - 1;
+  for (let sector = firstWordSector; sector <= lastSector; sector++) {
+    view.setUint32(
+      2 * sectorSize + sector * 4,
+      sector === lastSector ? 0xfffffffe : sector + 1,
+      true
+    );
+  }
+
+  const fib = new DataView(bytes.buffer, wordStream, textStart);
+  fib.setUint16(0, 0xa5dc, true);
+  fib.setUint16(2, version, true);
+  fib.setUint16(6, lid, true);
+  fib.setUint16(10, flags, true);
+  fib.setUint32(24, textStart, true);
+  fib.setUint32(28, textStart + story.length, true);
+  fib.setUint32(32, wordSectors * sectorSize, true);
+  fib.setUint32(52, main.length, true);
+  fib.setUint32(56, footnotes.length, true);
+  changeHeader(fib);
+  bytes.set(story, wordStream + textStart);
+  return new Blob([bytes]);
 }

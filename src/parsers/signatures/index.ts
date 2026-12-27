@@ -19,7 +19,7 @@ export async function detectUnsupportedFormat(
     const header = await readRange(blob, 0, HEADER_BYTES);
     if (hasBytes(header, CFB_SIGNATURE)) {
       const { detectCompound } = await import('./compound');
-      return await detectCompound(blob, header);
+      return await detectCompound(blob, header, /\.doc$/i.test(fileName));
     }
     const suffix = diagnosticSuffix(fileName);
     if (hasBytes(header, 'PK\x03\x04') || hasBytes(header, 'PK\x05\x06')) {

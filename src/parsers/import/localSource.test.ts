@@ -10,6 +10,7 @@ import {
   IndexedDBFallbackFileStore,
   listBooks,
 } from '@/storage/db';
+import { syntheticWord6 } from '../legacyWord/doc/docFixture';
 import { importBookStream, importArchiveEntryFromOpfs, importBookFromOpfsFile } from './client';
 import { importStoredSource, releaseUnownedSource } from './localSource';
 import { getUnsupportedFormat } from './bookParseError';
@@ -116,6 +117,18 @@ it.each(['old.doc', 'old.txt', 'old.zip', 'old.bin'])(
     expect(await store.listKeys()).toEqual([]);
   }
 );
+
+it('imports contiguous Word 6 DOC through the source signature check', async () => {
+  const blob = await syntheticWord6();
+  const result = await importBookStream({
+    fileName: 'book.DOC',
+    relativePath: 'local/book.DOC',
+    stream: blob.stream(),
+  });
+  if (result.kind !== 'book') throw new Error('Expected book');
+  expect(result.metadata).toMatchObject({ title: 'book', format: 'doc', totalChars: 5 });
+  expect((await getChapter(result.metadata.pathHash, 0))?.html).toBe('<p data-block="0">Книга</p>');
+});
 
 async function fb3Package(withTextMember = false) {
   const zip = new ZipWriter(new BlobWriter());

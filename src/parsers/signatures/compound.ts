@@ -4,6 +4,7 @@ import {
   readCompoundSectorSize,
   readDirectory,
 } from '../legacyWord/doc/compoundFile';
+import { readWord6Fib, WORD6_TEXT_HEADER_BYTES } from '../legacyWord/doc/word6Header';
 import { byteView, readRange } from './bytes';
 import { detectEarlyWord } from './word';
 
@@ -81,7 +82,8 @@ class CompoundProbe {
 
   async wordHeader(start: number, size: number, root: { start: number; size: number }) {
     if (size < 32 || size > this.blob.size) return undefined;
-    if (size >= 4096) return (await this.sector(start)).subarray(0, 32);
+    const length = Math.min(size, WORD6_TEXT_HEADER_BYTES);
+    if (size >= 4096) return (await this.sector(start)).subarray(0, length);
 
     const miniOffset = start * 64;
     if (miniOffset + 64 > root.size || root.size > this.blob.size) invalidCompoundFile();
@@ -96,7 +98,7 @@ class CompoundProbe {
     }
     if (seen.has(id)) invalidCompoundFile();
     const offset = miniOffset % this.sectorSize;
-    return (await this.sector(id)).subarray(offset, offset + 32);
+    return (await this.sector(id)).subarray(offset, offset + length);
   }
 }
 
@@ -109,14 +111,16 @@ const compoundFormats = new Map([
   ['starimpressdocument', 'StarImpress (SDD)'],
 ]);
 
-export async function detectCompound(blob: Blob, header: Uint8Array) {
+export async function detectCompound(blob: Blob, header: Uint8Array, allowWord6: boolean) {
   if (header.length < 512) return undefined;
   const probe = new CompoundProbe(blob, byteView(header));
   const { root, entries } = await probe.directory();
   const word = entries.get('worddocument');
   if (word) {
-    const header = await probe.wordHeader(word.start, word.size, root);
-    return header && detectEarlyWord(header);
+    const wordHeader = await probe.wordHeader(word.start, word.size, root);
+    if (!wordHeader) return undefined;
+    const word6 = allowWord6 ? readWord6Fib(wordHeader, word.size) : undefined;
+    return word6 && !('error' in word6) ? undefined : detectEarlyWord(wordHeader);
   }
   for (const [stream, format] of compoundFormats) {
     if (entries.has(stream)) return format;
