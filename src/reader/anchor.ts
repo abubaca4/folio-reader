@@ -347,6 +347,20 @@ export function verifyContextAtOffset(
   return beforeOk && afterOk;
 }
 
+function resolveExactAnchor(targetBlock: HTMLElement | null, anchor: ReadingAnchor) {
+  if (!targetBlock) return null;
+  const text = targetBlock.textContent ?? '';
+  const charOffset = Math.max(0, Math.min(text.length, anchor.charOffset));
+  if (!verifyContextAtOffset(text, charOffset, anchor)) return null;
+  return {
+    blockEl: targetBlock,
+    range: createRangeAtCharOffset(targetBlock, charOffset),
+    blockIndex: anchor.blockIndex,
+    charOffset,
+    matchQuality: 'exact' as const,
+  };
+}
+
 /**
  * Resolves a ReadingAnchor within a rendered chapter DOM container:
  * 1. Exact blockIndex + charOffset + verified surrounding context.
@@ -355,27 +369,18 @@ export function verifyContextAtOffset(
  */
 export function resolveAnchorInContainer(
   container: HTMLElement,
-  anchor: ReadingAnchor
+  anchor: ReadingAnchor,
+  scope = '[data-block]'
 ): AnchorResolutionResult {
-  const targetBlock = container.querySelector<HTMLElement>(`[data-block="${anchor.blockIndex}"]`);
-
-  if (targetBlock) {
-    const text = targetBlock.textContent ?? '';
-    const clamped = Math.max(0, Math.min(text.length, anchor.charOffset));
-    if (verifyContextAtOffset(text, clamped, anchor)) {
-      return {
-        blockEl: targetBlock,
-        range: createRangeAtCharOffset(targetBlock, clamped),
-        blockIndex: anchor.blockIndex,
-        charOffset: clamped,
-        matchQuality: 'exact',
-      };
-    }
-  }
+  const targetBlock = container.querySelector<HTMLElement>(
+    `${scope}[data-block="${anchor.blockIndex}"]`
+  );
+  const exact = resolveExactAnchor(targetBlock, anchor);
+  if (exact) return exact;
 
   // Fuzzy context search across all blocks in the chapter.
   const combinedNeedle = `${anchor.contextBefore}${anchor.contextAfter}`;
-  const blocks = Array.from(container.querySelectorAll<HTMLElement>('[data-block]'));
+  const blocks = container.querySelectorAll<HTMLElement>(scope);
 
   if (combinedNeedle.length >= 4) {
     for (const block of blocks) {

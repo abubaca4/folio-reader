@@ -61,6 +61,8 @@ export interface BookMetadata {
   spineHrefs?: string[];
   chapterWeights?: number[];
   chapterIds?: string[];
+  /** Zero-based starts of bounded groups of adjacent chapters in DOCX sheet view. */
+  docxSheetStarts?: number[];
   toc: TocItem[];
 }
 

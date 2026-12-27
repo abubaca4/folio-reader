@@ -113,6 +113,13 @@ async function selectLayout(layout: 'book' | 'sheet') {
   await act(() => find('document-layout-submit')!.click());
 }
 
+async function changeLayout(layout: 'book' | 'sheet') {
+  await act(() => find('reader-menu-btn')!.click());
+  await act(() => find('toggle-info-btn')!.click());
+  await act(() => find('properties-document-layout')!.click());
+  await selectLayout(layout);
+}
+
 it('records only a confirmed open, remembers its layout and uses book view when prompting is disabled', async () => {
   await seed(book);
   const touch = vi.spyOn(CacheManager.prototype, 'touchBookOpened');
@@ -168,18 +175,27 @@ function mockSheetGeometry() {
       ) || 0;
     if (this.classList.contains('paginated-viewport'))
       return new DOMRect(20, 20, sheetTextWidth * scale, sheetTextHeight * scale);
-    if (this.classList.contains('paginated-prose'))
+    if (this.classList.contains('paginated-prose')) {
+      const lastColumn = this.querySelector<HTMLElement>('[data-test-last-column]');
       return new DOMRect(
         (20 + shift) * scale,
         20,
-        (sheetTextWidth + 2 * stride) * scale,
+        (sheetTextWidth + Number(lastColumn?.dataset.testColumn ?? 2) * stride) * scale,
         sheetTextHeight * scale
       );
+    }
     const blockIndex = Number(this.dataset.block ?? 0);
-    const offset = blockIndex * stride;
+    const offset = Number(this.dataset.testColumn ?? blockIndex) * stride;
     const stage = sheet.closest<HTMLElement>('.paginated-stage')!;
-    const top = 20 + (blockIndex === 1 ? 820 * scale : 0) - stage.scrollTop;
+    const top =
+      20 + Number(this.dataset.testTop ?? (blockIndex === 1 ? 820 : 0)) * scale - stage.scrollTop;
     return new DOMRect(20 + (shift + offset) * scale, top, 100 * scale, 20 * scale);
+  });
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    const rects = this.hasAttribute('data-docx-sheet-empty') ? [] : [this.getBoundingClientRect()];
+    return rects as unknown as DOMRectList;
   });
 }
 
@@ -224,4 +240,128 @@ it('keeps stable sheet boundaries through fitting and zoom and returns to the co
   await selectLayout('book');
   await visible('chapter-scroll-reader');
   expect(loadReaderSettings().readingMode).toBe('chapter-scroll');
+});
+
+it('keeps source chapter bookmarks and progress when headings flow across DOCX sheets', async () => {
+  const chapterIds = ['intro', 'middle', 'conclusion'];
+  const grouped: BookMetadata = {
+    ...book,
+    pathHash: 'layout-docx-grouped',
+    chapterCount: chapterIds.length,
+    chapterIds,
+    chapterWeights: [600, 600, 600],
+    docxSheetStarts: [0, 2],
+    toc: chapterIds.map((id, chapterIndex) => ({
+      id,
+      title: id,
+      chapterIndex,
+      anchorId: id,
+      children: [],
+    })),
+  };
+  await putBookMetadata(grouped);
+  const html = [
+    '<h2 data-block="0" data-test-column="0" id="intro">Introduction</h2>' +
+      '<p data-block="1" data-test-column="0" data-test-top="40"><a href="#middle" data-docx-chapter="1">Go to details</a></p>',
+    '<h2 data-block="0" data-test-column="0" data-test-top="70" id="middle">Details</h2>' +
+      '<p data-block="1" data-test-column="1" data-test-top="0" data-test-last-column>More details</p>' +
+      '<p data-block="2" data-docx-sheet-empty></p>',
+    '<h2 data-block="0" data-test-column="0" data-test-last-column id="conclusion">Conclusion</h2>',
+  ];
+  await putChaptersBatch(
+    chapterIds.map((id, chapterIndex) => ({
+      pathHash: grouped.pathHash,
+      chapterIndex,
+      chapterId: id,
+      title: id,
+      html: html[chapterIndex]!,
+      charCount: 600,
+      cumulativeCharOffset: 600 * chapterIndex,
+      blockCount: [2, 3, 1][chapterIndex]!,
+    }))
+  );
+  rememberDocumentLayout(grouped, 'sheet');
+  mockSheetGeometry();
+  open(grouped);
+  const expectPosition = (text: string) =>
+    vi.waitFor(() => expect(find('document-sheet-position')?.textContent).toBe(text));
+  const expectProgress = (text: string) =>
+    vi.waitFor(() => expect(find('status-progress-btn')?.textContent).toBe(text));
+  const click = async (testId: string) => {
+    const button = await visible(testId);
+    await act(() => button.click());
+  };
+
+  await expectPosition('1 / 2');
+  const prose = find('reader-chapter-content')!;
+  expect(Array.from(prose.children, (element) => element.getAttribute('data-block'))).toEqual([
+    '0',
+    '1',
+    '2',
+    '3',
+    '4',
+  ]);
+  await act(() => prose.querySelector('a')!.click());
+  await expectPosition('1 / 2');
+  await expectProgress('33.33%');
+  await click('reader-bookmark-btn');
+  await vi.waitFor(async () => {
+    const saved = await getBookState(grouped.pathHash);
+    const anchor = { chapterIndex: 1, chapterId: 'middle', blockIndex: 0, charOffset: 0 };
+    expect(saved?.anchor).toMatchObject(anchor);
+    expect(saved?.bookmarks).toMatchObject([{ label: 'middle', anchor }]);
+  });
+
+  await click('document-next-page');
+  await expectPosition('2 / 2');
+  await click('document-next-page');
+  await expectPosition('1 / 1');
+  expect(find('reader-chapter-content')?.textContent).toBe('Conclusion');
+  await click('document-prev-page');
+  await expectPosition('2 / 2');
+  await vi.waitFor(async () => {
+    expect((await getBookState(grouped.pathHash))?.anchor).toMatchObject({
+      chapterId: 'middle',
+      chapterIndex: 1,
+      blockIndex: 1,
+    });
+  });
+
+  await click('toggle-toc-btn');
+  await act(() =>
+    find('toc-panel')!.querySelectorAll<HTMLButtonElement>('.toc-item-btn')[1]!.click()
+  );
+  await expectProgress('33.33%');
+  await click('toggle-toc-btn');
+  await click('toc-bookmarks-tab');
+  await act(() => find('toc-panel')!.querySelector<HTMLButtonElement>('.toc-item-btn')!.click());
+  await expectPosition('1 / 2');
+  await changeLayout('book');
+  await visible('chapter-scroll-reader');
+  expect(find('reader-chapter-content')?.textContent).toBe('DetailsMore details');
+  expect(find('reader-chapter-content')?.querySelector('#middle')?.getAttribute('data-block')).toBe(
+    '0'
+  );
+  await changeLayout('sheet');
+  await expectPosition('1 / 2');
+  await expectProgress('33.33%');
+
+  await click('status-progress-btn');
+  const percent = (await visible('jump-percent-input')) as HTMLInputElement;
+  await act(() => {
+    percent.value = '66.66';
+    percent.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(() => {
+    percent.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(find('jump-modal')).toBeNull();
+  await expectPosition('2 / 2');
+  await vi.waitFor(async () => {
+    expect((await getBookState(grouped.pathHash))?.anchor).toMatchObject({
+      chapterId: 'middle',
+      blockIndex: 1,
+      charOffset: 'More details'.length,
+    });
+  });
 });

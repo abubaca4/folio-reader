@@ -1,6 +1,16 @@
 import { measureAnchorRect, resolveAnchorInContainer } from '@/reader/anchor';
 import type { ReadingAnchor } from '@/types/book';
 
+export function getPannedSheetStage(
+  stage: HTMLElement | null,
+  aligned: { left: number; top: number } | null
+) {
+  if (!stage || !aligned) return null;
+  const panned =
+    Math.abs(stage.scrollTop - aligned.top) > 1 || Math.abs(stage.scrollLeft - aligned.left) > 1;
+  return panned ? stage : null;
+}
+
 export function alignSheetStage(
   stage: HTMLElement,
   prose: HTMLElement,

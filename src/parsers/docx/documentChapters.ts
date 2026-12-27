@@ -1,10 +1,19 @@
 import type { ChapterRecord } from '@/types/book';
-import { type Block, CHAPTER_BLOCKS, CHAPTER_CHARS, CHAPTER_HTML } from './documentTypes';
+import {
+  type Block,
+  CHAPTER_BLOCKS,
+  CHAPTER_CHARS,
+  CHAPTER_HTML,
+  renderSheetBlock,
+} from './documentTypes';
+
+const SHEET_GROUP_CHAPTERS = 32;
 
 export class DocumentChapters {
   readonly chapterIds: string[] = [];
   readonly chapterWeights: number[] = [];
-  readonly linkedChapters: number[] = [];
+  readonly deferredChapters: number[] = [];
+  readonly docxSheetStarts: number[] = [];
   totalChars = 0;
   private readonly usedChapterIds = new Set<string>();
   private chapterParts: string[] = [];
@@ -12,6 +21,13 @@ export class DocumentChapters {
   private chapterId: string | undefined;
   private chapterChars = 0;
   private chapterHtmlLength = 0;
+  private chapterBreakBefore = false;
+  private chapterHasContent = false;
+  private sheetGroupHasContent = false;
+  private sheetGroupChars = 0;
+  private sheetGroupBytes = 0;
+  private sheetGroupBlocks = 0;
+  private readonly encoder = new TextEncoder();
 
   constructor(private readonly emit: (chapter: Omit<ChapterRecord, 'pathHash'>) => void) {}
 
@@ -23,7 +39,9 @@ export class DocumentChapters {
     return chapterIndex;
   }
 
-  addBlock({ html, charCount, bookmarks }: Block): void {
+  addBlock(block: Block): void {
+    const { charCount, bookmarks, sheetBreakBefore, sheetBreakOnly } = block;
+    const html = renderSheetBlock(block);
     if (
       this.chapterParts.length &&
       (this.chapterChars + charCount > CHAPTER_CHARS ||
@@ -31,6 +49,10 @@ export class DocumentChapters {
         this.chapterParts.length >= CHAPTER_BLOCKS)
     )
       this.emitChapter();
+    if (!this.chapterHasContent && !sheetBreakOnly) {
+      this.chapterHasContent = true;
+      this.chapterBreakBefore = sheetBreakBefore === true;
+    }
     for (const bookmark of bookmarks) bookmark.chapterIndex ??= this.chapterIds.length;
     const endOfTagName = html.search(/[ >]/);
     this.chapterParts.push(
@@ -47,7 +69,9 @@ export class DocumentChapters {
     if (this.usedChapterIds.has(chapterId)) chapterId = `docx-chapter-${chapterIndex}`;
     this.usedChapterIds.add(chapterId);
     const html = this.chapterParts.join('');
-    if (html.includes(' data-docx-target="')) this.linkedChapters.push(chapterIndex);
+    this.addChapterToSheetGroup(chapterIndex, html);
+    if (html.includes(' data-docx-target="') || html.includes(' data-docx-section="'))
+      this.deferredChapters.push(chapterIndex);
     this.emit({
       chapterIndex,
       chapterId,
@@ -63,8 +87,33 @@ export class DocumentChapters {
     this.chapterParts = [];
     this.chapterChars = 0;
     this.chapterHtmlLength = 0;
+    this.chapterBreakBefore = false;
+    this.chapterHasContent = false;
     this.chapterTitle = '';
     this.chapterId = undefined;
+  }
+
+  private addChapterToSheetGroup(chapterIndex: number, html: string): void {
+    const bytes = this.encoder.encode(html).byteLength;
+    const groupStart = this.docxSheetStarts.at(-1);
+    if (
+      groupStart === undefined ||
+      (this.chapterBreakBefore && this.sheetGroupHasContent) ||
+      chapterIndex - groupStart >= SHEET_GROUP_CHAPTERS ||
+      this.sheetGroupChars + this.chapterChars > CHAPTER_CHARS ||
+      this.sheetGroupBytes + bytes > CHAPTER_HTML ||
+      this.sheetGroupBlocks + this.chapterParts.length > CHAPTER_BLOCKS
+    ) {
+      this.docxSheetStarts.push(chapterIndex);
+      this.sheetGroupChars = 0;
+      this.sheetGroupBytes = 0;
+      this.sheetGroupBlocks = 0;
+      this.sheetGroupHasContent = false;
+    }
+    this.sheetGroupChars += this.chapterChars;
+    this.sheetGroupBytes += bytes;
+    this.sheetGroupBlocks += this.chapterParts.length;
+    this.sheetGroupHasContent ||= this.chapterHasContent;
   }
 
   finish(): void {

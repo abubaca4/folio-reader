@@ -17,6 +17,7 @@ export function readDocxMetadata(blob: Blob) {
 }
 
 async function readDocument(job: ParseJob, parts: DocxPackage, resources: DocumentResources) {
+  const { documentEntry } = parts;
   const chapters: Omit<ChapterRecord, 'pathHash'>[] = [];
   const document = new DocxDocument(resources, (chapter) => chapters.push(chapter));
 
@@ -28,7 +29,6 @@ async function readDocument(job: ParseJob, parts: DocxPackage, resources: Docume
     }
   }
 
-  const { documentEntry } = parts;
   let lastPercent = -1;
   await readDocxXml(documentEntry, document.parser, {
     maxBytes: MAX_DOCUMENT_XML_BYTES,
@@ -49,18 +49,25 @@ async function readDocument(job: ParseJob, parts: DocxPackage, resources: Docume
   const toc = document.finish();
   await writeChapters();
 
-  for (const index of document.chapters.linkedChapters) {
+  for (const index of document.chapters.deferredChapters) {
     const chapter = await job.writer.readChapter(index);
     job.throwIfAborted();
     if (!chapter) continue;
-    chapters.push({ ...chapter, html: document.navigation.resolveLinks(chapter.html) });
+    chapters.push({ ...chapter, html: document.resolveChapterMarkup(chapter.html) });
     if (chapters.length === LINK_BATCH_SIZE) await writeChapters();
   }
   await writeChapters();
 
   await storeDocumentImages(job, parts.entries, document.referencedAssets);
-  const { chapterIds, chapterWeights, totalChars } = document.chapters;
-  return { toc, chapterCount: chapterIds.length, chapterIds, chapterWeights, totalChars };
+  const { chapterIds, chapterWeights, totalChars, docxSheetStarts } = document.chapters;
+  return {
+    toc,
+    chapterCount: chapterIds.length,
+    chapterIds,
+    chapterWeights,
+    totalChars,
+    docxSheetStarts,
+  };
 }
 
 export class DocxParser extends AbstractBookParser {

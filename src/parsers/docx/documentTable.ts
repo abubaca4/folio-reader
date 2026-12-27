@@ -1,6 +1,12 @@
 import type { SaxesTagNS } from 'saxes';
 import { wordAttribute } from './docxXml';
-import { type Block, type Bookmark, CHAPTER_HTML, PARAGRAPH_CHARS } from './documentTypes';
+import {
+  type Block,
+  type Bookmark,
+  CHAPTER_HTML,
+  PARAGRAPH_CHARS,
+  renderSheetBlock,
+} from './documentTypes';
 
 export class DocumentTable {
   private tableParts: string[] = [];
@@ -9,6 +15,9 @@ export class DocumentTable {
   private readonly tableFrames: { opening: string; closing: string }[] = [];
   private tableLength = 0;
   private tableChars = 0;
+  private tableHasContent = false;
+  private tableSheetBreakBefore = false;
+  private tableSheetSectionBefore: number | undefined;
   private readonly rowHeaders: boolean[] = [];
   private readonly cells: { tag: 'td' | 'th'; openingIndex: number }[] = [];
 
@@ -107,21 +116,39 @@ export class DocumentTable {
       html: `<table><tbody>${this.tableParts.join('')}${closing}</tbody></table>`,
       charCount: this.tableChars,
       bookmarks: this.tableBookmarks,
+      sheetBreakBefore: this.tableSheetBreakBefore,
+      sheetSectionBefore: this.tableSheetSectionBefore,
     });
     this.tableParts = [];
     this.tableBookmarks = [];
     this.tableLength = 0;
     this.tableChars = 0;
+    this.tableHasContent = false;
+    this.tableSheetBreakBefore = false;
+    this.tableSheetSectionBefore = undefined;
     for (const { opening } of this.tableFrames) this.pushTableHtml(opening);
   }
 
-  add({ html, charCount, bookmarks }: Block): void {
+  add(block: Block): void {
+    const { html, charCount, bookmarks, sheetBreakBefore, sheetBreakOnly, sheetSectionBefore } =
+      block;
     if (
       this.tableLength + html.length > CHAPTER_HTML / 2 ||
       this.tableChars + charCount > PARAGRAPH_CHARS
     )
       this.emitTableBlock();
-    this.pushTableHtml(html);
+    if (!this.tableHasContent && !sheetBreakOnly) {
+      this.tableSheetBreakBefore = sheetBreakBefore === true;
+      this.tableSheetSectionBefore = sheetSectionBefore;
+    }
+    this.pushTableHtml(
+      renderSheetBlock({
+        ...block,
+        sheetBreakBefore: this.tableHasContent && sheetBreakBefore,
+        sheetSectionBefore: this.tableHasContent ? sheetSectionBefore : undefined,
+      })
+    );
+    this.tableHasContent ||= !sheetBreakOnly;
     this.tableChars += charCount;
     this.tableBookmarks.push(...bookmarks);
   }

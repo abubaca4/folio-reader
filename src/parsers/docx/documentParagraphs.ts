@@ -17,6 +17,8 @@ import {
 const WORD_2010_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
 const DRAWING_NS = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 const STRICT_DRAWING_NS = 'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing';
+const PAGE_BREAK_LINE = '<br data-docx-sheet-line />';
+const PAGE_BREAK_INLINE = '<span data-docx-sheet-inline></span>';
 
 interface Paragraph extends ParagraphFormat {
   id?: string;
@@ -31,6 +33,10 @@ interface Paragraph extends ParagraphFormat {
   tocTitle: string;
   tocAnchor?: Bookmark;
   tocTitleEnded: boolean;
+  hasContent: boolean;
+  pendingPageBreak?: number;
+  inlineBreakBefore?: boolean;
+  endsSection?: boolean;
 }
 
 function formatText(html: string, format: RunFormat): string {
@@ -60,6 +66,10 @@ export class DocumentParagraphs {
   private runFormatting: RunFormat | undefined;
   private link: { bookmark?: Bookmark; url?: string } | undefined;
   private imageAlt = '';
+  private breakBeforeNext = false;
+  private sectionIndex = 0;
+  private sectionBeforeNext: number | undefined;
+  private readonly unpagedSectionStarts = new Set<number>();
 
   constructor(
     private readonly resources: DocumentResources,
@@ -86,17 +96,36 @@ export class DocumentParagraphs {
   ): void {
     if (name === 'p') this.startParagraph(tag);
     if (name === 'bookmarkStart') this.defineBookmark(tag);
+    if (name === 'type' && parent === 'sectPr') this.readSectionType(grandparent, tag);
 
     const paragraph = this.paragraph;
     if (!paragraph) return;
     if (name && (parent === 'pPr' || (parent === 'numPr' && grandparent === 'pPr'))) {
-      readParagraphProperty(paragraph, tag);
-      if (name === 'pStyle') paragraph.styleId = wordAttribute(tag, 'val');
+      this.readParagraphFormat(paragraph, name, tag);
     } else if (name && parent === 'rPr' && grandparent === 'r') {
       readRunProperty(this.run, tag);
     } else {
       this.openInline(name, tag, paragraph);
     }
+  }
+
+  private readSectionType(parent: string | undefined, tag: SaxesTagNS): void {
+    if (parent !== 'body' && (parent !== 'pPr' || !this.paragraph?.endsSection)) return;
+    const type = wordAttribute(tag, 'val');
+    if (type === 'continuous' || type === 'nextColumn')
+      this.unpagedSectionStarts.add(this.sectionIndex);
+  }
+
+  resolveSectionBreaks(html: string): string {
+    return html.replace(/ data-docx-section="(\d+)"/g, (_, section: string) =>
+      this.unpagedSectionStarts.has(Number(section)) ? '' : ' data-docx-sheet-before'
+    );
+  }
+
+  private readParagraphFormat(paragraph: Paragraph, name: string, tag: SaxesTagNS): void {
+    readParagraphProperty(paragraph, tag);
+    if (name === 'pStyle') paragraph.styleId = wordAttribute(tag, 'val');
+    if (name === 'sectPr') paragraph.endsSection = true;
   }
 
   private startParagraph(tag: SaxesTagNS): void {
@@ -113,6 +142,7 @@ export class DocumentParagraphs {
       htmlLength: 0,
       continuation: false,
       tocTitleEnded: false,
+      hasContent: false,
     };
   }
 
@@ -140,6 +170,8 @@ export class DocumentParagraphs {
         this.addInline('<span style="white-space:pre">&#9;</span>', '\t');
         break;
       case 'br':
+        this.addInline(wordAttribute(tag, 'type') === 'page' ? PAGE_BREAK_LINE : '<br />', '\n');
+        break;
       case 'cr':
         this.addInline('<br />', '\n');
         break;
@@ -243,6 +275,7 @@ export class DocumentParagraphs {
         paragraph.htmlLength + html.length + (linkMarkup?.length ?? 0) > CHAPTER_HTML / 2)
     )
       this.endParagraph(true);
+    if (html !== PAGE_BREAK_LINE) this.placePageBreak(paragraph);
     if (linkMarkup !== paragraph.linkMarkup) {
       this.closeInlineLink(paragraph);
       if (linkMarkup) {
@@ -251,10 +284,24 @@ export class DocumentParagraphs {
         paragraph.linkMarkup = linkMarkup;
       }
     }
+    if (html === PAGE_BREAK_LINE) paragraph.pendingPageBreak = paragraph.parts.length;
     paragraph.parts.push(html);
     paragraph.charCount += text.length;
     paragraph.htmlLength += html.length;
     this.accumulateTitles(paragraph, text);
+  }
+
+  private placePageBreak(paragraph: Paragraph): void {
+    if (paragraph.pendingPageBreak !== undefined) {
+      if (paragraph.hasContent) {
+        paragraph.parts[paragraph.pendingPageBreak] += PAGE_BREAK_INLINE;
+        paragraph.htmlLength += PAGE_BREAK_INLINE.length;
+      } else {
+        paragraph.inlineBreakBefore = true;
+      }
+      paragraph.pendingPageBreak = undefined;
+    }
+    paragraph.hasContent = true;
   }
 
   private accumulateTitles(paragraph: Paragraph, text: string): void {
@@ -296,15 +343,36 @@ export class DocumentParagraphs {
     const tocTitle = paragraph.tocTitle.trim();
     if (!continuing && style?.tocLevel !== undefined && paragraph.tocAnchor && tocTitle)
       this.navigation.addContentsEntry(paragraph.tocAnchor, style.tocLevel, tocTitle);
-    if (paragraph.parts.length || paragraph.bookmarks.length)
-      this.emitParagraph(paragraph, style, heading);
+    this.emitParagraphWithBreaks(paragraph, style, heading, continuing);
     if (continuing) {
       paragraph.parts = [];
       paragraph.bookmarks = [];
       paragraph.charCount = 0;
       paragraph.htmlLength = 0;
       paragraph.continuation = true;
+      paragraph.hasContent = false;
+      paragraph.pendingPageBreak = undefined;
+      paragraph.inlineBreakBefore = undefined;
     }
+  }
+
+  private emitParagraphWithBreaks(
+    paragraph: Paragraph,
+    style: ParagraphFormat | undefined,
+    heading: number | undefined,
+    continuing: boolean
+  ): void {
+    const sheetBreakBefore =
+      this.breakBeforeNext ||
+      paragraph.inlineBreakBefore === true ||
+      (!paragraph.continuation && (paragraph.pageBreakBefore ?? style?.pageBreakBefore) === true);
+    const trailingBreak = paragraph.pendingPageBreak !== undefined;
+    if (paragraph.parts.length || paragraph.bookmarks.length)
+      this.emitParagraph(paragraph, style, heading, paragraph.hasContent && sheetBreakBefore);
+    if (paragraph.hasContent) this.sectionBeforeNext = undefined;
+    // The properties for the new section occur at its end, after this marker is emitted.
+    if (!continuing && paragraph.endsSection) this.sectionBeforeNext = ++this.sectionIndex;
+    this.breakBeforeNext = (sheetBreakBefore && !paragraph.hasContent) || trailingBreak;
   }
 
   private readHeading(
@@ -330,14 +398,22 @@ export class DocumentParagraphs {
   private emitParagraph(
     paragraph: Paragraph,
     style: ParagraphFormat | undefined,
-    heading: number | undefined
+    heading: number | undefined,
+    sheetBreakBefore: boolean
   ): void {
     const bookmarkHtml = paragraph.bookmarks
       .map((bookmark) => `<span id="${bookmarkId(bookmark)}"></span>`)
       .join('');
     const content = bookmarkHtml + paragraph.parts.join('');
     const html = this.renderParagraph(paragraph, style, heading, content);
-    const block = { html, charCount: paragraph.charCount, bookmarks: paragraph.bookmarks };
+    const block = {
+      html,
+      charCount: paragraph.charCount,
+      bookmarks: paragraph.bookmarks,
+      sheetBreakBefore,
+      sheetBreakOnly: !paragraph.hasContent && paragraph.pendingPageBreak !== undefined,
+      sheetSectionBefore: paragraph.hasContent ? this.sectionBeforeNext : undefined,
+    };
     if (this.table.inside) this.table.add(block);
     else this.chapters.addBlock(block);
   }

@@ -30,6 +30,11 @@
   They have fit-page and fit-width controls and approximate print pagination.
   Use the plus and minus buttons to adjust sheet magnification on phones.
   Reader progress and bookmarks still use the same text anchors as book mode.
+  DOCX sheets flow across adjacent headings and honor manual page breaks,
+  paragraph page-break-before settings and page-changing section boundaries.
+  Leading and trailing breaks do not create empty sheets. A large document
+  can start a fresh sheet when a group reaches 32 chapters, about 41,000
+  characters, 256 KiB of HTML or 250 blocks.
 - [PDF and DjVu view](../src/components/reader/PdfView.tsx) fits a page to
   the available area. Pages at least 2.5 times as tall as wide start at
   viewport width. Offer both fit buttons. For large PDFs, keep a bounded

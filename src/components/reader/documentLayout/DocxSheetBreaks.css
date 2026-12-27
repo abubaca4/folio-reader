@@ -1,0 +1,64 @@
+.document-sheet .paginated-prose [data-docx-sheet-line] {
+  display: none;
+}
+
+.document-sheet .paginated-prose [data-docx-sheet-inline] {
+  display: block;
+  break-before: column;
+}
+
+.document-sheet .paginated-prose [data-docx-sheet-empty]:not(:has([id])) {
+  display: none;
+}
+
+.document-sheet .paginated-prose [data-docx-sheet-empty] {
+  height: 0;
+  margin: 0;
+  line-height: 0;
+}
+
+.document-sheet .paginated-prose > :not([data-docx-sheet-empty]) ~ [data-docx-sheet-before],
+.document-sheet .paginated-prose :is(td, th) [data-docx-sheet-before] {
+  break-before: column;
+}
+
+@supports not (break-before: column) {
+  /* Move the break to a fresh column, then reclaim its height for the text. */
+  .document-sheet
+    .paginated-prose
+    > :not([data-docx-sheet-empty])
+    ~ [data-docx-sheet-before]::before,
+  .document-sheet .paginated-prose :is(td, th) [data-docx-sheet-before]::before,
+  .document-sheet .paginated-prose [data-docx-sheet-inline]::before {
+    content: '';
+    display: block;
+    width: 1px;
+    height: var(--paginated-col-height);
+    margin-bottom: calc(-1 * var(--paginated-col-height));
+    break-inside: avoid;
+  }
+
+  /* Firefox cannot fragment native table layout across these columns. */
+  [data-format='docx'] .document-sheet .reader-prose :is(table, tbody) {
+    display: block;
+  }
+
+  [data-format='docx'] .document-sheet .reader-prose tr:has(> :nth-child(2)) {
+    display: flex;
+  }
+
+  [data-format='docx'] .document-sheet .reader-prose tr:first-child:has(> :nth-child(2)) {
+    break-inside: avoid;
+  }
+
+  [data-format='docx'] .document-sheet .reader-prose tr > :is(td, th) {
+    display: block;
+    flex: 1;
+    flex-grow: attr(colspan type(<number>), 1);
+    min-width: 0;
+  }
+
+  [data-format='docx'] .document-sheet .reader-prose tr:has(> :only-child) {
+    display: block;
+  }
+}

@@ -20,7 +20,6 @@ import { getRegisteredLocales, type LanguagePreference, useI18n } from '@/i18n';
 import { formatReaderBookOpenFallback, showBookOpenError } from '@/i18n/bookOpenError';
 import { translateTextState } from '@/parsers/refresh/translateTextState';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
-import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
 import {
   type BookChapterMetrics,
   buildChapterMetrics,
@@ -37,11 +36,12 @@ import {
   readReaderEdition,
   reconcileReaderEdition,
 } from '@/reader/session/readReaderEdition';
+import { readerEditionKey, withTextLocation } from '@/reader/session/readerLocation';
 import {
-  activeReaderChapter,
-  readerEditionKey,
-  withTextLocation,
-} from '@/reader/session/readerLocation';
+  loadReaderChapters,
+  selectReaderChapter,
+  type LoadedReaderChapters,
+} from '@/reader/session/readerChapter';
 import { useReaderRefresh } from '@/reader/session/useReaderRefresh';
 import { createWakeLockController } from '@/reader/wakeLock';
 import { navigateTo } from '@/router/hashRouter';
@@ -157,15 +157,8 @@ export function ReaderView({
   const [book, setBook] = useState<BookMetadata | null>(null);
   const [metricsChapters, setMetricsChapters] = useState<ChapterRecord[] | undefined>(undefined);
   const [chapterIndex, setChapterIndex] = useState(0);
-  const [loadedChapter, setChapter] = useState<ChapterRecord | null>(null);
-  const loadedChapterBookRef = useRef<BookMetadata | null>(null);
-  const chapter = activeReaderChapter(
-    book,
-    loadedChapterBookRef.current,
-    loadedChapter,
-    chapterIndex
-  );
-  const [loading, setLoading] = useState(true);
+  const [loadedChapters, setLoadedChapters] = useState<LoadedReaderChapters | null>(null);
+  const [opening, setOpening] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [navTarget, setNavTarget] = useState<PaginatedTarget>({
@@ -466,14 +459,30 @@ export function ReaderView({
     pathHash,
     automaticResume
   );
+  const {
+    start,
+    end,
+    chapter,
+    flow,
+    loading: chapterLoading,
+    followLocation,
+  } = selectReaderChapter({
+    book,
+    mode: readingMode,
+    chapterIndex,
+    targetIndex: navTarget.chapterIndex,
+    sheet,
+    opening,
+    loaded: loadedChapters,
+  });
+  const loading = opening || chapterLoading;
 
   useEffect(() => {
     const controller = new AbortController();
     const active = () => !controller.signal.aborted;
     const route = window.location.hash;
-    setLoading(true);
+    setOpening(true);
     setErrorMsg(null);
-    setChapter(null);
     setMetricsChapters(undefined);
     setShowDrawer(false);
     setShowNavigation(false);
@@ -501,7 +510,7 @@ export function ReaderView({
         if (!active()) return;
         if (!meta) {
           setBook(null);
-          setLoading(false);
+          setOpening(false);
           return;
         }
 
@@ -530,6 +539,7 @@ export function ReaderView({
         setChapterIndex(initial.chapterIndex);
         setContinuousBaseChapter(initial.chapterIndex);
         setNavTarget(initial);
+        setOpening(false);
         await recordBookOpen(meta.pathHash, savedState);
 
         void getCloudSyncEngine()?.pullOpenedBookState(meta, baseUpdatedAt);
@@ -541,7 +551,7 @@ export function ReaderView({
           fallback: formatReaderBookOpenFallback,
           showAbortError: true,
         });
-        setLoading(false);
+        setOpening(false);
       }
     })();
 
@@ -556,48 +566,17 @@ export function ReaderView({
     };
   }, [pathHash, persistBookStateNow, recordBookOpen, revision, refreshForOpen, t]);
 
-  // Load current chapter for Paginated and Chapter Scroll modes.
   useEffect(() => {
-    if (!book) return;
-    // Switching views can reuse the same chapter. Inserting a loading row
-    // above it during alignment moves the target by the height of that row.
-    // A replaced edition gets a new book object even at the same path.
-    if (
-      isFixedPageFormat(book.format) ||
-      readingMode === 'continuous-scroll' ||
-      (loadedChapterBookRef.current === book && chapter?.chapterIndex === chapterIndex)
-    ) {
-      setLoading(false);
-      return;
-    }
-
-    let active = true;
-    setLoading(true);
-    setErrorMsg(null);
-
-    void (async () => {
-      try {
-        const ch = await loadBookChapter(book, chapterIndex);
-        if (!active) return;
-        if (!ch) repairChapter(book, chapterIndex);
-        loadedChapterBookRef.current = book;
-        setChapter(ch ?? null);
-        prefetchAdjacentChapters(book, chapterIndex);
-      } catch (err) {
-        if (active) {
-          setErrorMsg(err instanceof Error ? err.message : String(err));
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, [book, chapterIndex, chapter?.chapterIndex, readingMode, repairChapter]);
+    if (!book || !chapterLoading) return;
+    const controller = new AbortController();
+    void loadReaderChapters(book, start, end, {
+      signal: controller.signal,
+      repairChapter,
+      setLoaded: setLoadedChapters,
+      setError: setErrorMsg,
+    });
+    return () => controller.abort();
+  }, [book, chapterLoading, start, end, repairChapter]);
 
   // Ensure visibilitychange/pagehide persist the current position
   // and THEN flush it: the engine's own hidden-flush listener is registered
@@ -629,7 +608,7 @@ export function ReaderView({
       loc = withTextLocation(book, loc, metrics.cumulativeStarts);
       locationRef.current = loc;
       setLocation(loc);
-      if (loc.chapterIndex !== chapterIndexRef.current && readingMode === 'continuous-scroll') {
+      if (followLocation && loc.chapterIndex !== chapterIndexRef.current) {
         setChapterIndex(loc.chapterIndex);
       }
 
@@ -680,7 +659,7 @@ export function ReaderView({
         });
       }, 450);
     },
-    [book, metrics, readingMode, persistBookStateNow]
+    [book, followLocation, metrics, persistBookStateNow]
   );
 
   const navigateToTarget = useCallback(
@@ -827,7 +806,6 @@ export function ReaderView({
       settledChapterRef.current = null;
       chapterFlushPendingRef.current = false;
       setLocation(null);
-      setChapter(null);
       bookmarksRef.current = updatedState?.bookmarks ?? [];
       bookmarkTombstonesRef.current = updatedState?.bookmarkTombstones;
       setBookmarks(bookmarksRef.current);
@@ -1361,6 +1339,7 @@ export function ReaderView({
           <PaginatedView
             key={sheet ? 'sheet' : 'book'}
             sheet={sheet}
+            sheetFlow={flow}
             book={book}
             chapter={chapter}
             metrics={metrics}

@@ -56,6 +56,107 @@ function importDocx(blob: Blob, fileName: string) {
 }
 
 describe('DOCX ingestion', () => {
+  it('preserves book block numbers while carrying standalone and trailing sheet breaks forward', async () => {
+    const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
+    const body =
+      paragraph(pageBreak) +
+      paragraph(run('Prior text')) +
+      paragraph(pageBreak) +
+      paragraph(run('Analysis'), 'Heading1') +
+      paragraph(run('Requirements'), 'Heading2') +
+      paragraph(run('End of sheet') + pageBreak) +
+      paragraph(run('Next sheet') + pageBreak) +
+      paragraph(pageBreak);
+    const book = await importDocx(await docx(body), 'word-page-breaks.docx');
+    const chapters = await getBookChapters(book.pathHash);
+    const blocks = chapters.map(({ html }) => [...readHtml(html).children]);
+
+    expect(book.docxSheetStarts).toEqual([0, 1]);
+    expect(book.toc).toMatchObject([
+      {
+        title: 'Analysis',
+        chapterIndex: 1,
+        children: [{ title: 'Requirements', chapterIndex: 2 }],
+      },
+    ]);
+    expect(blocks.map((group) => group.map((block) => block.textContent))).toEqual([
+      ['', 'Prior text', ''],
+      ['Analysis'],
+      ['Requirements', 'End of sheet', 'Next sheet', ''],
+    ]);
+    expect(
+      blocks.map((group) => group.map((block) => block.hasAttribute('data-docx-sheet-before')))
+    ).toEqual([[false, true, false], [true], [false, false, true, false]]);
+    expect(
+      blocks.map((group) =>
+        group
+          .filter((block) => block.hasAttribute('data-docx-sheet-empty'))
+          .map((block) => block.getAttribute('data-block'))
+      )
+    ).toEqual([['0', '2'], [], ['3']]);
+    expect(chapters.map((chapter) => chapter.blockCount)).toEqual([3, 1, 4]);
+    expect(chapters.every((chapter) => !chapter.html.includes('data-docx-sheet-inline'))).toBe(
+      true
+    );
+  });
+
+  it('preserves a page break inside a block and distinguishes line breaks and pagination hints', async () => {
+    const body = paragraph(
+      run('One') +
+        '<w:r><w:br w:type="page"/><w:br w:type="page"/></w:r>' +
+        run('Two') +
+        '<w:r><w:lastRenderedPageBreak/><w:br/><w:cr/></w:r>' +
+        run('Three')
+    );
+    const book = await importDocx(await docx(body), 'word-inline-breaks.docx');
+    const [chapter] = await getBookChapters(book.pathHash);
+    const block = readHtml(chapter!.html).querySelector('p[data-block="0"]')!;
+    expect(chapter!.blockCount).toBe(1);
+    expect(block.textContent).toBe('OneTwoThree');
+    expect(block.querySelectorAll('br:not([data-docx-sheet-line])')).toHaveLength(2);
+    expect(block.querySelectorAll('[data-docx-sheet-inline]')).toHaveLength(1);
+    expect(block.querySelector('[data-docx-sheet-inline]')?.nextSibling?.textContent).toBe('Two');
+  });
+
+  it('uses inherited paragraph breaks and page-changing sections, with local overrides', async () => {
+    const properties = (xml: string, title: string) =>
+      `<w:p><w:pPr>${xml}</w:pPr>${run(title)}</w:p>`;
+    const styles = `<w:styles xmlns:w="${WORD_NS}">
+      <w:style w:styleId="base"><w:pPr><w:pageBreakBefore/></w:pPr></w:style>
+      <w:style w:styleId="child"><w:basedOn w:val="base"/></w:style>
+      </w:styles>`;
+    const body =
+      paragraph(run('First')) +
+      paragraph(run('Inherited'), 'child') +
+      properties('<w:pStyle w:val="child"/><w:pageBreakBefore w:val="0"/>', 'Override') +
+      properties('<w:sectPr><w:type w:val="nextPage"/></w:sectPr>', 'First section end') +
+      properties('<w:sectPr><w:type w:val="continuous"/></w:sectPr>', 'Continuous section') +
+      properties('<w:sectPr/>', 'Next section') +
+      paragraph(run('Last')) +
+      '<w:sectPr><w:type w:val="continuous"/></w:sectPr>';
+    const book = await importDocx(
+      await docx(body, { 'word/styles.xml': styles }),
+      'word-sections.docx'
+    );
+    const [chapter] = await getBookChapters(book.pathHash);
+    const blocks = readHtml(chapter!.html);
+    expect(book.docxSheetStarts).toEqual([0]);
+    expect(
+      [...blocks.querySelectorAll('[data-docx-sheet-before]')].map((block) => block.textContent)
+    ).toEqual(['Inherited', 'Next section']);
+  });
+
+  it('bounds DOCX sheet groups by chapter count and aggregate content', async () => {
+    const headings = Array.from({ length: 34 }, (_, index) =>
+      paragraph(run(`Heading ${index}`), 'Heading1')
+    ).join('');
+    const largeChapter = paragraph(run('Heading'), 'Heading1') + paragraph(run('a'.repeat(15_000)));
+    const body = headings + largeChapter.repeat(5);
+    const book = await importDocx(await docx(body), 'word-bounded-sheets.docx');
+    expect(book.docxSheetStarts).toEqual([0, 32, 36, 38]);
+    expect((await getBookMetadata(book.pathHash))?.docxSheetStarts).toEqual(book.docxSheetStarts);
+  });
+
   it('resolves the Word contents hierarchy to bookmarks across chapters and removes printed page numbers from the TOC', async () => {
     const entry = (title: string, bookmark: string, level: number) =>
       paragraph(

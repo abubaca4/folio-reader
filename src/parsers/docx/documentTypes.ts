@@ -14,4 +14,23 @@ export interface Block {
   html: string;
   charCount: number;
   bookmarks: Bookmark[];
+  sheetBreakBefore?: boolean;
+  sheetBreakOnly?: boolean;
+  sheetSectionBefore?: number;
+}
+
+export function renderSheetBlock({
+  html,
+  sheetBreakBefore,
+  sheetBreakOnly,
+  sheetSectionBefore,
+}: Block): string {
+  let attribute: string;
+  if (sheetBreakOnly) attribute = 'data-docx-sheet-empty';
+  else if (sheetBreakBefore) attribute = 'data-docx-sheet-before';
+  else if (sheetSectionBefore !== undefined)
+    attribute = `data-docx-section="${sheetSectionBefore}"`;
+  else return html;
+  const endOfTagName = html.search(/[ >]/);
+  return `${html.slice(0, endOfTagName)} ${attribute}${html.slice(endOfTagName)}`;
 }

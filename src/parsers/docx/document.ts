@@ -36,6 +36,10 @@ export class DocxDocument {
     return this.paragraphs.referencedAssets;
   }
 
+  resolveChapterMarkup(html: string): string {
+    return this.navigation.resolveLinks(this.paragraphs.resolveSectionBreaks(html));
+  }
+
   private open(tag: SaxesTagNS): void {
     const parent = this.stack.at(-1);
     const name = isWordName(tag.uri) ? tag.local : '';

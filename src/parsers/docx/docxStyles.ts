@@ -17,6 +17,7 @@ export interface ParagraphFormat {
   alignment?: 'left' | 'right' | 'center' | 'justify';
   numId?: string;
   numLevel?: number;
+  pageBreakBefore?: boolean;
 }
 
 interface DocxStyle extends ParagraphFormat {
@@ -27,6 +28,7 @@ interface DocxStyle extends ParagraphFormat {
 
 export function readParagraphProperty(format: ParagraphFormat, tag: SaxesTagNS): void {
   const value = wordAttribute(tag, 'val');
+  if (tag.local === 'pageBreakBefore') format.pageBreakBefore = propertyEnabled(value);
   if (tag.local === 'outlineLvl' && value && /^\d$/.test(value)) format.outline = Number(value);
   if (tag.local === 'numId') format.numId = value;
   if (tag.local === 'ilvl' && value && /^[0-8]$/.test(value)) format.numLevel = Number(value);
@@ -36,9 +38,13 @@ export function readParagraphProperty(format: ParagraphFormat, tag: SaxesTagNS):
   }
 }
 
+function propertyEnabled(value: string | undefined): boolean {
+  return value !== '0' && value !== 'false' && value !== 'off';
+}
+
 export function readRunProperty(format: RunFormat, tag: SaxesTagNS): void {
   const value = wordAttribute(tag, 'val');
-  const enabled = value !== '0' && value !== 'false' && value !== 'off';
+  const enabled = propertyEnabled(value);
   switch (tag.local) {
     case 'rStyle':
       format.style = value;
@@ -128,6 +134,7 @@ export function resolveDocxStyle(styles: Map<string, DocxStyle>, id: string): Do
     if (style.alignment !== undefined) resolved.alignment = style.alignment;
     if (style.numId !== undefined) resolved.numId = style.numId;
     if (style.numLevel !== undefined) resolved.numLevel = style.numLevel;
+    if (style.pageBreakBefore !== undefined) resolved.pageBreakBefore = style.pageBreakBefore;
     Object.assign(resolved.run, style.run);
   }
   resolved.outline ??= outlineFromName(id);

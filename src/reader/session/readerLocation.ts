@@ -1,14 +1,5 @@
-import type { BookMetadata, ChapterRecord } from '@/types/book';
+import type { BookMetadata } from '@/types/book';
 import type { ReaderLocationUpdate } from '@/types/reader';
-
-export function activeReaderChapter(
-  book: BookMetadata | null,
-  loadedBook: BookMetadata | null,
-  chapter: ChapterRecord | null,
-  chapterIndex: number
-) {
-  return book === loadedBook && chapter?.chapterIndex === chapterIndex ? chapter : null;
-}
 
 export function readerEditionKey(book: BookMetadata) {
   return [
