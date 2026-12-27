@@ -4,7 +4,7 @@ import {
   readCompoundSectorSize,
   readDirectory,
 } from '../legacyWord/doc/compoundFile';
-import { readWord6Fib, WORD6_TEXT_HEADER_BYTES } from '../legacyWord/doc/word6Header';
+import { readWord6Fib, WORD6_TEXT_HEADER_BYTES } from '../legacyWord/doc/word6/word6Header';
 import { byteView, readRange } from './bytes';
 import { detectEarlyWord } from './word';
 

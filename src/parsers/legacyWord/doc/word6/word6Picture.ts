@@ -1,0 +1,145 @@
+import type { WordImage } from '../../wordBlocks';
+import { wordView } from '../binary';
+
+const PICF_HEADER_BYTES = 58;
+const WMF_HEADER_BYTES = 18;
+const WMF_RECORD_HEADER_BYTES = 6;
+const STRETCH_DIB = 0x0f43;
+const STRETCH_DIB_PARAMETERS_END = 28;
+const BITMAP_INFO_BYTES = 40;
+const BMP_HEADER_BYTES = 14;
+const MAX_PICTURE_BYTES = 16 * 1024 * 1024;
+const MAX_BITMAP_PIXELS = 8 * 1024 * 1024;
+const MAX_WMF_RECORDS = 64;
+
+const WMF_SETUP_RECORD_WORDS = new Map([
+  [0x020b, 5], // SetWindowOrg
+  [0x020c, 5], // SetWindowExt
+  [0x0209, 5], // SetTextColor
+  [0x0201, 5], // SetBkColor
+  [0x0107, 4], // SetStretchBltMode
+]);
+
+export function word6Picture(doc: Uint8Array, offset: number): WordImage | undefined {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset + 8 > doc.length) return undefined;
+  const view = wordView(doc);
+  const size = view.getUint32(offset, true);
+  const start = offset + PICF_HEADER_BYTES;
+  const end = offset + size;
+  if (
+    size > MAX_PICTURE_BYTES ||
+    end > doc.length ||
+    start + WMF_HEADER_BYTES + WMF_RECORD_HEADER_BYTES > end ||
+    view.getUint16(offset + 4, true) !== PICF_HEADER_BYTES ||
+    view.getUint16(offset + 6, true) !== 8
+  ) {
+    return undefined;
+  }
+  const stretchDib = findStretchDib(view, start, end);
+  if (stretchDib === undefined) return undefined;
+  const dib = readBitmap(view, stretchDib, end - WMF_RECORD_HEADER_BYTES);
+  if (!dib) return undefined;
+  const header = new Uint8Array(BMP_HEADER_BYTES);
+  const bmp = wordView(header);
+  bmp.setUint16(0, 0x4d42, true); // BM
+  bmp.setUint32(2, BMP_HEADER_BYTES + dib.end - dib.start, true);
+  bmp.setUint32(10, BMP_HEADER_BYTES + dib.pixelOffset - dib.start, true);
+  return {
+    kind: 'image',
+    assetId: `doc-picture-${offset}`,
+    blob: new Blob([header, doc.slice(dib.start, dib.end)], { type: 'image/bmp' }),
+  };
+}
+
+function findStretchDib(view: DataView, start: number, end: number): number | undefined {
+  if (
+    view.getUint16(start, true) !== 1 ||
+    view.getUint16(start + 2, true) !== WMF_HEADER_BYTES / 2 ||
+    view.getUint16(start + 4, true) !== 0x0300 ||
+    view.getUint32(start + 6, true) * 2 !== end - start
+  ) {
+    return undefined;
+  }
+  // Extract a single raster from a WMF containing only setup, StretchDIB and EOF.
+  let pos = start + WMF_HEADER_BYTES;
+  for (let count = 0; count < MAX_WMF_RECORDS && pos + WMF_RECORD_HEADER_BYTES <= end; count++) {
+    const words = view.getUint32(pos, true);
+    const type = view.getUint16(pos + 4, true);
+    const next = pos + words * 2;
+    if (type === STRETCH_DIB)
+      return next === end - WMF_RECORD_HEADER_BYTES && isWmfEnd(view, next) ? pos : undefined;
+    if (next > end || words !== WMF_SETUP_RECORD_WORDS.get(type)) return undefined;
+    pos = next;
+  }
+  return undefined;
+}
+
+function isWmfEnd(view: DataView, offset: number): boolean {
+  return view.getUint32(offset, true) === 3 && view.getUint16(offset + 4, true) === 0;
+}
+
+function readBitmap(
+  view: DataView,
+  record: number,
+  end: number
+): { start: number; pixelOffset: number; end: number } | undefined {
+  const start = record + STRETCH_DIB_PARAMETERS_END;
+  if (!hasSupportedDibHeader(view, record, start, end)) return undefined;
+  const width = view.getInt32(start + 4, true);
+  const height = view.getInt32(start + 8, true);
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    width !== view.getInt16(record + 14, true) ||
+    height !== view.getInt16(record + 12, true) ||
+    width * height > MAX_BITMAP_PIXELS
+  ) {
+    return undefined;
+  }
+  const stride = Math.ceil(width / 4) * 4;
+  const pixelBytes = stride * height;
+  const declaredBytes = view.getUint32(start + 20, true);
+  if (declaredBytes && declaredBytes !== pixelBytes) return undefined;
+  const paletteSize = view.getUint32(start + 32, true) || 256;
+  const pixelOffset = start + BITMAP_INFO_BYTES + paletteSize * 4;
+  if (paletteSize > 256 || pixelOffset + pixelBytes !== end) return undefined;
+  if (
+    paletteSize < 256 &&
+    !validPaletteIndices(view, { width, stride, pixelOffset, end, paletteSize })
+  )
+    return undefined;
+  return { start, pixelOffset, end };
+}
+
+function hasSupportedDibHeader(view: DataView, record: number, dib: number, end: number): boolean {
+  return (
+    dib + BITMAP_INFO_BYTES <= end &&
+    view.getUint32(record + 6, true) === 0x00cc0020 && // SRCCOPY
+    view.getUint16(record + 10, true) === 0 && // RGB colors
+    view.getUint32(record + 16, true) === 0 && // Full source rectangle at (0, 0)
+    view.getInt16(record + 20, true) > 0 &&
+    view.getInt16(record + 22, true) > 0 &&
+    view.getUint32(dib, true) === BITMAP_INFO_BYTES &&
+    view.getUint16(dib + 12, true) === 1 && // Planes
+    view.getUint16(dib + 14, true) === 8 &&
+    view.getUint32(dib + 16, true) === 0 // BI_RGB, uncompressed
+  );
+}
+
+function validPaletteIndices(
+  view: DataView,
+  {
+    width,
+    stride,
+    pixelOffset,
+    end,
+    paletteSize,
+  }: { width: number; stride: number; pixelOffset: number; end: number; paletteSize: number }
+): boolean {
+  for (let row = pixelOffset; row < end; row += stride) {
+    for (let col = row; col < row + width; col++) {
+      if (view.getUint8(col) >= paletteSize) return false;
+    }
+  }
+  return true;
+}

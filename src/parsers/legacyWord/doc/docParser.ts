@@ -6,7 +6,7 @@ import { docBlocks, word6Blocks } from './blocks';
 import { readFib } from './fileInformation';
 import { readPropertyRanges } from './properties';
 import { readTextPieces } from './textPieces';
-import { readWord6Fib } from './word6Header';
+import { readWord6Fib } from './word6/word6Header';
 
 export class DocParser extends AbstractLegacyWordParser {
   readonly format = 'doc' as const;

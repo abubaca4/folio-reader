@@ -1,11 +1,12 @@
 import type { ParseJob } from '../../core/abstractBookParser';
-import type { WordBlock, WordRun } from '../wordBlocks';
+import type { WordBlock, WordImageBlock, WordRun } from '../wordBlocks';
 import { DocFields } from './fields';
 import { inlinePicture } from './pictures';
 import { headingAt, type PropertyRange } from './properties';
 import { readRuns, type DocRun } from './runs';
 import type { TextPiece } from './textPieces';
-import type { Word6Text } from './word6Header';
+import { createWord6PictureLookup } from './word6/pictureLookup';
+import type { Word6Text } from './word6/word6Header';
 
 const PARAGRAPH_ENDS = new Set(['\r', '\n', '\x07', '\x0c']);
 const TEXT_CONTROLS = new Map([
@@ -21,7 +22,7 @@ class DocBlockReader {
 
   constructor(
     private readonly paragraphs: PropertyRange[],
-    private readonly data: Uint8Array | undefined
+    private readonly pictureAt: (position: number, offset?: number) => WordImageBlock | undefined
   ) {}
 
   private append(text: string, style: number): void {
@@ -54,10 +55,9 @@ class DocBlockReader {
         const paragraph = this.endParagraph(position + match.index * charBytes);
         if (paragraph) yield paragraph;
       } else if (control === '\x01') {
-        const image =
-          picture === undefined || this.fields.hidden
-            ? undefined
-            : inlinePicture(this.data, picture);
+        const image = this.fields.hidden
+          ? undefined
+          : this.pictureAt(position + match.index * charBytes, picture);
         if (image) {
           if (this.runs.length) yield this.takeParagraph();
           yield image;
@@ -84,7 +84,9 @@ export function* docBlocks(
   characters: PropertyRange[],
   job: ParseJob
 ): Generator<WordBlock> {
-  const reader = new DocBlockReader(paragraphs, data);
+  const reader = new DocBlockReader(paragraphs, (_position, picture) =>
+    picture === undefined ? undefined : inlinePicture(data, picture)
+  );
   for (const [index, piece] of pieces.entries()) {
     for (const run of readRuns(doc, piece, characters)) yield* reader.consumeRun(run);
     job.report('parsing', 20 + Math.round(((index + 1) / pieces.length) * 75));
@@ -97,7 +99,7 @@ export function* word6Blocks(
   { offset, length, encoding }: Word6Text,
   job: ParseJob
 ): Generator<WordBlock> {
-  const reader = new DocBlockReader([], undefined);
+  const reader = new DocBlockReader([], createWord6PictureLookup(doc));
   const decoder = new TextDecoder(encoding);
   const textEnd = offset + length;
   for (let position = offset; position < textEnd;) {

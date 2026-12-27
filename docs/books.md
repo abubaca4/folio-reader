@@ -82,15 +82,21 @@ lacks a recognizable signature yields no format name.
   file allocation chains to read Word streams. It uses the text piece table
   to decode the main story, applies paragraph and character properties, and
   emits visible field results and inline raster pictures.
-- [Word 6.0 and Word 95](../src/parsers/legacyWord/doc/word6Header.ts) use the
+- [Word 6.0 and Word 95](../src/parsers/legacyWord/doc/word6/word6Header.ts) use the
   same compound file reader and a separate fixed header for Windows FIB
   versions `0x65`, `0x66`, `0x68` and `0x69`. The reader uses
   `fcMin`, `fcMac` and `ccpText` to validate the contiguous main story
   and decodes it in chunks. Windows-1251 is selected for recognized Cyrillic
   language IDs. Windows-1252 is the fallback. The DOC controls preserve
-  paragraphs, line breaks and visible field results. Output is plain text
-  with other stories, pictures and styles omitted. Fast saves, encrypted
-  documents, Macintosh files and multibyte variants are unsupported.
+  paragraphs, line breaks and visible field results. The
+  [picture lookup](../src/parsers/legacyWord/doc/word6/pictureLookup.ts) uses
+  character bin tables and formatting pages to match visible picture markers
+  with embedded records. It stores a BMP asset for each supported WMF picture
+  containing a single uncompressed 8-bit indexed StretchDIB bitmap. Picture
+  loading uses the embedded data only and skips external links. Other
+  stories, styles and picture formats remain outside this coverage. Fast
+  saves, encrypted documents, Macintosh files and multibyte variants are
+  unsupported.
 - [RTF](../src/parsers/legacyWord/rtf/rtfParser.ts) reads controls from the source
   bytes and restores the parent group when each group closes. It decodes byte
   runs using font and document code pages, applies Unicode fallback skips and
@@ -308,7 +314,9 @@ output versions independently of the class hierarchy. The
 [resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
 format, even when multiple shared mechanisms use the same ancestor. For
 example, EPUB uses XML through both language handling and XML package
-processing. The base is 5. DjVu adds 1 and all seven other formats remain at 5.
+processing. The base is 5. FB2, DOC and DjVu each add 1. The other formats
+remain at 5. Retained version 5 DOC sources are reparsed on reopen to recover
+supported embedded Word 6/95 pictures.
 
 For an unchanged v5 DjVu with cached bytes and a valid physical page count,
 the [outline migration](../src/parsers/fixedPage/djvuMigration.ts) promotes a populated,

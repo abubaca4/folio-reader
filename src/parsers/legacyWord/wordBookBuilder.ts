@@ -7,7 +7,7 @@ import {
   WordStyle,
   type WordBlock,
   type WordDetails,
-  type WordImage,
+  type WordImageBlock,
   type WordParagraph,
   type WordRun,
 } from './wordBlocks';
@@ -119,12 +119,14 @@ export class WordBookBuilder {
     return write;
   }
 
-  private appendImage({ assetId, blob }: WordImage) {
+  private appendImage({ assetId, blob }: WordImageBlock) {
+    const written = this.images.has(assetId);
+    if (!blob && !written) return;
     const dataBlock = `data-block="${this.html.length}"`;
     this.html.push(
       `<div ${dataBlock}><img class="folio-book-image" data-asset="${escapeAttr(assetId)}" alt=""></div>`
     );
-    if (this.images.has(assetId)) return;
+    if (!blob || written) return;
     this.images.add(assetId);
     return this.writer.asset({ assetId, blob, mimeType: blob.type });
   }

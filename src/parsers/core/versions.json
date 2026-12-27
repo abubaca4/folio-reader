@@ -73,7 +73,7 @@
   },
   {
     "id": "doc",
-    "counter": 0,
+    "counter": 1,
     "uses": ["legacyWord"],
     "format": true
   },

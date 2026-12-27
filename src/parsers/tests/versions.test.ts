@@ -4,17 +4,17 @@ import { parserVersion } from '../core/parserVersion';
 import { versionTotals } from '../core/versionGraph';
 import nodes from '../core/versions.json';
 
-const initial = {
+const installed = {
   fb2: 6,
   epub: 5,
   docx: 5,
   txt: 5,
-  doc: 5,
+  doc: 6,
   rtf: 5,
   pdf: 5,
   djvu: 6,
 } satisfies Record<BookFormat, number>;
-const formats = Object.keys(initial) as BookFormat[];
+const formats = Object.keys(installed) as BookFormat[];
 const shared: Record<string, string[]> = {
   base: formats,
   html: ['fb2', 'epub', 'docx', 'txt', 'doc', 'rtf'],
@@ -26,8 +26,8 @@ const shared: Record<string, string[]> = {
   fixedPage: ['pdf', 'djvu'],
 };
 
-it.each(formats)('targets %s at the migration version', (format) => {
-  expect(parserVersion(format)).toBe(initial[format]);
+it.each(formats)('targets %s at the installed version', (format) => {
+  expect(parserVersion(format)).toBe(installed[format]);
 });
 
 it.each(nodes)('counts $id once and only where used', (node) => {
@@ -35,7 +35,7 @@ it.each(nodes)('counts $id once and only where used', (node) => {
   const totals = versionTotals(changed, formats);
   const affected = node.format ? [node.id] : shared[node.id]!;
   for (const format of formats) {
-    expect(totals.get(format)).toBe(initial[format] + Number(affected.includes(format)));
+    expect(totals.get(format)).toBe(installed[format] + Number(affected.includes(format)));
   }
 });
 

@@ -18,13 +18,17 @@ export interface WordParagraph {
   heading?: number;
 }
 
-export interface WordImage {
+export interface WordImageBlock {
   kind: 'image';
   assetId: string;
+  blob?: Blob;
+}
+
+export interface WordImage extends WordImageBlock {
   blob: Blob;
 }
 
-export type WordBlock = WordParagraph | WordImage;
+export type WordBlock = WordParagraph | WordImageBlock;
 
 export interface WordDetails {
   title?: string;

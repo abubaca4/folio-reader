@@ -1,4 +1,4 @@
-import { word6Version } from '../legacyWord/doc/word6Header';
+import { word6Version } from '../legacyWord/doc/word6/word6Header';
 import { byteView } from './bytes';
 
 /** Match documented wIdent/nFib combinations in a File Information Block. */

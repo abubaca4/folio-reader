@@ -1,4 +1,4 @@
-import { wordView } from './binary';
+import { wordView } from '../binary';
 
 export const WORD6_TEXT_HEADER_BYTES = 56;
 // The common FIB includes the first 38 table entries and five 16-bit fields.
@@ -25,6 +25,15 @@ export interface Word6Text {
 
 function isWindowsWord6Version(version: number | undefined): boolean {
   return version === 0x65 || version === 0x66 || version === 0x68 || version === 0x69;
+}
+
+export function word6CharacterBins(doc: Uint8Array): DataView | undefined {
+  if (doc.length < WORD6_MIN_TEXT_OFFSET) return undefined;
+  const view = wordView(doc);
+  const offset = view.getUint32(184, true); // fcPlcfbteChpx
+  const length = view.getUint32(188, true); // lcbPlcfbteChpx
+  if (offset < WORD6_MIN_TEXT_OFFSET || offset + length > doc.length) return undefined;
+  return wordView(doc.subarray(offset, offset + length));
 }
 
 export function readWord6Fib(
