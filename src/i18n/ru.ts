@@ -1,6 +1,8 @@
+import { documentViewRu } from './documentView';
 import type { TranslationKey } from './en';
 import { bookOpenErrorRu } from './bookOpenErrorMessages';
 import { readerRefreshRu } from './readerRefresh';
+import { readingPreferencesRu } from './readingPreferences';
 import { updateProgressRu } from './updateProgress';
 
 export const ru: Record<TranslationKey, string> = {
@@ -13,16 +15,7 @@ export const ru: Record<TranslationKey, string> = {
   'common.close': 'Закрыть',
   'common.cancel': 'Отмена',
   'encoding.title': 'Кодировка текста',
-  'pdf.width': 'По ширине',
-  'pdf.fit': 'Целиком',
-  'pdf.in': 'Увеличить страницу',
-  'pdf.out': 'Уменьшить страницу',
-  'pdf.passwordTitle': 'PDF, защищённый паролем',
-  'pdf.passwordPrompt': 'Введите пароль для файла {name}:',
-  'pdf.passwordIncorrect': 'Неверный пароль. Попробуйте ещё раз.',
-  'pdf.passwordLabel': 'Пароль PDF',
-  'pdf.passwordSaved': 'Сохранённый пароль PDF',
-  'pdf.passwordForget': 'Забыть сохранённый пароль',
+  ...documentViewRu,
   'encoding.current': 'Текущая кодировка: {encoding}',
   'encoding.change': 'Изменить кодировку',
   'encoding.failed': 'Не удалось изменить кодировку. Проверьте, что файл есть в кэше.',
@@ -404,9 +397,7 @@ export const ru: Record<TranslationKey, string> = {
   'sync.conflictKeepLocal': 'Оставить локальную',
   'settings.readerSection': 'Чтение и зоны нажатия',
   'settings.charsPerPage': 'Размер условной страницы ({value} симв./стр.)',
-  'settings.showProgressFullscreen':
-    'Показывать полосу прогресса с метками глав в полноэкранном режиме',
-  'settings.showHeaderFullscreen': 'Показывать заголовок главы в полноэкранном режиме',
+  ...readingPreferencesRu,
   'settings.showCloudAppKeys': 'Показывать поля ключей приложений (Dropbox / OneDrive)',
   'settings.enableTapZones': 'Включить 9-зонную сетку нажатий (мобильный постраничный режим)',
   'settings.enableSwipe': 'Перелистывание горизонтальным свайпом',

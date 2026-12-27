@@ -5,6 +5,10 @@ import {
   SettingsRange,
 } from '@/components/MobileSettingsEditor';
 import { type MobileSettingsGroup, useMobileSettingsMenu } from '@/components/MobileSettingsMenu';
+import {
+  readingModeLabels,
+  ReaderSettingsFields,
+} from '@/components/settings/ReaderSettingsFields';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { type LanguagePreference, useI18n } from '@/i18n';
 import { getPlatform } from '@/platform';
@@ -51,7 +55,6 @@ import type {
   DeviceLocalSettings,
   ReaderSettings,
   FontStyleSettings,
-  ReadingMode,
   TapZoneAction,
   TapZoneKey,
   ThemeMode,
@@ -311,11 +314,6 @@ export function SettingsView() {
   const [viewportWidth, setViewportWidth] = useState(getReaderViewportWidth);
   const widthSliderMax = Math.max(480, viewportWidth);
   const isMobileSettings = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
-  const modeLabels = {
-    paginated: 'reader.modePaginated',
-    'chapter-scroll': 'reader.modeChapterScroll',
-    'continuous-scroll': 'reader.modeContinuousScroll',
-  } as const;
   const fontSummary = (font: FontStyleSettings, size: number) =>
     `${font.fontFamily.split(',')[0]?.replaceAll('"', '')} · ${size} px · ${font.lineHeight}`;
   const savedSizes = resolveReaderFontSizes(savedDeviceSettings, viewportWidth);
@@ -327,7 +325,7 @@ export function SettingsView() {
       status: fontSummary(savedSettings.typography.statusAndNotes, savedSizes.status.size),
       margins: `${savedDeviceSettings.marginHorizontalPx} × ${savedDeviceSettings.marginVerticalPx} px`,
       themeMode: t(`theme.${savedSettings.themeMode}`),
-      reading: t(modeLabels[savedSettings.readingMode]),
+      reading: t(readingModeLabels[savedSettings.readingMode]),
       cache: formatBytes(storageBreakdown.bookCacheBytes),
       language: t(`language.${preference}`),
     },
@@ -1800,57 +1798,14 @@ export function SettingsView() {
           </>
         )}
 
-        {isMobileSettings && group === 'reading' && (
-          <label class="settings-field">
-            <span>{t('reader.modeLabel')}</span>
-            <select
-              class="select-control"
-              value={settings.readingMode}
-              onChange={(event) => {
-                const readingMode = event.currentTarget.value as ReadingMode;
-                updateSettings((prev) => ({ ...prev, readingMode }));
-              }}
-            >
-              {Object.entries(modeLabels).map(([id, label]) => (
-                <option key={id} value={id}>
-                  {t(label)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {showGroup('reading') && (
-          <>
-            <div class="settings-toggles">
-              <label class="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={settings.showProgressBarInFullscreen}
-                  onChange={(e) =>
-                    updateSettings((p) => ({
-                      ...p,
-                      showProgressBarInFullscreen: (e.target as HTMLInputElement).checked,
-                    }))
-                  }
-                />
-                <span>{t('settings.showProgressFullscreen')}</span>
-              </label>
-              <label class="checkbox-row">
-                <input
-                  type="checkbox"
-                  data-testid="settings-show-header-fullscreen"
-                  checked={settings.showHeaderInFullscreen}
-                  onChange={(e) =>
-                    updateSettings((p) => ({
-                      ...p,
-                      showHeaderInFullscreen: (e.target as HTMLInputElement).checked,
-                    }))
-                  }
-                />
-                <span>{t('settings.showHeaderFullscreen')}</span>
-              </label>
-            </div>
-          </>
+          <ReaderSettingsFields
+            settings={settings}
+            deviceSettings={deviceSettings}
+            showModePicker={isMobileSettings}
+            updateSettings={updateSettings}
+            updateDeviceSettings={updateDeviceSettings}
+          />
         )}
 
         {showGroup('tapZones') && (

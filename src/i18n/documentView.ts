@@ -1,0 +1,43 @@
+export const documentViewEn = {
+  'documentLayout.title': 'Document layout',
+  'documentLayout.book': 'Book view',
+  'documentLayout.sheet': 'Sheet view',
+  'documentLayout.note':
+    'Sheet view fits text and images onto fixed A4-shaped pages. Pagination is approximate and can differ from the original print layout.',
+  'documentLayout.prevPage': 'Previous sheet',
+  'documentLayout.nextPage': 'Next sheet',
+  'documentLayout.sheetPosition': 'Sheet {page} of {total} in this section',
+  'documentLayout.failed': 'Could not change the document layout.',
+  'pdf.width': 'Fit width',
+  'pdf.fit': 'Fit page',
+  'pdf.in': 'Zoom in',
+  'pdf.out': 'Zoom out',
+  'pdf.passwordTitle': 'Password protected PDF',
+  'pdf.passwordPrompt': 'Enter the password for {name}:',
+  'pdf.passwordIncorrect': 'Incorrect password. Try again.',
+  'pdf.passwordLabel': 'PDF password',
+  'pdf.passwordSaved': 'Saved PDF password',
+  'pdf.passwordForget': 'Forget saved password',
+};
+
+export const documentViewRu = {
+  'documentLayout.title': 'Вид документа',
+  'documentLayout.book': 'Книжный вид',
+  'documentLayout.sheet': 'Листы',
+  'documentLayout.note':
+    'В режиме листов текст и изображения размещаются на страницах формата А4. Разбивка на страницы приблизительная и может отличаться от оригинала.',
+  'documentLayout.prevPage': 'Предыдущий лист',
+  'documentLayout.nextPage': 'Следующий лист',
+  'documentLayout.sheetPosition': 'Лист {page} из {total} в этом разделе',
+  'documentLayout.failed': 'Не удалось изменить вид документа.',
+  'pdf.width': 'По ширине',
+  'pdf.fit': 'Целиком',
+  'pdf.in': 'Увеличить страницу',
+  'pdf.out': 'Уменьшить страницу',
+  'pdf.passwordTitle': 'PDF, защищённый паролем',
+  'pdf.passwordPrompt': 'Введите пароль для файла {name}:',
+  'pdf.passwordIncorrect': 'Неверный пароль. Попробуйте ещё раз.',
+  'pdf.passwordLabel': 'Пароль PDF',
+  'pdf.passwordSaved': 'Сохранённый пароль PDF',
+  'pdf.passwordForget': 'Забыть сохранённый пароль',
+};

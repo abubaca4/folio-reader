@@ -4,10 +4,12 @@ import { forgetPdfPassword, recallPdfPassword } from '@/parsers/pdfPassword';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import { getAsset, getCoverThumbnail, subscribeCoverThumbnailsUpdated } from '@/storage';
+import type { DocumentLayout } from '@/reader/session/documentLayout';
 import { buildCleanSourceUri } from '@/sync/localHistory';
 import { displaySourcePath } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
+import { DocumentLayoutProperty } from './documentLayout/DocumentLayoutProperty';
 
 type HistoryOnlyBook = Pick<
   BookMetadata,
@@ -23,6 +25,7 @@ export interface BookPropertiesModalProps {
   onTogglePin: () => void;
   beforeEncodingChange?: () => Promise<void>;
   onEncodingChange?: (book: BookMetadata) => void;
+  onDocumentLayoutChange?: (layout: DocumentLayout) => void;
   onClose: () => void;
 }
 
@@ -64,11 +67,44 @@ function PropertiesCover({
   );
 }
 
+function SavedPdfPassword({ pathHash }: { pathHash: string }) {
+  const { t } = useI18n();
+  const [password, setPassword] = useState(() => recallPdfPassword(pathHash));
+  if (password === undefined) return null;
+  return (
+    <>
+      <dt>{t('pdf.passwordSaved')}</dt>
+      <dd>
+        <input
+          type="text"
+          class="text-input"
+          readOnly
+          value={password}
+          aria-label={t('pdf.passwordSaved')}
+          data-testid="properties-pdf-password"
+        />{' '}
+        <button
+          type="button"
+          class="nav-btn"
+          data-testid="properties-pdf-password-forget"
+          onClick={() => {
+            forgetPdfPassword(pathHash);
+            setPassword(undefined);
+          }}
+        >
+          {t('pdf.passwordForget')}
+        </button>
+      </dd>
+    </>
+  );
+}
+
 export function BookPropertiesModal({
   book,
   onTogglePin,
   beforeEncodingChange,
   onEncodingChange,
+  onDocumentLayoutChange,
   onClose,
 }: BookPropertiesModalProps) {
   const { t } = useI18n();
@@ -83,10 +119,6 @@ export function BookPropertiesModal({
   const pending = useRef<AbortController | null>(null);
   const [editing, setEditing] = useState(false);
   const [failed, setFailed] = useState(false);
-  // Device-local saved PDF password (never synced); shown only when present.
-  const [savedPassword, setSavedPassword] = useState<string | undefined>(() =>
-    book.format === 'pdf' ? recallPdfPassword(book.pathHash) : undefined
-  );
   useEffect(() => () => pending.current?.abort(), [book.pathHash]);
 
   async function changeEncoding() {
@@ -150,7 +182,11 @@ export function BookPropertiesModal({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pending.current) {
+      if (
+        e.key === 'Escape' &&
+        !pending.current &&
+        !(e.target instanceof Element && e.target.closest('dialog[open]'))
+      ) {
         e.preventDefault();
         e.stopPropagation();
         if (coverExpanded) {
@@ -234,31 +270,10 @@ export function BookPropertiesModal({
                 </>
               )}
 
-              {book.format === 'pdf' && savedPassword !== undefined && (
-                <>
-                  <dt>{t('pdf.passwordSaved')}</dt>
-                  <dd>
-                    <input
-                      type="text"
-                      class="text-input"
-                      readOnly
-                      value={savedPassword}
-                      aria-label={t('pdf.passwordSaved')}
-                      data-testid="properties-pdf-password"
-                    />{' '}
-                    <button
-                      type="button"
-                      class="nav-btn"
-                      data-testid="properties-pdf-password-forget"
-                      onClick={() => {
-                        forgetPdfPassword(book.pathHash);
-                        setSavedPassword(undefined);
-                      }}
-                    >
-                      {t('pdf.passwordForget')}
-                    </button>
-                  </dd>
-                </>
+              {local && <DocumentLayoutProperty book={local} onChange={onDocumentLayoutChange} />}
+
+              {book.format === 'pdf' && (
+                <SavedPdfPassword key={book.pathHash} pathHash={book.pathHash} />
               )}
 
               <dt>{t('reader.fileSize')}</dt>

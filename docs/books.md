@@ -109,6 +109,10 @@ lacks a recognizable signature yields no format name.
   within a chapter and stores each image ID once. It omits punctuation-only
   scene breaks from navigation and reads RTF metadata as the blocks arrive.
   Very large inputs and floating objects remain limitations.
+- The reader can display a placeholder for a missing or undecodable image
+  when the parsed chapter retains its reference. Parsers can omit unsupported,
+  external or otherwise discarded images before the chapter reaches the reader.
+  See the [broken image preference](reader.md#preferences).
 - PDF and DjVu share a [fixed-page parser](../src/parsers/fixedPage/abstractFixedPageParser.ts)
   that reports progress, records the physical page count and releases the
   session when parsing completes or fails. Import stores outline metadata

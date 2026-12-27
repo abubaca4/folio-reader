@@ -6,8 +6,17 @@ Open Word, RTF, PDF and DjVu documents directly. ZIP and FB2.ZIP archives suppor
 FB2, EPUB and TXT members. Word and RTF text adapts to the reader's font and
 screen size. Use the contents menu to jump to headings or follow links in a
 Word-generated DOCX table of contents. Complex print layouts can differ from Word.
+Enable **Ask how to display DOCX, DOC and RTF files** in Settings to choose
+between reflowable book text and fixed sheets when opening these formats.
+Fixed sheets offer fit-page and fit-width views with approximate pagination
+based on the imported content. Change the layout later in Book properties.
+On phones, use the plus and minus buttons to adjust sheet magnification.
 Windows Word 6.0 and Word 95 DOC files saved in full retain paragraph breaks,
 visible field results and supported embedded bitmap pictures.
+
+Set **Broken images** in Settings to show a placeholder or skip silently when
+an imported image is missing or cannot be decoded. This applies when the
+importer retained a reference to the image.
 
 PDF and DjVu display one page at a time. Tall diagrams open at full width.
 Use the horizontal arrows to fit the width or press the percentage button

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  cancelReaderNavigation,
   formatHashRoute,
   navigateTo,
   parseHashRoute,
@@ -35,6 +36,18 @@ describe('hashRouter', () => {
     const route = { name: 'library', cachedPath: 'Фантастика/Series & more' } as const;
     expect(parseHashRoute(formatHashRoute(route))).toEqual(route);
   });
+
+  it.each(['#/library/cache?path=Novels%2FSeries', '#/cloud/work?path=Shelf%2FReading'])(
+    'restores %s when cancelling a reader open',
+    (origin) => {
+      window.history.replaceState(null, '', origin);
+      navigateTo({ name: 'reader', pathHash: 'pending-layout' });
+      const entries = window.history.length;
+      cancelReaderNavigation();
+      expect(window.location.hash).toBe(origin);
+      expect(window.history.length).toBe(entries);
+    }
+  );
 
   it('assigns manual restoration to reader entries and preserves native restoration on other routes', () => {
     const original = Object.getOwnPropertyDescriptor(window.history, 'scrollRestoration');

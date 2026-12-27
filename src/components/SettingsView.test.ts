@@ -13,6 +13,7 @@ import {
 import {
   loadDeviceSettings,
   loadReaderSettings,
+  loadSyncedSettings,
   resetAllSettingsToDefaults,
   saveDeviceSettings,
   updateReaderSettings,
@@ -23,6 +24,51 @@ import { balanceSettingsColumns, SETTINGS_CARD_IDS, SettingsView } from './Setti
 afterEach(async () => {
   await clearFolioDBDataForTests();
   await resetFolioDBForTests();
+});
+
+function resizeSettingsViewport(width: number) {
+  Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+  window.dispatchEvent(new Event('resize'));
+}
+
+it('applies mobile reading preferences only to this device and shows them on desktop', async () => {
+  const width = window.innerWidth;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
+  const prompt = '[data-testid="settings-ask-document-layout"]';
+  const brokenImages = () =>
+    host.querySelector<HTMLSelectElement>('[data-testid="settings-broken-images"]')!;
+  try {
+    resizeSettingsViewport(390);
+    await act(() => render(h(SettingsView, {}), host));
+    await click('#settings-section-reader');
+    await click('#settings-group-reading');
+    expect(host.querySelector<HTMLInputElement>(prompt)?.checked).toBe(false);
+    expect(brokenImages().value).toBe('show');
+    await click(prompt);
+    await act(() => {
+      brokenImages().value = 'skip';
+      brokenImages().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const synced = loadSyncedSettings();
+    expect(loadDeviceSettings()).toMatchObject({ askDocumentLayout: false, brokenImages: 'show' });
+    await click('[data-testid="settings-draft-apply"]');
+    expect(loadDeviceSettings()).toMatchObject({ askDocumentLayout: true, brokenImages: 'skip' });
+    expect(loadSyncedSettings()).toEqual(synced);
+
+    await act(() => resizeSettingsViewport(1280));
+    expect(host.querySelector<HTMLInputElement>(prompt)?.checked).toBe(true);
+    expect(brokenImages().value).toBe('skip');
+    await click(prompt);
+    expect(loadDeviceSettings().askDocumentLayout).toBe(false);
+  } finally {
+    render(null, host);
+    resizeSettingsViewport(width);
+    host.remove();
+    resetAllSettingsToDefaults();
+  }
 });
 
 it('keeps typography changes on cancellation and resets only after confirmation', async () => {
@@ -53,10 +99,6 @@ it('keeps typography changes on cancellation and resets only after confirmation'
 
 it('shows and edits all three font sizes in the active viewport profile', async () => {
   const width = window.innerWidth;
-  const resize = (next: number) => {
-    Object.defineProperty(window, 'innerWidth', { value: next, configurable: true });
-    window.dispatchEvent(new Event('resize'));
-  };
   const host = document.createElement('div');
   document.body.appendChild(host);
   resetAllSettingsToDefaults();
@@ -105,7 +147,7 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     if (apply) await click(apply);
   };
   try {
-    resize(390);
+    resizeSettingsViewport(390);
     await act(() => render(h(SettingsView, {}), host));
     expect(host.querySelector('input[type=range]')).toBeNull();
     expect(await readMobileSizes()).toEqual([
@@ -123,7 +165,7 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     const mobileSizes = { mobileBodySizePx: 34, mobileHeadingSizePx: 39, mobileStatusSizePx: 25 };
     expect(loadDeviceSettings()).toMatchObject({ ...mobileSizes, ...desktopSizes });
 
-    await act(() => resize(320));
+    await act(() => resizeSettingsViewport(320));
     expect(await readMobileSizes()).toEqual([
       [12, 29, 29],
       [14, 37, 37],
@@ -131,7 +173,7 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     ]);
     expect(loadDeviceSettings()).toMatchObject(mobileSizes);
 
-    await act(() => resize(768));
+    await act(() => resizeSettingsViewport(768));
     await vi.waitFor(() =>
       expect(readDesktopSizes()).toEqual([
         [12, 56, 42],
@@ -149,7 +191,7 @@ it('shows and edits all three font sizes in the active viewport profile', async 
       desktopStatusSizePx: 31,
     });
 
-    await act(() => resize(390));
+    await act(() => resizeSettingsViewport(390));
     expect(await readMobileSizes()).toEqual([
       [12, 35, 34],
       [14, 40, 39],
@@ -161,7 +203,7 @@ it('shows and edits all three font sizes in the active viewport profile', async 
     expect(document.activeElement?.id).toBe('settings-section-text');
   } finally {
     render(null, host);
-    resize(width);
+    resizeSettingsViewport(width);
     host.remove();
     resetAllSettingsToDefaults();
   }

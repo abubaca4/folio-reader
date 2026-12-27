@@ -18,10 +18,18 @@
   Cold EPUB chapters load on demand. If a refresh fails and the previous
   starting chapter is readable, keep reading from it and show the refresh error.
   See [position restoration](books.md#restoring-a-position) for remapping.
-- DOCX, DOC and RTF use all three text modes. Follow the heading fragment even
-  when multiple headings share one chapter. Intercept DOCX bookmark links
-  before the browser can replace the hash route. Allow long table cells to
-  break across page columns.
+- DOCX, DOC and RTF open as reflowable books by default and support all three
+  text modes. Enable the device-local layout prompt to choose a book or fixed
+  sheets when opening a document. The reader can remember the choice on the
+  device for the current edition. Change the layout in Book properties.
+  Keep the reading anchor when switching the document layout. Follow heading
+  fragments even when multiple headings share one chapter. Intercept DOCX
+  bookmark links before the browser can replace the hash route. Allow long
+  table cells to break across page columns.
+- Fixed sheets for DOCX, DOC and RTF lay out imported chapters on A4-like pages.
+  They have fit-page and fit-width controls and approximate print pagination.
+  Use the plus and minus buttons to adjust sheet magnification on phones.
+  Reader progress and bookmarks still use the same text anchors as book mode.
 - [PDF and DjVu view](../src/components/reader/PdfView.tsx) fits a page to
   the available area. Pages at least 2.5 times as tall as wide start at
   viewport width. Offer both fit buttons. For large PDFs, keep a bounded
@@ -257,6 +265,11 @@ intact and the link still opens correctly.
   768 px breakpoint. Resizing must preserve both profiles. Seed both from
   legacy local body and note sizes, desktop alone from legacy heading size.
   Ignore legacy cloud sizes. Sync other font styling and `charsPerPage`.
+- Keep the document layout prompt and broken image preferences on the device.
+  The prompt is off by default. Broken images display a localized placeholder
+  by default and can be skipped silently. The [chapter loader](../src/reader/chapterLoader.ts)
+  treats missing cached assets and browser image errors alike. Keep anchor
+  markers and text offsets intact and release object URLs on cleanup.
 - Use the resolved sizes for sliders, quick controls and CSS. Preserve compact
   mobile headings, centered FB2 titles, language-aware hyphenation, desktop
   text width and graceful fallback when wake lock is unavailable.

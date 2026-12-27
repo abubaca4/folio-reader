@@ -125,9 +125,27 @@ export function setScrollRestorationForRoute(route: AppRoute): void {
 export function navigateTo(route: AppRoute): void {
   const target = formatHashRoute(route);
   if (typeof window !== 'undefined' && window.location.hash !== target) {
+    const origin =
+      route.name === 'reader'
+        ? parseHashRoute(getAppRouteHash(window.location.hash) ?? '')
+        : undefined;
     window.location.hash = target;
-    if (window.location.hash === target) setScrollRestorationForRoute(route);
+    if (window.location.hash === target) {
+      setScrollRestorationForRoute(route);
+      if (origin?.name === 'library') {
+        window.history.replaceState({ folioReaderOrigin: formatHashRoute(origin) }, '', target);
+      }
+    }
   }
+}
+
+export function cancelReaderNavigation(): void {
+  const hash = getAppRouteHash(window.history.state?.folioReaderOrigin);
+  const origin = hash && parseHashRoute(hash);
+  const library = origin && origin.name === 'library' ? origin : { name: 'library' as const };
+  window.history.replaceState(null, '', formatHashRoute(library));
+  setScrollRestorationForRoute(library);
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
 export function replaceStartupReaderUrl(route: Extract<AppRoute, { name: 'reader' }>): void {

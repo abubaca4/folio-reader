@@ -158,6 +158,8 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
 };
 
 export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
+  askDocumentLayout: false,
+  brokenImages: 'show',
   mobileBodySizePx: DEFAULT_BODY_FONT.sizePx,
   desktopBodySizePx: DEFAULT_BODY_FONT.sizePx,
   mobileHeadingSizePx: MOBILE_HEADING_DEFAULT_PX,
@@ -404,6 +406,11 @@ function sanitizeFontSize(value: unknown, fallback: number, min: number, max: nu
     : fallback;
 }
 
+function storedBoolean(value: unknown, legacyValue: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  return typeof legacyValue === 'boolean' ? legacyValue : fallback;
+}
+
 function sanitizeDeviceSettings(
   raw: Partial<DeviceLocalSettings> | undefined,
   legacyCombined?: Partial<ReaderSettings>
@@ -427,6 +434,8 @@ function sanitizeDeviceSettings(
         : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
 
   return {
+    askDocumentLayout: raw?.askDocumentLayout === true,
+    brokenImages: raw?.brokenImages === 'skip' ? 'skip' : DEFAULT_DEVICE_SETTINGS.brokenImages,
     mobileBodySizePx: sanitizeFontSize(
       raw?.mobileBodySizePx,
       DEFAULT_BODY_FONT.sizePx,
@@ -486,30 +495,26 @@ function sanitizeDeviceSettings(
         : typeof legacyTypo?.wakeLock === 'boolean'
           ? legacyTypo.wakeLock
           : DEFAULT_DEVICE_SETTINGS.wakeLock,
-    enableTapZones:
-      typeof raw?.enableTapZones === 'boolean'
-        ? raw.enableTapZones
-        : typeof legacyCombined?.enableTapZones === 'boolean'
-          ? legacyCombined.enableTapZones
-          : DEFAULT_DEVICE_SETTINGS.enableTapZones,
-    enableSwipe:
-      typeof raw?.enableSwipe === 'boolean'
-        ? raw.enableSwipe
-        : typeof legacyCombined?.enableSwipe === 'boolean'
-          ? legacyCombined.enableSwipe
-          : DEFAULT_DEVICE_SETTINGS.enableSwipe,
-    enablePinchZoom:
-      typeof raw?.enablePinchZoom === 'boolean'
-        ? raw.enablePinchZoom
-        : typeof legacyCombined?.enablePinchZoom === 'boolean'
-          ? legacyCombined.enablePinchZoom
-          : DEFAULT_DEVICE_SETTINGS.enablePinchZoom,
-    extendedReadingArea:
-      typeof raw?.extendedReadingArea === 'boolean'
-        ? raw.extendedReadingArea
-        : typeof legacyCombined?.extendedReadingArea === 'boolean'
-          ? legacyCombined.extendedReadingArea
-          : DEFAULT_DEVICE_SETTINGS.extendedReadingArea,
+    enableTapZones: storedBoolean(
+      raw?.enableTapZones,
+      legacyCombined?.enableTapZones,
+      DEFAULT_DEVICE_SETTINGS.enableTapZones
+    ),
+    enableSwipe: storedBoolean(
+      raw?.enableSwipe,
+      legacyCombined?.enableSwipe,
+      DEFAULT_DEVICE_SETTINGS.enableSwipe
+    ),
+    enablePinchZoom: storedBoolean(
+      raw?.enablePinchZoom,
+      legacyCombined?.enablePinchZoom,
+      DEFAULT_DEVICE_SETTINGS.enablePinchZoom
+    ),
+    extendedReadingArea: storedBoolean(
+      raw?.extendedReadingArea,
+      legacyCombined?.extendedReadingArea,
+      DEFAULT_DEVICE_SETTINGS.extendedReadingArea
+    ),
   };
 }
 
@@ -759,33 +764,26 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     settings.wakeLock !== prevDevice.wakeLock ? settings.wakeLock : settings.typography.wakeLock;
 
   const nextDevice = sanitizeDeviceSettings({
-    mobileBodySizePx: settings.mobileBodySizePx,
+    ...settings,
     desktopBodySizePx:
       settings.desktopBodySizePx !== prevDevice.desktopBodySizePx
         ? settings.desktopBodySizePx
         : settings.typography.body.sizePx !== prevDevice.desktopBodySizePx
           ? settings.typography.body.sizePx
           : settings.fontSize,
-    mobileStatusSizePx: settings.mobileStatusSizePx,
     desktopStatusSizePx:
       settings.desktopStatusSizePx !== prevDevice.desktopStatusSizePx
         ? settings.desktopStatusSizePx
         : settings.typography.statusAndNotes.sizePx,
-    mobileHeadingSizePx: settings.mobileHeadingSizePx,
     desktopHeadingSizePx:
       settings.desktopHeadingSizePx !== prevDevice.desktopHeadingSizePx
         ? settings.desktopHeadingSizePx
         : settings.typography.heading.sizePx,
     desktopMaxWidthMode: resolvedWidthMode,
     desktopMaxWidthPx: resolvedWidthPx,
-    cacheLimitPreset: settings.cacheLimitPreset,
     marginHorizontalPx: resolvedMarginX,
     marginVerticalPx: resolvedMarginY,
     wakeLock: resolvedWakeLock,
-    enableTapZones: settings.enableTapZones,
-    enableSwipe: settings.enableSwipe,
-    enablePinchZoom: settings.enablePinchZoom,
-    extendedReadingArea: settings.extendedReadingArea,
   });
 
   const prevSyncedRaw = JSON.stringify(prevSynced);

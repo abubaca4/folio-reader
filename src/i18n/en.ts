@@ -1,5 +1,7 @@
+import { documentViewEn } from './documentView';
 import { bookOpenErrorEn } from './bookOpenErrorMessages';
 import { readerRefreshEn } from './readerRefresh';
+import { readingPreferencesEn } from './readingPreferences';
 import { updateProgressEn } from './updateProgress';
 
 export const en = {
@@ -12,16 +14,7 @@ export const en = {
   'common.close': 'Close',
   'common.cancel': 'Cancel',
   'encoding.title': 'Text encoding',
-  'pdf.width': 'Fit width',
-  'pdf.fit': 'Fit page',
-  'pdf.in': 'Zoom in',
-  'pdf.out': 'Zoom out',
-  'pdf.passwordTitle': 'Password protected PDF',
-  'pdf.passwordPrompt': 'Enter the password for {name}:',
-  'pdf.passwordIncorrect': 'Incorrect password. Try again.',
-  'pdf.passwordLabel': 'PDF password',
-  'pdf.passwordSaved': 'Saved PDF password',
-  'pdf.passwordForget': 'Forget saved password',
+  ...documentViewEn,
   'encoding.current': 'Current encoding: {encoding}',
   'encoding.change': 'Change encoding',
   'encoding.failed': 'Could not change the encoding. Check that the file is still cached.',
@@ -400,8 +393,7 @@ export const en = {
   'sync.conflictKeepLocal': 'Keep local',
   'settings.readerSection': 'Reader & Tap Zones',
   'settings.charsPerPage': 'Virtual Page Size ({value} chars/page)',
-  'settings.showProgressFullscreen': 'Show chapter-tick progress bar in fullscreen',
-  'settings.showHeaderFullscreen': 'Show chapter header in fullscreen',
+  ...readingPreferencesEn,
   'settings.showCloudAppKeys': 'Show cloud app key fields (Dropbox / OneDrive)',
   'settings.enableTapZones': 'Enable invisible 9-zone tap navigation (mobile paginated)',
   'settings.enableSwipe': 'Enable horizontal swipe page turns',

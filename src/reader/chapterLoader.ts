@@ -1,8 +1,12 @@
 import { runWorkerChapter } from '@/workers/parserQueries';
 import { isReadableChapter } from '@/parsers/refresh/chapters';
 import { hasNewerParserOutput } from '@/parsers/refresh/decision';
+import { t } from '@/i18n';
 import { getAsset, getChapter } from '@/storage/db';
+import { loadDeviceSettings } from '@/storage/settingsStore';
 import { isFixedPageFormat, type BookMetadata, type ChapterRecord } from '@/types/book';
+import type { DeviceLocalSettings } from '@/types/reader';
+import '@/styles/readerImages.css';
 
 export function hasEagerChapters(book: BookMetadata) {
   return book.format !== 'epub' && !isFixedPageFormat(book.format);
@@ -79,41 +83,95 @@ export function prefetchAdjacentChapters(book: BookMetadata, chapterIndex: numbe
   if (!prefetching) void drainPrefetch();
 }
 
-/**
- * Hydrates `<img data-asset="...">` elements inside a container with Blob URLs from IndexedDB.
- * Returns a cleanup callback that revokes all created Object URLs on unmount/chapter change.
- */
+function markBrokenImage(
+  img: HTMLImageElement,
+  preference: DeviceLocalSettings['brokenImages']
+): () => void {
+  const previousAriaHidden = img.getAttribute('aria-hidden');
+  img.dataset.brokenImage = preference;
+  img.setAttribute('aria-hidden', 'true');
+  let placeholder: HTMLSpanElement | undefined;
+  if (preference === 'show') {
+    const description = img.alt.trim();
+    placeholder = img.ownerDocument.createElement('span');
+    placeholder.dataset.imagePlaceholder = '';
+    placeholder.setAttribute('role', 'img');
+    placeholder.setAttribute(
+      'aria-label',
+      description ? t('reader.brokenImageAlt', { description }) : t('reader.brokenImage')
+    );
+    img.after(placeholder);
+  }
+  // Keep the original marker and display the label through CSS to preserve text anchors.
+  return () => {
+    placeholder?.remove();
+    delete img.dataset.brokenImage;
+    if (previousAriaHidden === null) img.removeAttribute('aria-hidden');
+    else img.setAttribute('aria-hidden', previousAriaHidden);
+  };
+}
+
+/** Hydrate retained asset references and release their temporary DOM and URLs on cleanup. */
 export function hydrateChapterImages(
   container: HTMLElement,
   pathHash: string,
   onImageSettled?: () => void
 ): () => void {
-  let active = true;
-  const createdUrls: string[] = [];
+  const cleanups: (() => void)[] = [];
   const listeners = new AbortController();
+  let brokenImages: DeviceLocalSettings['brokenImages'] | undefined;
   const imgs = container.querySelectorAll<HTMLImageElement>('img[data-asset]');
 
-  imgs.forEach((img) => {
-    const assetId = img.getAttribute('data-asset');
-    if (!assetId) return;
-    void getAsset(pathHash, assetId).then((asset) => {
-      if (!active || !asset) return;
-      const url = URL.createObjectURL(asset.blob);
-      createdUrls.push(url);
-      if (onImageSettled) {
-        const options = { once: true, signal: listeners.signal };
-        img.addEventListener('load', onImageSettled, options);
-        img.addEventListener('error', onImageSettled, options);
-      }
-      img.src = url;
-    });
-  });
+  const markBroken = (img: HTMLImageElement) => {
+    brokenImages ??= loadDeviceSettings().brokenImages;
+    cleanups.push(markBrokenImage(img, brokenImages));
+    onImageSettled?.();
+  };
+
+  const hydrate = async (img: HTMLImageElement) => {
+    const assetId = img.dataset.asset ?? '';
+    const asset = assetId ? await getAsset(pathHash, assetId).catch(() => undefined) : undefined;
+    if (listeners.signal.aborted) return;
+    let url: string | undefined;
+    try {
+      if (asset) url = URL.createObjectURL(asset.blob);
+    } catch {
+      // An unusable cached blob is handled like a missing asset.
+    }
+    if (!url) {
+      markBroken(img);
+      return;
+    }
+
+    const originalSrc = img.getAttribute('src');
+    const objectUrl = url;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (originalSrc === null) img.removeAttribute('src');
+      else img.setAttribute('src', originalSrc);
+      URL.revokeObjectURL(objectUrl);
+    };
+    cleanups.push(release);
+
+    const options = { once: true, signal: listeners.signal };
+    if (onImageSettled) img.addEventListener('load', onImageSettled, options);
+    img.addEventListener(
+      'error',
+      () => {
+        markBroken(img);
+        release();
+      },
+      options
+    );
+    img.src = objectUrl;
+  };
+  imgs.forEach((img) => void hydrate(img));
 
   return () => {
-    active = false;
     listeners.abort();
-    for (const url of createdUrls) {
-      URL.revokeObjectURL(url);
-    }
+    for (const cleanup of cleanups) cleanup();
+    cleanups.length = 0;
   };
 }

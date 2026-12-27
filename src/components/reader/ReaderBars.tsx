@@ -6,6 +6,27 @@ import {
   getVirtualPageNumber,
 } from '@/reader/chapterMetrics';
 import type { BookMetadata } from '@/types/book';
+import type { ReaderLocationUpdate } from '@/types/reader';
+
+export function formatReaderHeader(options: {
+  useSheet: boolean;
+  useBookTitle: boolean;
+  book: BookMetadata;
+  chapterTitle: string;
+  chapterIndex: number;
+  metrics: BookChapterMetrics;
+  percent: number;
+  paginated?: ReaderLocationUpdate | null;
+}) {
+  const { book, chapterTitle, chapterIndex, metrics, percent, paginated } = options;
+  if (options.useSheet) return options.useBookTitle ? book.title : chapterTitle;
+  if (options.useBookTitle) {
+    return `[${getVirtualPageNumber(metrics, percent)}/${metrics.totalVirtualPages}] ${book.title}`;
+  }
+  if (paginated)
+    return `[${paginated.pageInChapter}/${paginated.totalPagesInChapter}] ${chapterTitle}`;
+  return `[${chapterIndex + 1}/${Math.max(1, book.chapterCount)}] ${chapterTitle}`;
+}
 
 const SEEK_DRAG_THRESHOLD_PX = 4;
 
@@ -173,6 +194,7 @@ export function ReaderStatusBar({
   book,
   metrics,
   globalPercent,
+  showVirtualPage = true,
   hasCloudSync = false,
   lastSyncAt,
   isSyncing = false,
@@ -183,6 +205,7 @@ export function ReaderStatusBar({
   book: BookMetadata;
   metrics: BookChapterMetrics;
   globalPercent: number;
+  showVirtualPage?: boolean;
   hasCloudSync?: boolean;
   lastSyncAt: number | null;
   isSyncing?: boolean;
@@ -212,7 +235,8 @@ export function ReaderStatusBar({
         data-testid="status-progress-btn"
         onClick={onOpenJumpTo}
       >
-        {globalPercent.toFixed(2)}% {currentPage}/{metrics.totalVirtualPages}
+        {globalPercent.toFixed(2)}%
+        {showVirtualPage && ` ${currentPage}/${metrics.totalVirtualPages}`}
       </button>
 
       <span class="status-book-meta" title={`${book.title} • ${authorLabel}`}>
