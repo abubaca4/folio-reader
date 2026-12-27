@@ -16,6 +16,7 @@ import {
 } from '@/storage';
 import type { BookMetadata, ChapterRecord, TocItem } from '@/types/book';
 import * as parserQueries from '@/workers/parserQueries';
+import { reportWorkload, startTiming } from '../../utils/testTiming';
 
 const VIEWPORT_WIDTH = 500;
 const VIEWPORT_HEIGHT = 400;
@@ -147,7 +148,7 @@ async function openReader(
     pageTurnAnimation: 'none',
   });
   await putBookMetadata(book);
-  const started = performance.now();
+  const elapsed = startTiming();
   await act(() =>
     render(
       h(ReaderView, {
@@ -162,12 +163,7 @@ async function openReader(
     )
   );
   await vi.waitFor(() => expect(host.querySelector('.reader-prose [data-block]')).not.toBeNull());
-  return Math.round(performance.now() - started);
-}
-
-function report(name: string, counters: Record<string, number>) {
-  if (process.env.FOLIO_PERF_REPORT === '1')
-    console.info(`[performance] ${name} ${JSON.stringify(counters)}`);
+  return elapsed();
 }
 
 function dispatchScrollEvents(target: number) {
@@ -406,11 +402,11 @@ it('bounds paginated work and persistence over sustained turns through a typical
   const writes = vi.spyOn(readerState, 'saveReaderState');
   const host = document.body.appendChild(document.createElement('div'));
   try {
-    const openMs = await openReader(host, book, 'paginated');
+    const open = await openReader(host, book, 'paginated');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const columns = host.querySelector<HTMLElement>('.paginated-columns')!;
     reads.mockClear();
-    const started = performance.now();
+    const elapsed = startTiming();
     for (let turn = 1; turn <= PAGE_TURNS; turn++) {
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
@@ -419,7 +415,7 @@ it('bounds paginated work and persistence over sustained turns through a typical
       expect(columnOffset(columns)).toBe(-turn * COLUMN_STRIDE);
       expect(host.querySelectorAll('.reader-prose [data-block]')).toHaveLength(typical.blocks);
     }
-    const turnMs = Math.round(performance.now() - started);
+    const turn = elapsed();
     expect(writes).toHaveBeenCalledTimes(0);
     await vi.advanceTimersByTimeAsync(450);
     await vi.waitFor(async () => {
@@ -427,9 +423,8 @@ it('bounds paginated work and persistence over sustained turns through a typical
         PAGE_TURNS * BLOCKS_PER_COLUMN
       );
     });
-    report('paginated', {
-      openMs,
-      turnMs,
+    reportWorkload('paginated', {
+      timings: { open, turn },
       turns: PAGE_TURNS,
       rectReads: reads.mock.calls.length,
       writes: writes.mock.calls.length,
@@ -451,7 +446,7 @@ it('bounds the chapter window and work across scrolling bursts in a large lazy E
   const writes = vi.spyOn(readerState, 'saveReaderState');
   const host = document.body.appendChild(document.createElement('div'));
   try {
-    const openMs = await openReader(host, book, 'continuous-scroll');
+    const open = await openReader(host, book, 'continuous-scroll');
     await vi.waitFor(() =>
       expect(host.querySelector('[data-continuous-chapter="1"]')).not.toBeNull()
     );
@@ -462,7 +457,7 @@ it('bounds the chapter window and work across scrolling bursts in a large lazy E
     const frames = controlFrames();
     reads.mockClear();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const started = performance.now();
+    const elapsed = startTiming();
     for (const { top, index } of positions) {
       await frames.scrollTo(top);
       await vi.waitFor(
@@ -478,15 +473,14 @@ it('bounds the chapter window and work across scrolling bursts in a large lazy E
         3 * stress.blocks
       );
     }
-    const scrollMs = Math.round(performance.now() - started);
+    const scroll = elapsed();
     expect(writes).toHaveBeenCalledTimes(0);
     await vi.advanceTimersByTimeAsync(450);
     await vi.waitFor(async () => {
       expect((await getBookState(book.pathHash))?.anchor?.chapterIndex).toBe(240);
     });
-    report('continuous', {
-      openMs,
-      scrollMs,
+    reportWorkload('continuous', {
+      timings: { open, scroll },
       bursts: positions.length,
       events: positions.length * EVENTS_PER_FRAME,
       rectReads: reads.mock.calls.length,
@@ -532,7 +526,7 @@ it('keeps a nested illustrated EPUB navigable as uneven chapters load and leave 
       { interval: 2 }
     );
   try {
-    const openMs = await openReader(host, book, 'continuous-scroll');
+    const open = await openReader(host, book, 'continuous-scroll');
     const frames = controlFrames();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const settleFrames = async (check: () => void) =>
@@ -548,7 +542,7 @@ it('keeps a nested illustrated EPUB navigable as uneven chapters load and leave 
     const initialImageUrl = findImage('shore-marker')!.src;
     observeWindow();
     geometry.measurements.mockClear();
-    const start = performance.now();
+    const elapsed = startTiming();
 
     await expandIllustratedTarget(host);
     await settleFrames(() => {
@@ -611,9 +605,8 @@ it('keeps a nested illustrated EPUB navigable as uneven chapters load and leave 
     expect(loads.mock.calls.length).toBeLessThanOrEqual(10);
     expect(createUrl.mock.calls.length).toBeLessThanOrEqual(12);
     expect(geometry.measurements.mock.calls.length).toBeLessThanOrEqual(300);
-    report('illustrated', {
-      openMs,
-      navigationMs: Math.round(performance.now() - start),
+    reportWorkload('illustrated', {
+      timings: { open, navigation: elapsed() },
       peakChapters,
       peakImages,
       peakBlocks,

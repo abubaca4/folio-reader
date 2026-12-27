@@ -2,11 +2,43 @@
 
 The regular [watchdog suite](quality.md#repository-verification) bounds
 repeatable work in reading and sync. Run `npm run perf` for the focused
-workloads, counters and informational reader timings.
+workloads, counters and informational local timings.
 
-Elapsed milliseconds include test-environment scheduling and vary by machine
-and load. Use them to investigate changes on the same machine. The checks
-assert work counts and outcomes. They have no parser throughput threshold.
+The watchdog checks work counts and outcomes. The production build enforces
+the bundle budget. GitHub runs these deterministic checks without timing.
+
+## Local paired comparison
+
+Run `npm run --silent perf:compare` after regular checks on an idle machine.
+With uncommitted application files under `src/`, `public/` or `index.html`,
+the baseline is HEAD and the candidate is the working tree. Test and
+benchmark harness edits do not affect that selection. Otherwise the command
+compares HEAD's first parent with HEAD. Use `-- --base <rev>` to choose a
+baseline. Compare only trusted local revisions because the command runs the
+application code from both sides.
+
+The command snapshots both sides before running either, then uses the current
+workloads and installed dependencies for both. It records a warmup on each
+side, then three pairs with baseline immediately before candidate. Node
+measurements use a monotonic wall clock and process CPU usage. The paired
+sync sample batches 1,500 idle queue checks and 120 virtual-clock chapter
+updates so the operations have more time to register on the CPU clock.
+Elapsed time includes scheduling and varies by machine load.
+
+An advisory needs a paired median increase of at least 30% and 5 ms for
+elapsed time or 20% and 5 ms for CPU. The CPU minimum is 20 ms on Windows
+because short operations can differ by one clock tick. A zero CPU baseline
+cannot trigger an advisory. A slowdown leaves the command successful and
+prints a rerun command pinned to the same baseline. Rerun explicitly when
+the PC is idle. Failed workloads or missing measurements make the comparison
+incomplete. Deterministic check failures remain blocking.
+
+The [Firefox sample](performance-browser.md) runs when Playwright and its
+matching browser are available locally. Set `FOLIO_PLAYWRIGHT_PATH` to an
+existing Playwright installation or pass `-- --no-browser` for Node only.
+The comparison never starts in CI or downloads a browser. Raw samples and
+medians are saved to `test-results/perf-compare-*/report.json`. The command
+cleans up the source snapshots and any browser build scratch space.
 
 ## Synthetic books
 

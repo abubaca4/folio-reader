@@ -26,6 +26,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "node scripts/run-tests-with-timeout.mjs",
     "perf": "node scripts/perf.mjs",
+    "perf:compare": "node scripts/perf-compare.mjs",
     "test:raw": "vitest run",
     "test:watch": "vitest",
     "gen:test-books": "node scripts/generate-test-books.mjs"

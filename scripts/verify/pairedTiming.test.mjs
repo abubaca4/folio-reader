@@ -1,0 +1,157 @@
+// @vitest-environment node
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { collectPairs, parseTimings, summarizePairs } from '../performance/measurements.mjs';
+import { prepareSources, selectSources } from '../performance/snapshots.mjs';
+
+let repo;
+
+afterEach(() => {
+  if (repo) rmSync(repo, { recursive: true, force: true });
+  repo = undefined;
+  vi.unstubAllEnvs();
+});
+
+function git(...args) {
+  return execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+}
+
+function write(file, data) {
+  writeFileSync(path.join(repo, file), data);
+}
+
+function commit(message) {
+  git('add', '.');
+  git('-c', 'commit.gpgsign=false', 'commit', '-qm', message);
+  return git('rev-parse', 'HEAD');
+}
+
+function fixture() {
+  const results = path.resolve('test-results');
+  mkdirSync(results, { recursive: true });
+  repo = mkdtempSync(path.join(results, 'paired-test-'));
+  for (const key of Object.keys(process.env).filter((key) => /^GIT_/i.test(key))) {
+    vi.stubEnv(key, undefined);
+  }
+  vi.stubEnv('GIT_CONFIG_GLOBAL', path.join(repo, 'scratch/empty.gitconfig'));
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  git('init', '-q', '--template=');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'core.autocrlf', 'false');
+  mkdirSync(path.join(repo, 'src'));
+  mkdirSync(path.join(repo, 'public'));
+  write('.gitignore', 'scratch/\nsrc/ignored.js\n');
+  write('index.html', '<html></html>');
+  write('public/icon.svg', '<svg/>');
+  write('vite.config.ts', 'configuration');
+  write('src/app.js', 'initial');
+  write('src/remove.js', 'old');
+  const parent = commit('initial');
+  write('src/app.js', 'head');
+  const head = commit('update');
+  return { parent, head };
+}
+
+describe('adjacent samples', () => {
+  it('warms each side and runs three sequential base/candidate pairs', async () => {
+    let active = false;
+    const measure = vi.fn(async () => {
+      expect(active).toBe(false);
+      active = true;
+      await Promise.resolve();
+      active = false;
+      return { readCpuMs: 10 };
+    });
+    const result = await collectPairs(measure);
+    expect(measure.mock.calls).toEqual(
+      ['warmup', 'pair-1', 'pair-2', 'pair-3'].flatMap((label) => [
+        ['base', label],
+        ['candidate', label],
+      ])
+    );
+    expect(result.pairs).toHaveLength(3);
+    expect(result.metrics.readCpuMs.slowdown).toBe(false);
+  });
+
+  it('uses the paired median and both floors for the advisory', () => {
+    const base = { readCpuMs: 100, readWallMs: 100, idleCpuMs: 0, idleWallMs: 1 };
+    const candidate = { readCpuMs: 125, readWallMs: 125, idleCpuMs: 31, idleWallMs: 4 };
+    const result = summarizePairs([
+      { base, candidate },
+      { base, candidate },
+      { base, candidate: { ...candidate, readCpuMs: 0, readWallMs: 300 } },
+    ]);
+    expect(result.readCpuMs).toEqual({
+      baseMs: 100,
+      candidateMs: 125,
+      deltaMs: 25,
+      slowdown: true,
+    });
+    expect(result.readWallMs.slowdown).toBe(false);
+    expect(result.idleCpuMs.slowdown).toBe(false);
+    expect(result.idleWallMs.slowdown).toBe(false);
+  });
+
+  it('rejects missing samples and stops on a failed measurement without retrying', async () => {
+    expect(() => summarizePairs([{ base: { readCpuMs: 10 }, candidate: {} }])).toThrow(
+      /missing timing/
+    );
+    expect(() => parseTimings('[performance] paginated {"timings":{}}')).toThrow(/paginated.open/);
+    const measure = vi
+      .fn()
+      .mockResolvedValueOnce({ readCpuMs: 1 })
+      .mockRejectedValue(Error('failed'));
+    await expect(collectPairs(measure)).rejects.toThrow('failed');
+    expect(measure).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('source snapshots', () => {
+  it('uses parent vs HEAD for tooling edits and allows an explicit base', () => {
+    const { parent, head } = fixture();
+    write('vite.config.ts', 'local settings');
+    write('src/ignored.js', 'ignored');
+    mkdirSync(path.join(repo, 'src/utils'));
+    write('src/utils/testTiming.ts', 'measurement');
+    write('src/app.test.ts', 'fixture');
+    expect(selectSources(repo)).toEqual({ base: parent, head, workingTree: false });
+    expect(selectSources(repo, 'HEAD')).toEqual({ base: head, head, workingTree: false });
+    const scratch = path.join(repo, 'scratch');
+    mkdirSync(scratch);
+    const snapshots = prepareSources(repo, scratch, selectSources(repo));
+    expect(readFileSync(path.join(snapshots.base, 'src/app.js'), 'utf8')).toBe('initial');
+    expect(readFileSync(path.join(snapshots.candidate, 'src/app.js'), 'utf8')).toBe('head');
+    expect(existsSync(path.join(snapshots.candidate, 'vite.config.ts'))).toBe(false);
+  });
+
+  it('includes added, modified and deleted application files without changing Git', () => {
+    const { head } = fixture();
+    write('src/app.js', 'edited');
+    write('src/added.js', 'new');
+    write('src/ignored.js', 'ignored');
+    rmSync(path.join(repo, 'src/remove.js'));
+    const status = git('status', '--short');
+    const sources = selectSources(repo);
+    expect(sources).toEqual({ base: head, head, workingTree: true });
+    const scratch = path.join(repo, 'scratch');
+    mkdirSync(scratch);
+    const { base, candidate } = prepareSources(repo, scratch, sources);
+    expect(readFileSync(path.join(base, 'src/app.js'), 'utf8')).toBe('head');
+    expect(readFileSync(path.join(candidate, 'src/app.js'), 'utf8')).toBe('edited');
+    expect(readFileSync(path.join(candidate, 'src/added.js'), 'utf8')).toBe('new');
+    expect(existsSync(path.join(candidate, 'src/remove.js'))).toBe(false);
+    expect(existsSync(path.join(candidate, 'src/ignored.js'))).toBe(false);
+    expect(git('status', '--short')).toBe(status);
+  });
+});
+
+it('skips CI before parsing arguments or preparing sources', () => {
+  const output = execFileSync(process.execPath, ['scripts/perf-compare.mjs', '--invalid'], {
+    encoding: 'utf8',
+    env: { ...process.env, CI: 'true' },
+  });
+  expect(output).toMatch(/Skipped local performance comparison in CI/);
+});

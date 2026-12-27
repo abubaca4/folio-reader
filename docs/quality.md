@@ -26,8 +26,10 @@ actionable findings, with local log paths for further diagnosis.
 ## Focused workloads and commit checks
 
 Run `npm run perf` for the focused synthetic reading and sync workloads.
-See the [performance guide](performance.md) for the recorded counters and
-production startup budget. For local Codex usage by commit, run
+For changes that affect reader or sync performance, run `npm run perf:compare`
+locally after the normal checks, with no overlapping checks. The
+[performance guide](performance.md) describes the advisory timing comparison,
+operation counts and production startup budget. For local Codex usage by commit, run
 `npm run telemetry`. See the [usage guide](telemetry.md) for attribution and
 coverage. Record the [documentation decision](documentation.md) for each
 applicable commit and pass its check before committing.

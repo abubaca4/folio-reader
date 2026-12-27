@@ -85,6 +85,12 @@ Check its relative links and keep it below 32,768 bytes on disk.
   visual behavior matters. Close sessions and verify cleanup of only the
   processes you started. For PWA changes, serve the production build under
   a subpath and reload offline after service worker activation.
+- Before committing local changes that affect reading or sync performance,
+  run [the paired comparison](docs/performance.md#local-paired-comparison)
+  after normal checks, with no overlapping checks. Keep timing out of CI.
+  On slowdown or load-related inconclusive timing, ask whether the PC was
+  busy and request an explicit idle rerun with the printed baseline command.
+  Continue other work and do not retry automatically.
 - Default to one Conventional Commit per verified task. Exclude unrelated
   edits, secrets, local books and generated output. Resolve the
   [documentation decision](docs/documentation.md) and pass its check before

@@ -8,15 +8,22 @@ const pkgJson = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'),
   version?: string;
 };
 const appVersion = pkgJson.version ?? '0.0.0';
+const perfSource =
+  !process.env.CI &&
+  !process.env.GITHUB_ACTIONS &&
+  process.env.FOLIO_PERF_REPORT === '1' &&
+  process.env.FOLIO_PERF_TIMING_ONLY === '1' &&
+  process.env.FOLIO_PERF_SOURCE;
 
 export default defineConfig({
+  ...(perfSource ? { oxc: { jsx: { runtime: 'automatic', importSource: 'preact' } } } : {}),
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __DEV_TEST_BOOKS__: JSON.stringify(false),
   },
   resolve: {
     alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      '@': perfSource || fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
   test: {

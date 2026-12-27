@@ -9,7 +9,8 @@ import {
   putBookState,
 } from '@/storage';
 import type { SyncProvider } from '@/storage/providers';
-import { CloudSyncEngine, DEFAULT_SYNC_INTERVAL_MS, PROGRESS_INDEX_PATH } from '../syncEngine';
+import { CloudSyncEngine, DEFAULT_SYNC_INTERVAL_MS, PROGRESS_INDEX_PATH } from '@/sync/syncEngine';
+import { reportWorkload, startTiming, timingOnly } from '../../utils/testTiming';
 
 function fakeCloud() {
   const files = new Map<string, Uint8Array>();
@@ -128,6 +129,26 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
     await putBookState({ pathHash, updatedAt: Date.now(), percent });
     await engine.markBookStateDirty(pathHash);
   };
+  const readingBurst = async (chapters: number) => {
+    for (let chapter = 0; chapter < chapters; chapter++) {
+      await edit((chapter % 100) + 1);
+      await engine.flushIfDirtyThrottled();
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+  };
+  const timingBatch = async () => {
+    // Short phases can read as zero CPU on Windows. Batch the actual sync operations.
+    const idleElapsed = startTiming();
+    for (let minute = 0; minute < 1500; minute++) await engine.flushIfDirty();
+    const idle = idleElapsed();
+    const burstElapsed = startTiming();
+    await readingBurst(120);
+    const burst = burstElapsed();
+    await engine.flushIfDirty();
+    expect(editedProgress()).toBe(20);
+    expect(await listSyncQueue()).toHaveLength(0);
+    return { idle, burst };
+  };
 
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const flush = vi.spyOn(engine, 'flushIfDirty');
@@ -139,9 +160,11 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   try {
     expect(DEFAULT_SYNC_INTERVAL_MS).toBe(60_000);
+    const idleElapsed = startTiming();
     for (let minute = 0; minute < 5; minute++) await advanceMinute();
+    const idleTiming = idleElapsed();
     expect(flush).toHaveBeenCalledTimes(5);
-    expect(queue).toEqual({ reads: 0, counts: 5 });
+    if (!timingOnly) expect(queue).toEqual({ reads: 0, counts: 5 });
     expect(provider.isAuthenticated).toHaveBeenCalledTimes(0);
     expect(requests()).toBe(0);
     expect(compress).toHaveBeenCalledTimes(0);
@@ -152,16 +175,14 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
     };
 
     await vi.advanceTimersByTimeAsync(30_001);
-    for (let chapter = 1; chapter <= 12; chapter++) {
-      await edit(chapter);
-      await engine.flushIfDirtyThrottled();
-      await vi.advanceTimersByTimeAsync(2_000);
-    }
+    const burstElapsed = startTiming();
+    await readingBurst(12);
+    const burstTiming = burstElapsed();
     expect(historyWrites()).toBe(1);
     expect(compress.mock.calls.length).toBeLessThanOrEqual(2);
     expect(requests()).toBeLessThanOrEqual(7);
     // One queue scan per coalescing write plus the work in the completed cycle.
-    expect(queue.reads).toBeLessThanOrEqual(16);
+    if (!timingOnly) expect(queue.reads).toBeLessThanOrEqual(16);
     const burst = { requests: requests(), historyWrites: historyWrites(), queueReads: queue.reads };
     expect(await listSyncQueue()).toHaveLength(1);
 
@@ -189,9 +210,11 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
     connection.online = true;
     connection.activeProvider = null;
     for (let minute = 0; minute < 2; minute++) await advanceMinute();
-    expect(queue).toEqual(beforeUnavailable);
-    expect(flush).toHaveBeenCalledTimes(attempts);
-    expect(isOnline).toHaveBeenCalledTimes(5);
+    if (!timingOnly) {
+      expect(queue).toEqual(beforeUnavailable);
+      expect(flush).toHaveBeenCalledTimes(attempts);
+      expect(isOnline).toHaveBeenCalledTimes(5);
+    }
     expect(requests()).toBe(1);
     const unavailable = {
       wakeups: isOnline.mock.calls.length,
@@ -222,17 +245,15 @@ it('bounds sync work while idle, reading, hidden, and recovering from a network 
     window.dispatchEvent(new Event('pagehide'));
     await advanceMinute();
     expect(flush).toHaveBeenCalledTimes(completedAttempts);
-    if (process.env.FOLIO_PERF_REPORT === '1') {
-      console.info(
-        `[performance] sync ${JSON.stringify({
-          idle,
-          burst,
-          unavailable,
-          requestsSinceFailure: requests(),
-          historyWritesSinceFailure: historyWrites(),
-        })}`
-      );
-    }
+    const counters = {
+      idle,
+      burst,
+      unavailable,
+      requestsSinceFailure: requests(),
+      historyWritesSinceFailure: historyWrites(),
+    };
+    const timings = timingOnly ? await timingBatch() : { idle: idleTiming, burst: burstTiming };
+    reportWorkload('sync', { ...counters, timings });
   } finally {
     stop();
     vi.useRealTimers();
