@@ -255,14 +255,19 @@ intact and the link still opens correctly.
 
 ## Preferences
 
-- On phones, settings open as a list of sections. Select a group to edit
-  related fields. Back returns one level and restores focus and scroll.
-  Desktop settings keep the existing cards and controls.
-- Mobile editors preview changes locally. Apply saves the edited fields and
-  preserves unrelated updates received during editing. Cancel, Escape and Back
-  discard the draft. Type exact numbers or use the step buttons. For background
-  opacity, a horizontal drag adjusts the preview after a short movement
-  threshold. A stationary touch or a vertical swipe scrolls without changing it.
+- Settings use the same sections and groups on phones and desktops. On a
+  phone, select a section from the main list. On a desktop, the sections
+  stay visible beside the group list or editor. Back returns one level and
+  restores focus and scroll.
+- Editors preview typography, page layout and appearance changes. Apply
+  saves the edited fields and preserves unrelated updates received during
+  editing. Cancel, Escape and Back discard the draft. On phones, type exact
+  numbers or use the step buttons. For background opacity, a horizontal drag
+  adjusts the preview after a short movement threshold. A stationary touch or
+  a vertical swipe scrolls without changing it.
+- Open **Settings → Parser** to choose whether to prompt for Word and RTF
+  layouts, load external Markdown images, or show placeholders for broken
+  images. These preferences apply to the current device.
 
 - Confirm typography and tap-grid resets and removal of custom fonts
   or backgrounds before changing saved data. Confirm bookmark deletion

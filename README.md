@@ -11,7 +11,7 @@ Open Word, RTF, PDF and DjVu documents directly. ZIP and FB2.ZIP archives suppor
 FB2, EPUB and TXT members. Word and RTF text adapts to the reader's font and
 screen size. Use the contents menu to jump to headings or follow links in a
 Word-generated DOCX table of contents. Complex print layouts can differ from Word.
-Enable **Ask how to display DOCX, DOC and RTF files** in Settings to choose
+Enable **Ask how to display DOCX, DOC and RTF files** in **Settings → Parser** to choose
 between reflowable book text and fixed sheets when opening these formats.
 Fixed sheets offer fit-page and fit-width views with approximate pagination
 based on the imported content. Change the layout later in Book properties.
@@ -19,11 +19,11 @@ On phones, use the plus and minus buttons to adjust sheet magnification.
 Windows Word 6.0 and Word 95 DOC files saved in full retain paragraph breaks,
 visible field results and supported embedded bitmap pictures.
 
-Set **Broken images** in Settings to show a placeholder or skip silently when
+Set **Broken images** in **Settings → Parser** to show a placeholder or skip silently when
 an imported image is missing or cannot be decoded. This applies when the
 importer retained a reference to the image.
 
-Enable **Load external images in Markdown** in Settings to request supported
+Enable **Load external images in Markdown** in **Settings → Parser** to request supported
 HTTPS images when opening a Markdown file on this device. Image hosts must
 allow cross-origin requests and can see your IP address. See the [reader
 preferences](docs/reader.md#preferences) for supported formats and limits.
@@ -116,7 +116,7 @@ Drop real `.fb2` / `.epub` files into `test-books/` for local stress testing. Th
 
 ## Import a font family with four faces
 
-In **Settings → Custom Fonts & Background Textures**, import a single `.font.zip` to register regular, bold, italic and bold italic as one selectable family. The archive must contain four root-level files named `regular`, `bold`, `italic` and `bold-italic` with `.ttf`, `.otf`, `.woff` or `.woff2` extensions. Folio Reader uses the archive basename as the family name; the original font files are not modified. Packages use the existing asset sync (10 MiB per asset) and work offline after import. Use a client that supports `.font.zip` to render these families on another device.
+In **Settings → Appearance → Custom Fonts & Background Textures**, import a single `.font.zip` to register regular, bold, italic and bold italic as one selectable family. The archive must contain four root-level files named `regular`, `bold`, `italic` and `bold-italic` with `.ttf`, `.otf`, `.woff` or `.woff2` extensions. Folio Reader uses the archive basename as the family name; the original font files are not modified. Packages use the existing asset sync (10 MiB per asset) and work offline after import. Use a client that supports `.font.zip` to render these families on another device.
 
 ## Dropbox Setup (App Folder + Client-Side PKCE)
 
@@ -161,14 +161,14 @@ Open the **Settings** tab in your Dropbox app:
   VITE_DROPBOX_APP_KEY=your_public_dropbox_app_key
   ```
 - **Runtime override**:
-  Users can also enter or override the public Dropbox **App key** (and optional books subfolder inside the App Folder) in the Cloud Connections form (**Library → Menu → Cloud Connections**) without rebuilding `dist/`. The app-key field is hidden by default — enable **Settings → Show cloud app key fields (Dropbox / OneDrive)** to reveal it.
+  Users can also enter or override the public Dropbox **App key** (and optional books subfolder inside the App Folder) in the Cloud Connections form (**Library → Menu → Cloud Connections**) without rebuilding `dist/`. The app-key field is hidden by default — enable **Settings → General → Advanced → Show cloud app key fields (Dropbox / OneDrive)** to reveal it.
 
 ## OneDrive Personal Setup (Microsoft Entra / SPA)
 
 1. Register an app in [Microsoft Entra](https://entra.microsoft.com/) with a supported account type that includes **personal Microsoft accounts**. Folio Reader signs in via the `consumers` authority; work or school OneDrive is not supported by this adapter.
 2. Under **Authentication → Single-page application (SPA)**, register each deployment's exact base URL, including the trailing slash but without a query or hash. For this repository: `https://abubaca4.github.io/folio-reader/`. Add `http://localhost:5173/` only if you want to test login locally on that port.
 3. Under **API permissions → Microsoft Graph → Delegated permissions**, configure `Files.ReadWrite.AppFolder`. Add `Files.Read` if you want to browse outside the app folder, and `Files.ReadWrite` if you want to edit files outside it. Folio Reader requests only the scopes for the selected mode. Sign-in uses Authorization Code with PKCE; no client secret, tenant ID, or object ID is needed in the app.
-4. Use the **Application (client) ID**. For GitHub Pages, set repository **Settings → Secrets and variables → Actions → Variables → `VITE_ONEDRIVE_CLIENT_ID`**, then run the Pages workflow to rebuild. For a local build, set `VITE_ONEDRIVE_CLIENT_ID=<application-client-id>` in `.env.local`. This ID is public; you can also enter it manually in the connection form. The client-ID field is hidden by default — enable **Settings → Show cloud app key fields (Dropbox / OneDrive)** to reveal it.
+4. Use the **Application (client) ID**. For GitHub Pages, set repository **Settings → Secrets and variables → Actions → Variables → `VITE_ONEDRIVE_CLIENT_ID`**, then run the Pages workflow to rebuild. For a local build, set `VITE_ONEDRIVE_CLIENT_ID=<application-client-id>` in `.env.local`. This ID is public; you can also enter it manually in the connection form. The client-ID field is hidden by default — enable **Settings → General → Advanced → Show cloud app key fields (Dropbox / OneDrive)** to reveal it.
 5. In Folio Reader, choose **Library → Menu → Cloud Connections → Add connection → OneDrive** and select the book location. To sync progress, bookmarks, and settings, select OneDrive separately as the active sync backend.
 
 - **App folder (default):** The reader requests only `Files.ReadWrite.AppFolder` for Graph. Books are writable under `Apps/<app name>/Books`; the reader creates that folder and any configured book subfolder on first use. Sync files are outside the `Books` tree. Uploads up to 250 MB use a single Graph PUT; larger uploads use resumable Graph upload sessions with fragment retry/resync. If Microsoft denies a session in app-folder mode, the reader reports the error without requesting broader access.

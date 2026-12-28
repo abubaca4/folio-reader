@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { deleteTestDatabases } from '@/storage/tests/database';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { h, render } from 'preact';
+import { act } from 'preact/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, resolveTopbarSwipeTab } from '@/App';
 import { resetOverlayHistoryForTests } from '@/router/overlayHistory';
@@ -107,15 +108,24 @@ function renderLightReader(host: HTMLElement, pathHash: string, isFullscreen: bo
   );
 }
 
+function clickSettings(host: HTMLElement, selector: string) {
+  return act(() => host.querySelector<HTMLElement>(selector)!.click());
+}
+
+async function openSettingsGroup(host: HTMLElement, section: string, group: string) {
+  await clickSettings(host, `#settings-section-${section}`);
+  await clickSettings(host, `#settings-group-${group}`);
+}
+
 function createSettingsReaderHosts() {
   const settingsHost = document.body.appendChild(document.createElement('div'));
   const readerHost = document.body.appendChild(document.createElement('div'));
   return {
     settingsHost,
     readerHost,
-    async showSettings() {
-      render(h(SettingsView, {}), settingsHost);
-      await new Promise((resolve) => setTimeout(resolve, 30));
+    async showSettings(section: string, group: string) {
+      await act(() => render(h(SettingsView, {}), settingsHost));
+      await openSettingsGroup(settingsHost, section, group);
     },
     dispose() {
       render(null, settingsHost);
@@ -1492,17 +1502,8 @@ describe('reader metrics, anchoring, search & settings', () => {
     document.body.appendChild(host);
 
     try {
-      render(h(SettingsView, {}), host);
-      await new Promise((r) => setTimeout(r, 20));
-
-      const settingsView = host.querySelector('[data-testid="settings-view"]') as HTMLElement;
-      expect(settingsView.querySelector('[data-testid="general-section"]')).not.toBeNull();
-      expect(settingsView.querySelector('[data-testid="settings-lang-select"]')).not.toBeNull();
-      expect(settingsView.querySelector('[data-testid="typography-section"]')).not.toBeNull();
-      expect(settingsView.querySelector('[data-testid="theme-profiles-section"]')).not.toBeNull();
-      expect(settingsView.querySelector('[data-testid="device-settings-section"]')).not.toBeNull();
-      expect(settingsView.querySelector('[data-testid="custom-assets-section"]')).not.toBeNull();
-      expect(settingsView.querySelector('[data-testid="tap-grid-config"]')).not.toBeNull();
+      await act(() => render(h(SettingsView, {}), host));
+      await openSettingsGroup(host, 'page', 'desktopWidth');
 
       const autoCb = host.querySelector(
         '[data-testid="desktop-width-auto-checkbox"]'
@@ -1512,22 +1513,24 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(slider.disabled).toBe(true);
       expect(slider.max).toBe('2560');
 
-      // Uncheck Auto -> slider enables and allows 1900px on 2560px viewport.
-      autoCb.checked = false;
-      autoCb.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 15));
+      await act(() => autoCb.click());
       expect(slider.disabled).toBe(false);
 
-      slider.value = '1900';
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 15));
+      await act(() => {
+        slider.value = '1900';
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await clickSettings(host, '[data-testid="settings-draft-apply"]');
       expect(loadReaderSettings().desktopMaxWidthPx).toBe(1900);
 
-      // Resize viewport narrower -> slider max updates dynamically.
-      Object.defineProperty(window, 'innerWidth', { value: 1100, configurable: true });
-      window.dispatchEvent(new Event('resize'));
-      await new Promise((r) => setTimeout(r, 15));
-      expect(slider.max).toBe('1100');
+      await act(() => {
+        Object.defineProperty(window, 'innerWidth', { value: 1100, configurable: true });
+        window.dispatchEvent(new Event('resize'));
+      });
+      await clickSettings(host, '#settings-group-desktopWidth');
+      expect(
+        host.querySelector<HTMLInputElement>('[data-testid="typography-max-width"]')?.max
+      ).toBe('1100');
     } finally {
       render(null, host);
       host.remove();
@@ -1574,11 +1577,11 @@ describe('reader metrics, anchoring, search & settings', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     try {
-      render(h(SettingsView, {}), host);
-      await new Promise((r) => setTimeout(r, 20));
-      const versionBadge = host.querySelector('[data-testid="settings-app-version"]');
-      expect(versionBadge).not.toBeNull();
-      expect(versionBadge?.textContent).toMatch(/^Folio Reader v\d+\.\d+\.\d+$/);
+      await act(() => render(h(SettingsView, {}), host));
+      expect(host.querySelector('[data-testid="settings-app-version"]')?.textContent).toMatch(
+        /^Folio Reader v\d+\.\d+\.\d+$/
+      );
+      await openSettingsGroup(host, 'page', 'pageCount');
       const spinInput = host.querySelector(
         '[data-testid="settings-chars-per-page"]'
       ) as HTMLInputElement;
@@ -1595,32 +1598,28 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(spinInput.max).toBe('8192');
       expect(spinInput.step).toBe('64');
 
-      // Stepper buttons adjust by 64
-      incBtn.click();
-      await vi.waitFor(() => expect(loadReaderSettings().charsPerPage).toBe(2112));
-
-      decBtn.click();
-      await vi.waitFor(() => expect(loadReaderSettings().charsPerPage).toBe(2048));
-
-      // Direct integer input
-      spinInput.value = '1500';
-      spinInput.dispatchEvent(new Event('input', { bubbles: true }));
-      await vi.waitFor(() => expect(loadReaderSettings().charsPerPage).toBe(1500));
-
-      // Out-of-range values clamp cleanly on blur/change
-      spinInput.value = '100';
-      spinInput.dispatchEvent(new Event('blur', { bubbles: true }));
-      await vi.waitFor(() => {
-        expect(loadReaderSettings().charsPerPage).toBe(256);
-        expect(spinInput.value).toBe('256');
+      await act(() => incBtn.click());
+      expect(spinInput.value).toBe('2112');
+      await act(() => decBtn.click());
+      expect(spinInput.value).toBe('2048');
+      await act(() => {
+        spinInput.value = '1500';
+        spinInput.dispatchEvent(new Event('input', { bubbles: true }));
       });
-
-      spinInput.value = '20000';
-      spinInput.dispatchEvent(new Event('change', { bubbles: true }));
-      await vi.waitFor(() => {
-        expect(loadReaderSettings().charsPerPage).toBe(8192);
-        expect(spinInput.value).toBe('8192');
+      expect(spinInput.value).toBe('1500');
+      await act(() => {
+        spinInput.value = '100';
+        spinInput.dispatchEvent(new Event('blur', { bubbles: true }));
       });
+      expect(spinInput.value).toBe('256');
+      await act(() => {
+        spinInput.value = '20000';
+        spinInput.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(spinInput.value).toBe('8192');
+      expect(loadReaderSettings().charsPerPage).toBe(2048);
+      await clickSettings(host, '[data-testid="settings-draft-apply"]');
+      expect(loadReaderSettings().charsPerPage).toBe(8192);
     } finally {
       render(null, host);
       host.remove();
@@ -3260,7 +3259,7 @@ describe('reader metrics, anchoring, search & settings', () => {
     const { settingsHost, readerHost, showSettings, dispose } = createSettingsReaderHosts();
 
     try {
-      await showSettings();
+      await showSettings('reader', 'controls');
 
       const checkbox = settingsHost.querySelector(
         '[data-testid="device-extended-reading-area"]'
@@ -3279,9 +3278,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(shell.classList.contains('reader-shell-extended')).toBe(false);
 
       // Enable extendedReadingArea via SettingsView checkbox
-      checkbox.checked = true;
-      checkbox.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
+      await act(() => checkbox.click());
+      await clickSettings(settingsHost, '[data-testid="settings-draft-apply"]');
       expect(loadDeviceSettings().extendedReadingArea).toBe(true);
       expect(loadSyncedSettings() as unknown as Record<string, unknown>).not.toHaveProperty(
         'extendedReadingArea'
@@ -3470,7 +3468,8 @@ describe('reader metrics, anchoring, search & settings', () => {
       });
 
       // 2) Settings -> Device-Local App & Service Data reporting & confirmation-protected reset
-      render(h(SettingsView, {}), settingsHost);
+      await act(() => render(h(SettingsView, {}), settingsHost));
+      await openSettingsGroup(settingsHost, 'device', 'service');
       await vi.waitFor(() => {
         expect(
           settingsHost.querySelector('[data-testid="app-service-data-section"]')
@@ -3484,27 +3483,14 @@ describe('reader metrics, anchoring, search & settings', () => {
         ).toContain('1 item(s)');
       });
 
-      // Cancel preserves states & custom assets
-      (
-        settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement
-      ).click();
-      await new Promise((r) => setTimeout(r, 15));
+      await clickSettings(settingsHost, '[data-testid="clear-service-data-btn"]');
       expect(settingsHost.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull();
-      (
-        settingsHost.querySelector('[data-testid="confirm-dialog-cancel"]') as HTMLButtonElement
-      ).click();
-      await new Promise((r) => setTimeout(r, 15));
+      await clickSettings(settingsHost, '[data-testid="confirm-dialog-cancel"]');
       expect(await getBookState('saved-progress')).toBeDefined();
       expect(await listCustomAssets()).toHaveLength(1);
 
-      // Confirm deletes states & custom assets while keeping pinned-book intact
-      (
-        settingsHost.querySelector('[data-testid="clear-service-data-btn"]') as HTMLButtonElement
-      ).click();
-      await new Promise((r) => setTimeout(r, 15));
-      (
-        settingsHost.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement
-      ).click();
+      await clickSettings(settingsHost, '[data-testid="clear-service-data-btn"]');
+      await clickSettings(settingsHost, '[data-testid="confirm-dialog-confirm"]');
       await vi.waitFor(async () => {
         expect(await getBookState('saved-progress')).toBeUndefined();
         expect(await listCustomAssets()).toHaveLength(0);
@@ -3640,22 +3626,16 @@ describe('reader metrics, anchoring, search & settings', () => {
     const { settingsHost, readerHost, showSettings, dispose } = createSettingsReaderHosts();
 
     try {
-      await showSettings();
-
-      const headerToggle = settingsHost.querySelector(
-        '[data-testid="settings-show-header-fullscreen"]'
-      ) as HTMLInputElement;
-      expect(headerToggle).not.toBeNull();
-      expect(headerToggle.checked).toBe(false);
-
-      const spacingSlider = settingsHost.querySelector(
+      await showSettings('text', 'paragraphs');
+      const spacing = settingsHost.querySelector<HTMLInputElement>(
         '[data-testid="typography-paragraph-spacing"]'
-      ) as HTMLInputElement;
-      expect(spacingSlider).not.toBeNull();
-      expect(spacingSlider.value).toBe('0.2');
-      spacingSlider.value = '0.45';
-      spacingSlider.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 15));
+      )!;
+      expect(spacing.value).toBe('0.2');
+      await act(() => {
+        spacing.value = '0.45';
+        spacing.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await clickSettings(settingsHost, '[data-testid="settings-draft-apply"]');
       expect(loadReaderSettings().typography.paragraphSpacing).toBe(0.45);
 
       const renderReader = (isFullscreen: boolean) =>
@@ -3670,12 +3650,17 @@ describe('reader metrics, anchoring, search & settings', () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(readerHost.querySelector('[data-testid="reader-compact-header"]')).toBeNull();
 
-      // Enable showHeaderInFullscreen in SettingsView -> header appears in fullscreen
-      headerToggle.checked = true;
-      headerToggle.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
+      await openSettingsGroup(settingsHost, 'reader', 'reading');
+      const headerToggle = settingsHost.querySelector<HTMLInputElement>(
+        '[data-testid="settings-show-header-fullscreen"]'
+      )!;
+      expect(headerToggle.checked).toBe(false);
+      await act(() => headerToggle.click());
+      await clickSettings(settingsHost, '[data-testid="settings-draft-apply"]');
       expect(loadReaderSettings().showHeaderInFullscreen).toBe(true);
-      expect(readerHost.querySelector('[data-testid="reader-compact-header"]')).not.toBeNull();
+      await vi.waitFor(() =>
+        expect(readerHost.querySelector('[data-testid="reader-compact-header"]')).not.toBeNull()
+      );
     } finally {
       dispose();
     }

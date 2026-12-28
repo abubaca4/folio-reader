@@ -2526,37 +2526,58 @@
   }
 }
 
-.settings-columns {
-  display: flex;
-  flex-direction: column;
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr);
+  align-items: start;
   gap: 16px;
-  width: 100%;
   min-width: 0;
   touch-action: pan-y;
 }
 
-.settings-columns-mobile > [data-settings-card] {
-  display: contents;
+.settings-layout-mobile {
+  display: block;
 }
 
-.settings-columns-mobile .settings-section-grid:empty {
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.settings-sidebar {
+  position: sticky;
+  top: 0;
+  max-height: calc(100dvh - 3.6rem - env(safe-area-inset-bottom, 0px));
+  overflow: auto;
+}
+
+.settings-sidebar > .badge {
+  display: inline-block;
+  margin-top: 12px;
+}
+
+.settings-section-grid:empty {
   display: none;
 }
 
-.settings-mobile-menu h1 {
+.settings-menu h1,
+.settings-menu h2,
+.settings-sidebar h1 {
   margin: 0;
   font-size: 1.2rem;
 }
 
-.settings-mobile-menu .library-header-row {
+.settings-menu .library-header-row {
   justify-content: flex-start;
 }
 
-.settings-mobile-menu .library-header-row .badge {
+.settings-menu .library-header-row .badge {
   margin-left: auto;
 }
 
-.settings-mobile-back {
+.settings-menu-back {
   min-width: 44px;
   min-height: 44px;
 }
@@ -2582,8 +2603,8 @@
   display: none;
 }
 
-.app-shell:has(.settings-columns-mobile),
-.settings-columns-mobile {
+.app-shell:has(.settings-layout-mobile),
+.settings-layout-mobile {
   touch-action: pan-y pinch-zoom;
 }
 
@@ -2628,14 +2649,14 @@
 }
 
 .settings-number-stepper input,
-.settings-columns-mobile .spinbox-input {
+.settings-layout-mobile .spinbox-input {
   appearance: textfield;
   width: 100%;
   text-align: center;
 }
 
-.settings-columns-mobile input[type='number']::-webkit-inner-spin-button,
-.settings-columns-mobile input[type='number']::-webkit-outer-spin-button {
+.settings-layout-mobile input[type='number']::-webkit-inner-spin-button,
+.settings-layout-mobile input[type='number']::-webkit-outer-spin-button {
   appearance: none;
 }
 
@@ -2700,28 +2721,6 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
-  }
-
-  .settings-columns {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    gap: 16px;
-  }
-
-  .settings-columns.settings-columns-balanced {
-    display: flex;
-    flex-direction: column;
-    flex-wrap: wrap;
-    align-content: space-between;
-    column-gap: 16px;
-    row-gap: 16px;
-  }
-
-  .settings-columns.settings-columns-balanced > section.card {
-    width: calc(50% - 8px);
-    box-sizing: border-box;
-    flex: 0 0 auto;
   }
 }
 

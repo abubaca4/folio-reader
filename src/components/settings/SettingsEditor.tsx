@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import { createBackgroundObjectUrl } from '@/storage/customAssets';
 import { resolveReaderFontSizes } from '@/styles/themePresets';
 import type { FontStyleSettings, ReaderSettings, ThemeProfile } from '@/types/reader';
-import type { MobileSettingsGroup } from './MobileSettingsMenu';
+import type { SettingsGroup } from './SettingsMenu';
 
 export function mergeSettingsDraft(
   baseline: ReaderSettings,
@@ -257,23 +257,8 @@ function fontStyle(font: FontStyleSettings, size: number): CSSProperties {
   };
 }
 
-export function MobileSettingsPreview({
-  group,
-  settings,
-  theme,
-  viewportWidth,
-}: {
-  group: MobileSettingsGroup;
-  settings: ReaderSettings;
-  theme: ThemeProfile;
-  viewportWidth: number;
-}) {
-  const { t } = useI18n();
+function usePreviewBackground(backgroundId: string | null | undefined) {
   const [background, setBackground] = useState<string | null>(null);
-  const backgroundId =
-    group === 'light' || group === 'dark' || group === 'themeMode'
-      ? theme.backgroundAssetId
-      : undefined;
   useEffect(() => {
     setBackground(null);
     if (!backgroundId) return;
@@ -294,25 +279,37 @@ export function MobileSettingsPreview({
     };
   }, [backgroundId]);
 
+  return background;
+}
+
+const PAGE_PREVIEWS = new Set<SettingsGroup>([
+  'margins',
+  'paragraphs',
+  'alignment',
+  'desktopWidth',
+]);
+const FONT_PREVIEWS = new Set<SettingsGroup>(['body', 'heading', 'status']);
+const THEME_PREVIEWS = new Set<SettingsGroup>(['light', 'dark', 'themeMode']);
+
+export function SettingsPreview({
+  group,
+  settings,
+  theme,
+  viewportWidth,
+}: {
+  group: SettingsGroup;
+  settings: ReaderSettings;
+  theme: ThemeProfile;
+  viewportWidth: number;
+}) {
+  const { t } = useI18n();
+  const themePreview = THEME_PREVIEWS.has(group);
+  const background = usePreviewBackground(themePreview ? theme.backgroundAssetId : undefined);
+  const pageLayout = PAGE_PREVIEWS.has(group);
+  if (!pageLayout && !themePreview && !FONT_PREVIEWS.has(group)) return null;
+
   const typography = settings.typography;
   const sizes = resolveReaderFontSizes(settings, viewportWidth);
-  if (
-    ![
-      'body',
-      'heading',
-      'status',
-      'paragraphs',
-      'alignment',
-      'margins',
-      'desktopWidth',
-      'light',
-      'dark',
-      'themeMode',
-    ].includes(group)
-  ) {
-    return null;
-  }
-  const pageLayout = ['margins', 'paragraphs', 'alignment', 'desktopWidth'].includes(group);
   return (
     <figure
       class="settings-live-preview"
