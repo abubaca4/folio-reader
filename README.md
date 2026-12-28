@@ -62,10 +62,10 @@ npm run format      # Apply Oxfmt in place
 npm run format:check # Verify formatting without writing
 npm run audit       # Check runtime and development dependencies online
 npm run typecheck   # Strict TypeScript check (app + Vite/node config)
-npm test            # Run Vitest unit tests under timeout watchdog
+npm test            # Run watchdog tests with compact status and local logs
 npm run perf        # Run synthetic reader and sync workloads
 npm run perf:compare # Compare local CPU and elapsed time before and after a change
-npm run telemetry   # Report local Codex usage for the latest attributable commit
+npm run telemetry   # Report model usage and tool output for the latest attributable commit
 npm run hooks:install # Install the documentation decision hook
 npm run build       # Build relocatable static bundle + PWA assets to dist/
 npm run build:analyze # Emit a bundle treemap to dist/stats.html (gitignored)

@@ -14,7 +14,14 @@ available names are `lint`, `format`, `quality`, `typecheck`, `tests`,
 `build`, and `audit`. Use `npm run verify -- --analyze` to replace the
 normal build with the bundle analysis build in the full run. Use
 `npm run verify -- build --analyze` to run the analyzed build alone.
-For a focused test run, use `npm test -- <file>` through the same watchdog.
+For a focused test run, use `npm --silent test -- <file>` through the same
+watchdog. The `--silent` option suppresses npm's script banner. The watchdog
+prints one status line with the test count when available, reports empty
+runs and adds diagnostics on failure. Full output and the Vitest JSON
+report are saved under ignored `test-results/tests-*` directories. Use
+`npm test -- --reporter=verbose` for live output under the watchdog,
+`npm run test:raw` for direct Vitest output, or `npm run test:watch` for
+interactive reruns.
 
 Full logs and the Vitest JSON report are saved under an ignored
 `test-results/verify-*` directory for each run. Use targeted checks while

@@ -24,6 +24,21 @@ per-response usage fields, skips unusable records, and stops on conflicting
 records for the same response. Older or incomplete rollouts can have missing
 usage. A commit made outside a recorded Codex shell call may have no match.
 
+The tool output table counts the recorded text results and their Unicode
+characters by role and turn model. It includes text wrappers and notices as
+recorded, including incremental waits associated with their originating call.
+It counts each paired result once per session and call ID. Non-text blocks
+and unpaired results are skipped. Missing role or model labels appear as
+`unknown`.
+
+The character columns cover reading and search, diffs, and checks such as
+tests, verification and builds. Commands are categorized from recognizable
+command literals in shell and script arguments. A single result spanning
+multiple categories goes under `Mixed` because its text cannot be divided
+reliably. Dynamic commands and other tool results go under `Other` when their
+category cannot be inferred. The counts measure the text present in the
+rollouts, which may contain truncation.
+
 The command prints aggregate counts and commit identifiers. It reads local
 files and Git history without creating persistent reports or collecting new
 records. The measurements describe recorded usage for the attributed turn,

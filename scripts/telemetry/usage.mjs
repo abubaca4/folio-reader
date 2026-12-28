@@ -1,4 +1,5 @@
 import { rolloutEvents, samePath } from './rollouts.mjs';
+import { collectToolOutput, trackToolCalls } from './toolOutput.mjs';
 
 function total() {
   return { calls: 0, input: 0, cached: 0, uncached: 0, output: 0, reasoning: 0 };
@@ -6,6 +7,18 @@ function total() {
 
 function safeLabel(value) {
   return typeof value === 'string' && /^[a-z\d][a-z\d._/-]{0,99}$/i.test(value) ? value : 'unknown';
+}
+
+function roleModel(value, session) {
+  const source = session.source?.subagent;
+  const model = safeLabel(value);
+  const guardian = source?.other === 'guardian' || model === 'codex-auto-review';
+  const role = guardian
+    ? 'auto-review'
+    : source
+      ? safeLabel(source.thread_spawn?.agent_role ?? session.agent_role)
+      : 'lead';
+  return { role, model };
 }
 
 function usageRecord(payload, session) {
@@ -19,30 +32,46 @@ function usageRecord(payload, session) {
   if (!values.every((value) => Number.isSafeInteger(value) && value >= 0)) return undefined;
   const [input, cached, output, reasoning] = values;
   if (cached > input || reasoning > output) return undefined;
-  const source = session.source?.subagent;
-  const model = safeLabel(payload.model);
-  const guardian = source?.other === 'guardian' || model === 'codex-auto-review';
-  const role = guardian
-    ? 'auto-review'
-    : source
-      ? safeLabel(source.thread_spawn?.agent_role ?? session.agent_role)
-      : 'lead';
-  return { role, model, input, cached, output, reasoning };
+  return { ...roleModel(payload.model, session), input, cached, output, reasoning };
 }
 
-async function* fileUsage(file, cwd, root) {
+function resultScope(payload, session) {
+  if (typeof session?.id !== 'string' || !session.id) return undefined;
+  return { thread: session.id, ...roleModel(payload.model, session) };
+}
+
+function inCheckout(payload, session, { cwd, root }) {
+  return payload.root_turn_id === root && samePath(payload.cwd ?? session?.cwd, cwd);
+}
+
+async function* fileUsage(file, scopeFilter, tools) {
   let session;
+  let scope;
+  const { root } = scopeFilter;
   const turns = new Set();
+  const tracker = trackToolCalls(tools);
   const relevant = (line) =>
-    line.includes('"session_meta"') ||
-    (line.includes(root) && /"(turn_context|token_usage_record)"/.test(line));
+    /"(session_meta|turn_context)"/.test(line) ||
+    (line.includes(root) && line.includes('"token_usage_record"')) ||
+    ((scope || tracker.hasPending()) &&
+      line.includes('"response_item"') &&
+      /"(custom_tool_call|function_call|custom_tool_call_output|function_call_output)"/.test(line));
   for await (const { type, payload } of rolloutEvents(file, relevant)) {
-    if (type === 'session_meta') session = payload;
-    if (payload.root_turn_id !== root) continue;
-    if (type === 'turn_context' && samePath(payload.cwd ?? session?.cwd, cwd)) {
-      turns.add(payload.turn_id);
+    if (type === 'session_meta') {
+      session = payload;
+      scope = undefined;
+      turns.clear();
+      tracker.reset();
     }
-    if (type !== 'token_usage_record') continue;
+    if (type === 'turn_context') {
+      scope = undefined;
+      if (inCheckout(payload, session, scopeFilter)) {
+        turns.add(payload.turn_id);
+        scope = resultScope(payload, session);
+      }
+    }
+    if (type === 'response_item') tracker.record(payload, scope);
+    if (type !== 'token_usage_record' || payload.root_turn_id !== root) continue;
     if (!session?.id || session.id !== payload.thread_id || !turns.has(payload.turn_id)) continue;
     yield { response: payload.response_id, record: usageRecord(payload, session) };
   }
@@ -61,10 +90,11 @@ export async function summarizeUsage({ files, cwd, root }) {
   const combined = total();
   const groups = new Map();
   const seen = new Map();
+  const tools = collectToolOutput();
   let skipped = 0;
   let conflict = false;
   for (const file of files) {
-    for await (const { response, record } of fileUsage(file, cwd, root)) {
+    for await (const { response, record } of fileUsage(file, { cwd, root }, tools)) {
       if (!record || typeof response !== 'string' || !response) {
         skipped++;
         continue;
@@ -86,5 +116,5 @@ export async function summarizeUsage({ files, cwd, root }) {
   const ordered = [...groups.values()].sort(
     (a, b) => a.role.localeCompare(b.role) || a.model.localeCompare(b.model)
   );
-  return { total: combined, groups: ordered, skipped, conflict };
+  return { total: combined, groups: ordered, skipped, conflict, toolOutput: tools.report() };
 }

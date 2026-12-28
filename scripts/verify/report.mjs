@@ -1,5 +1,24 @@
+import { closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+
+export function testReportArguments(reportPath) {
+  return ['--reporter=default', '--reporter=json', '--outputFile.json=' + reportPath];
+}
+
+export function withLogFiles(stdoutPath, stderrPath, run) {
+  const stdout = openSync(stdoutPath, 'w');
+  try {
+    const stderr = openSync(stderrPath, 'w');
+    try {
+      return run(stdout, stderr);
+    } finally {
+      closeSync(stderr);
+    }
+  } finally {
+    closeSync(stdout);
+  }
+}
 
 function lines(output) {
   return stripVTControlCharacters(output)
@@ -34,7 +53,7 @@ function testFailures(files) {
   return details;
 }
 
-function testSummary(result, logs) {
+function testSummary(result, logs, allowEmpty) {
   if (result.status === 124) {
     const timeout = lines(logs.stderr()).find((line) =>
       line.startsWith('ERROR: Test suite exceeded')
@@ -43,13 +62,18 @@ function testSummary(result, logs) {
   }
   const details = [];
   let note;
+  let counts;
   try {
     const { numPassedTests: passed, numFailedTests: failed, success, testResults } = logs.report();
-    if (![passed, failed].every((n) => Number.isSafeInteger(n) && n >= 0))
-      throw Error('Invalid Vitest counts.');
-    note = `${passed} passed, ${failed} failed`;
+    if (
+      typeof success !== 'boolean' ||
+      ![passed, failed].every((n) => Number.isSafeInteger(n) && n >= 0)
+    )
+      throw Error('Invalid Vitest report.');
     details.push(...testFailures(testResults));
-    if (passed + failed === 0) details.push('Vitest ran zero tests.');
+    counts = { passed, failed };
+    note = `${passed} passed, ${failed} failed`;
+    if (passed + failed === 0 && !allowEmpty) details.push('Vitest ran zero tests.');
     else if (!details.length && (!success || failed)) details.push('Vitest reported a failure.');
   } catch {
     details.push('Vitest did not write a valid test report.');
@@ -70,7 +94,7 @@ function testSummary(result, logs) {
       );
     }
   }
-  return { details, note };
+  return { details, note, counts };
 }
 
 function buildSummary(result, logs) {
@@ -106,12 +130,12 @@ function commandFailure(name, logs) {
   return output.slice(0, 24);
 }
 
-export function summarize(name, result, logs) {
+export function summarize(name, result, logs, { allowEmptyTests = false } = {}) {
   if (result.error) return { details: [`Could not start check: ${result.error.message}`] };
   if (result.signal) return { details: [`Check terminated by ${result.signal}.`] };
   const summary =
     name === 'tests'
-      ? testSummary(result, logs)
+      ? testSummary(result, logs, allowEmptyTests)
       : name === 'build'
         ? buildSummary(result, logs)
         : { details: [] };

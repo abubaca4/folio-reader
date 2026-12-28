@@ -63,6 +63,17 @@ function shell(output, { exit = 0, timestamp = time, call = 'shell', name = 'exe
   ];
 }
 
+function tool(call_id, name, input, output) {
+  const request =
+    typeof input === 'string'
+      ? { type: 'custom_tool_call', input }
+      : { type: 'function_call', arguments: JSON.stringify(input) };
+  return [
+    event('response_item', { ...request, call_id, name }),
+    event('response_item', { type: `${request.type}_output`, call_id, output }),
+  ];
+}
+
 describe('local Codex usage attribution', () => {
   let directory;
 
@@ -227,6 +238,157 @@ describe('local Codex usage attribution', () => {
       conflict: true,
       skipped: 2,
       calls: 1,
+    });
+  });
+
+  it('counts recorded text by tool category and leaves raw inputs and results out of the report', async () => {
+    const file = await rollout(
+      'categories',
+      session('lead'),
+      context('lead-turn'),
+      ...tool('read', 'exec_command', { cmd: 'Get-Content file | Select-Object -First 5' }, [
+        { type: 'input_text', text: 'a😀' },
+        { type: 'input_image', image_url: 'private image data' },
+        { type: 'text', text: 'b' },
+      ]),
+      ...tool('diff', 'shell_command', { command: "git diff -- 'x;y'" }, 'diff'),
+      ...tool(
+        'check',
+        'exec',
+        'text(await tools.exec_command({cmd:"npm run --silent verify"}));',
+        'check'
+      ),
+      ...tool(
+        'mixed',
+        'exec',
+        'await Promise.all([tools.exec_command({cmd:"rg private"}), tools.exec_command({cmd:"npm test -- file"})]);',
+        'private result'
+      ),
+      ...tool('chain', 'exec_command', { cmd: 'git diff --check; npm test -- a' }, 'check both'),
+      ...tool('other', 'apply_patch', 'private patch', 'ack'),
+      ...tool('image', 'view_image', { path: 'image' }, [
+        { type: 'input_image', image_url: 'image' },
+      ]),
+      ...tool('missing', 'exec', undefined, undefined)
+    );
+    const { toolOutput } = await summarizeUsage({ files: [file], cwd, root });
+    expect(toolOutput.total).toEqual({
+      results: 6,
+      Read: 3,
+      Diff: 4,
+      Checks: 5,
+      Mixed: 24,
+      Other: 3,
+      characters: 39,
+    });
+    expect(toolOutput.groups).toEqual([{ role: 'lead', model: 'unknown', ...toolOutput.total }]);
+    expect(JSON.stringify(toolOutput)).not.toContain('private');
+  });
+
+  it('pairs results by session and call, keeping the request turn and model across context changes', async () => {
+    const scoped = (model) => event('turn_context', { ...context('first-pass').payload, model });
+    const [request, result] = tool('shared-id', 'exec_command', { cmd: 'rg test' }, 'abc');
+    const lead = await rollout(
+      'scope-lead',
+      session('lead'),
+      request,
+      result,
+      scoped('gpt-lead'),
+      request,
+      context('another-root', 'unrelated'),
+      result,
+      ...tool('unrelated', 'exec_command', { cmd: 'rg test' }, 'excluded'),
+      context('wrong-cwd', root, resolve('another-workspace')),
+      ...tool('outside', 'exec_command', { cmd: 'rg test' }, 'excluded')
+    );
+    const worker = await rollout(
+      'scope-worker',
+      session('worker', { subagent: { thread_spawn: { agent_role: 'worker' } } }),
+      scoped('gpt-worker'),
+      request,
+      result,
+      scoped('gpt-reused'),
+      ...tool('reused', 'exec_command', { cmd: 'git diff' }, 'def')
+    );
+    const { toolOutput } = await summarizeUsage({ files: [lead, worker, worker], cwd, root });
+    expect(
+      toolOutput.groups.map(({ role, model, Read, Diff }) => [role, model, Read, Diff])
+    ).toEqual([
+      ['lead', 'gpt-lead', 3, 0],
+      ['worker', 'gpt-reused', 0, 3],
+      ['worker', 'gpt-worker', 3, 0],
+    ]);
+    expect(toolOutput.total.results).toBe(3);
+    expect(toolOutput.total.characters).toBe(9);
+  });
+
+  it('classifies literal commands passed to saved helpers and mapped shell calls', async () => {
+    const file = await rollout(
+      'wrapped-commands',
+      session('lead'),
+      context('lead-turn'),
+      ...tool('helper', 'exec', 'await eval(load("helper"))(`Get-Content file`);', 'read'),
+      ...tool(
+        'helper-array',
+        'exec',
+        'await eval(load("helper"))(["git diff", "rg test"]);',
+        'both'
+      ),
+      ...tool(
+        'batch',
+        'exec',
+        'await Promise.allSettled(["rg one", "Get-Content two"].map(cmd => tools.exec_command({cmd, max_output_tokens: 1000})));',
+        'batch'
+      ),
+      ...tool(
+        'batch-mixed',
+        'exec',
+        'await Promise.allSettled(["Get-Content a", "npm test -- b"].map((item) => tools.exec_command({cmd: item})));',
+        'mixed'
+      ),
+      ...tool('dynamic', 'exec', 'await eval(load("helper"))(computedCommand);', 'unknown')
+    );
+    const { toolOutput } = await summarizeUsage({ files: [file], cwd, root });
+    expect(toolOutput.total).toMatchObject({
+      results: 5,
+      Read: 9,
+      Mixed: 9,
+      Other: 7,
+    });
+  });
+
+  it('assigns incremental waits and shell polls to the origin category in the same session', async () => {
+    const first = 'Script running with cell ID run:5\nOutput:\nfirst';
+    const second = 'Script running with cell ID run:5\nOutput:\nsecond';
+    const shell = JSON.stringify({ session_id: 23, output: 'running' });
+    const file = await rollout(
+      'continuations',
+      session('lead'),
+      context('lead-turn'),
+      ...tool('exec', 'exec', 'text(await tools.exec_command({cmd:"git diff"}));', first),
+      ...tool('first-wait', 'wait', { cell_id: 'run:5' }, [{ type: 'input_text', text: second }]),
+      ...tool('second-wait', 'wait', { cell_id: 'run:5' }, 'final'),
+      ...tool('shell', 'exec', 'text(await tools.exec_command({cmd:"npm test"}));', shell),
+      ...tool(
+        'poll',
+        'exec',
+        'text(await tools.write_stdin({session_id: 23, chars: ""}));',
+        'done'
+      ),
+      ...tool('direct-poll', 'write_stdin', { session_id: 23 }, 'ok')
+    );
+    const foreign = await rollout(
+      'foreign-continuation',
+      session('worker'),
+      context('worker-turn'),
+      ...tool('wait', 'wait', { cell_id: 'run:5' }, 'unlinked')
+    );
+    const { toolOutput } = await summarizeUsage({ files: [file, foreign], cwd, root });
+    expect(toolOutput.total).toMatchObject({
+      results: 7,
+      Diff: first.length + second.length + 'final'.length,
+      Checks: shell.length + 'doneok'.length,
+      Other: 'unlinked'.length,
     });
   });
 });

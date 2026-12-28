@@ -65,6 +65,7 @@ describe('verification diagnostics', () => {
     const summary = summarize('tests', { status: 1 }, logs({ report }));
     expect(summary).toEqual({
       note: '8 passed, 1 failed',
+      counts: { passed: 8, failed: 1 },
       details: [
         'src/reader.test.ts > reader opens a book',
         '  AssertionError: expected 0 to equal 1',
@@ -75,7 +76,10 @@ describe('verification diagnostics', () => {
   it('fails an empty test run even when Vitest exits successfully', () => {
     const report = { numPassedTests: 0, numFailedTests: 0, success: true, testResults: [] };
     const summary = summarize('tests', { status: 0 }, logs({ report }));
-    expect(summary).toEqual({ note: '0 passed, 0 failed', details: ['Vitest ran zero tests.'] });
+    expect(summary).toMatchObject({
+      note: '0 passed, 0 failed',
+      details: ['Vitest ran zero tests.'],
+    });
   });
 
   it('fails a missing report and preserves the watchdog timeout', () => {
@@ -94,7 +98,7 @@ describe('verification diagnostics', () => {
       const error = 'Error: pending reader operation rejected';
       const stderr = ['irrelevant warning\n'.repeat(20), banner, error].join('\n');
       const summary = summarize('tests', { status: 1 }, logs({ report, stderr }));
-      expect(summary).toEqual({ note: '8 passed, 0 failed', details: [banner, error] });
+      expect(summary).toMatchObject({ note: '8 passed, 0 failed', details: [banner, error] });
     }
   );
 

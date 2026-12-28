@@ -24,7 +24,7 @@
     "quality:report": "node scripts/quality/check.mjs --report",
     "quality:prune": "node scripts/quality/check.mjs --prune",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
-    "test": "node scripts/run-tests-with-timeout.mjs",
+    "test": "node scripts/run-tests-with-timeout.mjs --compact",
     "perf": "node scripts/perf.mjs",
     "perf:compare": "node scripts/perf-compare.mjs",
     "test:raw": "vitest run",

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { summarize } from './verify/report.mjs';
+import { summarize, testReportArguments, withLogFiles } from './verify/report.mjs';
 
 const checks = {
   lint: ['run', 'lint'],
@@ -27,40 +27,19 @@ function select(args) {
 }
 
 function capture(command, stdoutPath, stderrPath) {
-  const stdout = openSync(stdoutPath, 'w');
-  try {
-    const stderr = openSync(stderrPath, 'w');
-    try {
-      return spawnSync(
-        process.execPath,
-        [process.env.npm_execpath, '--loglevel=warn', ...command],
-        {
-          stdio: ['ignore', stdout, stderr],
-          env: { ...process.env, FORCE_COLOR: '0' },
-        }
-      );
-    } finally {
-      closeSync(stderr);
-    }
-  } finally {
-    closeSync(stdout);
-  }
+  return withLogFiles(stdoutPath, stderrPath, (stdout, stderr) =>
+    spawnSync(process.execPath, [process.env.npm_execpath, '--loglevel=warn', ...command], {
+      stdio: ['ignore', stdout, stderr],
+      env: { ...process.env, FORCE_COLOR: '0' },
+    })
+  );
 }
 
 function run(name, command, folder) {
   const stdoutPath = path.join(folder, name + '.log');
   const stderrPath = path.join(folder, name + '.stderr.log');
   const reportPath = path.join(folder, 'tests.json');
-  const args =
-    name === 'tests'
-      ? [
-          ...command,
-          '--',
-          '--reporter=default',
-          '--reporter=json',
-          '--outputFile.json=' + reportPath,
-        ]
-      : command;
+  const args = name === 'tests' ? [...command, '--', ...testReportArguments(reportPath)] : command;
   const result = capture(args, stdoutPath, stderrPath);
   if (result.signal === 'SIGINT' || result.status === 130) process.exit(130);
   const { details, note } = summarize(name, result, {

@@ -8,8 +8,9 @@ Check its relative links and keep it below 32,768 bytes on disk.
 - Check `git status --short`, `git log -n 5 --oneline` and the relevant
   [progress](PROGRESS.md). Reconcile the plan with the request and actual
   diff. Preserve unrelated work. Undo only your own changes.
-- Read the relevant [guides](README.md#project-documentation), source and
-  tests before changing behavior.
+- Review the relevant [guides](README.md#project-documentation), source and
+  tests before changing behavior. The lead can rely on the explorer's findings
+  for this review.
 
 ## Planning and progress
 
@@ -38,12 +39,16 @@ Check its relative links and keep it below 32,768 bytes on disk.
   handoff short and self-contained across models. Give the goal, constraints,
   useful locations, current state and remaining checks. Reuse the worker for
   sequential cards and send fixes back to the worker who made the change.
-  Start fresh for a new task, a distinct subsystem or context pressure. Use an
-  `explorer` for heavy investigations.
+  Start fresh for a new task, a distinct subsystem or context pressure.
+- Use the `explorer` role as the primary investigator of source
+  and tests. Reuse it for follow-up questions within the task. Ask for concise
+  findings with file paths, line numbers and risks. The lead can inspect
+  targeted code when needed and use that evidence during worker review.
 - Scope work by outcome, constraints and relevant hints. Coordinate overlapping
   edits when running work in parallel. Use at most two concurrent subagents for
   independent work. Use each role's configured model and effort. Ask for concise
-  findings, evidence and risks. Keep full logs local and reuse prior investigations.
+  findings, evidence and risks. Keep full logs local and reuse prior findings
+  to avoid repeating broad reads.
 - For complex or risky work, give one fresh read-only `reviewer` the request,
   constraints and plan location. Review completeness and consistency and
   resolve findings before implementation. Repeat when requirements or
@@ -73,7 +78,7 @@ Check its relative links and keep it below 32,768 bytes on disk.
 
 - For documentation alone, check accuracy, links and `git diff --check`.
 - During implementation, use targeted checks and run tests through the
-  watchdog with `npm test -- <file>`. Add regression tests for fixes and
+  watchdog with `npm --silent test -- <file>`. Add regression tests for fixes and
   prefer observable conditions over sleeps.
 - For code, run `npm run --silent verify` once for the final candidate. Use
   `-- --analyze` for chunk changes. After fixes, rerun affected checks and

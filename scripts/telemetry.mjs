@@ -32,18 +32,16 @@ function commits(cwd, revision) {
   };
 }
 
-function printReport(hash, report) {
-  const columns = ['Role', 'Model', 'Calls', 'Input', 'Cached', 'Uncached', 'Output', 'Reasoning'];
-  const rows = report.groups.map(({ role, model, ...usage }) => [
+function printTable(columns, report) {
+  const rows = report.groups.map(({ role, model, ...counts }) => [
     role,
     model,
-    ...Object.values(usage),
+    ...Object.values(counts),
   ]);
   rows.push(['Total', '', ...Object.values(report.total)]);
   const widths = columns.map((column, i) =>
     Math.max(column.length, ...rows.map((row) => String(row[i]).length))
   );
-  console.log(`Codex usage for ${hash}`);
   for (const row of [columns, ...rows]) {
     console.log(
       row
@@ -52,7 +50,24 @@ function printReport(hash, report) {
         .trimEnd()
     );
   }
+}
+
+function printReport(hash, report) {
+  console.log(`Codex usage for ${hash}`);
+  printTable(
+    ['Role', 'Model', 'Calls', 'Input', 'Cached', 'Uncached', 'Output', 'Reasoning'],
+    report
+  );
   if (report.skipped) console.log(`Skipped ${report.skipped} unusable usage records.`);
+  console.log('\nRecorded tool output (characters)');
+  if (report.toolOutput.total.results) {
+    printTable(
+      ['Role', 'Model', 'Results', 'Read', 'Diff', 'Checks', 'Mixed', 'Other', 'Total'],
+      report.toolOutput
+    );
+  } else {
+    console.log('No paired tool text results recorded for the attributed turn.');
+  }
 }
 
 async function main(args) {
