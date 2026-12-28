@@ -9,7 +9,7 @@ const installed = {
   epub: 5,
   docx: 7,
   txt: 5,
-  md: 5,
+  md: 6,
   doc: 6,
   rtf: 5,
   pdf: 5,

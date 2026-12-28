@@ -1,6 +1,18 @@
 import { useEffect } from 'preact/hooks';
 import { getDocumentScrollY } from '@/reader/scrollChrome';
+import type { ReadingAnchor } from '@/types/book';
+import type { ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
 import type { PaginatedTarget } from './PaginatedView';
+
+export interface ScrollViewProps {
+  onLocationChange: (loc: ReaderLocationUpdate) => void;
+  onOpenFootnote: (noteId: string) => void;
+  onTapZone?: (zone: TapZoneKey) => void;
+  anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
+  onScrollDelta?: (deltaY: number, scrollTop: number) => void;
+  getTopChromeInset?: () => number;
+  getBottomChromeInset?: () => number;
+}
 
 // At the end of a chapter the browser may clamp the requested scroll position.
 // A different line wrap can also put more words before the target. Preserve

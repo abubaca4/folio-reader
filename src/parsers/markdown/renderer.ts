@@ -1,6 +1,18 @@
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
 import { Renderer, type Tokens } from 'marked';
+import { decodeEntities } from '../xml/entities';
 import type { MarkdownOutline } from './outline';
+
+function httpsImageUrl(href: string) {
+  const destination = decodeEntities(href);
+  if (!/^https:\/\/[^\s/?#@\\]+(?:[/?#]|$)/i.test(destination)) return;
+  try {
+    const url = new URL(destination);
+    if (!url.username && !url.password) return url.href;
+  } catch {
+    return;
+  }
+}
 
 function fragmentSlug(href: string) {
   try {
@@ -35,7 +47,11 @@ export class MarkdownRenderer extends Renderer {
   }
 
   override image(token: Tokens.Image): string {
-    return escapeHtml(this.parser.parseInline(token.tokens, this.parser.textRenderer));
+    const alt = escapeHtml(
+      decodeEntities(this.parser.parseInline(token.tokens, this.parser.textRenderer))
+    );
+    const url = httpsImageUrl(token.href);
+    return url ? `<span data-md-image="${escapeAttr(url)}">${alt}</span>` : alt;
   }
 
   override link(token: Tokens.Link): string {
@@ -55,7 +71,7 @@ export class MarkdownRenderer extends Renderer {
   override code(token: Tokens.Code): string {
     const asset = this.diagrams.get(token);
     if (asset) {
-      return `<img class="folio-book-image markdown-diagram" data-asset="${asset}" alt="Mermaid">`;
+      return `<div class="markdown-diagram-scroll" tabindex="0"><img class="folio-book-image markdown-diagram" data-asset="${asset}" alt="Mermaid"></div>`;
     }
     return super.code(token).replace('<pre>', '<pre tabindex="0">');
   }

@@ -244,7 +244,9 @@ code pages and filters common sidecar files.
   blocks larger than 48 Ki UTF-16 units are retained as bounded literal text,
   and tables with more than 4,096 estimated cells fall back to ordinary text.
   Raw HTML is displayed as text, external links are limited to HTTP, HTTPS
-  and email links, and image links display their alternative text.
+  and email links. Markdown images keep their alternative text. The parser
+  stores absolute HTTPS image URLs without credentials in inert spans for
+  optional loading in the reader.
 - The [Mermaid renderer](../src/parsers/markdown/mermaidSvg.ts) loads only for
   eligible code fences and runs in a dedicated worker with a five-second
   deadline per diagram. It attempts up to 32 diagrams per file, each at most

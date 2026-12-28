@@ -38,6 +38,7 @@ it('applies mobile reading preferences only to this device and shows them on des
   resetAllSettingsToDefaults();
   const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
   const prompt = '[data-testid="settings-ask-document-layout"]';
+  const markdownImages = '[data-testid="settings-load-markdown-images"]';
   const brokenImages = () =>
     host.querySelector<HTMLSelectElement>('[data-testid="settings-broken-images"]')!;
   try {
@@ -46,23 +47,36 @@ it('applies mobile reading preferences only to this device and shows them on des
     await click('#settings-section-reader');
     await click('#settings-group-reading');
     expect(host.querySelector<HTMLInputElement>(prompt)?.checked).toBe(false);
+    expect(host.querySelector<HTMLInputElement>(markdownImages)?.checked).toBe(false);
     expect(brokenImages().value).toBe('show');
     await click(prompt);
+    await click(markdownImages);
     await act(() => {
       brokenImages().value = 'skip';
       brokenImages().dispatchEvent(new Event('change', { bubbles: true }));
     });
     const synced = loadSyncedSettings();
-    expect(loadDeviceSettings()).toMatchObject({ askDocumentLayout: false, brokenImages: 'show' });
+    expect(loadDeviceSettings()).toMatchObject({
+      askDocumentLayout: false,
+      brokenImages: 'show',
+      loadMarkdownImages: false,
+    });
     await click('[data-testid="settings-draft-apply"]');
-    expect(loadDeviceSettings()).toMatchObject({ askDocumentLayout: true, brokenImages: 'skip' });
+    expect(loadDeviceSettings()).toMatchObject({
+      askDocumentLayout: true,
+      brokenImages: 'skip',
+      loadMarkdownImages: true,
+    });
     expect(loadSyncedSettings()).toEqual(synced);
 
     await act(() => resizeSettingsViewport(1280));
     expect(host.querySelector<HTMLInputElement>(prompt)?.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>(markdownImages)?.checked).toBe(true);
     expect(brokenImages().value).toBe('skip');
     await click(prompt);
     expect(loadDeviceSettings().askDocumentLayout).toBe(false);
+    await click(markdownImages);
+    expect(loadDeviceSettings().loadMarkdownImages).toBe(false);
   } finally {
     render(null, host);
     resizeSettingsViewport(width);

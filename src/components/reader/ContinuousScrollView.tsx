@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { useI18n } from '@/i18n';
 import { estimateChapterHeight, sumChapterHeights } from './continuous/estimateChapterHeight';
+import { MountedChapterSection } from './continuous/MountedChapterSection';
 import { buildAnchorFromBlock, captureVerticalAnchor } from '@/reader/anchor';
-import {
-  hydrateChapterImages,
-  loadBookChapter,
-  prefetchAdjacentChapters,
-} from '@/reader/chapterLoader';
+import { loadBookChapter, prefetchAdjacentChapters } from '@/reader/chapterLoader';
 import {
   type BookChapterMetrics,
   computeGlobalPercent,
@@ -18,18 +14,20 @@ import {
   scrollDocumentBy,
   setDocumentScrollY,
 } from '@/reader/scrollChrome';
+import { createMarkdownImageLoader } from '@/reader/markdown/chapterImages';
 import {
   isInteractiveOrSelectionTap,
   isTouchOrMobileViewport,
   resolveScrollViewportTapZone,
 } from '@/reader/tapZones';
 import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
-import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
-import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
+import { loadDeviceSettings } from '@/storage/settingsStore';
+import type { BookFormat, BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
+import type { PageTurnAnimation } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
-import { retainedScrollAnchor, useScrollIntent } from './useScrollIntent';
+import { retainedScrollAnchor, type ScrollViewProps, useScrollIntent } from './useScrollIntent';
 
-export interface ContinuousScrollViewProps {
+export interface ContinuousScrollViewProps extends ScrollViewProps {
   book: BookMetadata;
   onChapterUnavailable?: (book: BookMetadata, index: number) => void;
   initialChapterIndex: number;
@@ -39,135 +37,15 @@ export interface ContinuousScrollViewProps {
   enableTapZones?: boolean;
   initialTarget: PaginatedTarget;
   turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
-  onLocationChange: (loc: ReaderLocationUpdate) => void;
-  onOpenFootnote: (noteId: string) => void;
-  onTapZone?: (zone: TapZoneKey) => void;
-  anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
-  onScrollDelta?: (deltaY: number, scrollTop: number) => void;
-  getTopChromeInset?: () => number;
-  getBottomChromeInset?: () => number;
 }
 
-function MountedChapterSection({
-  book,
-  chapter,
-  onHeightMeasured,
-  registerRef,
-}: {
-  book: BookMetadata;
-  chapter: ChapterRecord | undefined;
-  chapterIndex: number;
-  onHeightMeasured: (chapterIndex: number, height: number, resized?: boolean) => void;
-  registerRef: (el: HTMLElement | null) => void;
-}) {
-  const { t } = useI18n();
-  const sectionRef = useRef<HTMLElement>(null);
-
-  // Callback-ref registration: runs during commit, before layout effects,
-  // so the parent's positioning effect sees this section in the same commit
-  // it mounts (a passive registration effect landed one commit too late and
-  // positioning had to guess with stale rects).
-  const setSectionRef = useCallback(
-    (el: HTMLElement | null) => {
-      sectionRef.current = el;
-      registerRef(el);
-    },
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Re-register when the placeholder becomes a measured chapter.
-    [registerRef, chapter]
+function useMarkdownImages(format: BookFormat) {
+  const [load] = useState(() =>
+    format === 'md' && loadDeviceSettings().loadMarkdownImages
+      ? createMarkdownImageLoader()
+      : undefined
   );
-
-  // Final occupied-height measure in a LAYOUT cleanup: runs synchronously
-  // during commit, before this section is detached and replaced by its
-  // spacer, so the recorded height (and the parent's stabilize capture of
-  // the active section's top) still describe the pre-eviction layout.
-  useLayoutEffect(() => {
-    return () => {
-      const el = sectionRef.current;
-      if (el && chapter) {
-        onHeightMeasured(chapter.chapterIndex, measureOccupied(el));
-      }
-    };
-  }, [chapter, onHeightMeasured]);
-
-  // Border-box height is the spacer unit: measuring to the next sibling
-  // (including collapsed margins) overshoots when the next section is a
-  // loading placeholder or mid-mount, shifting everything below. The
-  // ~1-line margin-collapse difference at eviction is absorbed by the
-  // anchor stabilizer in the same commit.
-  const measureOccupied = (el: HTMLElement): number => el.offsetHeight;
-
-  useEffect(() => {
-    const el = sectionRef.current;
-    if (!el || !chapter) return;
-
-    const cleanupImages = hydrateChapterImages(el, book.pathHash, () => {
-      if (sectionRef.current) {
-        onHeightMeasured(chapter.chapterIndex, measureOccupied(sectionRef.current), true);
-      }
-    });
-
-    onHeightMeasured(chapter.chapterIndex, measureOccupied(el));
-    if (typeof ResizeObserver === 'undefined') {
-      return () => {
-        if (sectionRef.current) {
-          onHeightMeasured(chapter.chapterIndex, measureOccupied(sectionRef.current));
-        }
-        cleanupImages();
-      };
-    }
-
-    const ro = new ResizeObserver(() => {
-      if (sectionRef.current) {
-        onHeightMeasured(chapter.chapterIndex, measureOccupied(sectionRef.current), true);
-      }
-    });
-    ro.observe(el);
-
-    return () => {
-      // Final measure before unmount: the spacer replacing this section
-      // (window eviction) must use the height the content actually occupied
-      // at eviction time, not an earlier ResizeObserver sample taken before
-      // fonts/images settled — otherwise everything below shifts by the
-      // difference (visible jerk when crossing chapter boundaries).
-      if (sectionRef.current) {
-        onHeightMeasured(chapter.chapterIndex, measureOccupied(sectionRef.current));
-      }
-      cleanupImages();
-      ro.disconnect();
-    };
-  }, [book.pathHash, chapter, onHeightMeasured]);
-
-  if (!chapter) {
-    return (
-      <section ref={setSectionRef} class="continuous-chapter continuous-chapter-loading">
-        <p class="muted">
-          {t(book.format === 'txt' ? 'reader.loadingText' : 'reader.loadingChapter')}
-        </p>
-      </section>
-    );
-  }
-
-  return (
-    <section
-      ref={setSectionRef}
-      class={
-        book.format === 'txt' ? 'continuous-chapter continuous-text-section' : 'continuous-chapter'
-      }
-      data-continuous-chapter={chapter.chapterIndex}
-    >
-      <div
-        class={book.format === 'md' ? 'reader-prose markdown-body' : 'reader-prose'}
-        data-testid={
-          chapter.chapterIndex !== undefined
-            ? `continuous-prose-${chapter.chapterIndex}`
-            : undefined
-        }
-        dangerouslySetInnerHTML={{
-          __html: chapter.html || `<p data-block="0">${t('reader.emptyChapter')}</p>`,
-        }}
-      />
-    </section>
-  );
+  return load;
 }
 
 export function ContinuousScrollView({
@@ -192,6 +70,7 @@ export function ContinuousScrollView({
   const [activeChapterIndex, setActiveChapterIndex] = useState(initialChapterIndex);
   const [loadedChapters, setLoadedChapters] = useState<Map<number, ChapterRecord>>(() => new Map());
   const [heightsVersion, setHeightsVersion] = useState(0);
+  const loadMarkdownImages = useMarkdownImages(book.format);
 
   const measuredHeightsRef = useRef<Map<number, number>>(new Map());
   const sectionRefs = useRef<Map<number, HTMLElement>>(new Map());
@@ -205,12 +84,7 @@ export function ContinuousScrollView({
   const rafPendingRef = useRef<number | null>(null);
   const loadingSetRef = useRef<Set<number>>(new Set());
   const lastScrollTopRef = useRef(0);
-  const touchTapRef = useRef<{ x: number; y: number; moved: boolean; multi: boolean }>({
-    x: 0,
-    y: 0,
-    moved: false,
-    multi: false,
-  });
+  const touchTapRef = useRef({ x: 0, y: 0, moved: false, multi: false });
   const suppressClickUntilRef = useRef(0);
   const longPress = useTouchLongPressSelection(scrollerRef);
 
@@ -519,7 +393,7 @@ export function ContinuousScrollView({
   });
 
   const handleHeightMeasured = useCallback(
-    (idx: number, height: number, resized = false) => {
+    (idx: number, height: number, resized = false, resizedAboveViewport = false) => {
       const prev = measuredHeightsRef.current.get(idx);
       if (prev === height || height <= 0) return;
       measuredHeightsRef.current.set(idx, height);
@@ -527,7 +401,7 @@ export function ContinuousScrollView({
         scheduleAlignment();
       } else if (
         resized &&
-        idx < activeChapterIndex &&
+        (idx < activeChapterIndex || (idx === activeChapterIndex && resizedAboveViewport)) &&
         prev !== undefined &&
         !anchorStabilizeRef.current
       ) {
@@ -731,8 +605,9 @@ export function ContinuousScrollView({
             key={idx}
             book={book}
             chapter={loadedChapters.get(idx)}
-            chapterIndex={idx}
             onHeightMeasured={handleHeightMeasured}
+            loadMarkdownImages={loadMarkdownImages}
+            getTopChromeInset={getTopChromeInset}
             registerRef={registerRefFor(idx)}
           />
         ))}

@@ -14,7 +14,8 @@
   hyphens: none;
 }
 
-.reader-prose.markdown-body :is(p, pre, blockquote, ul, ol, dl, .markdown-table) {
+.reader-prose.markdown-body
+  :is(p, pre, blockquote, ul, ol, dl, .markdown-table, .markdown-diagram-scroll) {
   margin: 0 0 var(--markdown-spacing);
   text-indent: 0;
 }
@@ -103,7 +104,7 @@
   font: 0.85em / 1.45 var(--markdown-mono);
 }
 
-.markdown-body :is(pre, .markdown-table) {
+.markdown-body :is(pre, .markdown-table, .markdown-diagram-scroll) {
   max-width: 100%;
   overflow-x: auto;
 }
@@ -137,8 +138,14 @@
   background-color: var(--color-surface-elevated);
 }
 
+.markdown-body .markdown-diagram-scroll {
+  overscroll-behavior-x: contain;
+}
+
 .markdown-body img.folio-book-image.markdown-diagram {
   --markdown-diagram-surface: #fff;
+  max-width: none;
+  margin: 0 auto;
   padding: 0.6em;
   border-radius: var(--radius-sm);
   background-color: var(--markdown-diagram-surface);

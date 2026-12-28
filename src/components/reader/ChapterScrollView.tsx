@@ -21,11 +21,11 @@ import {
 } from '@/reader/tapZones';
 import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
-import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
+import type { PageTurnAnimation } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
-import { retainedScrollAnchor, useScrollIntent } from './useScrollIntent';
+import { retainedScrollAnchor, type ScrollViewProps, useScrollIntent } from './useScrollIntent';
 
-export interface ChapterScrollViewProps {
+export interface ChapterScrollViewProps extends ScrollViewProps {
   book: BookMetadata;
   chapter: ChapterRecord;
   metrics: BookChapterMetrics;
@@ -35,13 +35,6 @@ export interface ChapterScrollViewProps {
   initialTarget: PaginatedTarget;
   turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
   onRequestChapter: (targetChapterIndex: number, targetEnd: boolean) => void;
-  onLocationChange: (loc: ReaderLocationUpdate) => void;
-  onOpenFootnote: (noteId: string) => void;
-  onTapZone?: (zone: TapZoneKey) => void;
-  anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
-  onScrollDelta?: (deltaY: number, scrollTop: number) => void;
-  getTopChromeInset?: () => number;
-  getBottomChromeInset?: () => number;
 }
 
 export function ChapterScrollView({

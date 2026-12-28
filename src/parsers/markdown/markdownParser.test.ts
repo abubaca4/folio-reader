@@ -83,14 +83,41 @@ it('escapes raw HTML even at the start of the file and only emits supported link
       '<!doctype html>\n<script>alert(1)</script>',
       'Inline <script><img src=x onerror=alert(1)></script> also stays text.',
       '[bad](javascript:alert%281%29) [encoded](java&#115;cript:evil)',
-      '[docs](https://example.test/) and ![alt](https://example.test/image.png)',
+      '[docs](https://example.test/)',
     ].join('\n\n')
   );
   const [chapter] = await getBookChapters(book.pathHash);
   expect(chapter!.html).toContain('&lt;script&gt;');
   expect(chapter!.html).not.toMatch(/<script|<img|href="javascript:/i);
   expect(chapter!.html).toContain('href="https://example.test/"');
-  expect(chapter!.html).toContain('and alt');
+});
+
+it('retains only absolute credential-free HTTPS images as inert image references', async () => {
+  const book = await openMarkdown(
+    [
+      '![**Figure** &amp; <img src=x>](https://EXAMPLE.test/image.png?a=1&amp;b=2)',
+      '![Reference][image]',
+      '![Relative](image.png) ![Protocol relative](//example.test/image.png)',
+      '![HTTP](http://example.test/image.png) ![Data](data:image/png;base64,abc)',
+      '![Script](javascript:alert%281%29) ![File](file:///image.png)',
+      '![Credentials](https://user:pass@example.test/image.png) ![Malformed](https:///image.png)',
+      '[image]: https://example.test/reference.png',
+    ].join('\n\n')
+  );
+  const [chapter] = await getBookChapters(book.pathHash);
+  const { html } = chapter!;
+  expect(html).toContain(
+    '<span data-md-image="https://example.test/image.png?a=1&amp;b=2">Figure &amp; &lt;img src=x&gt;</span>'
+  );
+  expect(html).toContain(
+    '<span data-md-image="https://example.test/reference.png">Reference</span>'
+  );
+  expect(html).toContain('Relative Protocol relative');
+  expect(html).toContain('HTTP Data');
+  expect(html).toContain('Script File');
+  expect(html).toContain('Credentials Malformed');
+  expect(html.match(/data-md-image=/g)).toHaveLength(2);
+  expect(html).not.toMatch(/<img|src="/i);
 });
 
 it('stores a local SVG asset and retains invalid or oversized diagrams as code', async () => {
@@ -100,7 +127,7 @@ it('stores a local SVG asset and retains invalid or oversized diagrams as code',
   );
   const [chapter] = await getBookChapters(book.pathHash);
   expect(chapter!.html).toContain(
-    'class="folio-book-image markdown-diagram" data-asset="md-diagram-0"'
+    '<div class="markdown-diagram-scroll" tabindex="0"><img class="folio-book-image markdown-diagram" data-asset="md-diagram-0"'
   );
   expect(chapter!.html).toContain('<pre tabindex="0"><code class="language-mermaid">unknown text');
   expect(chapter!.html).toContain('<pre tabindex="0"><code class="language-mermaid">flowchart LR');

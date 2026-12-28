@@ -1,3 +1,4 @@
+import { useId } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import type { DeviceLocalSettings, ReaderSettings, ReadingMode } from '@/types/reader';
 
@@ -13,6 +14,34 @@ interface ReaderSettingsFieldsProps {
   showModePicker: boolean;
   updateSettings: (updater: (previous: ReaderSettings) => ReaderSettings) => void;
   updateDeviceSettings: (updater: (previous: DeviceLocalSettings) => DeviceLocalSettings) => void;
+}
+
+function MarkdownImagePreference({
+  deviceSettings,
+  updateDeviceSettings,
+}: Pick<ReaderSettingsFieldsProps, 'deviceSettings' | 'updateDeviceSettings'>) {
+  const { t } = useI18n();
+  const help = useId();
+  return (
+    <div class="settings-field">
+      <label class="checkbox-row">
+        <input
+          type="checkbox"
+          data-testid="settings-load-markdown-images"
+          aria-describedby={help}
+          checked={deviceSettings.loadMarkdownImages}
+          onChange={(event) => {
+            const loadMarkdownImages = event.currentTarget.checked;
+            updateDeviceSettings((prev) => ({ ...prev, loadMarkdownImages }));
+          }}
+        />
+        <span>{t('settings.loadMarkdownImages')}</span>
+      </label>
+      <small class="muted" id={help}>
+        {t('settings.loadMarkdownImagesHelp')}
+      </small>
+    </div>
+  );
 }
 
 export function ReaderSettingsFields({
@@ -80,6 +109,10 @@ export function ReaderSettingsFields({
           />
           <span>{t('settings.askDocumentLayout')}</span>
         </label>
+        <MarkdownImagePreference
+          deviceSettings={deviceSettings}
+          updateDeviceSettings={updateDeviceSettings}
+        />
         <label class="settings-field">
           <span>{t('settings.brokenImages')}</span>
           <select

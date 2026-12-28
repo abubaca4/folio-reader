@@ -90,9 +90,10 @@ typography changes and mode switches.
   the rest and preserve the visible position as measured heights change.
   Markdown always uses this mode and preserves the reading mode preference for
   other books. The contents menu shows nested Markdown headings, and heading
-  links can jump across sections. Wide tables and code blocks scroll inside
-  the text column. With one of these regions focused, use Left and Right to
-  scroll it horizontally.
+  links can jump across sections. Mermaid diagrams retain their original size.
+  Tables, code blocks and diagrams with horizontal overflow scroll inside the
+  text column. Swipe horizontally on a touch screen or focus the region and
+  press Left or Right.
 
 Use manual history scroll restoration only for reader entries, including
 overlays. Other routes use native restoration. Both scroll modes align on
@@ -283,6 +284,17 @@ intact and the link still opens correctly.
   by default and can be skipped silently. The [chapter loader](../src/reader/chapterLoader.ts)
   treats missing cached assets and browser image errors alike. Keep anchor
   markers and text offsets intact and release object URLs on cleanup.
+- **Load external images in Markdown** is off by default and applies when a
+  Markdown file is opened on this device. Image hosts can see the reader's IP
+  address. The reader requests only absolute HTTPS URLs, without credentials,
+  a referrer or redirects. Hosts must allow the app's origin through CORS.
+  The [image loader](../src/reader/markdown/chapterImages.ts) attempts up to eight
+  images across mounted chapters at a time, with two concurrent requests and
+  an eight-second deadline per attempt. It accepts static PNG and JPEG files
+  up to 2 MiB and two million pixels each, with no side longer than 4,096 pixels.
+  Mounted images share budgets of 8 MiB and eight million pixels. Unavailable
+  images retain their alternative text, including when offline. Unmounting
+  cancels requests and releases the temporary object URLs.
 - Use the resolved sizes for sliders, quick controls and CSS. Preserve compact
   mobile headings, centered FB2 titles, language-aware hyphenation, desktop
   text width and graceful fallback when wake lock is unavailable.

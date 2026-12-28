@@ -33,6 +33,6 @@ export function isReaderKeyTarget(event: KeyboardEvent) {
   if (target.matches('input, textarea, select') || target.isContentEditable) return true;
   return (
     (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
-    !!target.closest('.markdown-body :is(pre, .markdown-table)')
+    !!target.closest('.markdown-body :is(pre, .markdown-table, .markdown-diagram-scroll)')
   );
 }

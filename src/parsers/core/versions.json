@@ -73,7 +73,7 @@
   },
   {
     "id": "md",
-    "counter": 0,
+    "counter": 1,
     "uses": ["html"],
     "format": true
   },

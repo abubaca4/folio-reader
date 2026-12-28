@@ -37,3 +37,9 @@
 .reader-prose [data-image-placeholder]::before {
   content: attr(aria-label);
 }
+
+.markdown-body img[data-md-loaded-image] {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}

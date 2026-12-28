@@ -22,6 +22,10 @@ import type {
   TypographySettings,
 } from '@/types/reader';
 
+import { DEFAULT_DEVICE_SETTINGS, sanitizeDeviceWidth } from './settings/devicePreferences';
+
+export { DEFAULT_DEVICE_SETTINGS } from './settings/devicePreferences';
+
 const SETTINGS_STORAGE_KEY = 'folio-reader-settings-v1';
 const SETTINGS_TS_STORAGE_KEY = 'folio-reader-settings-ts-v1';
 const DEVICE_SETTINGS_STORAGE_KEY = 'folio-reader-device-settings-v1';
@@ -155,27 +159,6 @@ export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
     hyphenation: DEFAULT_TYPOGRAPHY.hyphenation,
   },
   metadataCatalogSources: {},
-};
-
-export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
-  askDocumentLayout: false,
-  brokenImages: 'show',
-  mobileBodySizePx: DEFAULT_BODY_FONT.sizePx,
-  desktopBodySizePx: DEFAULT_BODY_FONT.sizePx,
-  mobileHeadingSizePx: MOBILE_HEADING_DEFAULT_PX,
-  desktopHeadingSizePx: DEFAULT_HEADING_FONT.sizePx,
-  mobileStatusSizePx: DEFAULT_STATUS_FONT.sizePx,
-  desktopStatusSizePx: DEFAULT_STATUS_FONT.sizePx,
-  desktopMaxWidthMode: 'auto',
-  desktopMaxWidthPx: DEFAULT_TYPOGRAPHY.maxWidthPx,
-  cacheLimitPreset: 'auto',
-  marginHorizontalPx: DEFAULT_TYPOGRAPHY.marginHorizontalPx,
-  marginVerticalPx: DEFAULT_TYPOGRAPHY.marginVerticalPx,
-  wakeLock: DEFAULT_TYPOGRAPHY.wakeLock,
-  enableTapZones: true,
-  enableSwipe: true,
-  enablePinchZoom: true,
-  extendedReadingArea: false,
 };
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -396,10 +379,6 @@ function sanitizeCacheLimitPreset(val: unknown): CacheLimitPreset {
   return DEFAULT_DEVICE_SETTINGS.cacheLimitPreset;
 }
 
-function sanitizeDesktopWidthMode(val: unknown): DesktopMaxWidthMode {
-  return val === 'custom' || val === 'auto' ? val : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
-}
-
 function sanitizeFontSize(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(min, Math.min(max, Math.round(value)))
@@ -417,24 +396,9 @@ function sanitizeDeviceSettings(
 ): DeviceLocalSettings {
   const legacyTypo = legacyCombined?.typography as Partial<TypographySettings> | undefined;
 
-  const rawMaxWidthPx =
-    typeof raw?.desktopMaxWidthPx === 'number' && Number.isFinite(raw.desktopMaxWidthPx)
-      ? raw.desktopMaxWidthPx
-      : typeof legacyTypo?.maxWidthPx === 'number' && Number.isFinite(legacyTypo.maxWidthPx)
-        ? legacyTypo.maxWidthPx
-        : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthPx;
-
-  const mode: DesktopMaxWidthMode =
-    raw?.desktopMaxWidthMode !== undefined
-      ? sanitizeDesktopWidthMode(raw.desktopMaxWidthMode)
-      : typeof legacyTypo?.maxWidthPx === 'number' &&
-          legacyTypo.maxWidthPx !== 720 &&
-          legacyTypo.maxWidthPx !== 760
-        ? 'custom'
-        : DEFAULT_DEVICE_SETTINGS.desktopMaxWidthMode;
-
   return {
     askDocumentLayout: raw?.askDocumentLayout === true,
+    loadMarkdownImages: raw?.loadMarkdownImages === true,
     brokenImages: raw?.brokenImages === 'skip' ? 'skip' : DEFAULT_DEVICE_SETTINGS.brokenImages,
     mobileBodySizePx: sanitizeFontSize(
       raw?.mobileBodySizePx,
@@ -472,8 +436,7 @@ function sanitizeDeviceSettings(
       FONT_SIZE_LIMITS.status.min,
       FONT_SIZE_LIMITS.status.desktopMax
     ),
-    desktopMaxWidthMode: mode,
-    desktopMaxWidthPx: Math.max(400, Math.min(8192, Math.round(rawMaxWidthPx))),
+    ...sanitizeDeviceWidth(raw, legacyTypo),
     cacheLimitPreset: sanitizeCacheLimitPreset(raw?.cacheLimitPreset),
     marginHorizontalPx:
       typeof raw?.marginHorizontalPx === 'number' && Number.isFinite(raw.marginHorizontalPx)

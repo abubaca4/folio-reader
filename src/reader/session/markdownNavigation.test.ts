@@ -46,7 +46,7 @@ it('opens Markdown in continuous mode and follows links to nested headings outsi
     ],
   };
   const fragments = [
-    `<h1 id="${contents}" data-block="0">Contents</h1><pre tabindex="0" data-block="1"><code>Example</code></pre><p data-block="2"><a href="#${encodeURIComponent(detail)}" data-md-chapter="3">Details</a></p>`,
+    `<h1 id="${contents}" data-block="0">Contents</h1><pre tabindex="0" data-block="1"><code>Example</code></pre><p data-block="2"><a href="#${encodeURIComponent(detail)}" data-md-chapter="3">Details</a></p><div class="markdown-diagram-scroll" tabindex="0" data-block="3"><img alt="Mermaid"></div>`,
     '<p data-block="0">Body 1</p>',
     '<p data-block="0">Body 2</p>',
     `<h2 id="${detail}" data-block="0">Детали</h2><p data-block="1">Body 3</p>`,
@@ -60,7 +60,7 @@ it('opens Markdown in continuous mode and follows links to nested headings outsi
       title: `Chapter ${chapterIndex}`,
       html,
       charCount: 100,
-      blockCount: [3, 1, 1, 2][chapterIndex]!,
+      blockCount: [4, 1, 1, 2][chapterIndex]!,
       cumulativeCharOffset: chapterIndex * 100,
     }))
   );
@@ -110,13 +110,15 @@ it('opens Markdown in continuous mode and follows links to nested headings outsi
     });
     expect(button('continuous-scroll-reader')).not.toBeNull();
     expect(host.querySelector(`[id="${detail}"]`)).toBeNull();
-    const horizontalKey = new KeyboardEvent('keydown', {
-      key: 'ArrowRight',
-      bubbles: true,
-      cancelable: true,
-    });
-    host.querySelector('.markdown-body pre')!.dispatchEvent(horizontalKey);
-    expect(horizontalKey.defaultPrevented).toBe(false);
+    for (const selector of ['pre', '.markdown-diagram-scroll']) {
+      const horizontalKey = new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        bubbles: true,
+        cancelable: true,
+      });
+      host.querySelector(`.markdown-body ${selector}`)!.dispatchEvent(horizontalKey);
+      expect(horizontalKey.defaultPrevented).toBe(false);
+    }
     const event = new MouseEvent('click', { bubbles: true, cancelable: true });
     link.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
