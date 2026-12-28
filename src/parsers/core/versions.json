@@ -61,7 +61,7 @@
   },
   {
     "id": "docx",
-    "counter": 1,
+    "counter": 2,
     "uses": ["xmlPackage", "xmlProlog"],
     "format": true
   },

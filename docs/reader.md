@@ -26,7 +26,10 @@
   fragments even when multiple headings share one chapter. Intercept DOCX
   bookmark links before the browser can replace the hash route. Allow long
   table cells to break across page columns.
-- Fixed sheets for DOCX, DOC and RTF lay out imported chapters on A4-like pages.
+- Fixed sheets for DOCX use the first usable paper size and margins in the
+  document, along with supported Word fonts, indents and paragraph spacing.
+  DOC, RTF and DOCX without usable page settings use the default A4-like sheet.
+  Font fidelity depends on the fonts available on the device.
   They have fit-page and fit-width controls and approximate print pagination.
   Use the plus and minus buttons to adjust sheet magnification on phones.
   Reader progress and bookmarks still use the same text anchors as book mode.

@@ -78,6 +78,10 @@ lacks a recognizable signature yields no format name.
   into paragraph and table renderers. The chapter writer checks the HTML size
   before adding each block and records bookmark locations so forward links can
   be resolved against staged chapters after parsing.
+  Sheet layout uses the first valid section's paper size and margins, paragraph
+  spacing and indents, and supported local fonts. Empty body paragraphs contribute
+  bounded vertical gaps without adding book-mode blocks. Theme fonts, headers,
+  footers and later sections' paper geometry are omitted.
 - [Word 97–2003](../src/parsers/legacyWord/doc/docParser.ts) follows the compound
   file allocation chains to read Word streams. It uses the text piece table
   to decode the main story, applies paragraph and character properties, and
@@ -318,10 +322,11 @@ output versions independently of the class hierarchy. The
 [resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
 format, even when multiple shared mechanisms use the same ancestor. For
 example, EPUB uses XML through both language handling and XML package
-processing. The base is 5. FB2, DOCX, DOC and DjVu each add 1. The other
-formats remain at 5. Retained version 5 DOC sources are reparsed on reopen
-to recover supported embedded Word 6/95 pictures. Retained version 5 DOCX
-sources are reparsed to recover sheet breaks and bounded chapter groups.
+processing. The base is 5. FB2, DOC and DjVu each add 1, and DOCX adds 2.
+The other formats remain at 5. Retained version 5 DOC sources are reparsed on
+reopen to recover supported embedded Word 6/95 pictures. Retained DOCX sources
+below version 7 are reparsed to recover sheet breaks, bounded chapter groups,
+paper geometry and formatting.
 
 For an unchanged v5 DjVu with cached bytes and a valid physical page count,
 the [outline migration](../src/parsers/fixedPage/djvuMigration.ts) promotes a populated,

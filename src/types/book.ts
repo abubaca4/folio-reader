@@ -63,7 +63,18 @@ export interface BookMetadata {
   chapterIds?: string[];
   /** Zero-based starts of bounded groups of adjacent chapters in DOCX sheet view. */
   docxSheetStarts?: number[];
+  /** Source paper dimensions and margins in twips, from the first valid DOCX section. */
+  docxPage?: DocxPageGeometry;
   toc: TocItem[];
+}
+
+export interface DocxPageGeometry {
+  width: number;
+  height: number;
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
 }
 
 export interface ChapterRecord {

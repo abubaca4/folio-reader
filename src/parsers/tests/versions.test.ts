@@ -7,7 +7,7 @@ import nodes from '../core/versions.json';
 const installed = {
   fb2: 6,
   epub: 5,
-  docx: 6,
+  docx: 7,
   txt: 5,
   doc: 6,
   rtf: 5,

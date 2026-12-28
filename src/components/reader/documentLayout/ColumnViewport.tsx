@@ -1,7 +1,7 @@
 import type { Ref } from 'preact';
 import { useI18n } from '@/i18n';
 import type { PageTurnAnimation } from '@/types/reader';
-import { sheetMargin } from './sheetGeometry';
+import type { SheetGeometry } from './sheetGeometry';
 
 export const COLUMN_GAP = 32;
 
@@ -18,7 +18,7 @@ interface ColumnViewportProps {
   coverTurn: { dir: 'prev' | 'next'; seq: number } | null;
   onTransitionEnd: () => void;
   onCoverEnd: () => void;
-  sheet: boolean;
+  sheet: SheetGeometry | null;
 }
 
 export function ColumnViewport(props: ColumnViewportProps) {
@@ -79,9 +79,20 @@ export function ColumnViewport(props: ColumnViewportProps) {
     <div
       class="document-sheet"
       data-testid="document-sheet"
-      style={{ zoom: scale, '--document-sheet-margin': `${sheetMargin}px` }}
+      style={{
+        width: `${props.sheet.width * scale}px`,
+        height: `${props.sheet.height * scale}px`,
+      }}
     >
-      {viewport}
+      <div
+        class="document-sheet-paper"
+        style={{
+          padding: `${props.sheet.top}px ${props.sheet.right}px ${props.sheet.bottom}px ${props.sheet.left}px`,
+          transform: `scale(${scale})`,
+        }}
+      >
+        {viewport}
+      </div>
     </div>
   ) : (
     viewport

@@ -1,10 +1,9 @@
 import { usePaginatedFootnotes } from './paginated/usePaginatedFootnotes';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isTauri } from '@/platform/env';
 import { buildAnchorFromBlock, capturePaginatedAnchor } from '@/reader/anchor';
 import { adjacentColumnAnchor, columnTopAnchor } from '@/reader/columnLayout';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
-import { clampToScreenSize } from '@/reader/scrollChrome';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
 import {
   isInteractiveOrSelectionTap,
@@ -19,6 +18,7 @@ import type { PageTurnAnimation, ReaderLocationUpdate, TapZoneKey } from '@/type
 import { COLUMN_GAP, ColumnViewport } from './documentLayout/ColumnViewport';
 import { SheetControls } from './documentLayout/SheetControls';
 import { readSheetAnchor, reflowFromTarget } from './paginated/columnOrigin';
+import { measureColumnStage } from './paginated/measureColumnStage';
 import {
   alignSheetStage,
   getPannedSheetStage,
@@ -26,12 +26,7 @@ import {
 } from './paginated/sheetNavigation';
 import { resolveColumnTarget, type PaginatedTarget } from './paginated/readerTarget';
 import { paginatedLocation } from './paginated/paginatedLocation';
-import {
-  measureSheetFit,
-  sheetTextHeight,
-  sheetTextWidth,
-  type SheetFit,
-} from './documentLayout/sheetGeometry';
+import { resolveSheetGeometry, type SheetFit } from './documentLayout/sheetGeometry';
 
 export { measureReaderTarget, type PaginatedTarget } from './paginated/readerTarget';
 
@@ -83,6 +78,10 @@ export function PaginatedView({
   const columnsRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
 
+  const paper = useMemo(
+    () => (sheet ? resolveSheetGeometry(book.format === 'docx' ? book.docxPage : undefined) : null),
+    [sheet, book.format, book.docxPage]
+  );
   const [fit, setFit] = useState<SheetFit>('page');
   const [zoom, setZoom] = useState(1);
   const canPanSheet = sheet && (fit === 'width' || zoom > 1);
@@ -217,32 +216,17 @@ export function PaginatedView({
   const measureStage = useCallback(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    const rect = stage.getBoundingClientRect();
-    const cs = getComputedStyle(stage);
-    const padLeft = Number.parseFloat(cs.paddingLeft) || 0;
-    const padRight = Number.parseFloat(cs.paddingRight) || 0;
-    const padTop = Number.parseFloat(cs.paddingTop) || 0;
-    const padBottom = Number.parseFloat(cs.paddingBottom) || 0;
-    const padX = padLeft + padRight;
-    const padY = padTop + padBottom;
-    const fallbackW = Number.isFinite(rect.width) ? rect.width : 640;
-    const fallbackH = Number.isFinite(rect.height) ? rect.height : 520;
-    const [rawW, rawH] = clampToScreenSize(fallbackW, fallbackH);
-    const nextW = sheet ? sheetTextWidth : Math.max(240, Math.floor(rawW - padX));
-    const nextH = sheet ? sheetTextHeight : Math.max(180, Math.floor(rawH - padY));
-    const scale = sheet
-      ? measureSheetFit((stage.clientWidth || rawW) - padX, rawH - padY, fit) * zoom
-      : 1;
+    const next = measureColumnStage(stage, paper, fit, zoom);
     lineHeightRef.current = measureLineHeightPx() ?? lineHeightRef.current;
     setLayout((prevLayout) =>
       prevLayout.measured &&
-      prevLayout.pageWidth === nextW &&
-      prevLayout.pageHeight === nextH &&
-      prevLayout.scale === scale
+      prevLayout.pageWidth === next.pageWidth &&
+      prevLayout.pageHeight === next.pageHeight &&
+      prevLayout.scale === next.scale
         ? prevLayout
-        : { pageWidth: nextW, pageHeight: nextH, scale, measured: true }
+        : next
     );
-  }, [measureLineHeightPx, sheet, fit, zoom]);
+  }, [measureLineHeightPx, paper, fit, zoom]);
 
   useLayoutEffect(() => {
     measureStage();
@@ -820,7 +804,7 @@ export function PaginatedView({
           coverTurn={coverTurn}
           onTransitionEnd={() => setAnimateSlide(false)}
           onCoverEnd={() => setCoverTurn(null)}
-          sheet={sheet}
+          sheet={paper}
         />
       </div>
 

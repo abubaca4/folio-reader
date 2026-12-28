@@ -3,7 +3,7 @@ export const documentViewEn = {
   'documentLayout.book': 'Book view',
   'documentLayout.sheet': 'Sheet view',
   'documentLayout.note':
-    'Sheet view fits text and images onto fixed A4-shaped pages. Pagination is approximate and can differ from the original print layout.',
+    'Sheet view uses the paper size and margins from DOCX when available and uses A4 otherwise. Pagination is approximate.',
   'documentLayout.prevPage': 'Previous sheet',
   'documentLayout.nextPage': 'Next sheet',
   'documentLayout.sheetPosition': 'Sheet {page} of {total} in this section',
@@ -25,7 +25,7 @@ export const documentViewRu = {
   'documentLayout.book': 'Книжный вид',
   'documentLayout.sheet': 'Листы',
   'documentLayout.note':
-    'В режиме листов текст и изображения размещаются на страницах формата А4. Разбивка на страницы приблизительная и может отличаться от оригинала.',
+    'В режиме листов используются размер страницы и поля из DOCX, если они заданы, а в остальных случаях — формат А4. Разбивка на страницы приблизительная.',
   'documentLayout.prevPage': 'Предыдущий лист',
   'documentLayout.nextPage': 'Следующий лист',
   'documentLayout.sheetPosition': 'Лист {page} из {total} в этом разделе',

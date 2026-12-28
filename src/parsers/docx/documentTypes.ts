@@ -1,3 +1,6 @@
+import type { SheetParagraphFormat, SheetTypography } from './docxLayout';
+import type { ParagraphFormat } from './docxStyles';
+
 export const CHAPTER_CHARS = 40 * 1024;
 export const CHAPTER_HTML = 256 * 1024;
 export const CHAPTER_BLOCKS = 250;
@@ -10,6 +13,35 @@ export interface Bookmark {
   chapterIndex?: number;
 }
 
+export interface ParagraphSheetStyle {
+  format: SheetParagraphFormat;
+  typography: SheetTypography;
+  alignment?: ParagraphFormat['alignment'];
+}
+
+export interface Paragraph extends ParagraphFormat {
+  id?: string;
+  styleId?: string;
+  bookmarks: Bookmark[];
+  parts: string[];
+  charCount: number;
+  htmlLength: number;
+  linkMarkup?: string;
+  continuation: boolean;
+  title: string;
+  tocTitle: string;
+  tocAnchor?: Bookmark;
+  tocTitleEnded: boolean;
+  hasContent: boolean;
+  sheetVisible: boolean;
+  sheetSimple: boolean;
+  sheetStyle?: ParagraphSheetStyle;
+  markTypography: SheetTypography;
+  pendingPageBreak?: number;
+  inlineBreakBefore?: boolean;
+  endsSection?: boolean;
+}
+
 export interface Block {
   html: string;
   charCount: number;
@@ -17,6 +49,7 @@ export interface Block {
   sheetBreakBefore?: boolean;
   sheetBreakOnly?: boolean;
   sheetSectionBefore?: number;
+  sheetGap?: boolean;
 }
 
 export function renderSheetBlock({

@@ -84,6 +84,18 @@ export async function beginLocalReplacement(
   };
 }
 
+function docxChapterWeightsChanged(existing: BookMetadata, parsed: BookMetadata) {
+  return (
+    existing.format === 'docx' &&
+    parsed.format === 'docx' &&
+    (parsed.parserVersion ?? 0) > (existing.parserVersion ?? 0) &&
+    Boolean(parsed.opfsKey) &&
+    parsed.opfsKey === existing.opfsKey &&
+    parsed.archiveInnerPath === existing.archiveInnerPath &&
+    JSON.stringify(parsed.chapterWeights) !== JSON.stringify(existing.chapterWeights)
+  );
+}
+
 async function prepareState(
   existing: BookMetadata | undefined,
   parsed: BookMetadata,
@@ -109,7 +121,8 @@ async function prepareState(
     expected &&
     (existing.chapterCount !== parsed.chapterCount ||
       JSON.stringify(existing.chapterIds ?? existing.spineHrefs) !==
-        JSON.stringify(parsed.chapterIds ?? parsed.spineHrefs)) &&
+        JSON.stringify(parsed.chapterIds ?? parsed.spineHrefs) ||
+      docxChapterWeightsChanged(existing, parsed)) &&
     next === expected
   ) {
     const { prepareReplacementState } = await import('@/sync/replacement/positions');

@@ -16,9 +16,10 @@
 }
 
 .document-sheet {
+  position: relative;
   flex: none;
   margin: auto;
-  padding: var(--document-sheet-margin);
+  overflow: clip;
   color: var(--color-text);
   background: var(--color-surface);
   box-shadow: 0 1px 5px var(--color-border);
@@ -37,6 +38,68 @@
   --reader-paragraph-spacing: 0.6em;
   --reader-text-align: start;
   --reader-hyphens: manual;
+}
+
+.document-sheet-paper {
+  /* Scaling the laid-out paper keeps column breaks fixed at every magnification. */
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+}
+
+[data-format='docx'] .document-sheet .reader-prose [data-docx-p]:not([data-docx-sheet-empty]) {
+  /* Margins and text-indent percentages share the containing block's inline size. */
+  --docx-sheet-left: clamp(0px, var(--docx-left, 0px), 75%);
+  --docx-sheet-right: clamp(0px, var(--docx-right, 0px), calc(75% - var(--docx-sheet-left)));
+  font-family: var(--docx-font, 'Times New Roman', serif);
+  font-size: var(--docx-size, 12pt);
+  line-height: var(--docx-line, 1.15);
+  font-kerning: none;
+  font-variant-ligatures: none;
+  text-align: var(--docx-align, start);
+  text-indent: clamp(
+    calc(-1 * var(--docx-sheet-left)),
+    var(--docx-indent, 0px),
+    calc(75% - var(--docx-sheet-left) - var(--docx-sheet-right))
+  );
+  text-transform: var(--docx-case, none);
+  margin-inline: var(--docx-sheet-left) var(--docx-sheet-right);
+  margin-block: var(--docx-before, 0) var(--docx-after, 0);
+  padding-top: var(--docx-gap, 0);
+  border-bottom: var(--docx-rule, 0) solid currentColor;
+  orphans: 2;
+  widows: 2;
+}
+
+[data-format='docx'] .document-sheet .reader-prose [data-docx-short]:not([data-docx-sheet-before]) {
+  break-inside: avoid;
+}
+
+[data-format='docx'] .document-sheet .reader-prose [data-docx-blank] {
+  min-height: 1lh;
+}
+
+[data-format='docx'] .document-sheet .reader-prose [data-docx-gap-block] {
+  --docx-sheet-gap-display: block;
+  height: min(var(--docx-gap), 24 * var(--paginated-col-height));
+}
+
+[data-format='docx'] .document-sheet .reader-prose :is(ol, ul):has(> [data-docx-list-indent]) {
+  --docx-sheet-list-padding: 0px;
+}
+
+[data-format='docx'] .document-sheet .reader-prose li[data-docx-p]:not([data-docx-sheet-empty]) {
+  text-indent: clamp(
+    0px,
+    var(--docx-indent, 0px),
+    calc(75% - var(--docx-sheet-left) - var(--docx-sheet-right))
+  );
+}
+
+[data-format='docx'] .document-sheet .reader-prose [data-docx-run] {
+  font-family: var(--docx-run-font, inherit);
+  font-size: var(--docx-run-size, inherit);
+  text-transform: var(--docx-run-case, inherit);
 }
 
 .document-sheet-controls {

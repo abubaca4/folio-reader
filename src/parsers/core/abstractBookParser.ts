@@ -29,6 +29,7 @@ type BookDetails = Pick<BookMetadata, 'chapterCount' | 'totalChars'> &
       | 'chapterWeights'
       | 'chapterIds'
       | 'docxSheetStarts'
+      | 'docxPage'
     >
   >;
 

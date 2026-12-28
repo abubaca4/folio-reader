@@ -1,8 +1,14 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import type { SaxesTagNS } from 'saxes';
 import { createDocxXmlParser, isWordName, readDocxXml, wordAttribute } from './docxXml';
+import {
+  readSheetParagraph,
+  readSheetTypography,
+  type SheetParagraphFormat,
+  type SheetTypography,
+} from './docxLayout';
 
-export interface RunFormat {
+export interface RunFormat extends SheetTypography {
   style?: string;
   bold?: boolean;
   italic?: boolean;
@@ -18,15 +24,34 @@ export interface ParagraphFormat {
   numId?: string;
   numLevel?: number;
   pageBreakBefore?: boolean;
+  sheet: SheetParagraphFormat;
 }
 
-interface DocxStyle extends ParagraphFormat {
+export interface DocxStyle extends ParagraphFormat {
   parent?: string;
   name?: string;
   run: RunFormat;
 }
 
+export interface DocxStyles {
+  definitions: Map<string, DocxStyle>;
+  defaults: DocxStyle;
+  defaultParagraph?: string;
+}
+
+export function formatText(html: string, format: RunFormat, sheetMarkup: string): string {
+  if (sheetMarkup) html = `<span${sheetMarkup}>${html}</span>`;
+  if (format.vertical === 'sub' || format.vertical === 'sup')
+    html = `<${format.vertical}>${html}</${format.vertical}>`;
+  if (format.bold) html = `<strong>${html}</strong>`;
+  if (format.italic) html = `<em>${html}</em>`;
+  if (format.underline) html = `<u>${html}</u>`;
+  if (format.strike) html = `<s>${html}</s>`;
+  return html;
+}
+
 export function readParagraphProperty(format: ParagraphFormat, tag: SaxesTagNS): void {
+  readSheetParagraph(format.sheet, tag);
   const value = wordAttribute(tag, 'val');
   if (tag.local === 'pageBreakBefore') format.pageBreakBefore = propertyEnabled(value);
   if (tag.local === 'outlineLvl' && value && /^\d$/.test(value)) format.outline = Number(value);
@@ -43,6 +68,7 @@ function propertyEnabled(value: string | undefined): boolean {
 }
 
 export function readRunProperty(format: RunFormat, tag: SaxesTagNS): void {
+  readSheetTypography(format, tag);
   const value = wordAttribute(tag, 'val');
   const enabled = propertyEnabled(value);
   switch (tag.local) {
@@ -83,8 +109,8 @@ function tocLevelFromName(name: string): number | undefined {
 export async function readDocxStyles(
   entry: FileEntry | undefined,
   signal?: AbortSignal
-): Promise<Map<string, DocxStyle>> {
-  const styles = new Map<string, DocxStyle>();
+): Promise<DocxStyles> {
+  const styles: DocxStyles = { definitions: new Map(), defaults: { run: {}, sheet: {} } };
   if (!entry) return styles;
   const parser = createDocxXmlParser();
   const stack: string[] = [];
@@ -96,24 +122,43 @@ export async function readDocxStyles(
     stack.push(name);
     if (name === 'style' && parent === 'styles') {
       styleId = wordAttribute(tag, 'styleId');
-      style = { run: {} };
-    } else if (style && name) {
-      if (parent === 'style' && name === 'name') style.name = wordAttribute(tag, 'val');
-      if (parent === 'style' && name === 'basedOn') style.parent = wordAttribute(tag, 'val');
-      if (parent === 'pPr' || parent === 'numPr') readParagraphProperty(style, tag);
-      if (parent === 'rPr') readRunProperty(style.run, tag);
+      style = { run: {}, sheet: {} };
+      if (styleId && wordAttribute(tag, 'type') === 'paragraph' && isDefaultStyle(tag))
+        styles.defaultParagraph = styleId;
+    } else if (name) {
+      readStyleProperty(style ?? styles.defaults, stack, tag);
     }
   });
   parser.on('closetag', () => {
-    if (stack.pop() !== 'style' || !style || !styleId) return;
-    style.outline ??= outlineFromName(style.name ?? styleId);
-    style.tocLevel = tocLevelFromName(style.name ?? styleId);
-    styles.set(styleId, style);
+    if (stack.pop() !== 'style' || stack.at(-1) !== 'styles') return;
+    if (style && styleId) {
+      style.outline ??= outlineFromName(style.name ?? styleId);
+      style.tocLevel = tocLevelFromName(style.name ?? styleId);
+      styles.definitions.set(styleId, style);
+    }
     style = undefined;
     styleId = undefined;
   });
   await readDocxXml(entry, parser, { signal });
   return styles;
+}
+
+function isDefaultStyle(tag: SaxesTagNS): boolean {
+  return ['1', 'true', 'on'].includes(wordAttribute(tag, 'default') ?? '');
+}
+
+function readStyleProperty(style: DocxStyle, path: string[], tag: SaxesTagNS): void {
+  const parent = path.at(-2);
+  const group = path.at(-3);
+  if (parent === 'style' && tag.local === 'name') style.name = wordAttribute(tag, 'val');
+  else if (parent === 'style' && tag.local === 'basedOn') style.parent = wordAttribute(tag, 'val');
+  else if (
+    (parent === 'pPr' && (group === 'style' || group === 'pPrDefault')) ||
+    (group === 'pPr' && (parent === 'numPr' || parent === 'pBdr'))
+  )
+    readParagraphProperty(style, tag);
+  else if (parent === 'rPr' && (group === 'style' || group === 'rPrDefault'))
+    readRunProperty(style.run, tag);
 }
 
 export function resolveDocxStyle(styles: Map<string, DocxStyle>, id: string): DocxStyle {
@@ -127,7 +172,7 @@ export function resolveDocxStyle(styles: Map<string, DocxStyle>, id: string): Do
     chain.push(style);
     current = style.parent;
   }
-  const resolved: DocxStyle = { run: {} };
+  const resolved: DocxStyle = { run: {}, sheet: {} };
   for (const style of chain.reverse()) {
     if (style.outline !== undefined) resolved.outline = style.outline;
     if (style.tocLevel !== undefined) resolved.tocLevel = style.tocLevel;
@@ -136,6 +181,7 @@ export function resolveDocxStyle(styles: Map<string, DocxStyle>, id: string): Do
     if (style.numLevel !== undefined) resolved.numLevel = style.numLevel;
     if (style.pageBreakBefore !== undefined) resolved.pageBreakBefore = style.pageBreakBefore;
     Object.assign(resolved.run, style.run);
+    Object.assign(resolved.sheet, style.sheet);
   }
   resolved.outline ??= outlineFromName(id);
   resolved.tocLevel ??= tocLevelFromName(id);

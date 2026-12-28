@@ -6,7 +6,10 @@ import {
   getAsset,
   getBookChapters,
   getBookMetadata,
+  getBookState,
   IndexedDBFallbackFileStore,
+  putBookMetadata,
+  putBookState,
   putChaptersBatch,
 } from '@/storage/db';
 import { ingestFromOpfs } from '../import/ingest';
@@ -56,6 +59,93 @@ function importDocx(blob: Blob, fileName: string) {
 }
 
 describe('DOCX ingestion', () => {
+  it('saves the first complete, bounded section geometry in twips', async () => {
+    const section = (size: string, margins: string) =>
+      `<w:sectPr><w:pgSz ${size}/><w:pgMar ${margins}/></w:sectPr>`;
+    const end = (properties: string) => `<w:p><w:pPr>${properties}</w:pPr></w:p>`;
+    const margins = 'w:top="1134" w:right="567" w:bottom="1134" w:left="1701"';
+    const body =
+      end(section('w:w="99999" w:h="16838"', margins)) +
+      end(section('w:w="2500" w:h="16838"', margins)) +
+      end(section('w:w="11906" w:h="16838"', margins.replace('1134', '-1'))) +
+      end(section('w:w="11906" w:h="16838"', margins)) +
+      paragraph(run('Content')) +
+      section('w:w="12240" w:h="15840"', margins);
+    const book = await importDocx(await docx(body), 'word-paper.docx');
+    expect(book.docxPage).toEqual({
+      width: 11906,
+      height: 16838,
+      top: 1134,
+      right: 567,
+      bottom: 1134,
+      left: 1701,
+    });
+    expect((await getBookMetadata(book.pathHash))?.docxPage).toEqual(book.docxPage);
+  });
+
+  it('cascades defaults and safe sheet properties without repeating inherited styles on runs', async () => {
+    const styles = `<w:styles xmlns:w="${WORD_NS}">
+      <w:docDefaults>
+        <w:pPrDefault><w:pPr><w:spacing w:before="120"/></w:pPr></w:pPrDefault>
+        <w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman"/></w:rPr></w:rPrDefault>
+      </w:docDefaults>
+      <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+        <w:pPr><w:spacing w:after="160" w:line="254" w:lineRule="auto"/></w:pPr>
+        <w:rPr><w:sz w:val="28"/></w:rPr>
+      </w:style>
+      <w:style w:type="paragraph" w:styleId="Cover"><w:basedOn w:val="Normal"/>
+        <w:pPr><w:ind w:left="5103" w:right="180" w:firstLine="240"/></w:pPr>
+        <w:rPr><w:caps/></w:rPr>
+      </w:style>
+      <w:style w:type="character" w:styleId="Large"><w:rPr><w:sz w:val="36"/></w:rPr></w:style>
+    </w:styles>`;
+    const blank = '<w:p><w:pPr><w:rPr><w:sz w:val="40"/></w:rPr></w:pPr></w:p>';
+    const cover = `<w:p><w:pPr><w:pStyle w:val="Cover"/>
+      <w:spacing w:after="0" w:line="360" w:lineRule="exact"/>
+      <w:ind w:hanging="120"/><w:pBdr><w:bottom w:val="single" w:sz="12"/></w:pBdr>
+      </w:pPr>
+      <w:r><w:rPr><w:rFonts w:ascii="Times New Roman"/><w:sz w:val="28"/></w:rPr><w:t>Cover</w:t></w:r>
+      <w:r><w:rPr><w:rStyle w:val="Large"/><w:caps w:val="0"/>
+      <w:rFonts w:ascii="evil&quot;;color:red"/><w:sz w:val="20000"/></w:rPr><w:t> Title</w:t></w:r>
+    </w:p>`;
+    const body = paragraph(run('Intro')) + blank + cover + paragraph(run('  '));
+    const book = await importDocx(
+      await docx(body, { 'word/styles.xml': styles }),
+      'word-sheet-format.docx'
+    );
+    const [chapter] = await getBookChapters(book.pathHash);
+    const [intro, title, spaces] = Array.from(readHtml(chapter!.html).querySelectorAll('p'));
+    expect(chapter!.blockCount).toBe(3);
+    expect([intro?.textContent, title?.textContent, spaces?.textContent]).toEqual([
+      'Intro',
+      'Cover Title',
+      '  ',
+    ]);
+    expect(intro?.getAttribute('style')).toBe(
+      "--docx-font:'Times New Roman','Liberation Serif',serif;--docx-size:14pt;--docx-line:1.2171;--docx-before:6pt;--docx-after:8pt"
+    );
+    expect(title?.getAttribute('data-block')).toBe('1');
+    expect(title?.hasAttribute('data-docx-short')).toBe(true);
+    expect(title?.getAttribute('style')?.split(';')).toEqual(
+      expect.arrayContaining([
+        '--docx-case:uppercase',
+        '--docx-left:255.15pt',
+        '--docx-right:9pt',
+        '--docx-indent:-6pt',
+        '--docx-line:18pt',
+        '--docx-after:0pt',
+        '--docx-rule:1.5pt',
+        '--docx-gap:38.342pt',
+      ])
+    );
+    const overrides = title?.querySelectorAll('[data-docx-run]');
+    expect(overrides).toHaveLength(1);
+    expect(overrides?.[0]?.getAttribute('style')).toBe('--docx-run-size:18pt;--docx-run-case:none');
+    expect(spaces?.hasAttribute('data-docx-blank')).toBe(true);
+    expect(spaces?.getAttribute('style')).not.toContain('--docx-gap');
+    expect(chapter!.html).not.toContain('evil');
+  });
+
   it('preserves book block numbers while carrying standalone and trailing sheet breaks forward', async () => {
     const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
     const body =
@@ -98,6 +188,99 @@ describe('DOCX ingestion', () => {
     expect(chapters.every((chapter) => !chapter.html.includes('data-docx-sheet-inline'))).toBe(
       true
     );
+  });
+
+  it('preserves blank runs at document, table and page boundaries without adding book blocks', async () => {
+    const blank = paragraph('');
+    const pageBreak = paragraph('<w:r><w:br w:type="page"/></w:r>');
+    const body =
+      blank.repeat(20) +
+      '<w:p><w:pPr><w:sectPr/></w:pPr></w:p>' +
+      paragraph(run('Heading'), 'Heading1') +
+      blank.repeat(2) +
+      `<w:tbl><w:tr><w:tc>${blank}${paragraph(run('First'))}${blank}</w:tc>
+        <w:tc>${paragraph(run('Second'))}</w:tc></w:tr></w:tbl>` +
+      blank +
+      pageBreak +
+      blank +
+      paragraph(run('After')) +
+      blank.repeat(2);
+    const book = await importDocx(await docx(body), 'word-blank-runs.docx');
+    const chapters = await getBookChapters(book.pathHash);
+    expect(chapters.map(({ title, blockCount }) => [title, blockCount])).toEqual([['Heading', 4]]);
+    const root = readHtml(chapters[0]!.html);
+    const blocks = [...root.querySelectorAll('[data-block]')];
+    expect(blocks.map((block) => [block.getAttribute('data-block'), block.tagName])).toEqual([
+      ['0', 'H1'],
+      ['1', 'TABLE'],
+      ['2', 'P'],
+      ['3', 'P'],
+    ]);
+    expect(blocks[0]?.hasAttribute('data-docx-sheet-before')).toBe(true);
+    expect(blocks[1]?.querySelector('td p')?.getAttribute('style')).toBe('--docx-gap:13.8pt');
+    expect(blocks[3]?.hasAttribute('data-docx-sheet-before')).toBe(true);
+    expect(blocks[3]?.getAttribute('style')).toBe('--docx-gap:13.8pt');
+    const gaps = [...root.querySelectorAll<HTMLElement>('[data-docx-gap-block]')];
+    expect(gaps.map((gap) => gap.style.getPropertyValue('--docx-gap'))).toEqual([
+      '276pt',
+      '27.6pt',
+      '13.8pt',
+      '13.8pt',
+      '27.6pt',
+    ]);
+    expect(gaps.map((gap) => gap.parentElement?.tagName)).toEqual([
+      'DIV',
+      'DIV',
+      'TD',
+      'DIV',
+      'DIV',
+    ]);
+    expect(
+      gaps.every((gap) =>
+        gap.getAttribute('style')?.startsWith('display:var(--docx-sheet-gap-display,none);')
+      )
+    ).toBe(true);
+  });
+
+  it('uses default alignment and numbering indents for sheet lists', async () => {
+    const styles = `<w:styles xmlns:w="${WORD_NS}">
+      <w:docDefaults><w:pPrDefault><w:pPr><w:jc w:val="right"/></w:pPr></w:pPrDefault></w:docDefaults>
+      <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+        <w:pPr><w:jc w:val="center"/></w:pPr>
+      </w:style>
+      <w:style w:type="paragraph" w:styleId="List">
+        <w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:sz w:val="28"/></w:rPr>
+      </w:style>
+    </w:styles>`;
+    const numbering = `<w:numbering xmlns:w="${WORD_NS}">
+      <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/>
+        <w:pPr><w:ind w:left="360" w:hanging="360"/></w:pPr>
+      </w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+    </w:numbering>`;
+    const list = (direct: string) => `<w:p><w:pPr><w:pStyle w:val="List"/>
+      <w:numPr><w:numId w:val="1"/></w:numPr>${direct}</w:pPr>${run('Item')}</w:p>`;
+    const body = paragraph(run('Default')) + list('') + list('<w:ind w:left="480"/>');
+    const book = await importDocx(
+      await docx(body, { 'word/styles.xml': styles, 'word/numbering.xml': numbering }),
+      'word-list-indent.docx'
+    );
+    const [chapter] = await getBookChapters(book.pathHash);
+    const root = readHtml(chapter!.html);
+    expect(root.querySelector('p')?.getAttribute('style')).toBe('--docx-align:center');
+    const items = [...root.querySelectorAll<HTMLElement>('ol > li[data-docx-list-indent]')];
+    expect(items.map((item) => item.style.getPropertyValue('--docx-left'))).toEqual([
+      '18pt',
+      '24pt',
+    ]);
+    expect(items.map((item) => item.style.getPropertyValue('--docx-size'))).toEqual([
+      '14pt',
+      '14pt',
+    ]);
+    expect(items.map((item) => item.style.getPropertyValue('--docx-align'))).toEqual([
+      'right',
+      'right',
+    ]);
   });
 
   it('preserves a page break inside a block and distinguishes line breaks and pagination hints', async () => {
@@ -464,6 +647,72 @@ describe('DOCX ingestion', () => {
     } finally {
       close.mockRestore();
     }
+  });
+
+  it('remaps positions when a cached DOCX upgrade moves text between stable chapter IDs', async () => {
+    const store = new IndexedDBFallbackFileStore();
+    const fileName = 'shifted-boundary.docx';
+    const styledRun = (text: string) =>
+      `<w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>${text}</w:t></w:r>`;
+    const styledParagraph = paragraph(styledRun('x').repeat(1600));
+    const target = paragraph(
+      styledRun('Before &amp; ') + styledRun('&lt;target&gt; ') + run('sentence here')
+    );
+    const trailingParagraph = paragraph(run('A'.repeat(9500)));
+    const source = await docx(styledParagraph.repeat(3) + target + trailingParagraph.repeat(4));
+    await store.writeFromStream(fileName, source.stream());
+    const request = { opfsKey: fileName, relativePath: fileName, fileName };
+    const imported = await ingestFromOpfs(request, store);
+    if (imported.kind !== 'book') throw new Error('Expected book');
+    const current = imported.metadata;
+    expect(current.chapterIds).toEqual(['docx-0', 'docx-1']);
+    const previous = {
+      ...current,
+      parserVersion: current.parserVersion! - 1,
+      chapterWeights: [current.totalChars - 9500, 9500],
+    };
+    // Before sheet run markup, the character limit split this book at the last paragraph.
+    expect(current.chapterWeights).toEqual([3200, current.totalChars - 3200]);
+    await putBookMetadata(previous);
+    const contextBefore = 'Before & <target> ';
+    const anchor = {
+      chapterId: 'docx-0',
+      chapterIndex: 0,
+      blockIndex: 3,
+      charOffset: contextBefore.length,
+      contextBefore,
+      contextAfter: 'sentence here',
+      globalPercent: 11.25,
+      updatedAt: 1,
+    };
+    const bookmark = { id: 'keep', label: 'Target', createdAt: 1, anchor };
+    await putBookState({
+      pathHash: previous.pathHash,
+      updatedAt: 1,
+      percent: anchor.globalPercent,
+      anchor,
+      bookmarks: [bookmark],
+    });
+
+    vi.stubGlobal('DOMParser', undefined);
+    const upgraded = await ingestFromOpfs({ ...request, expectedEdition: previous }, store).finally(
+      () => vi.unstubAllGlobals()
+    );
+    expect(upgraded).toMatchObject({
+      kind: 'book',
+      metadata: {
+        parserVersion: current.parserVersion,
+        chapterIds: current.chapterIds,
+        chapterWeights: current.chapterWeights,
+      },
+    });
+    const moved = { chapterId: 'docx-1', chapterIndex: 1, blockIndex: 1 };
+    const saved = await getBookState(current.pathHash);
+    expect(saved).toMatchObject({
+      percent: anchor.globalPercent,
+      anchor: { ...moved, charOffset: anchor.charOffset, globalPercent: anchor.globalPercent },
+      bookmarks: [{ ...bookmark, anchor: { ...anchor, ...moved } }],
+    });
   });
 
   it('discards a written replacement batch and keeps the active edition on cancellation', async () => {

@@ -1,10 +1,12 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import type { SaxesTagNS } from 'saxes';
 import { createDocxXmlParser, isWordName, readDocxXml, wordAttribute } from './docxXml';
+import { readSheetParagraph, type SheetParagraphFormat } from './docxLayout';
 
 interface ListLevel {
   format: string;
   start: number;
+  sheet: SheetParagraphFormat;
 }
 
 interface ListInstance {
@@ -32,19 +34,30 @@ export class DocxNumbering {
     private readonly instances: Map<string, ListInstance>
   ) {}
 
-  wrap(id: string, depth: number, content: string): string | undefined {
+  sheetIndent(id: string, depth: number): SheetParagraphFormat {
+    const instance = this.instances.get(id);
+    if (!instance) return {};
+    return {
+      ...this.definitions.get(instance.definition)?.get(depth)?.sheet,
+      ...instance.overrides.get(depth)?.sheet,
+    };
+  }
+
+  wrap(id: string, depth: number, content: string, itemAttributes: string): string | undefined {
     const instance = this.instances.get(id);
     if (!instance) return undefined;
     const definition = this.definitions.get(instance.definition)?.get(depth);
     const override = instance.overrides.get(depth);
     const format = override?.format ?? definition?.format ?? 'decimal';
     if (format === 'none') return undefined;
-    const style = ` style="padding-inline-start:${Math.min(depth + 1, 5)}em;margin-block:0"`;
-    if (format === 'bullet') return `<ul${style}><li>${content}</li></ul>`;
+    const padding = `${Math.min(depth + 1, 5)}em`;
+    const style = ` style="padding-inline-start:var(--docx-sheet-list-padding,${padding});margin-block:0"`;
+    const item = `<li${itemAttributes}>${content}</li>`;
+    if (format === 'bullet') return `<ul${style}>${item}</ul>`;
     const start = override?.start ?? definition?.start ?? 1;
     const number = this.increment(id, depth, start);
     const type = HTML_NUMBER_TYPES.get(format) ?? '1';
-    return `<ol type="${type}" start="${number}"${style}><li>${content}</li></ol>`;
+    return `<ol type="${type}" start="${number}"${style}>${item}</ol>`;
   }
 
   private increment(id: string, depth: number, start: number): number {
@@ -123,6 +136,7 @@ class NumberingDefinitions {
       const start = integer(wordAttribute(tag, 'val'));
       if (start !== undefined) this.level.start = start;
     }
+    if (tag.local === 'ind') readSheetParagraph((this.level.sheet ??= {}), tag);
   }
 }
 

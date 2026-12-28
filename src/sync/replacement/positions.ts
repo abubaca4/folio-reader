@@ -104,7 +104,7 @@ function prepare(previous: BookMetadata, book: BookMetadata, state: BookStateRec
   }
 
   function accept(row: ChapterRecord) {
-    const blocks = extractBlocksFromChapterHtml(row.html);
+    const blocks = extractBlocksFromChapterHtml(row.html, book.format);
     for (const item of targets) consider(item, row.chapterIndex, blocks);
   }
   return { accept, finish, targets, fixed: after.fixedPages };

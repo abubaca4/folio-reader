@@ -67,6 +67,7 @@ async function readDocument(job: ParseJob, parts: DocxPackage, resources: Docume
     chapterWeights,
     totalChars,
     docxSheetStarts,
+    ...(document.pageLayout.geometry && { docxPage: document.pageLayout.geometry }),
   };
 }
 

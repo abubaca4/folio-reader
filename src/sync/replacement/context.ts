@@ -1,12 +1,41 @@
 import { verifyContextAtOffset } from '@/reader/anchor';
-import type { ReadingAnchor } from '@/types/book';
+import type { BookFormat, ReadingAnchor } from '@/types/book';
 interface ExtractedHtmlBlock {
   blockIndex: number;
   text: string;
   startChar: number;
 }
 
-export function extractBlocksFromChapterHtml(html: string): {
+const docxEntities: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&#9;': '\t',
+};
+
+function extractDocxBlocks(html: string) {
+  // The parser emits data-block first on each top-level element, including lists and tables.
+  const parts = html.split(/<[a-z0-9]+ data-block="(\d+)"[^>]*>/g);
+  if (parts.length === 1) return;
+  const blocks: ExtractedHtmlBlock[] = [];
+  let totalChars = 0;
+  for (let i = 1; i < parts.length; i += 2) {
+    const text = parts[i + 1]!.replace(/<[^>]+>/g, '').replace(
+      /&(?:amp|lt|gt|quot|#39|#9);/g,
+      (entity) => docxEntities[entity]!
+    );
+    blocks.push({ blockIndex: Number(parts[i]), text, startChar: totalChars });
+    totalChars += text.length;
+  }
+  return { blocks, totalChars };
+}
+
+export function extractBlocksFromChapterHtml(
+  html: string,
+  format?: BookFormat
+): {
   blocks: ExtractedHtmlBlock[];
   totalChars: number;
 } {
@@ -34,6 +63,11 @@ export function extractBlocksFromChapterHtml(html: string): {
     } catch {
       // Fall through to regex/plain-text fallback cleanly.
     }
+  }
+
+  if (format === 'docx') {
+    const extracted = extractDocxBlocks(html);
+    if (extracted) return extracted;
   }
 
   const blockRe = /data-block=["'](\d+)["'][^>]*>([\s\S]*?)<\/[a-z0-9-]+>/gi;

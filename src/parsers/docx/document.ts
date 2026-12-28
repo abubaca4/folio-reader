@@ -1,6 +1,7 @@
 import type { SaxesTagNS } from 'saxes';
 import type { ChapterRecord, TocItem } from '@/types/book';
 import { createDocxXmlParser, isWordName } from './docxXml';
+import { DocxPageLayout } from './docxLayout';
 import { DocumentChapters } from './documentChapters';
 import { DocumentNavigation } from './documentNavigation';
 import { DocumentParagraphs, type DocumentResources } from './documentParagraphs';
@@ -12,6 +13,7 @@ export class DocxDocument {
   readonly parser = createDocxXmlParser();
   readonly chapters: DocumentChapters;
   readonly navigation = new DocumentNavigation();
+  readonly pageLayout = new DocxPageLayout();
   private readonly paragraphs: DocumentParagraphs;
   private readonly table: DocumentTable;
   private readonly stack: string[] = [];
@@ -42,6 +44,7 @@ export class DocxDocument {
 
   private open(tag: SaxesTagNS): void {
     const parent = this.stack.at(-1);
+    const grandparent = this.stack.at(-2);
     const name = isWordName(tag.uri) ? tag.local : '';
     this.stack.push(name);
     const depth = this.stack.length;
@@ -54,8 +57,11 @@ export class DocxDocument {
       this.skippedDepth = depth;
       return;
     }
+    if (name === 'sectPr' && (parent === 'body' || (parent === 'pPr' && grandparent === 'p')))
+      this.pageLayout.startSection();
+    else if (name && parent === 'sectPr') this.pageLayout.read(tag);
+    this.paragraphs.open(name, parent, grandparent, tag);
     this.table.open(name, parent, tag);
-    this.paragraphs.open(name, parent, this.stack.at(-3), tag);
   }
 
   private text(text: string): void {
@@ -73,10 +79,12 @@ export class DocxDocument {
     }
     this.paragraphs.close(name);
     this.table.close(name);
+    if (name === 'sectPr') this.pageLayout.endSection();
   }
 
   finish(): TocItem[] {
     if (!this.foundBody) throw new Error('DOCX document body is missing');
+    this.paragraphs.finish();
     this.chapters.finish();
     return this.navigation.finish();
   }

@@ -4,53 +4,42 @@ import { isDrawingName, relationshipAttribute, wordAttribute } from './docxXml';
 import type { DocumentChapters } from './documentChapters';
 import { bookmarkId, type DocumentNavigation } from './documentNavigation';
 import type { DocumentTable } from './documentTable';
-import { type Bookmark, CHAPTER_HTML, PARAGRAPH_CHARS, TITLE_CHARS } from './documentTypes';
+import {
+  type Bookmark,
+  type Paragraph,
+  type ParagraphSheetStyle,
+  CHAPTER_HTML,
+  PARAGRAPH_CHARS,
+  TITLE_CHARS,
+} from './documentTypes';
 import type { DocxNumbering } from './docxNumbering';
 import {
+  type DocxStyles,
+  type DocxStyle,
   type ParagraphFormat,
   type RunFormat,
+  formatText,
   readParagraphProperty,
   readRunProperty,
   resolveDocxStyle,
 } from './docxStyles';
+import {
+  blankLineHeight,
+  sheetParagraphAttributes,
+  readSheetTypography,
+  runProperties,
+} from './docxLayout';
 
 const WORD_2010_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
 const DRAWING_NS = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 const STRICT_DRAWING_NS = 'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing';
 const PAGE_BREAK_LINE = '<br data-docx-sheet-line />';
 const PAGE_BREAK_INLINE = '<span data-docx-sheet-inline></span>';
-
-interface Paragraph extends ParagraphFormat {
-  id?: string;
-  styleId?: string;
-  bookmarks: Bookmark[];
-  parts: string[];
-  charCount: number;
-  htmlLength: number;
-  linkMarkup?: string;
-  continuation: boolean;
-  title: string;
-  tocTitle: string;
-  tocAnchor?: Bookmark;
-  tocTitleEnded: boolean;
-  hasContent: boolean;
-  pendingPageBreak?: number;
-  inlineBreakBefore?: boolean;
-  endsSection?: boolean;
-}
-
-function formatText(html: string, format: RunFormat): string {
-  if (format.vertical === 'sub' || format.vertical === 'sup')
-    html = `<${format.vertical}>${html}</${format.vertical}>`;
-  if (format.bold) html = `<strong>${html}</strong>`;
-  if (format.italic) html = `<em>${html}</em>`;
-  if (format.underline) html = `<u>${html}</u>`;
-  if (format.strike) html = `<s>${html}</s>`;
-  return html;
-}
+const INLINE_BLANK_GAP = 144;
+const MAX_BLANK_GAP = 15840;
 
 export interface DocumentResources {
-  styles: Parameters<typeof resolveDocxStyle>[0];
+  styles: DocxStyles;
   numbering: DocxNumbering;
   imagePaths: Map<string, string>;
   urls: Map<string, string>;
@@ -58,15 +47,16 @@ export interface DocumentResources {
 
 export class DocumentParagraphs {
   readonly referencedAssets = new Set<string>();
-  private readonly styles = new Map<string, ReturnType<typeof resolveDocxStyle>>();
+  private readonly styles = new Map<string, DocxStyle>();
   private readonly fields: { instruction: string; result: boolean }[] = [];
   private readonly pendingBookmarks: Bookmark[] = [];
   private paragraph: Paragraph | undefined;
   private run: RunFormat = {};
-  private runFormatting: RunFormat | undefined;
+  private runFormatting: { format: RunFormat; sheetMarkup: string } | undefined;
   private link: { bookmark?: Bookmark; url?: string } | undefined;
   private imageAlt = '';
   private breakBeforeNext = false;
+  private blankGap = 0;
   private sectionIndex = 0;
   private sectionBeforeNext: number | undefined;
   private readonly unpagedSectionStarts = new Set<number>();
@@ -78,14 +68,24 @@ export class DocumentParagraphs {
     private readonly table: DocumentTable
   ) {}
 
-  private style(id: string | undefined): ReturnType<typeof resolveDocxStyle> | undefined {
+  private style(id: string | undefined): DocxStyle | undefined {
     if (!id) return undefined;
     let style = this.styles.get(id);
     if (!style) {
-      style = resolveDocxStyle(this.resources.styles, id);
+      style = resolveDocxStyle(this.resources.styles.definitions, id);
       this.styles.set(id, style);
     }
     return style;
+  }
+
+  private sheetStyle(paragraph: Paragraph): ParagraphSheetStyle {
+    const { defaults, defaultParagraph } = this.resources.styles;
+    const style = this.style(paragraph.styleId ?? defaultParagraph);
+    return (paragraph.sheetStyle ??= {
+      format: { ...defaults.sheet, ...style?.sheet, ...paragraph.sheet },
+      typography: { ...defaults.run, ...style?.run },
+      alignment: paragraph.alignment ?? style?.alignment ?? defaults.alignment,
+    });
   }
 
   open(
@@ -95,18 +95,32 @@ export class DocumentParagraphs {
     tag: SaxesTagNS
   ): void {
     if (name === 'p') this.startParagraph(tag);
+    if (name === 'tbl') this.flushBlankGap();
     if (name === 'bookmarkStart') this.defineBookmark(tag);
     if (name === 'type' && parent === 'sectPr') this.readSectionType(grandparent, tag);
 
     const paragraph = this.paragraph;
-    if (!paragraph) return;
-    if (name && (parent === 'pPr' || (parent === 'numPr' && grandparent === 'pPr'))) {
-      this.readParagraphFormat(paragraph, name, tag);
-    } else if (name && parent === 'rPr' && grandparent === 'r') {
-      readRunProperty(this.run, tag);
-    } else {
+    if (paragraph && !this.readProperty(paragraph, name, parent, grandparent, tag))
       this.openInline(name, tag, paragraph);
-    }
+  }
+
+  private readProperty(
+    paragraph: Paragraph,
+    name: string,
+    parent: string | undefined,
+    grandparent: string | undefined,
+    tag: SaxesTagNS
+  ): boolean {
+    if (!name) return false;
+    if (parent === 'pPr' || (grandparent === 'pPr' && parent === 'numPr'))
+      this.readParagraphFormat(paragraph, name, tag);
+    else if (name === 'bottom' && parent === 'pBdr' && grandparent === 'pPr')
+      readParagraphProperty(paragraph, tag);
+    else if (parent === 'rPr' && grandparent === 'r') readRunProperty(this.run, tag);
+    else if (parent === 'rPr' && grandparent === 'pPr')
+      readSheetTypography(paragraph.markTypography, tag);
+    else return false;
+    return true;
   }
 
   private readSectionType(parent: string | undefined, tag: SaxesTagNS): void {
@@ -143,6 +157,10 @@ export class DocumentParagraphs {
       continuation: false,
       tocTitleEnded: false,
       hasContent: false,
+      sheet: {},
+      sheetSimple: true,
+      sheetVisible: false,
+      markTypography: {},
     };
   }
 
@@ -244,19 +262,28 @@ export class DocumentParagraphs {
     if (name !== 't') return;
     const visible = this.fields.every((field) => field.result);
     if (!visible) return;
-    this.runFormatting ??= {
-      ...this.style(paragraph.styleId)?.run,
-      ...this.style(this.run.style)?.run,
-      ...this.run,
-    };
+    const { format, sheetMarkup } = (this.runFormatting ??= this.resolveRun(paragraph));
     for (let start = 0; start < text.length;) {
       let end = Math.min(text.length, start + PARAGRAPH_CHARS);
       const last = text.charCodeAt(end - 1);
       if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;
       const part = text.slice(start, end);
-      this.addInline(formatText(escapeHtml(part), this.runFormatting), part);
+      this.addInline(
+        formatText(escapeHtml(part), format, sheetMarkup),
+        part,
+        /[^ \t\r\n]/.test(part)
+      );
       start = end;
     }
+  }
+
+  private resolveRun(paragraph: Paragraph) {
+    const base = this.sheetStyle(paragraph).typography;
+    const character = this.style(this.run.style)?.run;
+    return {
+      format: { ...this.style(paragraph.styleId)?.run, ...character, ...this.run },
+      sheetMarkup: runProperties({ ...character, ...this.run }, base),
+    };
   }
 
   private linkMarkup(): string | undefined {
@@ -266,7 +293,7 @@ export class DocumentParagraphs {
     return undefined;
   }
 
-  private addInline(html: string, text: string): void {
+  private addInline(html: string, text: string, sheetVisible = html !== PAGE_BREAK_LINE): void {
     const paragraph = this.paragraph!;
     const linkMarkup = this.linkMarkup();
     if (
@@ -276,6 +303,8 @@ export class DocumentParagraphs {
     )
       this.endParagraph(true);
     if (html !== PAGE_BREAK_LINE) this.placePageBreak(paragraph);
+    paragraph.sheetVisible ||= sheetVisible;
+    if (html.startsWith('<br') || html.startsWith('<img')) paragraph.sheetSimple = false;
     if (linkMarkup !== paragraph.linkMarkup) {
       this.closeInlineLink(paragraph);
       if (linkMarkup) {
@@ -332,18 +361,39 @@ export class DocumentParagraphs {
     } else if (name === 'hyperlink') {
       if (this.paragraph) this.closeInlineLink(this.paragraph);
       this.link = undefined;
-    }
+    } else if (name === 'tc') this.flushBlankGap();
+  }
+
+  finish(): void {
+    this.flushBlankGap();
+  }
+
+  private flushBlankGap(): void {
+    if (!this.blankGap) return;
+    const gap = Number(this.blankGap.toFixed(3));
+    const block = {
+      html: `<div data-docx-gap-block aria-hidden="true" style="display:var(--docx-sheet-gap-display,none);--docx-gap:${gap}pt"></div>`,
+      charCount: 0,
+      bookmarks: [],
+      sheetGap: true,
+      sheetBreakBefore: this.breakBeforeNext,
+      sheetSectionBefore: this.sectionBeforeNext,
+    };
+    if (this.table.inside) this.table.add(block);
+    else this.chapters.addBlock(block);
+    this.blankGap = 0;
+    this.breakBeforeNext = false;
+    this.sectionBeforeNext = undefined;
   }
 
   private endParagraph(continuing = false): void {
     const paragraph = this.paragraph!;
     this.closeInlineLink(paragraph);
     const style = this.style(paragraph.styleId);
-    const heading = this.readHeading(paragraph, style);
     const tocTitle = paragraph.tocTitle.trim();
     if (!continuing && style?.tocLevel !== undefined && paragraph.tocAnchor && tocTitle)
       this.navigation.addContentsEntry(paragraph.tocAnchor, style.tocLevel, tocTitle);
-    this.emitParagraphWithBreaks(paragraph, style, heading, continuing);
+    this.emitParagraphWithBreaks(paragraph, style, continuing);
     if (continuing) {
       paragraph.parts = [];
       paragraph.bookmarks = [];
@@ -353,26 +403,54 @@ export class DocumentParagraphs {
       paragraph.hasContent = false;
       paragraph.pendingPageBreak = undefined;
       paragraph.inlineBreakBefore = undefined;
+      paragraph.sheetVisible = false;
+      paragraph.sheetSimple = true;
     }
   }
 
   private emitParagraphWithBreaks(
     paragraph: Paragraph,
     style: ParagraphFormat | undefined,
-    heading: number | undefined,
     continuing: boolean
   ): void {
-    const sheetBreakBefore =
-      this.breakBeforeNext ||
+    const localBreak =
       paragraph.inlineBreakBefore === true ||
       (!paragraph.continuation && (paragraph.pageBreakBefore ?? style?.pageBreakBefore) === true);
     const trailingBreak = paragraph.pendingPageBreak !== undefined;
-    if (paragraph.parts.length || paragraph.bookmarks.length)
-      this.emitParagraph(paragraph, style, heading, paragraph.hasContent && sheetBreakBefore);
+    if (localBreak || this.needsGapBlock(paragraph)) this.flushBlankGap();
+    const heading = this.readHeading(paragraph, style);
+    const sheetBreakBefore = this.breakBeforeNext || localBreak;
+    this.emitParagraphOrGap(paragraph, style, heading, sheetBreakBefore);
     if (paragraph.hasContent) this.sectionBeforeNext = undefined;
     // The properties for the new section occur at its end, after this marker is emitted.
-    if (!continuing && paragraph.endsSection) this.sectionBeforeNext = ++this.sectionIndex;
     this.breakBeforeNext = (sheetBreakBefore && !paragraph.hasContent) || trailingBreak;
+    if (!continuing && paragraph.endsSection) {
+      this.flushBlankGap();
+      this.sectionBeforeNext = ++this.sectionIndex;
+    }
+  }
+
+  private needsGapBlock(paragraph: Paragraph): boolean {
+    return (
+      Boolean(paragraph.parts.length || paragraph.bookmarks.length) &&
+      (this.blankGap > INLINE_BLANK_GAP || !paragraph.hasContent)
+    );
+  }
+
+  private emitParagraphOrGap(
+    paragraph: Paragraph,
+    style: ParagraphFormat | undefined,
+    heading: number | undefined,
+    sheetBreakBefore: boolean
+  ): void {
+    if (paragraph.parts.length || paragraph.bookmarks.length) {
+      this.emitParagraph(paragraph, style, heading, paragraph.hasContent && sheetBreakBefore);
+      if (paragraph.pendingPageBreak === undefined || paragraph.hasContent) this.blankGap = 0;
+    } else if (!paragraph.endsSection) {
+      const { format, typography } = this.sheetStyle(paragraph);
+      const line = blankLineHeight(format, paragraph.markTypography.size ?? typography.size);
+      this.blankGap = Math.min(MAX_BLANK_GAP, this.blankGap + line);
+    }
   }
 
   private readHeading(
@@ -425,16 +503,24 @@ export class DocumentParagraphs {
     content: string
   ): string {
     const numId = paragraph.numId ?? style?.numId;
+    const explicitAlignment = paragraph.alignment ?? style?.alignment;
+    const sheetStyle = this.sheetStyle(paragraph);
     if (heading === undefined && !paragraph.continuation && numId && numId !== '0') {
+      const depth = paragraph.numLevel ?? style?.numLevel ?? 0;
+      const listIndent = this.resources.numbering.sheetIndent(numId, depth);
       const list = this.resources.numbering.wrap(
         numId,
-        paragraph.numLevel ?? style?.numLevel ?? 0,
-        content
+        depth,
+        content,
+        sheetParagraphAttributes(paragraph, sheetStyle, this.blankGap, { listIndent })
       );
       if (list) return list;
     }
-    const alignment = paragraph.alignment ?? style?.alignment;
     const tag = heading === undefined ? 'p' : `h${Math.min(heading + 1, 6)}`;
-    return `<${tag}${alignment ? ` style="text-align:${alignment}"` : ''}>${content}</${tag}>`;
+    const attributes = sheetParagraphAttributes(paragraph, sheetStyle, this.blankGap, {
+      explicitAlignment,
+      canMarkShort: tag === 'p',
+    });
+    return `<${tag}${attributes}>${content}</${tag}>`;
   }
 }

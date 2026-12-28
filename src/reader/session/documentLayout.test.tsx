@@ -4,8 +4,9 @@ import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReaderView } from '@/components/reader/ReaderView';
 import { COLUMN_GAP } from '@/components/reader/documentLayout/ColumnViewport';
-import { sheetTextHeight, sheetTextWidth } from '@/components/reader/documentLayout/sheetGeometry';
+import { resolveSheetGeometry } from '@/components/reader/documentLayout/sheetGeometry';
 import { parserVersion } from '@/parsers/core/parserVersion';
+import { capturePaginatedAnchor } from '@/reader/anchor';
 import {
   CacheManager,
   getBookState,
@@ -39,7 +40,28 @@ const book: BookMetadata = {
   toc: [],
 };
 const copy = { ...book, pathHash: 'layout-other-edition' };
-const stride = sheetTextWidth + COLUMN_GAP;
+const sourcePage = { width: 11906, height: 16838, left: 1701, right: 567, top: 1134, bottom: 1134 };
+
+it('anchors a blank DOCX sheet to adjacent text', () => {
+  const prose = document.createElement('div');
+  prose.innerHTML = `<p data-block="1">Prior</p><div data-docx-gap-block></div>
+    <p data-block="2" data-docx-sheet-empty></p><p data-block="3">Next</p>`;
+  const gap = prose.querySelector('[data-docx-gap-block]')!;
+  const viewport = new DOMRect(0, 0, 300, 400);
+  vi.spyOn(gap, 'getClientRects').mockReturnValue([viewport] as unknown as DOMRectList);
+  const chapter = { chapterId, chapterIndex: 0 };
+  expect(capturePaginatedAnchor(prose, viewport, chapter, 50)).toMatchObject({
+    blockIndex: 3,
+    charOffset: 0,
+    contextAfter: 'Next',
+  });
+  prose.lastElementChild?.remove();
+  expect(capturePaginatedAnchor(prose, viewport, chapter, 100)).toMatchObject({
+    blockIndex: 1,
+    charOffset: 5,
+    contextBefore: 'Prior',
+  });
+});
 
 let host: HTMLDivElement;
 let previousSettings: ReturnType<typeof loadReaderSettings>;
@@ -160,7 +182,18 @@ it('keeps a document layout choice scoped to the current edition at a path', () 
   expect(recallDocumentLayout(replacement)).toBe('book');
 });
 
-function mockSheetGeometry() {
+it('falls back to the default sheet when cached paper dimensions or margins are invalid', () => {
+  const fallback = resolveSheetGeometry(undefined);
+  expect(fallback).toMatchObject({ width: 794, height: 1123, pageWidth: 650, pageHeight: 979 });
+  expect(resolveSheetGeometry({ ...sourcePage, width: NaN })).toEqual(fallback);
+  expect(resolveSheetGeometry({ ...sourcePage, height: 50_000 })).toEqual(fallback);
+  expect(resolveSheetGeometry({ ...sourcePage, top: -1 })).toEqual(fallback);
+  expect(resolveSheetGeometry({ ...sourcePage, left: sourcePage.width })).toEqual(fallback);
+});
+
+function mockSheetGeometry(page?: BookMetadata['docxPage']) {
+  const { pageWidth, pageHeight } = resolveSheetGeometry(page);
+  const stride = pageWidth + COLUMN_GAP;
   const original = HTMLElement.prototype.getBoundingClientRect;
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement
@@ -168,20 +201,21 @@ function mockSheetGeometry() {
     if (this.classList.contains('paginated-stage')) return new DOMRect(0, 0, 480, 560);
     const sheet = this.closest<HTMLElement>('.document-sheet');
     if (!sheet) return original.call(this);
-    const scale = Number(sheet.style.getPropertyValue('zoom')) || 1;
+    const paper = sheet.querySelector<HTMLElement>('.document-sheet-paper')!;
+    const scale = Number.parseFloat(paper.style.transform.slice(6)) || 1;
     const shift =
       Number.parseFloat(
         sheet.querySelector<HTMLElement>('.paginated-columns')!.style.transform.slice(12)
       ) || 0;
     if (this.classList.contains('paginated-viewport'))
-      return new DOMRect(20, 20, sheetTextWidth * scale, sheetTextHeight * scale);
+      return new DOMRect(20, 20, pageWidth * scale, pageHeight * scale);
     if (this.classList.contains('paginated-prose')) {
       const lastColumn = this.querySelector<HTMLElement>('[data-test-last-column]');
       return new DOMRect(
         (20 + shift) * scale,
         20,
-        (sheetTextWidth + Number(lastColumn?.dataset.testColumn ?? 2) * stride) * scale,
-        sheetTextHeight * scale
+        (pageWidth + Number(lastColumn?.dataset.testColumn ?? 2) * stride) * scale,
+        pageHeight * scale
       );
     }
     const blockIndex = Number(this.dataset.block ?? 0);
@@ -200,8 +234,9 @@ function mockSheetGeometry() {
 }
 
 it('keeps stable sheet boundaries through fitting and zoom and returns to the configured scroll mode', async () => {
-  await seed(copy);
-  rememberDocumentLayout(copy, 'sheet');
+  const edition = { ...copy, docxPage: sourcePage };
+  await seed(edition);
+  rememberDocumentLayout(edition, 'sheet');
   const anchor = {
     chapterId,
     chapterIndex: 0,
@@ -219,15 +254,24 @@ it('keeps stable sheet boundaries through fitting and zoom and returns to the co
     anchor,
     bookmarks: [],
   });
-  mockSheetGeometry();
-  open(copy);
+  mockSheetGeometry(sourcePage);
+  open(edition);
   const position = await visible('document-sheet-position');
   await vi.waitFor(() => expect(position.textContent).toBe('2 / 3'));
+  const sheet = find('document-sheet')!;
+  const paper = sheet.querySelector<HTMLElement>('.document-sheet-paper')!;
+  expect(Number.parseFloat(paper.style.paddingLeft)).toBeCloseTo(113.4);
+  expect(Number.parseFloat(paper.style.paddingRight)).toBeCloseTo(37.8);
+  expect(Number.parseFloat(paper.style.paddingTop)).toBeCloseTo(75.6);
+  expect(Number.parseFloat(paper.style.paddingBottom)).toBeCloseTo(75.6);
+  const aspect = () => Number.parseFloat(sheet.style.width) / Number.parseFloat(sheet.style.height);
+  expect(aspect()).toBeCloseTo(sourcePage.width / sourcePage.height);
   expect(find('reader-chapter-content')?.querySelector('[hidden]')).toBeNull();
   expect(find('status-progress-btn')?.textContent).toMatch(/^50\.00%$/);
   await act(() => find('document-fit-width')!.click());
   await act(() => find('document-zoom-in')!.click());
   expect(position.textContent).toBe('2 / 3');
+  expect(aspect()).toBeCloseTo(sourcePage.width / sourcePage.height);
   expect(find('document-sheet')?.parentElement?.scrollTop).toBeGreaterThan(0);
   expect((await getBookState(copy.pathHash))?.anchor).toMatchObject(anchor);
 

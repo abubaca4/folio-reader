@@ -208,12 +208,7 @@ export function capturePaginatedAnchor(
     const rects = clientRects.length > 0 ? clientRects : [block.getBoundingClientRect()];
     for (const rect of rects) {
       if (rect.width === 0 && rect.height === 0) continue;
-      if (
-        rect.right > viewportRect.left + 4 &&
-        rect.left < viewportRect.right - 4 &&
-        rect.bottom > viewportRect.top + 2 &&
-        rect.top < viewportRect.bottom - 2
-      ) {
+      if (overlapsPaginatedViewport(rect, viewportRect)) {
         if (rect.top < bestTop) {
           bestTop = rect.top;
           bestBlock = block;
@@ -224,6 +219,9 @@ export function capturePaginatedAnchor(
   if (bestBlock) {
     return buildAnchorFromBlock(chapter, bestBlock, 0, globalPercent);
   }
+  const adjacent = adjacentDocxGapBlock(container, viewportRect, blocks);
+  if (adjacent)
+    return buildAnchorFromBlock(chapter, adjacent.block, adjacent.offset, globalPercent);
 
   return {
     chapterId: chapter.chapterId,
@@ -235,6 +233,34 @@ export function capturePaginatedAnchor(
     globalPercent: Math.max(0, Math.min(100, Math.round(globalPercent * 100) / 100)),
     updatedAt: Date.now(),
   };
+}
+
+function overlapsPaginatedViewport(rect: DOMRect, viewport: DOMRect): boolean {
+  return (
+    rect.right > viewport.left + 4 &&
+    rect.left < viewport.right - 4 &&
+    rect.bottom > viewport.top + 2 &&
+    rect.top < viewport.bottom - 2
+  );
+}
+
+function adjacentDocxGapBlock(
+  container: HTMLElement,
+  viewport: DOMRect,
+  blocks: NodeListOf<HTMLElement>
+) {
+  const gap = Array.from(container.querySelectorAll(':scope > [data-docx-gap-block]')).find((el) =>
+    Array.from(el.getClientRects()).some((rect) => overlapsPaginatedViewport(rect, viewport))
+  );
+  if (!gap) return null;
+  let previous: HTMLElement | undefined;
+  for (const block of blocks) {
+    if (block.hasAttribute('data-docx-sheet-empty')) continue;
+    if (gap.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)
+      return { block, offset: 0 };
+    previous = block;
+  }
+  return previous ? { block: previous, offset: previous.textContent?.length ?? 0 } : null;
 }
 
 // A drawer or another overlay intercepts caret hit testing. Resolve the first

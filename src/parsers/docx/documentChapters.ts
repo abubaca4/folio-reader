@@ -20,6 +20,7 @@ export class DocumentChapters {
   private chapterTitle = '';
   private chapterId: string | undefined;
   private chapterChars = 0;
+  private chapterBlocks = 0;
   private chapterHtmlLength = 0;
   private chapterBreakBefore = false;
   private chapterHasContent = false;
@@ -32,7 +33,7 @@ export class DocumentChapters {
   constructor(private readonly emit: (chapter: Omit<ChapterRecord, 'pathHash'>) => void) {}
 
   startHeading(title: string, id: string | undefined): number {
-    this.emitChapter();
+    if (this.chapterBlocks) this.emitChapter();
     this.chapterTitle = title;
     const chapterIndex = this.chapterIds.length;
     this.chapterId = `docx-${id && /^[\da-f]{1,16}$/i.test(id) ? id : chapterIndex}`;
@@ -40,13 +41,14 @@ export class DocumentChapters {
   }
 
   addBlock(block: Block): void {
-    const { charCount, bookmarks, sheetBreakBefore, sheetBreakOnly } = block;
+    const { charCount, bookmarks, sheetBreakBefore, sheetBreakOnly, sheetGap } = block;
     const html = renderSheetBlock(block);
     if (
-      this.chapterParts.length &&
+      !sheetGap &&
+      this.chapterBlocks &&
       (this.chapterChars + charCount > CHAPTER_CHARS ||
         this.chapterHtmlLength + html.length > CHAPTER_HTML ||
-        this.chapterParts.length >= CHAPTER_BLOCKS)
+        this.chapterBlocks >= CHAPTER_BLOCKS)
     )
       this.emitChapter();
     if (!this.chapterHasContent && !sheetBreakOnly) {
@@ -54,10 +56,13 @@ export class DocumentChapters {
       this.chapterBreakBefore = sheetBreakBefore === true;
     }
     for (const bookmark of bookmarks) bookmark.chapterIndex ??= this.chapterIds.length;
-    const endOfTagName = html.search(/[ >]/);
-    this.chapterParts.push(
-      `${html.slice(0, endOfTagName)} data-block="${this.chapterParts.length}"${html.slice(endOfTagName)}`
-    );
+    if (sheetGap) this.chapterParts.push(html);
+    else {
+      const endOfTagName = html.search(/[ >]/);
+      this.chapterParts.push(
+        `${html.slice(0, endOfTagName)} data-block="${this.chapterBlocks++}"${html.slice(endOfTagName)}`
+      );
+    }
     this.chapterChars += charCount;
     this.chapterHtmlLength += html.length;
   }
@@ -79,13 +84,14 @@ export class DocumentChapters {
       html,
       charCount: this.chapterChars,
       cumulativeCharOffset: this.totalChars,
-      blockCount: this.chapterParts.length,
+      blockCount: this.chapterBlocks,
     });
     this.chapterIds.push(chapterId);
     this.chapterWeights.push(Math.max(1, this.chapterChars));
     this.totalChars += this.chapterChars;
     this.chapterParts = [];
     this.chapterChars = 0;
+    this.chapterBlocks = 0;
     this.chapterHtmlLength = 0;
     this.chapterBreakBefore = false;
     this.chapterHasContent = false;
@@ -117,7 +123,7 @@ export class DocumentChapters {
   }
 
   finish(): void {
-    if (!this.chapterIds.length && !this.chapterParts.length)
+    if (!this.chapterIds.length && !this.chapterBlocks)
       this.addBlock({ html: '<p></p>', charCount: 0, bookmarks: [] });
     this.emitChapter();
   }
