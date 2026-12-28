@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useState } from 'preact/hooks';
 import { t } from '@/i18n';
 import type { DocumentLayout } from '@/reader/session/documentLayout';
-import '@/components/TextEncodingDialog.css';
+import { createPromptDialog } from '@/components/prompts/createPromptDialog';
 import './DocumentLayoutDialog.css';
 
 interface LayoutPickerProps {
@@ -67,10 +67,8 @@ export function promptDocumentLayout(
 ): Promise<DocumentLayout | undefined> {
   if (signal.aborted) return Promise.resolve(undefined);
   return new Promise((resolve) => {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'encoding-dialog';
+    const dialog = createPromptDialog('document-layout-title');
     dialog.dataset.testid = 'document-layout-dialog';
-    dialog.setAttribute('aria-labelledby', 'document-layout-title');
     const cancel = () => finish();
     function finish(layout?: DocumentLayout) {
       window.removeEventListener('hashchange', cancel);

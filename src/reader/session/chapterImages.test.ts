@@ -18,17 +18,17 @@ const asset = { pathHash: 'book', assetId: 'art.png', blob, mimeType };
 const url = 'blob:folio-reader-test';
 const preference = getLanguagePreference();
 
-beforeEach(() => {
+beforeEach(async () => {
   resetAllSettingsToDefaults();
-  setLanguagePreference('en');
+  await setLanguagePreference('en');
   vi.spyOn(URL, 'createObjectURL').mockReturnValue(url);
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   resetAllSettingsToDefaults();
-  setLanguagePreference(preference);
+  await setLanguagePreference(preference);
 });
 
 function imageChapter() {
@@ -41,7 +41,7 @@ function imageChapter() {
 }
 
 it('marks missing images in the active locale without modifying text or position markers', async () => {
-  setLanguagePreference('ru');
+  await setLanguagePreference('ru');
   vi.spyOn(db, 'getAsset').mockResolvedValue(undefined);
   const { prose, img, settled } = imageChapter();
   const cleanup = hydrateChapterImages(prose, 'book', settled);

@@ -2,7 +2,7 @@ import type { EncodingSample } from '@/parsers/core/prompts';
 import { render } from 'preact';
 import { useState } from 'preact/hooks';
 import { t } from '@/i18n';
-import './TextEncodingDialog.css';
+import { createPromptDialog } from './prompts/createPromptDialog';
 
 const labels = [
   'utf-8',
@@ -107,9 +107,7 @@ function EncodingPicker({
 
 export function promptTextEncoding(data: EncodingSample, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'encoding-dialog';
-    dialog.setAttribute('aria-labelledby', 'encoding-title');
+    const dialog = createPromptDialog('encoding-title');
     const cancel = () => finish();
     function finish(label?: string) {
       window.removeEventListener('hashchange', cancel);

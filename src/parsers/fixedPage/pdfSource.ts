@@ -16,7 +16,7 @@ export function pdfAssetUrls(pageUrl: string) {
   return {
     cMapUrl: url('cmaps/'),
     standardFontDataUrl: url('standard_fonts/'),
-    wasmUrl: url('wasm/'),
+    wasmUrl: new URL('./pdfjs/wasm/', pageUrl).href,
     iccUrl: url('iccs/'),
   };
 }

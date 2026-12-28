@@ -1,4 +1,5 @@
 import { useArchiveChoice } from './components/archive/useArchiveChoice';
+import { AppBanners } from './pwa/AppBanners';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   GlobeIcon,
@@ -608,14 +609,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
       ref={appShellRef}
       class={`app-shell ${isReaderRoute ? 'app-shell-reader' : ''} ${isReaderRoute && isDocumentScroll ? 'app-shell-document-scroll' : ''} ${isReaderRoute && isMobileCollapsible ? 'app-shell-collapsible' : ''}`}
     >
-      {!hideAppChrome && needRefresh && (
-        <div class="pwa-banner" role="status">
-          <span>{t('pwa.updateAvailable')}</span>
-          <button type="button" class="nav-btn" onClick={onReloadPwa}>
-            {t('pwa.reload')}
-          </button>
-        </div>
-      )}
+      <AppBanners showUpdate={!hideAppChrome && needRefresh} onReloadPwa={onReloadPwa} />
 
       <main
         class={`main-content ${isReaderRoute ? 'main-content-reader' : ''} ${isReaderRoute && isReaderFullscreen ? 'main-content-fullscreen' : ''} ${isReaderRoute && isReaderFullscreen && settings.extendedReadingArea ? 'main-content-extended' : ''}`}

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,26 @@ const pkgJson = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'),
   version?: string;
 };
 const appVersion = pkgJson.version ?? '0.0.0';
+
+function validateModulePaths(): Plugin {
+  let directory: string | undefined;
+  return {
+    name: 'folio-validate-module-paths',
+    apply: 'build',
+    configResolved({ root, build }) {
+      if (build.write && !build.ssr) directory = path.resolve(root, build.outDir);
+    },
+    closeBundle: {
+      order: 'post',
+      sequential: true,
+      handler(error) {
+        if (error || !directory) return;
+        const script = path.join(__dirname, 'scripts/check-module-paths.mjs');
+        execFileSync(process.execPath, [script, directory], { stdio: 'inherit' });
+      },
+    },
+  };
+}
 
 /**
  * Dev/preview-only plugin exposing `test-books/` over HTTP streaming for local
@@ -185,26 +206,27 @@ const chunkGroups = [
   { name: 'cloud-webdav', test: /\/src\/storage\/webdav\// },
 ];
 
+function djvuNoticesPlugin(): Plugin {
+  return {
+    name: 'djvu-notices',
+    apply: 'build',
+    generateBundle() {
+      const source = ['LICENSE', 'THIRD_PARTY_NOTICES']
+        .map((name) => readFileSync(path.resolve(__dirname, 'node_modules/djvu-rs', name), 'utf8'))
+        .join('\n');
+      this.emitFile({ type: 'asset', fileName: 'licenses/djvu-rs.txt', source });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const analyze = process.env.ANALYZE === 'true';
-  // Local test-book streaming stays out of production bundles so release builds
-  // never probe `__dev-test-books/manifest.json` alongside the deployed app.
+  // Only development builds expose the local test-book manifest.
   const devTestBooksEnabled = mode !== 'production';
   const plugins: PluginOption[] = [
     preact(),
     pdfjsAssetsPlugin(),
-    {
-      name: 'djvu-notices',
-      apply: 'build',
-      generateBundle() {
-        const source = ['LICENSE', 'THIRD_PARTY_NOTICES']
-          .map((name) =>
-            readFileSync(path.resolve(__dirname, 'node_modules/djvu-rs', name), 'utf8')
-          )
-          .join('\n');
-        this.emitFile({ type: 'asset', fileName: 'licenses/djvu-rs.txt', source });
-      },
-    },
+    djvuNoticesPlugin(),
     ...(devTestBooksEnabled ? [devTestBooksPlugin()] : []),
     VitePWA({
       strategies: 'injectManifest',
@@ -249,6 +271,7 @@ export default defineConfig(({ mode }) => {
         globIgnores: ['stats.html'],
       },
     }),
+    validateModulePaths(),
   ];
 
   if (analyze) {
@@ -280,6 +303,7 @@ export default defineConfig(({ mode }) => {
     },
     // Web API floor: OPFS + CompressionStream require Chrome/Edge 108+, Firefox 113+, Safari 16.4+.
     build: {
+      chunkImportMap: true,
       target: ['es2020', 'chrome108', 'edge108', 'firefox113', 'safari16.4'],
       rolldownOptions: {
         output: {

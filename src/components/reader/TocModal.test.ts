@@ -59,17 +59,17 @@ const bookmark: BookmarkItem = {
 let host: HTMLDivElement;
 let originalLanguage: ReturnType<typeof getLanguagePreference>;
 
-beforeEach(() => {
+beforeEach(async () => {
   originalLanguage = getLanguagePreference();
-  setLanguagePreference('en');
+  await setLanguagePreference('en');
   host = document.createElement('div');
   document.body.append(host);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => render(null, host));
   host.remove();
-  setLanguagePreference(originalLanguage);
+  await setLanguagePreference(originalLanguage);
 });
 
 function mount() {

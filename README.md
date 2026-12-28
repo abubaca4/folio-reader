@@ -225,6 +225,12 @@ location /webdav/ {
 
 ## Deploying to GitHub Pages
 
+Deploy the contents of `dist/` together. The generated `index.html` includes
+Vite's import map for the hashed JavaScript and split CSS in `assets/`. Keep
+their relative paths and use JavaScript MIME types for both `.js` and `.mjs`
+files, plus `application/wasm` for `.wasm`. The build validates the emitted
+module paths, including worker imports and lazy styles.
+
 The production build injects the full offline manifest into [src/sw.ts](src/sw.ts).
 During an update the old shell stays available while four Workbox installers
 share the precache. Unchanged files are reused. All four must finish before

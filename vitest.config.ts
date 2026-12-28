@@ -31,6 +31,7 @@ export default defineConfig({
     execArgv: ['--no-experimental-webstorage'],
     environment: 'happy-dom',
     globals: true,
+    setupFiles: perfSource ? [] : ['src/i18n/setupTests.ts'],
     include: [
       'src/**/*.test.ts',
       'src/**/*.test.tsx',

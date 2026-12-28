@@ -1,21 +1,15 @@
-import { documentViewRu } from './documentView';
+import { ruExtras } from './ruExtras';
 import type { TranslationKey } from './en';
-import { bookOpenErrorRu } from './bookOpenErrorMessages';
-import { readerRefreshRu } from './readerRefresh';
-import { readingPreferencesRu } from './readingPreferences';
-import { updateProgressRu } from './updateProgress';
 
 export const ru: Record<TranslationKey, string> = {
   'app.name': 'Folio Reader',
   'app.tagline': 'Автономная читалка электронных книг',
-  ...updateProgressRu,
   'nav.library': 'Библиотека',
   'nav.reader': 'Чтение',
   'nav.settings': 'Настройки',
   'common.close': 'Закрыть',
   'common.cancel': 'Отмена',
   'encoding.title': 'Кодировка текста',
-  ...documentViewRu,
   'encoding.current': 'Текущая кодировка: {encoding}',
   'encoding.change': 'Изменить кодировку',
   'encoding.failed': 'Не удалось изменить кодировку. Проверьте, что файл есть в кэше.',
@@ -73,8 +67,6 @@ export const ru: Record<TranslationKey, string> = {
   'library.codepageWin1251': 'Windows-1251',
   'library.archiveMultiTitle': 'Выберите книгу из архива: {name}',
   'library.parsingProgress': 'Обработка {name} ({percent}%)...',
-  ...bookOpenErrorRu,
-  ...readerRefreshRu,
   'library.unreadableUpload':
     'Файл «{name}» загружен, но прочитать его как книгу не удалось. Загрузите исправленную копию. История чтения сохранена.',
   'library.openSelected': 'Открыть выбранную',
@@ -397,7 +389,6 @@ export const ru: Record<TranslationKey, string> = {
   'sync.conflictKeepLocal': 'Оставить локальную',
   'settings.readerSection': 'Чтение и зоны нажатия',
   'settings.charsPerPage': 'Размер условной страницы ({value} симв./стр.)',
-  ...readingPreferencesRu,
   'settings.showCloudAppKeys': 'Показывать поля ключей приложений (Dropbox / OneDrive)',
   'settings.enableTapZones': 'Включить 9-зонную сетку нажатий (мобильный постраничный режим)',
   'settings.enableSwipe': 'Перелистывание горизонтальным свайпом',
@@ -608,4 +599,5 @@ export const ru: Record<TranslationKey, string> = {
   'library.quickSourceDevice': 'С устройства',
   'library.cloudUpdatedBadge': 'Обновлён',
   'library.cloudBookRefreshed': 'Книга «{name}» обновлена из облака.',
+  ...ruExtras,
 };

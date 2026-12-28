@@ -1,20 +1,14 @@
-import { documentViewEn } from './documentView';
-import { bookOpenErrorEn } from './bookOpenErrorMessages';
-import { readerRefreshEn } from './readerRefresh';
-import { readingPreferencesEn } from './readingPreferences';
-import { updateProgressEn } from './updateProgress';
+import { enExtras } from './enExtras';
 
 export const en = {
   'app.name': 'Folio Reader',
   'app.tagline': 'Offline-first e-book reader',
-  ...updateProgressEn,
   'nav.library': 'Library',
   'nav.reader': 'Reader',
   'nav.settings': 'Settings',
   'common.close': 'Close',
   'common.cancel': 'Cancel',
   'encoding.title': 'Text encoding',
-  ...documentViewEn,
   'encoding.current': 'Current encoding: {encoding}',
   'encoding.change': 'Change encoding',
   'encoding.failed': 'Could not change the encoding. Check that the file is still cached.',
@@ -72,8 +66,6 @@ export const en = {
   'library.codepageWin1251': 'Windows-1251',
   'library.archiveMultiTitle': 'Select book from archive: {name}',
   'library.parsingProgress': 'Parsing {name} ({percent}%)...',
-  ...bookOpenErrorEn,
-  ...readerRefreshEn,
   'library.unreadableUpload':
     '“{name}” was uploaded, but could not be read as a book. Upload a corrected copy. Your reading history has not been removed.',
   'library.openSelected': 'Open selected',
@@ -393,7 +385,6 @@ export const en = {
   'sync.conflictKeepLocal': 'Keep local',
   'settings.readerSection': 'Reader & Tap Zones',
   'settings.charsPerPage': 'Virtual Page Size ({value} chars/page)',
-  ...readingPreferencesEn,
   'settings.showCloudAppKeys': 'Show cloud app key fields (Dropbox / OneDrive)',
   'settings.enableTapZones': 'Enable invisible 9-zone tap navigation (mobile paginated)',
   'settings.enableSwipe': 'Enable horizontal swipe page turns',
@@ -601,6 +592,7 @@ export const en = {
   'library.quickSourceDevice': 'Open from device',
   'library.cloudUpdatedBadge': 'Updated',
   'library.cloudBookRefreshed': 'Updated "{name}" from cloud.',
+  ...enExtras,
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -299,5 +299,10 @@ intact and the link still opens correctly.
   mobile headings, centered FB2 titles, language-aware hyphenation, desktop
   text width and graceful fallback when wake lock is unavailable.
 - [Localization](../src/i18n/index.ts) supports automatic language selection,
-  English fallback and Russian. Sync the language preference. Cycle directly
-  with two bundled locales and offer a menu if more are added.
+  English fallback and Russian. The app loads the dictionary for the chosen or
+  detected language at startup. The installed app caches both dictionaries so
+  readers can switch languages offline. The language preference syncs with
+  other devices and browser tabs. If a switch fails, the current language stays
+  visible. The app retries when connectivity returns and offers a reload if the
+  dictionary is still unavailable. The toolbar cycles through Auto, English
+  and Russian.

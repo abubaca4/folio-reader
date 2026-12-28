@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { h, render } from 'preact';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LibraryView } from '@/components/LibraryView';
-import { getLanguagePreference, setLanguagePreference, t } from '@/i18n';
+import { getLanguagePreference, setLanguagePreference } from '@/i18n';
 import { BookParseError } from '@/parsers/import/bookParseError';
 import { UnsupportedFormatError } from '@/parsers/import/unsupportedFormatError';
 import {
@@ -35,12 +35,12 @@ beforeEach(async () => {
   host = document.body.appendChild(document.createElement('div'));
 });
 
-afterEach(() => {
+afterEach(async () => {
   render(null, host);
   host.remove();
   vi.restoreAllMocks();
   resetConnectionStoreForTests();
-  setLanguagePreference(originalLanguage);
+  await setLanguagePreference(originalLanguage);
   window.location.hash = originalHash;
 });
 
@@ -85,7 +85,7 @@ it.each([
   ['en', 'Kindle Topaz (AZW1 / TPZ) is not yet supported.'],
   ['ru', 'Формат Kindle Topaz (AZW1 / TPZ) пока не поддерживается.'],
 ] as const)('shows direct and wrapped unsupported cloud formats in %s', async (locale, message) => {
-  setLanguagePreference(locale);
+  await setLanguagePreference(locale);
   const file = await showCloudListing();
   const error = new UnsupportedFormatError('Kindle Topaz (AZW1 / TPZ)');
   const load = vi
@@ -106,11 +106,12 @@ it.each([
 it.each([
   {
     error: new BookParseError(fileName, 'Malformed edition'),
-    message: t('library.unreadableBook', { name: fileName }, 'en'),
+    message:
+      'Could not read “Novel.azw1”. Check the file or try another copy. Your reading history has not been removed.',
   },
   {
     error: new CloudStorageError({ code: 'AUTH_EXPIRED', providerType: 'webdav' }),
-    message: t('cloudError.AUTH_EXPIRED', { provider: 'WebDAV' }, 'en'),
+    message: 'WebDAV session expired. Please reconnect in Cloud Connections.',
   },
   {
     error: new DownloadInterruptedError({
@@ -118,15 +119,11 @@ it.each([
       downloadedBytes: 64,
       totalSize: 128,
     }),
-    message: t(
-      'library.downloadInterrupted',
-      { percent: 50, downloaded: '64 B', total: '128 B' },
-      'en'
-    ),
+    message: 'Download interrupted at 50% (64 B / 128 B). Tap again when online to resume.',
   },
   { error: new DOMException('Cancelled', 'AbortError'), message: undefined },
 ])('preserves the cloud open fallback for $error', async ({ error, message }) => {
-  setLanguagePreference('en');
+  await setLanguagePreference('en');
   const file = await showCloudListing();
   const load = vi.spyOn(cloudLoader, 'openOrCacheCloudBook').mockRejectedValue(error);
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -2,14 +2,12 @@ import '@/components/parserPrompts';
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { registerSW } from 'virtual:pwa-register';
-import { syncDocumentLanguage } from './i18n';
+import { getPreferredLocale, initializeI18n, watchLanguageChanges } from './i18n';
 import { App } from './App';
 import { observeUpdate, type UpdateState } from './pwa/observeUpdate';
 import { createUpdateDialog } from './pwa/updateDialog';
 import './styles/tokens.css';
 import './styles/app.css';
-
-syncDocumentLanguage();
 
 function Root({ showUpdate }: { showUpdate: (state: UpdateState) => void }) {
   const [needRefresh, setNeedRefresh] = useState(false);
@@ -63,6 +61,34 @@ const silentOAuthFrame =
   });
 const container = document.getElementById('app');
 if (container && !silentOAuthFrame) {
+  void startApp(container);
+}
+
+async function startApp(container: HTMLElement) {
+  let disposed = false;
+  const stopWatching = watchLanguageChanges();
+  import.meta.hot?.dispose(() => {
+    disposed = true;
+    stopWatching();
+  });
+  const ready = await initializeI18n();
+  if (disposed) return;
+  if (!ready) {
+    stopWatching();
+    const locale = getPreferredLocale();
+    document.documentElement.lang = locale;
+    const russian = locale === 'ru';
+    render(
+      <p role="alert">
+        {russian ? 'Не удалось загрузить язык приложения.' : 'Could not load the app language.'}{' '}
+        <button onClick={() => window.location.reload()}>
+          {russian ? 'Перезагрузить' : 'Reload'}
+        </button>
+      </p>,
+      container
+    );
+    return;
+  }
   const updateDialog = createUpdateDialog(container);
   import.meta.hot?.dispose(updateDialog.dispose);
   render(<Root showUpdate={updateDialog.show} />, container);

@@ -39,8 +39,8 @@ function event(type: string) {
 describe('update dialog', () => {
   afterEach(() => setLanguagePreference('auto'));
 
-  it.each(['en', 'ru'] as const)('shows localized accessible progress in %s', (locale) => {
-    setLanguagePreference(locale);
+  it.each(['en', 'ru'] as const)('shows localized accessible progress in %s', async (locale) => {
+    await setLanguagePreference(locale);
     const { app, button, show, dispose } = setup();
     try {
       show('installing');

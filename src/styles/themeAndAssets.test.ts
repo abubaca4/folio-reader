@@ -30,7 +30,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     resetFolioDBForTests();
     resetSettingsMemoryFallbackForTests();
     await deleteTestDatabases();
-    setLanguagePreference('auto');
+    await setLanguagePreference('auto');
   });
 
   it('persists independent Light (Sepia) and Dark (AMOLED) profiles separately', () => {

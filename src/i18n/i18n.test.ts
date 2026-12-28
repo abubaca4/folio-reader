@@ -2,17 +2,11 @@ import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { describe, expect, it } from 'vitest';
 import { en, type TranslationKey } from './en';
-import {
-  getEffectiveLocale,
-  setLanguagePreference,
-  syncDocumentLanguage,
-  t,
-  useI18n,
-} from './index';
+import { getLanguagePreference, setLanguagePreference, t, useI18n } from './index';
 import { ru } from './ru';
 
 describe('i18n', () => {
-  it('updates the language without invalidating effects that depend on the translator', () => {
+  it('updates the language without invalidating effects that depend on the translator', async () => {
     const host = document.createElement('div');
     const translators: ReturnType<typeof useI18n>['t'][] = [];
     function Label() {
@@ -21,15 +15,15 @@ describe('i18n', () => {
       return t('reader.chapterOf', { current: 2, total: 10 });
     }
     try {
-      setLanguagePreference('en');
+      await setLanguagePreference('en');
       act(() => render(h(Label, {}), host));
       expect(host.textContent).toBe('Chapter 2 of 10');
-      act(() => setLanguagePreference('ru'));
+      await act(() => setLanguagePreference('ru'));
       expect(host.textContent).toBe('Глава 2 из 10');
       expect(translators.at(-1)).toBe(translators[0]);
     } finally {
       render(null, host);
-      setLanguagePreference('auto');
+      await setLanguagePreference('auto');
     }
   });
 
@@ -42,22 +36,18 @@ describe('i18n', () => {
     }
   });
 
-  it('interpolates parameters, switches language cleanly, and syncs <html lang>', () => {
-    setLanguagePreference('en');
-    expect(getEffectiveLocale()).toBe('en');
+  it('interpolates parameters, switches language cleanly, and syncs <html lang>', async () => {
+    await setLanguagePreference('en');
+    expect(getLanguagePreference()).toBe('en');
     expect(document.documentElement.lang).toBe('en');
     expect(t('reader.chapterOf', { current: 2, total: 10 })).toBe('Chapter 2 of 10');
 
-    setLanguagePreference('ru');
-    expect(getEffectiveLocale()).toBe('ru');
+    await setLanguagePreference('ru');
+    expect(getLanguagePreference()).toBe('ru');
     expect(document.documentElement.lang).toBe('ru');
     expect(t('reader.chapterOf', { current: 2, total: 10 })).toBe('Глава 2 из 10');
 
-    document.documentElement.lang = 'xx';
-    expect(syncDocumentLanguage('ru')).toBe('ru');
-    expect(document.documentElement.lang).toBe('ru');
-
-    setLanguagePreference('auto');
-    expect(document.documentElement.lang).toBe(getEffectiveLocale());
+    await setLanguagePreference('auto');
+    expect(getLanguagePreference()).toBe('auto');
   });
 });

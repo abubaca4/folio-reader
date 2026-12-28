@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
-import { en, type TranslationKey } from './en';
-import { ru } from './ru';
+import { useLayoutEffect, useState } from 'preact/hooks';
+import type { TranslationKey } from './en';
 
 export type Locale = 'en' | 'ru';
 export type LanguagePreference = 'auto' | Locale;
@@ -30,12 +29,27 @@ export function getNextCycledLanguage(
   return order[(idx + 1) % order.length] ?? 'auto';
 }
 
-const DICTIONARIES: Record<Locale, Record<TranslationKey, string>> = {
-  en,
-  ru,
+type Dictionary = Record<TranslationKey, string>;
+
+const dictionaryLoaders: Record<Locale, () => Promise<Dictionary>> = {
+  en: () => import('./en').then((module) => module.en),
+  ru: () => import('./ru').then((module) => module.ru),
 };
 
+const dictionaries: Partial<Record<Locale, Dictionary>> = {};
+const pendingLoads: Partial<Record<Locale, Promise<Dictionary | undefined>>> = {};
 const LANG_STORAGE_KEY = 'folio-reader-lang-v1';
+
+function loadDictionary(locale: Locale): Promise<Dictionary | undefined> {
+  return (pendingLoads[locale] ??= dictionaryLoaders[locale]()
+    .then(
+      (dictionary) => (dictionaries[locale] = dictionary),
+      () => undefined
+    )
+    .finally(() => {
+      delete pendingLoads[locale];
+    }));
+}
 
 function readPersistedLanguage(): LanguagePreference {
   try {
@@ -62,58 +76,122 @@ function persistLanguage(pref: LanguagePreference): void {
 }
 
 let currentPreference: LanguagePreference = readPersistedLanguage();
+let activeLocale: Locale | undefined;
+let languageLoadFailed = false;
+let latestRequest = 0;
+let startup: Promise<boolean> | undefined;
+let finishStartup: ((ready: boolean) => void) | undefined;
 const listeners = new Set<() => void>();
 
-export function detectBrowserLocale(): Locale {
+function detectBrowserLocale(): Locale {
   if (typeof navigator === 'undefined') {
     return 'en';
   }
   const langs = navigator.languages?.length ? navigator.languages : [navigator.language];
   for (const lang of langs) {
-    if (lang?.toLowerCase().startsWith('ru')) {
-      return 'ru';
-    }
+    const primary = lang?.toLowerCase().split('-')[0];
+    if (primary === 'en' || primary === 'ru') return primary;
   }
   return 'en';
 }
 
-export function getEffectiveLocale(pref: LanguagePreference = currentPreference): Locale {
-  if (pref === 'auto') {
-    return detectBrowserLocale();
-  }
-  return pref;
+export function getPreferredLocale(): Locale {
+  return currentPreference === 'auto' ? detectBrowserLocale() : currentPreference;
 }
 
 export function getLanguagePreference(): LanguagePreference {
   return currentPreference;
 }
 
-export function syncDocumentLanguage(pref: LanguagePreference = currentPreference): Locale {
-  const resolved = getEffectiveLocale(pref);
-  if (typeof document !== 'undefined' && document.documentElement) {
-    document.documentElement.lang = resolved;
-  }
-  return resolved;
-}
-
-syncDocumentLanguage(currentPreference);
-
-export function setLanguagePreference(pref: LanguagePreference): void {
-  currentPreference = pref;
-  persistLanguage(pref);
-  syncDocumentLanguage(pref);
+function notifyLanguageChange(): void {
   for (const listener of listeners) {
     listener();
   }
 }
 
-export function t(
-  key: TranslationKey,
-  params?: Record<string, string | number>,
-  localeOverride?: Locale
-): string {
-  const locale = localeOverride ?? getEffectiveLocale();
-  const template = DICTIONARIES[locale][key] ?? DICTIONARIES.en[key] ?? key;
+function activateLocale(locale: Locale, fallback = false): void {
+  activeLocale = locale;
+  languageLoadFailed = fallback;
+  if (typeof document !== 'undefined') document.documentElement.lang = locale;
+  notifyLanguageChange();
+}
+
+async function loadAndActivate(locale: Locale, request: number, preferenceChanged: boolean) {
+  if (dictionaries[locale]) {
+    if (activeLocale !== locale || preferenceChanged || languageLoadFailed) activateLocale(locale);
+    return;
+  }
+
+  if (preferenceChanged) notifyLanguageChange();
+  const dictionary = await loadDictionary(locale);
+  if (request !== latestRequest) return;
+  if (dictionary) {
+    activateLocale(locale);
+  } else if (!activeLocale && locale !== 'en') {
+    const fallback = dictionaries.en ?? (await loadDictionary('en'));
+    if (fallback && request === latestRequest) activateLocale('en', true);
+  } else if (activeLocale && !languageLoadFailed) {
+    languageLoadFailed = true;
+    notifyLanguageChange();
+  }
+}
+
+function applyPreference(pref: LanguagePreference, persist = false): Promise<void> {
+  const preferenceChanged = pref !== currentPreference;
+  currentPreference = pref;
+  if (preferenceChanged) languageLoadFailed = false;
+  if (persist) persistLanguage(pref);
+  const request = ++latestRequest;
+  return loadAndActivate(getPreferredLocale(), request, preferenceChanged).finally(() => {
+    if (request === latestRequest) {
+      finishStartup?.(activeLocale !== undefined);
+      finishStartup = undefined;
+    }
+  });
+}
+
+export function initializeI18n(): Promise<boolean> {
+  return (startup ??= new Promise((resolve) => {
+    finishStartup = resolve;
+    void applyPreference(currentPreference);
+  }));
+}
+
+export function setLanguagePreference(pref: LanguagePreference): Promise<void> {
+  return applyPreference(pref, true);
+}
+
+export function watchLanguageChanges(): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== LANG_STORAGE_KEY && event.key !== null) return;
+    try {
+      if (event.storageArea && event.storageArea !== window.localStorage) return;
+    } catch {
+      return;
+    }
+    void applyPreference(readPersistedLanguage());
+  };
+  const onBrowserLanguage = () => {
+    if (currentPreference === 'auto') void applyPreference('auto');
+  };
+  const onOnline = () => {
+    if (activeLocale !== getPreferredLocale()) {
+      void applyPreference(currentPreference);
+    }
+  };
+
+  window.addEventListener('storage', onStorage);
+  window.addEventListener('languagechange', onBrowserLanguage);
+  window.addEventListener('online', onOnline);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener('languagechange', onBrowserLanguage);
+    window.removeEventListener('online', onOnline);
+  };
+}
+
+export function t(key: TranslationKey, params?: Record<string, string | number>): string {
+  const template = dictionaries[activeLocale ?? 'en']?.[key] ?? dictionaries.en?.[key] ?? key;
   if (!params) {
     return template;
   }
@@ -126,12 +204,13 @@ export function t(
 export function useI18n(): {
   locale: Locale;
   preference: LanguagePreference;
-  setPreference: (pref: LanguagePreference) => void;
+  languageLoadFailed: boolean;
+  setPreference: typeof setLanguagePreference;
   t: (key: TranslationKey, params?: Record<string, string | number>) => string;
 } {
   const [, setTick] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onChange = () => setTick((n) => n + 1);
     listeners.add(onChange);
     return () => {
@@ -140,8 +219,9 @@ export function useI18n(): {
   }, []);
 
   return {
-    locale: getEffectiveLocale(),
+    locale: activeLocale ?? 'en',
     preference: currentPreference,
+    languageLoadFailed,
     setPreference: setLanguagePreference,
     t,
   };
