@@ -9,6 +9,7 @@ const installed = {
   epub: 5,
   docx: 7,
   txt: 5,
+  md: 5,
   doc: 6,
   rtf: 5,
   pdf: 5,
@@ -17,7 +18,7 @@ const installed = {
 const formats = Object.keys(installed) as BookFormat[];
 const shared: Record<string, string[]> = {
   base: formats,
-  html: ['fb2', 'epub', 'docx', 'txt', 'doc', 'rtf'],
+  html: ['fb2', 'epub', 'docx', 'txt', 'md', 'doc', 'rtf'],
   xml: ['fb2', 'epub', 'docx'],
   xmlProlog: ['fb2', 'docx'],
   language: ['fb2', 'epub'],

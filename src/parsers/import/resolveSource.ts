@@ -5,7 +5,7 @@ import { UnsupportedFormatError } from './unsupportedFormatError';
 async function checkSignature(req: IngestRequest, blob: Blob, fileName: string) {
   const { detectUnsupportedFormat } = await import('../signatures');
   const format = await detectUnsupportedFormat(blob, fileName, {
-    allowTextDocuments: !/\.txt$/i.test(fileName),
+    allowTextDocuments: !/\.(?:txt|md|markdown)$/i.test(fileName),
   });
   req.signal?.throwIfAborted();
   if (format) throw new UnsupportedFormatError(format);

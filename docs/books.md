@@ -35,7 +35,7 @@ Probe a source before beginning local replacement or parsing. For a ZIP
 collection, preserve the member picker and honor an explicitly selected
 member. If an automatic ZIP open or cached member refresh fails to find a
 supported member, try the outer signature before returning the archive error.
-TXT inputs may contain markup, text-document headers or printable magic
+TXT and Markdown inputs may contain markup, text-document headers or printable magic
 prefixes as plain text. Confirm binary bytes before treating a printable
 prefix as a binary signature in TXT.
 
@@ -236,6 +236,22 @@ code pages and filters common sidecar files.
   possible, with a hard limit of 40,960 UTF-16 units per segment. Keep surrogate
   pairs intact. Persist lengths and stable segment IDs for navigation.
   ZIP members still go through the shared archive extractor first.
+- [Markdown](../src/parsers/markdown/markdownParser.ts) accepts standalone UTF-8
+  `.md` and `.markdown` files up to 2 MiB. The generic parser worker loads
+  GitHub Flavored Markdown support on demand. Heading levels build a nested
+  outline, and same-file fragment links use stable slugs with numbered suffixes
+  for duplicate headings. The outline includes up to 4,096 headings. Input
+  blocks larger than 48 Ki UTF-16 units are retained as bounded literal text,
+  and tables with more than 4,096 estimated cells fall back to ordinary text.
+  Raw HTML is displayed as text, external links are limited to HTTP, HTTPS
+  and email links, and image links display their alternative text.
+- The [Mermaid renderer](../src/parsers/markdown/mermaidSvg.ts) loads only for
+  eligible code fences and runs in a dedicated worker with a five-second
+  deadline per diagram. It attempts up to 32 diagrams per file, each at most
+  4,096 UTF-16 units and 64 statements or lines. Supported types include flowcharts,
+  sequence, class, state and entity relationship diagrams, and XY charts.
+  The parser stages validated, self-contained SVGs as cached image assets.
+  Unsupported, oversized or failed diagrams retain their source as code.
 - [Detection](../src/parsers/txt/textEncoding.ts) samples up to 64 KiB in the worker.
   A BOM, UTF-16 zero-byte pattern or valid UTF-8 can identify the encoding.
   [Legacy encoding scoring](../src/parsers/txt/legacyEncodingScoring.ts) ranks

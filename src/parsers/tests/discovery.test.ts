@@ -30,6 +30,9 @@ vi.mock('../fixedPage/pdfParser', () => {
 vi.mock('../fixedPage/djvuParser', () => {
   throw new Error('Unexpected DjVu load');
 });
+vi.mock('../markdown/markdownParser', () => {
+  throw new Error('Unexpected Markdown load');
+});
 
 const { onTxtLoad } = vi.hoisted(() => ({ onTxtLoad: vi.fn() }));
 vi.mock('../txt/txtParser', async (importOriginal) => {
@@ -39,7 +42,7 @@ vi.mock('../txt/txtParser', async (importOriginal) => {
 
 it('discovers formats before loading a handler', async () => {
   await import('../index');
-  for (const format of ['fb2', 'epub', 'doc', 'docx', 'rtf', 'txt', 'pdf', 'djvu'] as const) {
+  for (const format of ['fb2', 'epub', 'doc', 'docx', 'rtf', 'txt', 'md', 'pdf', 'djvu'] as const) {
     expect(inferBookFormatFromFileName('Book.' + format)).toBe(format);
     expect(parserRegistry.getByFormat(format)).toBeUndefined();
   }
@@ -50,6 +53,11 @@ it('separates picker, archive and provider suffixes', () => {
   expect(parserRegistry.listSupportedExtensions().join(',')).toBe(bookAccept);
   expect(inferBookFormatFromFileName('NOVEL.FB2.ZIP')).toBe('fb2');
   expect(inferBookFormatFromFileName('x.DJV')).toBe('djvu');
+  expect(inferBookFormatFromFileName('guide.MARKDOWN')).toBe('md');
+  for (const suffix of ['.MD', '.MARKDOWN']) {
+    expect(isSupportedCloudBookFileName('guide' + suffix)).toBe(true);
+    expect(isBrowsableCloudBookFileName('guide' + suffix)).toBe(true);
+  }
   for (const suffix of ['.7z', '.rar']) {
     expect(isSupportedCloudBookFileName('a' + suffix)).toBe(true);
     expect(bookAccept).not.toContain(suffix);

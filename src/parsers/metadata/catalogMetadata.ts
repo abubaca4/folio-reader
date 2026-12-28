@@ -15,7 +15,18 @@ export interface HeaderInfo {
 
 export function stripStem(fileName: string): string {
   return (
-    fileName.replace(/\.(fb2\.zip|fb2|epub|txt|docx?|rtf|pdf|djvu?|zip|7z|rar)$/i, '').trim() ||
     fileName
+      .replace(/\.(fb2\.zip|fb2|epub|txt|md|markdown|docx?|rtf|pdf|djvu?|zip|7z|rar)$/i, '')
+      .trim() || fileName
   );
+}
+
+export function fallbackCatalogMetadata(fileName: string): ExtractedCloudBookMetadata {
+  const name = fileName.trim().toLowerCase();
+  const suffix = name.endsWith('.fb2.zip') ? 'fb2.zip' : name.split('.').pop();
+  return {
+    format: suffix === 'markdown' ? 'md' : suffix || 'book',
+    title: stripStem(fileName),
+    authors: [],
+  };
 }

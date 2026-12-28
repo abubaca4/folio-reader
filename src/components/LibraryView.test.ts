@@ -3886,7 +3886,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       '[data-testid="cloud-upload-file-input"]'
     ) as HTMLInputElement;
     expect(uploadInput.accept).toBe(
-      '.fb2,.epub,.txt,.docx,.doc,.rtf,.pdf,.djvu,.djv,.zip,.fb2.zip'
+      '.fb2,.epub,.txt,.md,.markdown,.docx,.doc,.rtf,.pdf,.djvu,.djv,.zip,.fb2.zip'
     );
     const uploadFile = new File([new Uint8Array([1, 2, 3])], 'Uploaded.fb2', { type: 'text/xml' });
     Object.defineProperty(uploadInput, 'files', { value: [uploadFile], configurable: true });

@@ -30,6 +30,12 @@ import {
 } from '@/reader/chapterMetrics';
 import { computeNextHeaderOffset, setDocumentScrollY } from '@/reader/scrollChrome';
 import type { DocumentLayout } from '@/reader/session/documentLayout';
+import {
+  getReadingMode,
+  hasNoSections,
+  interceptChapterFragment,
+  isReaderKeyTarget,
+} from '@/reader/session/readerFormat';
 import { saveReaderState } from '@/reader/session/saveReaderState';
 import {
   getAnchorSignature,
@@ -83,6 +89,7 @@ import { TocModal } from './TocModal';
 import { chooseDocumentLayoutForOpen } from './documentLayout/chooseDocumentLayout';
 import { useDesktopExitGutter } from './chrome/useDesktopExitGutter';
 import { FontSizeControls, ReadingModeControls } from './chrome/ReadingControls';
+import './continuous/MarkdownProse.css';
 
 const PdfView = lazyView(() => import('./PdfView').then((module) => module.PdfView));
 
@@ -194,9 +201,8 @@ export function ReaderView({
   const [documentLayout, setDocumentLayout] = useState<DocumentLayout>('book');
   const sheet = settings.askDocumentLayout && documentLayout === 'sheet';
   const reflowControls = !fixedPages && !sheet;
-  const readingMode = sheet ? 'paginated' : settings.readingMode;
-  const noSections =
-    isPlainText || (!!book && !book.toc.length && ['doc', 'docx', 'rtf'].includes(book.format));
+  const readingMode = getReadingMode(book, sheet, settings.readingMode);
+  const noSections = hasNoSections(book);
   const hasToc = hasChapterToc(book, fixedPages, noSections);
   const [showSearch, setShowSearch] = useState(false);
   const [showJump, setShowJump] = useState(false);
@@ -1064,12 +1070,6 @@ export function ReaderView({
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      const inTextInput =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
 
       if (
         !isFixedPageFormat(book.format) &&
@@ -1092,7 +1092,7 @@ export function ReaderView({
         }
       }
 
-      if (anyModalOpen || inTextInput) return;
+      if (anyModalOpen || isReaderKeyTarget(e)) return;
       if (
         !reflowControls &&
         (e.ctrlKey || e.metaKey || (e.key === ' ' && target?.tagName === 'BUTTON'))
@@ -1268,15 +1268,8 @@ export function ReaderView({
         class="reader-article-frame"
         data-format={book?.format}
         onClickCapture={(event) => {
-          if (book?.format !== 'docx' || !(event.target instanceof Element)) return;
-          const link = event.target.closest<HTMLAnchorElement>('a[data-docx-chapter]');
-          if (!link) return;
-          event.preventDefault();
-          event.stopPropagation();
-          const index = Number(link.dataset.docxChapter);
-          if (Number.isInteger(index) && index >= 0 && index < book.chapterCount) {
-            navigateToTarget(index, { kind: 'fragment', anchorId: link.hash.slice(1) });
-          }
+          const target = interceptChapterFragment(book, event);
+          if (target) navigateToTarget(target.index, { kind: 'fragment', anchorId: target.id });
         }}
       >
         {book && (!isFullscreen || settings.showHeaderInFullscreen) && (
@@ -1639,7 +1632,7 @@ export function ReaderView({
               <hr class="drawer-divider" />
 
               <ReadingModeControls
-                enabled={reflowControls}
+                enabled={reflowControls && book.format !== 'md'}
                 isPlainText={isPlainText}
                 readingMode={readingMode}
                 animation={settings.pageTurnAnimation}

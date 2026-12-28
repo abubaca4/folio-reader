@@ -1,6 +1,11 @@
 # Folio Reader
 
-Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2**, **EPUB**, **TXT**, **DOCX**, **DOC**, **RTF**, **PDF** and **DjVu**, built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
+Serverless, offline-first Progressive Web App (PWA) e-book reader for **FB2**, **EPUB**, **TXT**, **Markdown**, **DOCX**, **DOC**, **RTF**, **PDF** and **DjVu**, built with **Vite + TypeScript + Preact + Workbox** for desktop and mobile browsers (Chromium-based browsers and Firefox).
+
+Open standalone Markdown (`.md` and `.markdown`) with GitHub-style formatting,
+including tables, task lists, code blocks and Mermaid diagrams. Follow heading
+links or use the nested contents menu. Markdown opens in continuous scroll.
+Wide tables and code blocks scroll horizontally within the page.
 
 Open Word, RTF, PDF and DjVu documents directly. ZIP and FB2.ZIP archives support
 FB2, EPUB and TXT members. Word and RTF text adapts to the reader's font and

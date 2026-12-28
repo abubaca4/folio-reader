@@ -41,7 +41,7 @@ export const en = {
   'library.title': 'Library',
   'library.dropzoneTitle': 'Open local books',
   'library.dropzoneSubtitle':
-    'Drop FB2, EPUB, TXT, DOCX, DOC, RTF, PDF, DjVu or ZIP files here, or choose files on your device',
+    'Drop FB2, EPUB, TXT, Markdown, DOCX, DOC, RTF, PDF, DjVu or ZIP files here, or choose files on your device',
   'library.chooseFiles': 'Choose Files',
   'library.devTestBooks': 'Dev Test Books (test-books/)',
   'library.devLoadBook': 'Import & Parse',

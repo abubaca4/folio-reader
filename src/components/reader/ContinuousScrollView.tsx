@@ -156,7 +156,7 @@ function MountedChapterSection({
       data-continuous-chapter={chapter.chapterIndex}
     >
       <div
-        class="reader-prose"
+        class={book.format === 'md' ? 'reader-prose markdown-body' : 'reader-prose'}
         data-testid={
           chapter.chapterIndex !== undefined
             ? `continuous-prose-${chapter.chapterIndex}`

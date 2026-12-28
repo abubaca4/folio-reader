@@ -1,5 +1,10 @@
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
-import { type HeaderInfo, stripStem, type ExtractedCloudBookMetadata } from './catalogMetadata';
+import {
+  fallbackCatalogMetadata,
+  type HeaderInfo,
+  stripStem,
+  type ExtractedCloudBookMetadata,
+} from './catalogMetadata';
 import { runWorkerCatalogHeader } from './workerQueries';
 
 /** A stream-only FB2 (or a server ignoring Range) needs only its first few pages. */
@@ -56,9 +61,8 @@ export async function extractCloudBookHeaderMetadata(
         : null;
   if (!kind)
     return {
-      format: stripStem(entry.name) !== entry.name ? name.split('.').pop() || 'file' : 'file',
-      title: stripStem(entry.name),
-      authors: [],
+      ...fallbackCatalogMetadata(entry.name),
+      ...(stripStem(entry.name) === entry.name && { format: 'file' }),
     };
   const info: HeaderInfo = { kind, fileName: entry.name, size: entry.size };
   return readHeader(provider, entry.relativePath, info, signal);

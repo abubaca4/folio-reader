@@ -11,6 +11,7 @@ export const formats = {
   fb2: { extensions: ['.fb2'], archiveMember: true, dedicatedWorker: false },
   epub: { extensions: ['.epub'], archiveMember: true, dedicatedWorker: false },
   txt: { extensions: ['.txt'], archiveMember: true, dedicatedWorker: false },
+  md: { extensions: ['.md', '.markdown'], archiveMember: false, dedicatedWorker: false },
   docx: { extensions: ['.docx'], archiveMember: false, dedicatedWorker: false },
   doc: { extensions: ['.doc'], archiveMember: false, dedicatedWorker: false },
   rtf: { extensions: ['.rtf'], archiveMember: false, dedicatedWorker: false },

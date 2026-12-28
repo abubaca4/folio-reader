@@ -1,3 +1,4 @@
+import { fallbackCatalogMetadata } from '@/parsers/metadata/catalogMetadata';
 import { getPlatform } from '@/platform';
 import {
   computeCatalogSourceKey,
@@ -601,17 +602,12 @@ export async function runIncrementalMetadataCatalogScan(params: {
         cancelled = true;
         break;
       }
-      // Graceful per-file fallback so one corrupt/locked book never aborts the whole catalog scan
       scanned.push({
         path: normalizeRelativePosixPath(file.relativePath),
         size: file.size,
         lastModified: file.mtime,
         ...(file.eTag ? { etagOrRev: file.eTag } : {}),
-        format: file.name.toLowerCase().endsWith('.fb2.zip')
-          ? 'fb2.zip'
-          : file.name.split('.').pop()?.toLowerCase() || 'book',
-        title: file.name.replace(/\.(fb2\.zip|fb2|epub|txt|docx?|rtf|pdf|djvu?|zip|7z|rar)$/i, ''),
-        authors: [],
+        ...fallbackCatalogMetadata(file.name),
         indexedAt: now(),
       });
     }

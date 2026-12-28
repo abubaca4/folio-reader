@@ -72,6 +72,12 @@
     "format": true
   },
   {
+    "id": "md",
+    "counter": 0,
+    "uses": ["html"],
+    "format": true
+  },
+  {
     "id": "doc",
     "counter": 1,
     "uses": ["legacyWord"],

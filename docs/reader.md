@@ -88,6 +88,11 @@ typography changes and mode switches.
 - [Continuous scroll](../src/components/reader/ContinuousScrollView.tsx) mounts
   the active chapter and its immediate neighbors. Estimate spacer heights for
   the rest and preserve the visible position as measured heights change.
+  Markdown always uses this mode and preserves the reading mode preference for
+  other books. The contents menu shows nested Markdown headings, and heading
+  links can jump across sections. Wide tables and code blocks scroll inside
+  the text column. With one of these regions focused, use Left and Right to
+  scroll it horizontally.
 
 Use manual history scroll restoration only for reader entries, including
 overlays. Other routes use native restoration. Both scroll modes align on
