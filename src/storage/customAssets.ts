@@ -22,7 +22,7 @@ export function notifyCustomAssetsChanged(): void {
   }
 }
 
-export function sanitizeFontFamilyName(fileName: string): string {
+function sanitizeFontFamilyName(fileName: string): string {
   const stem = fileName.replace(/\.(font\.zip|ttf|otf|woff2?)$/i, '').trim();
   const cleaned = stem
     .replace(/[^a-zA-Z0-9\u0400-\u04FF _-]/g, ' ')
@@ -74,7 +74,7 @@ export function sanitizeSfntMaxZones(data: ArrayBuffer | Uint8Array): ArrayBuffe
   return unchanged();
 }
 
-export function sanitizeAssetIdSegment(fileName: string): string {
+function sanitizeAssetIdSegment(fileName: string): string {
   const cleaned = fileName
     .trim()
     // oxlint-disable-next-line no-control-regex -- Strip unsafe filename controls.

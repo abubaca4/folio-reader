@@ -590,7 +590,10 @@ export function SettingsView() {
     setEditingProfile(targetProfile);
   };
 
-  const handleImportFont = async (files: FileList | null) => {
+  const handleImportAssets = async (
+    files: FileList | null,
+    importAsset: (file: File) => Promise<CustomAssetRecord>
+  ) => {
     if (!files?.length) return;
     setAssetError(null);
     setAssetSyncNotice(null);
@@ -598,38 +601,7 @@ export function SettingsView() {
       const oversizedNames: string[] = [];
       let uploadedCount = 0;
       for (const file of Array.from(files)) {
-        const rec = await importCustomFontFile(file);
-        if ((rec.size ?? file.size) > CUSTOM_ASSET_SYNC_MAX_BYTES) {
-          oversizedNames.push(file.name);
-        } else {
-          uploadedCount += 1;
-        }
-      }
-      if (oversizedNames.length > 0) {
-        setAssetSyncNotice(
-          t('settings.assetTooLargeNotSynced', { name: oversizedNames.join(', ') })
-        );
-      }
-      if (uploadedCount > 0) {
-        await getCloudSyncEngine()?.markAssetsDirty();
-      }
-      await refreshCustomAssets();
-    } catch (err) {
-      setAssetError(
-        t('settings.assetError', { message: err instanceof Error ? err.message : String(err) })
-      );
-    }
-  };
-
-  const handleImportBg = async (files: FileList | null) => {
-    if (!files?.length) return;
-    setAssetError(null);
-    setAssetSyncNotice(null);
-    try {
-      const oversizedNames: string[] = [];
-      let uploadedCount = 0;
-      for (const file of Array.from(files)) {
-        const rec = await importCustomBackgroundFile(file);
+        const rec = await importAsset(file);
         if ((rec.size ?? file.size) > CUSTOM_ASSET_SYNC_MAX_BYTES) {
           oversizedNames.push(file.name);
         } else {
@@ -1642,7 +1614,10 @@ export function SettingsView() {
                 accept=".ttf,.otf,.woff2,.woff,.zip"
                 style={{ display: 'none' }}
                 onChange={(e) => {
-                  void handleImportFont((e.target as HTMLInputElement).files);
+                  void handleImportAssets(
+                    (e.target as HTMLInputElement).files,
+                    importCustomFontFile
+                  );
                   (e.target as HTMLInputElement).value = '';
                 }}
               />
@@ -1661,7 +1636,10 @@ export function SettingsView() {
                 accept=".jpg,.jpeg,.png,.webp"
                 style={{ display: 'none' }}
                 onChange={(e) => {
-                  void handleImportBg((e.target as HTMLInputElement).files);
+                  void handleImportAssets(
+                    (e.target as HTMLInputElement).files,
+                    importCustomBackgroundFile
+                  );
                   (e.target as HTMLInputElement).value = '';
                 }}
               />

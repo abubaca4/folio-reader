@@ -44,6 +44,43 @@ interface PendingSwitchDialogState {
   mode: 'empty-remote' | 'populated-remote';
 }
 
+const syncSwitchOptions = {
+  'empty-remote': [
+    {
+      strategy: 'upload-local',
+      testId: 'sync-switch-upload-local-btn',
+      label: 'library.switchSyncUploadLocalBtn',
+      hint: 'library.switchSyncUploadLocalHint',
+    },
+    {
+      strategy: 'start-empty',
+      testId: 'sync-switch-start-empty-btn',
+      label: 'library.switchSyncStartEmptyBtn',
+      hint: 'library.switchSyncStartEmptyHint',
+    },
+  ],
+  'populated-remote': [
+    {
+      strategy: 'merge',
+      testId: 'sync-switch-merge-btn',
+      label: 'library.switchSyncMergeBtn',
+      hint: 'library.switchSyncMergeHint',
+    },
+    {
+      strategy: 'use-local',
+      testId: 'sync-switch-use-local-btn',
+      label: 'library.switchSyncUseLocalBtn',
+      hint: 'library.switchSyncUseLocalHint',
+    },
+    {
+      strategy: 'use-cloud',
+      testId: 'sync-switch-use-cloud-btn',
+      label: 'library.switchSyncUseCloudBtn',
+      hint: 'library.switchSyncUseCloudHint',
+    },
+  ],
+} as const;
+
 function getWebDavHostLabel(baseUrl: string): string {
   try {
     return new URL(baseUrl).host;
@@ -1534,120 +1571,38 @@ export function CloudConnectionsModal({ open, onClose, onNotify }: CloudConnecti
                 }
               )}
             </p>
-            {pendingSwitch.mode === 'empty-remote' ? (
-              <div class="sync-switch-actions">
-                <div>
+            <div class="sync-switch-actions">
+              {syncSwitchOptions[pendingSwitch.mode].map((option, index) => (
+                <div key={option.strategy}>
                   <button
                     type="button"
-                    class="primary-btn"
+                    class={index === 0 ? 'primary-btn' : 'nav-btn'}
                     style={{ width: '100%', textAlign: 'left' }}
-                    data-testid="sync-switch-upload-local-btn"
+                    data-testid={option.testId}
                     disabled={syncActionBusy}
-                    onClick={() => void handleConfirmPendingSwitch('upload-local')}
+                    onClick={() => void handleConfirmPendingSwitch(option.strategy)}
                   >
-                    {t('library.switchSyncUploadLocalBtn')}
+                    {t(option.label)}
                   </button>
                   <p class="sync-switch-option-hint">
-                    {t('library.switchSyncUploadLocalHint', {
+                    {t(option.hint, {
                       target: pendingTargetConn?.displayName ?? pendingSwitch.targetId,
                     })}
                   </p>
                 </div>
-                <div>
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    style={{ width: '100%', textAlign: 'left' }}
-                    data-testid="sync-switch-start-empty-btn"
-                    disabled={syncActionBusy}
-                    onClick={() => void handleConfirmPendingSwitch('start-empty')}
-                  >
-                    {t('library.switchSyncStartEmptyBtn')}
-                  </button>
-                  <p class="sync-switch-option-hint">
-                    {t('library.switchSyncStartEmptyHint', {
-                      target: pendingTargetConn?.displayName ?? pendingSwitch.targetId,
-                    })}
-                  </p>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    data-testid="sync-switch-cancel-btn"
-                    disabled={syncActionBusy}
-                    onClick={cancelPendingSwitch}
-                  >
-                    {t('common.cancel')}
-                  </button>
-                </div>
+              ))}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
+                <button
+                  type="button"
+                  class="nav-btn"
+                  data-testid="sync-switch-cancel-btn"
+                  disabled={syncActionBusy}
+                  onClick={cancelPendingSwitch}
+                >
+                  {t('common.cancel')}
+                </button>
               </div>
-            ) : (
-              <div class="sync-switch-actions">
-                <div>
-                  <button
-                    type="button"
-                    class="primary-btn"
-                    style={{ width: '100%', textAlign: 'left' }}
-                    data-testid="sync-switch-merge-btn"
-                    disabled={syncActionBusy}
-                    onClick={() => void handleConfirmPendingSwitch('merge')}
-                  >
-                    {t('library.switchSyncMergeBtn')}
-                  </button>
-                  <p class="sync-switch-option-hint">
-                    {t('library.switchSyncMergeHint', {
-                      target: pendingTargetConn?.displayName ?? pendingSwitch.targetId,
-                    })}
-                  </p>
-                </div>
-                <div>
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    style={{ width: '100%', textAlign: 'left' }}
-                    data-testid="sync-switch-use-local-btn"
-                    disabled={syncActionBusy}
-                    onClick={() => void handleConfirmPendingSwitch('use-local')}
-                  >
-                    {t('library.switchSyncUseLocalBtn')}
-                  </button>
-                  <p class="sync-switch-option-hint">
-                    {t('library.switchSyncUseLocalHint', {
-                      target: pendingTargetConn?.displayName ?? pendingSwitch.targetId,
-                    })}
-                  </p>
-                </div>
-                <div>
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    style={{ width: '100%', textAlign: 'left' }}
-                    data-testid="sync-switch-use-cloud-btn"
-                    disabled={syncActionBusy}
-                    onClick={() => void handleConfirmPendingSwitch('use-cloud')}
-                  >
-                    {t('library.switchSyncUseCloudBtn')}
-                  </button>
-                  <p class="sync-switch-option-hint">
-                    {t('library.switchSyncUseCloudHint', {
-                      target: pendingTargetConn?.displayName ?? pendingSwitch.targetId,
-                    })}
-                  </p>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
-                  <button
-                    type="button"
-                    class="nav-btn"
-                    data-testid="sync-switch-cancel-btn"
-                    disabled={syncActionBusy}
-                    onClick={cancelPendingSwitch}
-                  >
-                    {t('common.cancel')}
-                  </button>
-                </div>
-              </div>
-            )}
+            </div>
           </div>
         </div>
       )}

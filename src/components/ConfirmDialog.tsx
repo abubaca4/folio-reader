@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from 'preact/hooks';
-import { useOverlayBackHandler } from '@/router/overlayHistory';
+import { useDismissibleOverlay } from '@/router/overlayHistory';
 
 export interface ConfirmDialogProps {
   title: string;
@@ -25,7 +25,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const messageId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
-  useOverlayBackHandler(true, onCancel);
+  useDismissibleOverlay(onCancel);
 
   useEffect(() => {
     const previous = document.activeElement;
@@ -34,18 +34,6 @@ export function ConfirmDialog({
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onCancel]);
 
   return (
     <div

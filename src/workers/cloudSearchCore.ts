@@ -5,13 +5,13 @@ export type CloudSortField = 'name' | 'mtime' | 'size';
 export type CloudSortDirection = 'asc' | 'desc';
 export type CloudSearchMode = 'filename' | 'metadata';
 
-export interface PreparedFileEntry {
+interface PreparedFileEntry {
   entry: CloudFileEntry;
   normPathLower: string;
   lowerName: string;
 }
 
-export interface PreparedCatalogEntry {
+interface PreparedCatalogEntry {
   entry: CloudFileEntry;
   catalog: MetadataCatalogEntry;
   normPathLower: string;
@@ -25,13 +25,13 @@ export interface CloudSearchDataset {
   catalogItems: PreparedCatalogEntry[];
 }
 
-export interface CloudSearchWorkerSetDatasetMessage {
+interface CloudSearchWorkerSetDatasetMessage {
   type: 'setDataset';
   fileEntries: CloudFileEntry[];
   catalogEntries: MetadataCatalogEntry[];
 }
 
-export interface CloudSearchWorkerSearchMessage {
+interface CloudSearchWorkerSearchMessage {
   type: 'search';
   requestId: number;
   query: string;
@@ -53,12 +53,12 @@ export interface CloudSearchWorkerOutboundMessage {
   entries: CloudFileEntry[];
 }
 
-export const WORKER_LATIN_FIRST_COLLATOR = new Intl.Collator('en', {
+const WORKER_LATIN_FIRST_COLLATOR = new Intl.Collator('en', {
   numeric: true,
   sensitivity: 'base',
 });
 
-export function normalizePosixLower(rawPath: string): string {
+function normalizePosixLower(rawPath: string): string {
   return rawPath
     .replace(/\\/g, '/')
     .replace(/^\/+|\/+$/g, '')
@@ -66,14 +66,14 @@ export function normalizePosixLower(rawPath: string): string {
     .toLowerCase();
 }
 
-export function normalizePosixDisplay(rawPath: string): string {
+function normalizePosixDisplay(rawPath: string): string {
   return rawPath
     .replace(/\\/g, '/')
     .replace(/^\/+|\/+$/g, '')
     .replace(/\/{2,}/g, '/');
 }
 
-export function isWithinPrefixLower(normPathLower: string, prefixLower: string): boolean {
+function isWithinPrefixLower(normPathLower: string, prefixLower: string): boolean {
   if (!prefixLower) return true;
   return normPathLower === prefixLower || normPathLower.startsWith(`${prefixLower}/`);
 }
@@ -87,7 +87,7 @@ function getAsciiLatinRank(text: string): number {
   return 2;
 }
 
-export function compareCloudEntriesNatural(
+function compareCloudEntriesNatural(
   a: CloudFileEntry,
   b: CloudFileEntry,
   field: CloudSortField,

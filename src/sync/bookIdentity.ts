@@ -62,7 +62,7 @@ export interface BookIdentityQuery {
   author?: string;
 }
 
-export type BookIdentityMatchTier = 'contentHash' | 'providerHash' | 'pathSuffix' | 'fileName';
+type BookIdentityMatchTier = 'contentHash' | 'providerHash' | 'pathSuffix' | 'fileName';
 
 export interface BookIdentityMatchResult {
   entry: ProgressIndexEntry;

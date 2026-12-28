@@ -1,8 +1,8 @@
 import { bookExtensions } from '@/parsers/core/formats';
 import { diagnosticSuffix } from '@/parsers/signatures/extensions';
-export type KnownBookProviderType = 'local' | 'dropbox' | 'webdav' | 'onedrive';
-export type KnownSyncProviderType = 'dropbox' | 'gdrive-appdata' | 'webdav' | 'onedrive';
-export type ProviderType = KnownBookProviderType | KnownSyncProviderType | (string & {});
+type KnownBookProviderType = 'local' | 'dropbox' | 'webdav' | 'onedrive';
+type KnownSyncProviderType = 'dropbox' | 'gdrive-appdata' | 'webdav' | 'onedrive';
+type ProviderType = KnownBookProviderType | KnownSyncProviderType | (string & {});
 
 export interface CloudFileEntry {
   id: string;
@@ -18,8 +18,6 @@ export interface CloudFileEntry {
   /** Optional provider-computed content hash (e.g. Dropbox 4 MiB block content_hash) */
   providerHash?: string;
 }
-
-export type CloudEntry = CloudFileEntry;
 
 const SUPPORTED_CLOUD_BOOK_EXTENSIONS = [...bookExtensions, '.7z', '.rar'] as const;
 

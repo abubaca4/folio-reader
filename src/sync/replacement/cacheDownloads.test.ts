@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { createMemoryFileStore } from '@/platform/tests/memoryFileStore';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as parserClient from '@/parsers/import/client';
@@ -24,7 +25,7 @@ import {
 } from '../cloudBookLoader';
 import { computeSampledContentHash } from '../bookIdentity';
 import { CloudSyncEngine } from '../syncEngine';
-import { createMemoryFileStore, remoteFixture, valid } from './cloudFixture';
+import { remoteFixture, valid } from './cloudFixture';
 
 async function makeArchive(names = ['one.fb2', 'two.fb2']) {
   const writer = new ZipWriter(new BlobWriter(), { level: 0, useWebWorkers: false });

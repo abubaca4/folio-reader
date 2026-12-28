@@ -100,8 +100,8 @@ export interface CloudBrowserViewProps {
 const VIEW_MODE_STORAGE_KEY = 'folio-reader-cloud-view-mode-v1';
 const SORT_PREF_STORAGE_KEY = 'folio-reader-cloud-sort-v1';
 const SEARCH_REMOTE_DEBOUNCE_MS = 250;
-export const CLOUD_LIST_RENDER_BATCH_SIZE = 60;
-export const CLOUD_MOBILE_BREAKPOINT_PX = 768;
+const CLOUD_LIST_RENDER_BATCH_SIZE = 60;
+const CLOUD_MOBILE_BREAKPOINT_PX = 768;
 export const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_BFS_CONCURRENCY = 5;
 
@@ -120,7 +120,7 @@ const VALID_VIEW_MODES: ReadonlySet<CloudViewMode> = new Set([
  * (Book 2 < Book 10), Latin A-Z sorts before Cyrillic А-Я regardless of UI locale,
  * and Cyrillic 'ё' stays alongside 'е'.
  */
-export const NATURAL_LATIN_FIRST_COLLATOR = new Intl.Collator('en', {
+const NATURAL_LATIN_FIRST_COLLATOR = new Intl.Collator('en', {
   numeric: true,
   sensitivity: 'base',
 });
@@ -128,7 +128,7 @@ export const NATURAL_LATIN_FIRST_COLLATOR = new Intl.Collator('en', {
 let memoryViewMode: CloudViewMode | null = null;
 let memorySortPref: CloudSortState = { field: 'name', dir: 'asc', foldersFirst: true };
 
-export function getDefaultCloudViewMode(
+function getDefaultCloudViewMode(
   viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1024
 ): CloudViewMode {
   return viewportWidth < CLOUD_MOBILE_BREAKPOINT_PX ? 'list' : 'details';
@@ -157,7 +157,7 @@ export function readSavedCloudViewMode(): CloudViewMode {
   return memoryViewMode ?? getDefaultCloudViewMode();
 }
 
-export function saveCloudViewMode(mode: CloudViewMode): void {
+function saveCloudViewMode(mode: CloudViewMode): void {
   memoryViewMode = mode;
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
@@ -188,7 +188,7 @@ export function readSavedCloudSort(): CloudSortState {
   return { ...memorySortPref };
 }
 
-export function saveCloudSort(sort: CloudSortState): void {
+function saveCloudSort(sort: CloudSortState): void {
   memorySortPref = { ...sort };
   try {
     if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
@@ -1081,6 +1081,51 @@ export function CloudBrowserView({
     };
   }, [cachedBooks, progressIndex, thumbRev]);
 
+  const matchFileEntry = useCallback(
+    (entry: CloudFileEntry) => {
+      const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
+      const sizeBook =
+        cachedMeta ??
+        (entry.size > 0
+          ? cachedByNameAndSize.get(`${entry.name.trim().toLowerCase()}::${entry.size}`)
+          : undefined);
+      const progressMatch =
+        matchRemoteEntryProgress(matchingPathProgress, {
+          relativePath: entry.relativePath,
+          name: entry.name,
+          size: entry.size,
+          providerHash: entry.providerHash,
+          providerHashKey: sourceProvider.sourceId,
+        }) ??
+        (sizeBook
+          ? matchBookIdentity(progressIndex, {
+              contentHash: sizeBook.contentHash,
+              fileName: entry.name,
+              fileSize: entry.size,
+              title: sizeBook.title,
+              author: sizeBook.authors[0],
+            })
+          : null);
+      const sourcePathRec = thumbRecordsBySourcePath.get(
+        buildCloudSourcePathKey(sourceProvider, entry.relativePath)
+      );
+      const matchedBookId =
+        cachedMeta?.syncBookId ??
+        progressMatch?.entry.bookId ??
+        (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined) ??
+        sourcePathRec?.bookId;
+      return { cachedMeta, progressMatch, sourcePathRec, matchedBookId };
+    },
+    [
+      cachedByRelativePath,
+      cachedByNameAndSize,
+      matchingPathProgress,
+      progressIndex,
+      sourceProvider,
+      thumbRecordsBySourcePath,
+    ]
+  );
+
   const [thumbUrlsById, setThumbUrlsById] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -1089,43 +1134,13 @@ export function CloudBrowserView({
     if (thumbRecordsById.size > 0 || thumbRecordsBySourcePath.size > 0) {
       for (const entry of displayedEntries) {
         if (entry.isFolder) continue;
-        const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
-        const sizeBook =
-          cachedMeta ??
-          (entry.size > 0
-            ? cachedByNameAndSize.get(`${entry.name.trim().toLowerCase()}::${entry.size}`)
-            : undefined);
-        const progressMatch =
-          matchRemoteEntryProgress(matchingPathProgress, {
-            relativePath: entry.relativePath,
-            name: entry.name,
-            size: entry.size,
-            providerHash: entry.providerHash,
-            providerHashKey: sourceProvider.sourceId,
-          }) ??
-          (sizeBook
-            ? matchBookIdentity(progressIndex, {
-                contentHash: sizeBook.contentHash,
-                fileName: entry.name,
-                fileSize: entry.size,
-                title: sizeBook.title,
-                author: sizeBook.authors[0],
-              })
-            : null);
-        const sourcePathRec = thumbRecordsBySourcePath.get(
-          buildCloudSourcePathKey(sourceProvider, entry.relativePath)
-        );
-        const candidateBookId =
-          cachedMeta?.syncBookId ??
-          progressMatch?.entry.bookId ??
-          (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined) ??
-          sourcePathRec?.bookId;
-        if (!candidateBookId || nextUrls[candidateBookId]) continue;
-        const rec = thumbRecordsById.get(candidateBookId) ?? sourcePathRec;
+        const { matchedBookId, sourcePathRec } = matchFileEntry(entry);
+        if (!matchedBookId || nextUrls[matchedBookId]) continue;
+        const rec = thumbRecordsById.get(matchedBookId) ?? sourcePathRec;
         if (rec?.blob) {
           const objUrl = URL.createObjectURL(rec.blob);
           createdUrls.push(objUrl);
-          nextUrls[candidateBookId] = objUrl;
+          nextUrls[matchedBookId] = objUrl;
         }
       }
     }
@@ -1135,16 +1150,7 @@ export function CloudBrowserView({
         URL.revokeObjectURL(url);
       }
     };
-  }, [
-    displayedEntries,
-    thumbRecordsById,
-    thumbRecordsBySourcePath,
-    cachedByRelativePath,
-    cachedByNameAndSize,
-    matchingPathProgress,
-    progressIndex,
-    sourceProvider,
-  ]);
+  }, [displayedEntries, thumbRecordsById, thumbRecordsBySourcePath, matchFileEntry]);
 
   const breadcrumbs = currentPath ? currentPath.split('/').filter(Boolean) : [];
 
@@ -1255,7 +1261,7 @@ export function CloudBrowserView({
     }
     const normLower = normalizeCachedDirectoryPath(entry.relativePath).toLowerCase();
     const catMeta = catalogByLowerPath.get(normLower);
-    const cachedMeta = cachedByRelativePath.get(entry.relativePath.toLowerCase());
+    const { cachedMeta, progressMatch, matchedBookId } = matchFileEntry(entry);
     const hasRemoteUpdate = Boolean(cachedMeta && hasRemoteBookVersionChanged(cachedMeta, entry));
     const partialRec = !cachedMeta
       ? partialsByRemotePath.get(normalizeCachedDirectoryPath(entry.relativePath).toLowerCase())
@@ -1265,36 +1271,6 @@ export function CloudBrowserView({
       partialRec && partialRec.downloadedBytes > 0 && effectiveTotal > 0
         ? Math.min(99, Math.round((partialRec.downloadedBytes / effectiveTotal) * 100))
         : null;
-    const sizeBook =
-      cachedMeta ??
-      (entry.size > 0
-        ? cachedByNameAndSize.get(`${entry.name.trim().toLowerCase()}::${entry.size}`)
-        : undefined);
-    const progressMatch =
-      matchRemoteEntryProgress(matchingPathProgress, {
-        relativePath: entry.relativePath,
-        name: entry.name,
-        size: entry.size,
-        providerHash: entry.providerHash,
-        providerHashKey: sourceProvider.sourceId,
-      }) ??
-      (sizeBook
-        ? matchBookIdentity(progressIndex, {
-            contentHash: sizeBook.contentHash,
-            fileName: entry.name,
-            fileSize: entry.size,
-            title: sizeBook.title,
-            author: sizeBook.authors[0],
-          })
-        : null);
-    const sourcePathRec = thumbRecordsBySourcePath.get(
-      buildCloudSourcePathKey(sourceProvider, entry.relativePath)
-    );
-    const matchedBookId =
-      cachedMeta?.syncBookId ??
-      progressMatch?.entry.bookId ??
-      (sizeBook ? resolveCanonicalBookThumbnailId(sizeBook) : undefined) ??
-      sourcePathRec?.bookId;
     const thumbUrl = matchedBookId ? thumbUrlsById[matchedBookId] : undefined;
     const pct = progressMatch ? Math.round(progressMatch.entry.p * 10) / 10 : null;
     return {

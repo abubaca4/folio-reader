@@ -734,16 +734,13 @@ describe('OneDriveProvider book writes', () => {
     ]);
   });
 
-  it('recreates an expired upload session (status 404) and restarts from byte 0', async () => {
+  async function uploadWithExpiringSession(file: File, firstFragmentStatus: number) {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const file = new File([new Uint8Array(CHUNK_SIZE + 3)], book.name, {
-      type: 'application/epub+zip',
-    });
     const { provider, urls, init } = setup(
       [
         Response.json(book, { status: 201 }),
         Response.json({ uploadUrl: UPLOAD_URL }),
-        new Response(null, { status: 503 }),
+        new Response(null, { status: firstFragmentStatus }),
         notFound(),
         Response.json({ uploadUrl: UPLOAD_URL }),
         new Response(null, { status: 202 }),
@@ -764,6 +761,14 @@ describe('OneDriveProvider book writes', () => {
       '/upload',
       '/upload',
     ]);
+    return init;
+  }
+
+  it('recreates an expired upload session (status 404) and restarts from byte 0', async () => {
+    const file = new File([new Uint8Array(CHUNK_SIZE + 3)], book.name, {
+      type: 'application/epub+zip',
+    });
+    const init = await uploadWithExpiringSession(file, 503);
     expect(init(1)?.method).toBe('POST');
     expect(init(4)?.method).toBe('POST');
     expect(new Headers(init(5)?.headers).get('Content-Range')).toBe(
@@ -772,33 +777,8 @@ describe('OneDriveProvider book writes', () => {
   });
 
   it('recreates a session when a fragment PUT returns 404 after an accepted fragment', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const file = new File([new Uint8Array(CHUNK_SIZE + 3)], book.name);
-    const { provider, urls, init } = setup(
-      [
-        Response.json(book, { status: 201 }),
-        Response.json({ uploadUrl: UPLOAD_URL }),
-        new Response(null, { status: 202 }),
-        notFound(),
-        Response.json({ uploadUrl: UPLOAD_URL }),
-        new Response(null, { status: 202 }),
-        Response.json(book, { status: 201 }),
-      ],
-      '',
-      true,
-      undefined,
-      CHUNK_SIZE
-    );
-    await provider.uploadFile('', file);
-    expect(urlPaths(urls())).toEqual([
-      '/root/children',
-      '/items/book-id/createUploadSession',
-      '/upload',
-      '/upload',
-      '/items/book-id/createUploadSession',
-      '/upload',
-      '/upload',
-    ]);
+    const init = await uploadWithExpiringSession(file, 202);
     expect(init(3)?.method).toBe('PUT');
     expect(new Headers(init(3)?.headers).get('Content-Range')).toBe(
       `bytes ${CHUNK_SIZE}-${file.size - 1}/${file.size}`

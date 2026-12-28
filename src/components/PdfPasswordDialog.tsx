@@ -6,7 +6,7 @@ import './PdfPasswordDialog.css';
 
 // Shown only when PDF.js rejects a document as password protected; an empty
 // submission is a real attempt (owner-restricted files may expect it).
-export function PdfPasswordDialog({
+function PdfPasswordDialog({
   fileName,
   incorrect,
   finish,

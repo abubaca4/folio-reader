@@ -1,4 +1,4 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useLayoutEffect } from 'preact/hooks';
 import { getDocumentScrollY } from '@/reader/scrollChrome';
 import type { ReadingAnchor } from '@/types/book';
 import type { ReaderLocationUpdate, TapZoneKey } from '@/types/reader';
@@ -91,4 +91,48 @@ export function useScrollIntent(
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [viewportRef, cancelTarget]);
+}
+
+export function useScrollAlignment(
+  scrollerRef: { current: HTMLElement | null },
+  alignmentFrameRef: { current: number | null },
+  scheduleAlignment: () => void
+) {
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleAlignment);
+    observer?.observe(scroller, { box: 'border-box' });
+    window.addEventListener('resize', scheduleAlignment);
+    window.visualViewport?.addEventListener('resize', scheduleAlignment);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleAlignment);
+      window.visualViewport?.removeEventListener('resize', scheduleAlignment);
+      if (alignmentFrameRef.current !== null) {
+        cancelAnimationFrame(alignmentFrameRef.current);
+        alignmentFrameRef.current = null;
+      }
+    };
+  }, [scrollerRef, alignmentFrameRef, scheduleAlignment]);
+}
+
+export function useWindowScrollListener(handleWindowScrollRef: { current: () => void }) {
+  useEffect(() => {
+    const onScroll = () => handleWindowScrollRef.current();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [handleWindowScrollRef]);
+}
+
+export function useScrollFrameCleanup(rafPendingRef: { current: number | null }) {
+  useEffect(() => {
+    return () => {
+      if (rafPendingRef.current !== null) {
+        cancelAnimationFrame(rafPendingRef.current);
+        rafPendingRef.current = null;
+      }
+    };
+  }, [rafPendingRef]);
 }

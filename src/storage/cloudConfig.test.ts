@@ -1,11 +1,11 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createMemoryKV } from '@/storage/tests/memoryKeyValue';
 import {
   clearFolioDBDataForTests,
   computeCatalogSourceKey,
   ConnectionStore,
   DROPBOX_CLOUD_CONFIG_PATH,
-  type DropboxKeyValueStorage,
   getMetadataCatalogSyncPath,
   parseCloudConfigJson,
   resetConnectionStoreForTests,
@@ -16,17 +16,50 @@ import {
 } from './index';
 import { WebDavProvider } from './webdav/WebDavProvider';
 
-function createMemoryKv(): DropboxKeyValueStorage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => {
-      map.set(k, v);
-    },
-    removeItem: (k) => {
-      map.delete(k);
-    },
-  };
+function mockDropboxAccountAndListing(
+  url: string,
+  size: number,
+  init?: RequestInit
+): Response | undefined {
+  if (url === 'https://api.dropboxapi.com/2/users/get_current_account') {
+    return new Response(JSON.stringify({ email: 'reader@example.com' }), { status: 200 });
+  }
+  if (url === 'https://api.dropboxapi.com/2/files/list_folder') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
+    if (body.path === '') {
+      return new Response(
+        JSON.stringify({
+          entries: [
+            {
+              '.tag': 'folder',
+              id: 'f-cr',
+              name: '.cloudreader',
+              path_display: '/.cloudreader',
+            },
+          ],
+          has_more: false,
+        }),
+        { status: 200 }
+      );
+    }
+    if (body.path === '/.cloudreader') {
+      return new Response(
+        JSON.stringify({
+          entries: [
+            {
+              '.tag': 'file',
+              id: 'f-cfg',
+              name: 'cloud-config.json',
+              path_display: '/.cloudreader/cloud-config.json',
+              size,
+            },
+          ],
+          has_more: false,
+        }),
+        { status: 200 }
+      );
+    }
+  }
 }
 
 describe('cloud-config.json & ConnectionStore auto-apply', () => {
@@ -65,10 +98,10 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
   });
 
   it('binds Dropbox credentials to the full account ID and rejects another account on reconnect', async () => {
-    const storage = createMemoryKv();
-    const tokenStorage = createMemoryKv();
-    const pkceStorage = createMemoryKv();
-    const sessionStorage = createMemoryKv();
+    const storage = createMemoryKV();
+    const tokenStorage = createMemoryKV();
+    const pkceStorage = createMemoryKV();
+    const sessionStorage = createMemoryKV();
     const accountId = 'dbid:account-with-complete-id';
     let callbackAccount = accountId;
     const settings = {
@@ -148,9 +181,9 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
       updatedAt: 2000,
     });
 
-    const tokenKv = createMemoryKv();
-    const pkceKv = createMemoryKv();
-    const storageKv = createMemoryKv();
+    const tokenKv = createMemoryKV();
+    const pkceKv = createMemoryKV();
+    const storageKv = createMemoryKV();
 
     const store = new ConnectionStore({
       storage: storageKv,
@@ -170,45 +203,8 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
               { status: 200 }
             );
           }
-          if (url === 'https://api.dropboxapi.com/2/users/get_current_account') {
-            return new Response(JSON.stringify({ email: 'reader@example.com' }), { status: 200 });
-          }
-          if (url === 'https://api.dropboxapi.com/2/files/list_folder') {
-            const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
-            if (body.path === '') {
-              return new Response(
-                JSON.stringify({
-                  entries: [
-                    {
-                      '.tag': 'folder',
-                      id: 'f-cr',
-                      name: '.cloudreader',
-                      path_display: '/.cloudreader',
-                    },
-                  ],
-                  has_more: false,
-                }),
-                { status: 200 }
-              );
-            }
-            if (body.path === '/.cloudreader') {
-              return new Response(
-                JSON.stringify({
-                  entries: [
-                    {
-                      '.tag': 'file',
-                      id: 'f-cfg',
-                      name: 'cloud-config.json',
-                      path_display: '/.cloudreader/cloud-config.json',
-                      size: remoteConfigBytes.byteLength,
-                    },
-                  ],
-                  has_more: false,
-                }),
-                { status: 200 }
-              );
-            }
-          }
+          const listing = mockDropboxAccountAndListing(url, remoteConfigBytes.byteLength, init);
+          if (listing) return listing;
           if (url === 'https://content.dropboxapi.com/2/files/download') {
             const arg = JSON.parse(new Headers(init?.headers).get('Dropbox-API-Arg') ?? '{}') as {
               path: string;
@@ -257,9 +253,9 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
       metadataCatalog: { enabled: true },
       updatedAt: 2000,
     });
-    const storageKv = createMemoryKv();
-    const tokenKv = createMemoryKv();
-    const pkceKv = createMemoryKv();
+    const storageKv = createMemoryKV();
+    const tokenKv = createMemoryKV();
+    const pkceKv = createMemoryKV();
 
     const store = new ConnectionStore({
       storage: storageKv,
@@ -280,45 +276,8 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
               }
             );
           }
-          if (url === 'https://api.dropboxapi.com/2/users/get_current_account') {
-            return new Response(JSON.stringify({ email: 'reader@example.com' }), { status: 200 });
-          }
-          if (url === 'https://api.dropboxapi.com/2/files/list_folder') {
-            const body = JSON.parse(String(init?.body ?? '{}')) as { path: string };
-            if (body.path === '') {
-              return new Response(
-                JSON.stringify({
-                  entries: [
-                    {
-                      '.tag': 'folder',
-                      id: 'f-cr',
-                      name: '.cloudreader',
-                      path_display: '/.cloudreader',
-                    },
-                  ],
-                  has_more: false,
-                }),
-                { status: 200 }
-              );
-            }
-            if (body.path === '/.cloudreader') {
-              return new Response(
-                JSON.stringify({
-                  entries: [
-                    {
-                      '.tag': 'file',
-                      id: 'f-cfg',
-                      name: 'cloud-config.json',
-                      path_display: '/.cloudreader/cloud-config.json',
-                      size: remoteConfigBytes.byteLength,
-                    },
-                  ],
-                  has_more: false,
-                }),
-                { status: 200 }
-              );
-            }
-          }
+          const listing = mockDropboxAccountAndListing(url, remoteConfigBytes.byteLength, init);
+          if (listing) return listing;
           if (url === 'https://content.dropboxapi.com/2/files/download') {
             return new Response(new Uint8Array(remoteConfigBytes), { status: 200 });
           }
@@ -430,7 +389,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
 
     // Changing subfolder in ConnectionStore updates config pointer without renaming server folders
     const store = new ConnectionStore({
-      storage: createMemoryKv(),
+      storage: createMemoryKV(),
       providerFactoryOptions: { fetchFn: mockFetch },
     });
     store.upsertWebDavConnection({
@@ -450,7 +409,7 @@ describe('cloud-config.json & ConnectionStore auto-apply', () => {
 
     // Read-only WebDAV share returning 403 silently skips remote config write without crashing
     const roStore = new ConnectionStore({
-      storage: createMemoryKv(),
+      storage: createMemoryKV(),
       providerFactoryOptions: {
         fetchFn: async () => new Response(null, { status: 403 }),
       },

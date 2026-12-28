@@ -1,6 +1,5 @@
 import { parserVersion } from '@/parsers/core/parserVersion';
 import { putBookMetadata } from '@/storage';
-import type { LocalFileStore } from '@/platform/types';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import { openOrCacheCloudBook } from '../cloudBookLoader';
 
@@ -16,55 +15,6 @@ export async function cachedPdfFixture() {
   };
   await putBookMetadata(cached);
   return { remote, cached };
-}
-
-export function createMemoryFileStore(): LocalFileStore {
-  const files = new Map<string, Uint8Array>();
-  return {
-    async writeFromStream(key, stream) {
-      const reader = stream.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(new Uint8Array(value));
-          total += value.byteLength;
-        }
-      }
-      const merged = new Uint8Array(total);
-      let offset = 0;
-      for (const c of chunks) {
-        merged.set(c, offset);
-        offset += c.byteLength;
-      }
-      files.set(key, merged);
-      return total;
-    },
-    async writeBytes(key, data) {
-      files.set(key, new Uint8Array(data));
-    },
-    async getFile(key) {
-      const val = files.get(key);
-      if (!val) return null;
-      const copy = new Uint8Array(val.byteLength);
-      copy.set(val);
-      return new Blob([copy.buffer]);
-    },
-    async exists(key) {
-      return files.has(key);
-    },
-    async getSize(key) {
-      return files.get(key)?.byteLength ?? 0;
-    },
-    async deleteFile(key) {
-      files.delete(key);
-    },
-    async listKeys() {
-      return Array.from(files.keys());
-    },
-  };
 }
 
 export function makeFb2Doc(chapters: Array<{ title: string; body: string }>): string {

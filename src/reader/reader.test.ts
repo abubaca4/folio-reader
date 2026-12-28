@@ -94,6 +94,38 @@ function makeMeta(overrides?: Partial<BookMetadata>): BookMetadata {
   };
 }
 
+function renderLightReader(host: HTMLElement, pathHash: string, isFullscreen: boolean) {
+  render(
+    h(ReaderView, {
+      pathHash,
+      themeMode: 'light',
+      onCycleTheme: () => {},
+      isFullscreen,
+      onFullscreenChange: () => {},
+    }),
+    host
+  );
+}
+
+function createSettingsReaderHosts() {
+  const settingsHost = document.body.appendChild(document.createElement('div'));
+  const readerHost = document.body.appendChild(document.createElement('div'));
+  return {
+    settingsHost,
+    readerHost,
+    async showSettings() {
+      render(h(SettingsView, {}), settingsHost);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    },
+    dispose() {
+      render(null, settingsHost);
+      render(null, readerHost);
+      settingsHost.remove();
+      readerHost.remove();
+    },
+  };
+}
+
 async function waitForReaderLoaded(container: HTMLElement): Promise<void> {
   await vi.waitFor(
     () => {
@@ -1838,47 +1870,16 @@ describe('reader metrics, anchoring, search & settings', () => {
     document.body.appendChild(host);
 
     try {
-      // Chapter-scroll on mobile with default tapZones (center = toggleChrome) -> hidden
-      saveReaderSettings({
-        ...loadReaderSettings(),
-        readingMode: 'chapter-scroll',
-        enableTapZones: true,
-      });
-      render(
-        h(ReaderView, {
-          pathHash: meta.pathHash,
-          themeMode: 'light',
-          onCycleTheme: () => {},
-          isFullscreen: true,
-          onFullscreenChange: () => {},
-        }),
-        host
-      );
-      await waitForReaderLoaded(host);
-      expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
-
-      // Continuous-scroll on mobile with default tapZones -> hidden
-      render(null, host);
-      saveReaderSettings({
-        ...loadReaderSettings(),
-        readingMode: 'continuous-scroll',
-        enableTapZones: true,
-      });
-      render(
-        h(ReaderView, {
-          pathHash: meta.pathHash,
-          themeMode: 'light',
-          onCycleTheme: () => {},
-          isFullscreen: true,
-          onFullscreenChange: () => {},
-        }),
-        host
-      );
-      await waitForReaderLoaded(host);
-      expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
+      // With the default tap zones, both scrolling modes can exit fullscreen by tapping.
+      for (const readingMode of ['chapter-scroll', 'continuous-scroll'] as const) {
+        saveReaderSettings({ ...loadReaderSettings(), readingMode, enableTapZones: true });
+        renderLightReader(host, meta.pathHash, true);
+        await waitForReaderLoaded(host);
+        expect(host.querySelector('[data-testid="exit-fullscreen-btn"]')).toBeNull();
+        render(null, host);
+      }
 
       // Remove toggleChrome from all tap zones -> shown inside .reader-article-frame right after compact header
-      render(null, host);
       saveReaderSettings({
         ...loadReaderSettings(),
         readingMode: 'chapter-scroll',
@@ -1888,16 +1889,7 @@ describe('reader metrics, anchoring, search & settings', () => {
           bottomCenter: 'nextPage',
         },
       });
-      render(
-        h(ReaderView, {
-          pathHash: meta.pathHash,
-          themeMode: 'light',
-          onCycleTheme: () => {},
-          isFullscreen: true,
-          onFullscreenChange: () => {},
-        }),
-        host
-      );
+      renderLightReader(host, meta.pathHash, true);
       await vi.waitFor(() => {
         const btn = host.querySelector('[data-testid="exit-fullscreen-btn"]');
         expect(btn).not.toBeNull();
@@ -2067,21 +2059,25 @@ describe('reader metrics, anchoring, search & settings', () => {
         { timeout: 5000, interval: 10 }
       );
 
+      async function exitFullscreen(scroller: HTMLElement) {
+        scroller.dispatchEvent(
+          new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 })
+        );
+        await vi.waitFor(
+          () => {
+            expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
+            expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
+            expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
+          },
+          { timeout: 5000, interval: 10 }
+        );
+      }
+
       // Exit fullscreen via middleCenter tap -> resets bottom offset and reveals bottom bar immediately
       const scrollerFs = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
       scrollerFs.getBoundingClientRect = () =>
         ({ left: 0, top: 40, width: 390, height: 560, right: 390, bottom: 600 }) as DOMRect;
-      scrollerFs.dispatchEvent(
-        new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 })
-      );
-      await vi.waitFor(
-        () => {
-          expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
-          expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
-          expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
-        },
-        { timeout: 5000, interval: 10 }
-      );
+      await exitFullscreen(scrollerFs);
 
       // Retract bottom bar via window scroll, enter fullscreen, then exit fullscreen -> offset resets to 0px immediately
       const scroller2 = host.querySelector('[data-testid="chapter-scroll-reader"]') as HTMLElement;
@@ -2109,17 +2105,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       ) as HTMLElement;
       scrollerFs2.getBoundingClientRect = () =>
         ({ left: 0, top: -220, width: 390, height: 1800, right: 390, bottom: 1580 }) as DOMRect;
-      scrollerFs2.dispatchEvent(
-        new MouseEvent('click', { bubbles: true, button: 0, clientX: 195, clientY: 420 })
-      );
-      await vi.waitFor(
-        () => {
-          expect(host.querySelector('.reader-shell-fullscreen')).toBeNull();
-          expect(appShell.style.getPropertyValue('--mobile-bottom-offset')).toBe('0px');
-          expect(appShell.classList.contains('mobile-chrome-hidden')).toBe(false);
-        },
-        { timeout: 5000, interval: 10 }
-      );
+      await exitFullscreen(scrollerFs2);
     } finally {
       document.documentElement.scrollTop = 0;
       render(null, host);
@@ -3271,14 +3257,10 @@ describe('reader metrics, anchoring, search & settings', () => {
       },
     ]);
 
-    const settingsHost = document.createElement('div');
-    document.body.appendChild(settingsHost);
-    const readerHost = document.createElement('div');
-    document.body.appendChild(readerHost);
+    const { settingsHost, readerHost, showSettings, dispose } = createSettingsReaderHosts();
 
     try {
-      render(h(SettingsView, {}), settingsHost);
-      await new Promise((r) => setTimeout(r, 30));
+      await showSettings();
 
       const checkbox = settingsHost.querySelector(
         '[data-testid="device-extended-reading-area"]'
@@ -3289,16 +3271,7 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // Render non-fullscreen ReaderView with extendedReadingArea=false -> no reader-shell-extended
       const renderReader = (isFullscreen: boolean) =>
-        render(
-          h(ReaderView, {
-            pathHash: meta.pathHash,
-            themeMode: 'light',
-            onCycleTheme: () => {},
-            isFullscreen,
-            onFullscreenChange: () => {},
-          }),
-          readerHost
-        );
+        renderLightReader(readerHost, meta.pathHash, isFullscreen);
 
       renderReader(false);
       await waitForReaderLoaded(readerHost);
@@ -3326,10 +3299,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(shell.classList.contains('reader-shell-fullscreen')).toBe(true);
       expect(shell.classList.contains('reader-shell-extended')).toBe(true);
     } finally {
-      render(null, settingsHost);
-      render(null, readerHost);
-      settingsHost.remove();
-      readerHost.remove();
+      dispose();
     }
   });
 
@@ -3366,21 +3336,25 @@ describe('reader metrics, anchoring, search & settings', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     try {
+      async function renderToc(book: BookMetadata, currentChapterIndex: number) {
+        render(
+          h(TocModal, {
+            book,
+            metrics: buildChapterMetrics(book, undefined, 1024),
+            currentChapterIndex,
+            bookmarks: [],
+            onSelectChapter: () => {},
+            onSelectBookmark: () => {},
+            onDeleteBookmark: () => {},
+            onClose: () => {},
+          }),
+          host
+        );
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+
       // 1) Flat TOC: zero toggle carets, zero spacers, zero leaf dots, zero nested lists, 2-line metadata
-      render(
-        h(TocModal, {
-          book: flatMeta,
-          metrics: buildChapterMetrics(flatMeta, undefined, 1024),
-          currentChapterIndex: 0,
-          bookmarks: [],
-          onSelectChapter: () => {},
-          onSelectBookmark: () => {},
-          onDeleteBookmark: () => {},
-          onClose: () => {},
-        }),
-        host
-      );
-      await new Promise((r) => setTimeout(r, 20));
+      await renderToc(flatMeta, 0);
       expect(host.querySelectorAll('.toc-toggle-btn')).toHaveLength(0);
       expect(host.querySelectorAll('.toc-toggle-spacer')).toHaveLength(0);
       expect(host.querySelectorAll('.toc-leaf-dot')).toHaveLength(0);
@@ -3394,20 +3368,7 @@ describe('reader metrics, anchoring, search & settings', () => {
 
       // 2) Hierarchical TOC: caret only on parent node, nested list indented, nested leaf has bullet dot
       render(null, host);
-      render(
-        h(TocModal, {
-          book: nestedMeta,
-          metrics: buildChapterMetrics(nestedMeta, undefined, 1024),
-          currentChapterIndex: 1,
-          bookmarks: [],
-          onSelectChapter: () => {},
-          onSelectBookmark: () => {},
-          onDeleteBookmark: () => {},
-          onClose: () => {},
-        }),
-        host
-      );
-      await new Promise((r) => setTimeout(r, 20));
+      await renderToc(nestedMeta, 1);
       expect(host.querySelectorAll('.toc-toggle-btn')).toHaveLength(1);
       expect(host.querySelectorAll('.toc-list-nested')).toHaveLength(1);
       const dots = host.querySelectorAll('.toc-leaf-dot');
@@ -3676,14 +3637,10 @@ describe('reader metrics, anchoring, search & settings', () => {
       },
     ]);
 
-    const settingsHost = document.createElement('div');
-    document.body.appendChild(settingsHost);
-    const readerHost = document.createElement('div');
-    document.body.appendChild(readerHost);
+    const { settingsHost, readerHost, showSettings, dispose } = createSettingsReaderHosts();
 
     try {
-      render(h(SettingsView, {}), settingsHost);
-      await new Promise((r) => setTimeout(r, 30));
+      await showSettings();
 
       const headerToggle = settingsHost.querySelector(
         '[data-testid="settings-show-header-fullscreen"]'
@@ -3702,16 +3659,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(loadReaderSettings().typography.paragraphSpacing).toBe(0.45);
 
       const renderReader = (isFullscreen: boolean) =>
-        render(
-          h(ReaderView, {
-            pathHash: meta.pathHash,
-            themeMode: 'light',
-            onCycleTheme: () => {},
-            isFullscreen,
-            onFullscreenChange: () => {},
-          }),
-          readerHost
-        );
+        renderLightReader(readerHost, meta.pathHash, isFullscreen);
 
       // Non-fullscreen: header visible
       renderReader(false);
@@ -3729,10 +3677,7 @@ describe('reader metrics, anchoring, search & settings', () => {
       expect(loadReaderSettings().showHeaderInFullscreen).toBe(true);
       expect(readerHost.querySelector('[data-testid="reader-compact-header"]')).not.toBeNull();
     } finally {
-      render(null, settingsHost);
-      render(null, readerHost);
-      settingsHost.remove();
-      readerHost.remove();
+      dispose();
     }
   });
 

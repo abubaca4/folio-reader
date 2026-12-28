@@ -1,10 +1,14 @@
 import 'fake-indexeddb/auto';
+import { dropboxDownloadArg } from '@/storage/tests/dropboxRequests';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { gzipSync } from 'node:zlib';
 import { putChaptersBatch } from '@/storage/db';
 import { recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { setPlatformFileStore } from '@/platform';
-import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
+import type { LocalFileStore } from '@/platform/types';
+import { createMemoryFileStore } from '@/platform/tests/memoryFileStore';
+import { nodeCompute } from '@/platform/tests/nodePlatform';
+import { createMemoryKV } from '@/storage/tests/memoryKeyValue';
 import {
   applyRemoteSyncedSettings,
   clearFolioDBDataForTests,
@@ -48,7 +52,7 @@ import {
   setSyncedSettingsUpdatedAt,
 } from '@/storage';
 import { computeCatalogSourceKey, serializeCloudConfigJson } from '@/storage/cloudConfig';
-import type { CloudFileEntry, DropboxKeyValueStorage } from '@/storage';
+import type { CloudFileEntry } from '@/storage';
 import type { BookSourceProvider, SyncProvider } from '@/storage/providers';
 import type { BookMetadata } from '@/types/book';
 import {
@@ -76,86 +80,6 @@ import {
   SYNC_SETTINGS_PATH,
 } from './syncEngine';
 import { openOrCacheCloudBook } from './cloudBookLoader';
-
-function createMemoryKV(initial: Record<string, string> = {}): DropboxKeyValueStorage {
-  const map = new Map<string, string>(Object.entries(initial));
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => {
-      map.set(k, v);
-    },
-    removeItem: (k) => {
-      map.delete(k);
-    },
-  };
-}
-
-function createMemoryFileStore(): LocalFileStore {
-  const files = new Map<string, Uint8Array>();
-  return {
-    async writeFromStream(key, stream) {
-      const reader = stream.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(new Uint8Array(value));
-          total += value.byteLength;
-        }
-      }
-      const merged = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        merged.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      files.set(key, merged);
-      return total;
-    },
-    async writeBytes(key, data) {
-      files.set(key, new Uint8Array(data));
-    },
-    async getFile(key) {
-      const data = files.get(key);
-      if (!data) return null;
-      const copy = new Uint8Array(data.byteLength);
-      copy.set(data);
-      return new Blob([copy.buffer]);
-    },
-    async exists(key) {
-      return files.has(key);
-    },
-    async getSize(key) {
-      return files.get(key)?.byteLength ?? 0;
-    },
-    async deleteFile(key) {
-      files.delete(key);
-    },
-    async listKeys() {
-      return Array.from(files.keys());
-    },
-  };
-}
-
-const nodeCompute: HeavyComputeAdapter = {
-  async sha256Hex(input) {
-    const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  },
-  async gzipCompress(data) {
-    return new Uint8Array(gzipSync(data));
-  },
-  async gzipDecompress(data) {
-    return new Uint8Array(gunzipSync(data));
-  },
-};
 
 function createMemorySyncProvider(authenticated = true): SyncProvider & {
   files: Map<string, Uint8Array>;
@@ -2112,9 +2036,9 @@ describe('CloudSyncEngine', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       const headers = new Headers(init?.headers);
-      if (url === 'https://content.dropboxapi.com/2/files/download') {
-        const arg = JSON.parse(headers.get('Dropbox-API-Arg') ?? '{}') as { path: string };
-        const val = remoteFiles.get(arg.path);
+      const download = dropboxDownloadArg(url, headers);
+      if (download) {
+        const val = remoteFiles.get(download.path);
         if (!val) {
           return new Response(JSON.stringify({ error_summary: 'path/not_found/.' }), {
             status: 409,

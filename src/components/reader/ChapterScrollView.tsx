@@ -14,16 +14,18 @@ import {
   scrollDocumentBy,
   setDocumentScrollY,
 } from '@/reader/scrollChrome';
-import {
-  isInteractiveOrSelectionTap,
-  isTouchOrMobileViewport,
-  resolveScrollViewportTapZone,
-} from '@/reader/tapZones';
-import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
 import type { BookMetadata, ChapterRecord, ReadingAnchor } from '@/types/book';
 import type { PageTurnAnimation } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
-import { retainedScrollAnchor, type ScrollViewProps, useScrollIntent } from './useScrollIntent';
+import { useScrollInteractions } from './scroll/useScrollInteractions';
+import {
+  retainedScrollAnchor,
+  type ScrollViewProps,
+  useScrollAlignment,
+  useScrollFrameCleanup,
+  useScrollIntent,
+  useWindowScrollListener,
+} from './useScrollIntent';
 
 export interface ChapterScrollViewProps extends ScrollViewProps {
   book: BookMetadata;
@@ -63,9 +65,13 @@ export function ChapterScrollView({
   const alignmentFrameRef = useRef<number | null>(null);
   const rafPendingRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
-  const touchTapRef = useRef({ x: 0, y: 0, moved: false, multi: false });
-  const suppressClickUntilRef = useRef(0);
-  const longPress = useTouchLongPressSelection(proseRef);
+  const { selectionActive, ...interactions } = useScrollInteractions(scrollerRef, proseRef, {
+    enableTapZones,
+    onOpenFootnote,
+    onTapZone,
+    getTopChromeInset,
+    getBottomChromeInset,
+  });
 
   const captureCurrentAnchor = useCallback((): ReadingAnchor | null => {
     const retained = retainedScrollAnchor(
@@ -182,24 +188,7 @@ export function ChapterScrollView({
     scheduleAlignment();
   }, [fontSize, scheduleAlignment]);
 
-  useLayoutEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    const observer =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleAlignment);
-    observer?.observe(scroller, { box: 'border-box' });
-    window.addEventListener('resize', scheduleAlignment);
-    window.visualViewport?.addEventListener('resize', scheduleAlignment);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', scheduleAlignment);
-      window.visualViewport?.removeEventListener('resize', scheduleAlignment);
-      if (alignmentFrameRef.current !== null) {
-        cancelAnimationFrame(alignmentFrameRef.current);
-        alignmentFrameRef.current = null;
-      }
-    };
-  }, [scheduleAlignment]);
+  useScrollAlignment(scrollerRef, alignmentFrameRef, scheduleAlignment);
 
   useEffect(() => {
     const prose = proseRef.current;
@@ -210,13 +199,7 @@ export function ChapterScrollView({
     });
   }, [book.pathHash, chapter, scheduleAlignment]);
 
-  useEffect(() => {
-    return () => {
-      if (rafPendingRef.current !== null) {
-        cancelAnimationFrame(rafPendingRef.current);
-      }
-    };
-  }, []);
+  useScrollFrameCleanup(rafPendingRef);
 
   const handledTurnSeqRef = useRef(turnRequest?.seq ?? 0);
   useEffect(() => {
@@ -272,66 +255,7 @@ export function ChapterScrollView({
     });
   };
 
-  useEffect(() => {
-    const onScroll = () => handleWindowScrollRef.current();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
-
-  const handleTouchStart = (e: TouchEvent) => {
-    longPress.handleTouchStart(e);
-    if (e.touches.length !== 1) {
-      touchTapRef.current.multi = true;
-      return;
-    }
-    const t0 = e.touches[0]!;
-    touchTapRef.current = { x: t0.clientX, y: t0.clientY, moved: false, multi: false };
-  };
-
-  const handleTouchMove = (e: TouchEvent) => {
-    longPress.handleTouchMove(e);
-    if (touchTapRef.current.moved || e.touches.length !== 1) return;
-    const t0 = e.touches[0]!;
-    if (Math.hypot(t0.clientX - touchTapRef.current.x, t0.clientY - touchTapRef.current.y) > 10) {
-      touchTapRef.current.moved = true;
-    }
-  };
-
-  const handleTouchEnd = () => {
-    longPress.handleTouchEnd();
-    if (touchTapRef.current.moved || touchTapRef.current.multi) {
-      suppressClickUntilRef.current = Date.now() + 350;
-    }
-  };
-
-  const handleClick = (e: MouseEvent) => {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement | null;
-    const fnLink = target?.closest('a[data-footnote]') as HTMLAnchorElement | null;
-    if (fnLink) {
-      e.preventDefault();
-      e.stopPropagation();
-      const rawId = fnLink.getAttribute('data-footnote') ?? '';
-      if (rawId) onOpenFootnote(rawId);
-      return;
-    }
-    if (longPress.shouldSuppressTap()) return;
-    if (Date.now() < suppressClickUntilRef.current) return;
-    if (isInteractiveOrSelectionTap(target)) return;
-    if (!enableTapZones || !onTapZone || !isTouchOrMobileViewport()) return;
-
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    const zone = resolveScrollViewportTapZone(
-      scroller.getBoundingClientRect(),
-      getDocumentViewportHeight(),
-      e.clientX,
-      e.clientY,
-      getTopChromeInset?.() ?? 0,
-      getBottomChromeInset?.() ?? 0
-    );
-    if (zone) onTapZone(zone);
-  };
+  useWindowScrollListener(handleWindowScrollRef);
 
   return (
     <div
@@ -339,11 +263,7 @@ export function ChapterScrollView({
       class="chapter-scroll-viewport"
       data-testid="chapter-scroll-reader"
       style={{ '--reader-font-size': `${fontSize}px` }}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={longPress.handleTouchEnd}
-      onClick={handleClick}
+      {...interactions}
     >
       <div class="chapter-scroll-inner">
         {chapter.chapterIndex > 0 && (
@@ -361,7 +281,7 @@ export function ChapterScrollView({
 
         <div
           ref={proseRef}
-          class={`reader-prose reader-touch-selectable ${longPress.selectionActive ? 'touch-selection-active' : ''}`}
+          class={`reader-prose reader-touch-selectable ${selectionActive ? 'touch-selection-active' : ''}`}
           data-testid="reader-chapter-content"
           dangerouslySetInnerHTML={{
             __html: chapter.html || `<p data-block="0">${t('reader.emptyChapter')}</p>`,

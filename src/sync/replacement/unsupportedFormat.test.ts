@@ -1,11 +1,12 @@
 import 'fake-indexeddb/auto';
+import { createMemoryFileStore } from '@/platform/tests/memoryFileStore';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { beforeEach, expect, it } from 'vitest';
 import { BookParseError, getUnsupportedFormat } from '@/parsers/import/bookParseError';
 import { getPlatform, setPlatformFileStore } from '@/platform';
 import { clearFolioDBDataForTests, getPersistedProgressIndex, listBooks } from '@/storage/db';
 import { openOrCacheCloudBook } from '../cloudBookLoader';
-import { createMemoryFileStore, remoteFixture, valid } from './cloudFixture';
+import { remoteFixture, valid } from './cloudFixture';
 
 beforeEach(async () => {
   setPlatformFileStore(createMemoryFileStore());

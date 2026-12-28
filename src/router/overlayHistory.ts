@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { parseHashRoute, setScrollRestorationForRoute } from './hashRouter';
 
 interface OverlayEntry {
@@ -198,4 +198,19 @@ export function useOverlayBackHandler(isOpen: boolean, onClose: () => void): voi
       removeOverlayHistoryEntry(id);
     };
   }, [isOpen]);
+}
+
+export function useDismissibleOverlay(onCancel: () => void): void {
+  useOverlayBackHandler(true, onCancel);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onCancel]);
 }

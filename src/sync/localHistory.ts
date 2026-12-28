@@ -45,8 +45,6 @@ export async function editLocalHistory(
   return next;
 }
 
-const progressIndexListeners = new Set<(entries: ProgressIndexEntry[]) => void>();
-
 /** A positional section id or a partial phrase alone cannot establish book identity. */
 export async function findEditionAnchor(book: BookMetadata, anchor?: ReadingAnchor) {
   if (!anchor || (anchor.contextBefore + anchor.contextAfter).trim().length < 8) return;
@@ -105,21 +103,6 @@ export async function isNewerBookEdition(
   );
 }
 
-export function subscribeLocalProgressIndexUpdates(
-  listener: (entries: ProgressIndexEntry[]) => void
-): () => void {
-  progressIndexListeners.add(listener);
-  return () => {
-    progressIndexListeners.delete(listener);
-  };
-}
-
-export function notifyLocalProgressIndexUpdated(entries: ProgressIndexEntry[]): void {
-  for (const listener of progressIndexListeners) {
-    listener(entries);
-  }
-}
-
 export function getProviderTypeFromSourceId(sourceId?: string): string | undefined {
   if (!sourceId) return undefined;
   const idx = sourceId.indexOf(':');
@@ -157,7 +140,7 @@ export function buildCleanSourceUri(meta: BookMetadata): string {
   });
 }
 
-export function normalizeProgressIndexEntry(entry: ProgressIndexEntry): ProgressIndexEntry {
+function normalizeProgressIndexEntry(entry: ProgressIndexEntry): ProgressIndexEntry {
   if (!entry.sourceUri && !entry.pathSuffix) {
     return entry;
   }
@@ -369,7 +352,6 @@ export async function upsertLocalProgressIndexForBook(
   if (!options?.skipMetaWrite && meta.coverAssetId) {
     await ensureCoverThumbnailForBook(meta, bookId).catch(() => null);
   }
-  notifyLocalProgressIndexUpdated(sorted);
   return nextEntry;
 }
 
@@ -384,7 +366,7 @@ export async function removeLocalProgressIndexEntries(params: {
   if (!targetBookId && !targetUri && !targetSuffix) return false;
 
   let changed = false;
-  const { entries } = await editLocalHistory(({ entries, tombstones }) => {
+  await editLocalHistory(({ entries, tombstones }) => {
     const next = entries.filter(
       (entry) =>
         !(
@@ -399,6 +381,5 @@ export async function removeLocalProgressIndexEntries(params: {
     changed = next.length !== entries.length;
     return { entries: next, tombstones };
   });
-  if (changed) notifyLocalProgressIndexUpdated(entries);
   return changed;
 }

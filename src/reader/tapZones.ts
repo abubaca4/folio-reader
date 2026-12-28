@@ -8,6 +8,20 @@ export function isTouchOrMobileViewport(): boolean {
   );
 }
 
+export function handleFootnoteClick(
+  event: MouseEvent,
+  target: HTMLElement | null,
+  openFootnote: (id: string) => void
+): boolean {
+  const link = target?.closest('a[data-footnote]');
+  if (!link) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  const id = link.getAttribute('data-footnote');
+  if (id) openFootnote(id);
+  return true;
+}
+
 export function isInteractiveOrSelectionTap(target: HTMLElement | null): boolean {
   if (
     target?.closest(

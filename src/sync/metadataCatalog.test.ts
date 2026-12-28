@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { bytesStream } from '@/platform/tests/streams';
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { extractCloudBookHeaderMetadata } from '@/parsers/metadata/headerMetadata';
@@ -546,13 +547,7 @@ describe('Deep Metadata Catalog & Header-Only Range Extraction', () => {
         },
       ],
       getFileMeta: async () => null,
-      downloadFileStream: async () =>
-        new ReadableStream({
-          start(c) {
-            c.enqueue(sampleFb2);
-            c.close();
-          },
-        }),
+      downloadFileStream: async () => bytesStream(sampleFb2),
       readSyncFile: async () => null,
       writeSyncFile: async (p) => {
         roNasWrites.push(p);

@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { gzipSync, gunzipSync } from 'node:zlib';
+import { gzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { h, render } from 'preact';
@@ -9,7 +9,9 @@ import * as parserClient from '@/parsers/import/client';
 import type { IngestResult } from '@/parsers';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getPlatform, setPlatformFileStore } from '@/platform';
-import type { HeavyComputeAdapter, LocalFileStore } from '@/platform/types';
+import { createMemoryFileStore } from '@/platform/tests/memoryFileStore';
+import { nodeCompute } from '@/platform/tests/nodePlatform';
+import { createMemoryKV } from '@/storage/tests/memoryKeyValue';
 import {
   CacheManager,
   clearFolioDBDataForTests,
@@ -48,6 +50,8 @@ import {
   upsertLocalProgressIndexForBook,
 } from '@/sync';
 import { computePathHash } from '@/utils/pathHash';
+import { openAddConnection } from '@/components/library/tests/connectionForm';
+import { bytesStream } from '@/platform/tests/streams';
 import type { BookMetadata } from '@/types/book';
 import {
   CloudBrowserView,
@@ -69,85 +73,26 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function createMemoryKV(initial: Record<string, string> = {}): DropboxKeyValueStorage {
-  const map = new Map<string, string>(Object.entries(initial));
+function createMockSyncProvider(syncFiles: Map<string, Uint8Array>): SyncProvider {
   return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => {
-      map.set(k, v);
+    providerType: 'dropbox',
+    displayName: 'Mock Sync',
+    async isAuthenticated() {
+      return true;
     },
-    removeItem: (k) => {
-      map.delete(k);
+    async authenticate() {},
+    async logout() {},
+    async readSyncFile(p) {
+      return syncFiles.get(p) ?? null;
+    },
+    async writeSyncFile(p, d) {
+      syncFiles.set(p, new Uint8Array(d));
+    },
+    async deleteSyncFile(p) {
+      syncFiles.delete(p);
     },
   };
 }
-
-function createMemoryFileStore(): LocalFileStore {
-  const files = new Map<string, Uint8Array>();
-  return {
-    async writeFromStream(key, stream) {
-      const reader = stream.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(new Uint8Array(value));
-          total += value.byteLength;
-        }
-      }
-      const merged = new Uint8Array(total);
-      let offset = 0;
-      for (const c of chunks) {
-        merged.set(c, offset);
-        offset += c.byteLength;
-      }
-      files.set(key, merged);
-      return total;
-    },
-    async writeBytes(key, data) {
-      files.set(key, new Uint8Array(data));
-    },
-    async getFile(key) {
-      const val = files.get(key);
-      if (!val) return null;
-      const copy = new Uint8Array(val.byteLength);
-      copy.set(val);
-      return new Blob([copy.buffer]);
-    },
-    async exists(key) {
-      return files.has(key);
-    },
-    async getSize(key) {
-      return files.get(key)?.byteLength ?? 0;
-    },
-    async deleteFile(key) {
-      files.delete(key);
-    },
-    async listKeys() {
-      return Array.from(files.keys());
-    },
-  };
-}
-
-const nodeCompute: HeavyComputeAdapter = {
-  async sha256Hex(input) {
-    const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  },
-  async gzipCompress(data) {
-    return new Uint8Array(gzipSync(data));
-  },
-  async gzipDecompress(data) {
-    return new Uint8Array(gunzipSync(data));
-  },
-};
 
 function makeBook(overrides: Partial<BookMetadata> = {}): BookMetadata {
   return {
@@ -243,6 +188,50 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     });
     confirm.click();
   };
+
+  async function openRemoveHistory(pathHash: string) {
+    host.querySelector<HTMLButtonElement>(`[data-testid="context-btn-${pathHash}"]`)!.click();
+    const button = await vi.waitFor(() => {
+      const action = host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]');
+      expect(action).not.toBeNull();
+      return action!;
+    });
+    button.click();
+  }
+
+  async function renderAndOpenLibraryDrawer() {
+    render(h(LibraryView, {}), host);
+    const menuButton = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('[data-testid="library-menu-btn"]');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    menuButton.click();
+  }
+
+  async function renderMergedWebDavCopies() {
+    render(h(LibraryView, {}), host);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-row-dup-host"]')).not.toBeNull();
+    });
+    expect(host.querySelector('[data-testid="book-row-dup-legacy"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
+  }
+
+  function renderCloudBrowser(sourceProvider: BookSourceProvider) {
+    render(
+      h(CloudBrowserView, {
+        sourceProvider,
+        cachedBooks: [],
+        progressIndex: [],
+        busy: false,
+        onBack: () => {},
+        onOpenCloudBook: () => {},
+        onCacheOrPinCloudBook: () => {},
+      }),
+      host
+    );
+  }
 
   beforeEach(async () => {
     window.localStorage.clear();
@@ -550,24 +539,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(progressEntries))))
     );
 
-    const mockSyncProvider: SyncProvider = {
-      providerType: 'dropbox',
-      displayName: 'Mock Sync',
-      async isAuthenticated() {
-        return true;
-      },
-      async authenticate() {},
-      async logout() {},
-      async readSyncFile(p) {
-        return syncFiles.get(p) ?? null;
-      },
-      async writeSyncFile(p, d) {
-        syncFiles.set(p, new Uint8Array(d));
-      },
-      async deleteSyncFile(p) {
-        syncFiles.delete(p);
-      },
-    };
+    const mockSyncProvider = createMockSyncProvider(syncFiles);
 
     configureCloudSyncEngine({
       getSyncProvider: () => mockSyncProvider,
@@ -664,11 +636,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="context-btn-tap-open-book"]')).not.toBeNull();
     });
-    (host.querySelector('[data-testid="context-btn-tap-open-book"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull();
-    });
-    (host.querySelector('[data-testid="ctx-remove-history"]') as HTMLButtonElement).click();
+    await openRemoveHistory('tap-open-book');
     await vi.waitFor(() =>
       expect(document.activeElement?.getAttribute('data-testid')).toBe('confirm-dialog-cancel')
     );
@@ -676,11 +644,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await vi.waitFor(() => expect(host.querySelector('[data-testid="confirm-dialog"]')).toBeNull());
     expect((await getBookState('tap-open-book'))?.percent).toBe(15);
-    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-tap-open-book"]')!.click();
-    await vi.waitFor(() =>
-      expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull()
-    );
-    host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]')!.click();
+    await openRemoveHistory('tap-open-book');
     await vi.waitFor(() =>
       expect(host.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull()
     );
@@ -693,11 +657,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     );
     await vi.waitFor(() => expect(host.querySelector('[data-testid="confirm-dialog"]')).toBeNull());
     expect((await getBookState('tap-open-book'))?.percent).toBe(15);
-    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-tap-open-book"]')!.click();
-    await vi.waitFor(() =>
-      expect(host.querySelector('[data-testid="ctx-remove-history"]')).not.toBeNull()
-    );
-    host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]')!.click();
+    await openRemoveHistory('tap-open-book');
     await confirmAction();
     await vi.waitFor(async () => {
       expect(await getBookMetadata('tap-open-book')).toBeUndefined();
@@ -808,12 +768,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     );
     await putBookState({ pathHash: 'dup-host', updatedAt: 9000, percent: 90.1 });
 
-    render(h(LibraryView, {}), host);
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="book-row-dup-host"]')).not.toBeNull();
-    });
-    expect(host.querySelector('[data-testid="book-row-dup-legacy"]')).toBeNull();
-    expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
+    await renderMergedWebDavCopies();
     expect(host.textContent).toContain('90.1%');
     // Pinned flag is kept from any copy in the group.
     expect(host.querySelector('[data-testid="book-row-dup-host"] .badge-pinned')?.textContent).toBe(
@@ -856,14 +811,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await vi.waitFor(() =>
       expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(3)
     );
-    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-first-host"]')!.click();
-    (
-      await vi.waitFor(() => {
-        const button = host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]');
-        expect(button).not.toBeNull();
-        return button!;
-      })
-    ).click();
+    await openRemoveHistory('first-host');
     await confirmAction();
     await vi.waitFor(async () => {
       expect(await getBookMetadata('first-host')).toBeUndefined();
@@ -909,14 +857,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     await vi.waitFor(() =>
       expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(2)
     );
-    host.querySelector<HTMLButtonElement>('[data-testid="context-btn-first"]')!.click();
-    (
-      await vi.waitFor(() => {
-        const button = host.querySelector<HTMLButtonElement>('[data-testid="ctx-remove-history"]');
-        expect(button).not.toBeNull();
-        return button!;
-      })
-    ).click();
+    await openRemoveHistory('first');
     await confirmAction();
     await vi.waitFor(async () => {
       expect(await getBookMetadata('first')).toBeUndefined();
@@ -1016,12 +957,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         });
       await putPersistedProgressIndex(entries);
 
-      render(h(LibraryView, {}), host);
-      await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="book-row-dup-host"]')).not.toBeNull();
-      });
-      expect(host.querySelector('[data-testid="book-row-dup-legacy"]')).toBeNull();
-      expect(host.querySelectorAll('[data-testid^="book-row-"]')).toHaveLength(1);
+      await renderMergedWebDavCopies();
       expect(host.textContent).toContain('221.0 KB');
       expect(host.textContent).not.toContain('208.7 KB');
     }
@@ -1036,12 +972,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       booksSubfolder: '',
     });
 
-    render(h(LibraryView, {}), host);
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="library-menu-btn"]')).not.toBeNull();
-    });
-
-    (host.querySelector('[data-testid="library-menu-btn"]') as HTMLButtonElement).click();
+    await renderAndOpenLibraryDrawer();
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="library-side-drawer"]')).not.toBeNull();
     });
@@ -1454,18 +1385,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       },
     };
 
-    render(
-      h(CloudBrowserView, {
-        sourceProvider: provider,
-        cachedBooks: [],
-        progressIndex: [],
-        busy: false,
-        onBack: () => {},
-        onOpenCloudBook: () => {},
-        onCacheOrPinCloudBook: () => {},
-      }),
-      host
-    );
+    renderCloudBrowser(provider);
     await vi.waitFor(() => {
       expect(initialListed).toBe(true);
       expect(host.querySelector('[data-testid="cloud-updating-indicator"]')).toBeNull();
@@ -1637,18 +1557,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       },
     };
 
-    render(
-      h(CloudBrowserView, {
-        sourceProvider: provider,
-        cachedBooks: [],
-        progressIndex: [],
-        busy: false,
-        onBack: () => {},
-        onOpenCloudBook: () => {},
-        onCacheOrPinCloudBook: () => {},
-      }),
-      host
-    );
+    renderCloudBrowser(provider);
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="cloud-folder-SciFi"]')).not.toBeNull();
     });
@@ -2133,13 +2042,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         now: () => 12_000,
       });
 
-      render(h(LibraryView, {}), host);
-      await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="library-menu-btn"]')).not.toBeNull();
-      });
-
-      // Open drawer and click Sync Now
-      (host.querySelector('[data-testid="library-menu-btn"]') as HTMLButtonElement).click();
+      await renderAndOpenLibraryDrawer();
       await vi.waitFor(() => {
         expect(host.querySelector('[data-testid="drawer-sync-now"]')).not.toBeNull();
       });
@@ -2327,24 +2230,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       new Uint8Array(gzipSync(new TextEncoder().encode(JSON.stringify(remoteIndexInitial))))
     );
 
-    const syncProvider: SyncProvider = {
-      providerType: 'dropbox',
-      displayName: 'Mock Sync',
-      async isAuthenticated() {
-        return true;
-      },
-      async authenticate() {},
-      async logout() {},
-      async readSyncFile(p) {
-        return syncFiles.get(p) ?? null;
-      },
-      async writeSyncFile(p, d) {
-        syncFiles.set(p, new Uint8Array(d));
-      },
-      async deleteSyncFile(p) {
-        syncFiles.delete(p);
-      },
-    };
+    const syncProvider = createMockSyncProvider(syncFiles);
 
     // 1. Seed a local book + run an initial pull so remote Recent + Index land in IndexedDB.
     await putBookMetadata(
@@ -3284,13 +3170,8 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   it('CloudConnectionsModal enables extended metadata catalog toggle and shows traffic confirmation warning before scanning', async () => {
     const fb2Sample = `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><author><first-name>Ursula</first-name><last-name>Le Guin</last-name></author><book-title>Earthsea</book-title><sequence name="Earthsea Cycle" number="1"/><lang>en</lang></title-info></description><body><section><p>Text</p></section></body></FictionBook>`;
     const fb2Bytes = new TextEncoder().encode(fb2Sample);
-    const kv = new Map<string, string>();
     const store = new ConnectionStore({
-      storage: {
-        getItem: (k) => kv.get(k) ?? null,
-        setItem: (k, v) => kv.set(k, v),
-        removeItem: (k) => kv.delete(k),
-      },
+      storage: createMemoryKV(),
       providerFactoryOptions: {
         fetchFn: async (input, init) => {
           const method = (init?.method ?? 'GET').toUpperCase();
@@ -3410,14 +3291,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
   it('CloudBrowserView separates filename vs "By metadata" search mode and slices results incrementally at 60 items', async () => {
     mockOfflineWebDav();
-    const kv = new Map<string, string>();
-    const store = new ConnectionStore({
-      storage: {
-        getItem: (k) => kv.get(k) ?? null,
-        setItem: (k, v) => kv.set(k, v),
-        removeItem: (k) => kv.delete(k),
-      },
-    });
+    const store = new ConnectionStore({ storage: createMemoryKV() });
     store.upsertWebDavConnection({
       sourceId: 'webdav:cat',
       displayName: 'Catalog Cloud',
@@ -3579,14 +3453,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
   it('CloudConnectionsModal persists WebDAV read-only setting and CloudBrowserView hides write controls when read-only', async () => {
     mockOfflineWebDav();
-    const kv = new Map<string, string>();
-    const store = new ConnectionStore({
-      storage: {
-        getItem: (k) => kv.get(k) ?? null,
-        setItem: (k, v) => kv.set(k, v),
-        removeItem: (k) => kv.delete(k),
-      },
-    });
+    const store = new ConnectionStore({ storage: createMemoryKV() });
     setConnectionStoreForTests(store);
 
     render(
@@ -3596,17 +3463,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
       }),
       host
     );
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="add-connection-btn"]')).not.toBeNull();
-    });
-
-    (host.querySelector('[data-testid="add-connection-btn"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="add-provider-type-select"]')).not.toBeNull();
-    });
-    const select = host.querySelector(
-      '[data-testid="add-provider-type-select"]'
-    ) as HTMLSelectElement;
+    const select = await openAddConnection(host);
     select.value = 'webdav';
     select.dispatchEvent(new Event('change', { bubbles: true }));
     await vi.waitFor(() => {
@@ -3687,14 +3544,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
   it('CloudBrowserView supports New Folder, Upload, Rename, Delete confirmation, and evicts nested dirCache/catalog entries', async () => {
     mockOfflineWebDav();
-    const kv = new Map<string, string>();
-    const store = new ConnectionStore({
-      storage: {
-        getItem: (k) => kv.get(k) ?? null,
-        setItem: (k, v) => kv.set(k, v),
-        removeItem: (k) => kv.delete(k),
-      },
-    });
+    const store = new ConnectionStore({ storage: createMemoryKV() });
     store.upsertWebDavConnection({
       sourceId: 'webdav:rw',
       displayName: 'Writable NAS',
@@ -3949,14 +3799,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
   });
 
   it('LibraryView renders horizontal Quick Sources strip above Recent books and CloudBrowserView steps up parent folders on ← & popstate', async () => {
-    const kv = new Map<string, string>();
-    const store = new ConnectionStore({
-      storage: {
-        getItem: (k) => kv.get(k) ?? null,
-        setItem: (k, v) => kv.set(k, v),
-        removeItem: (k) => kv.delete(k),
-      },
-    });
+    const store = new ConnectionStore({ storage: createMemoryKV() });
     store.upsertWebDavConnection({
       sourceId: 'webdav:nas',
       displayName: 'Home nas',
@@ -4392,13 +4235,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
         },
       ],
       getFileMeta: async () => null,
-      downloadFileStream: async () =>
-        new ReadableStream({
-          start(c) {
-            c.enqueue(sampleFb2);
-            c.close();
-          },
-        }),
+      downloadFileStream: async () => bytesStream(sampleFb2),
       readSyncFile: async () => null,
       writeSyncFile: async (p) => {
         roWrites.push(p);
@@ -4424,24 +4261,24 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
 
     // Case A: Active SyncProvider connected -> scans RO source and writes catalog to active SyncProvider
     const statusMsgs: string[] = [];
-    render(
-      h(MetadataCatalogScanControl, {
-        sourceId: roProvider.sourceId,
-        sourceProvider: roProvider,
-        syncProvider: roProvider,
-        fallbackSyncProvider: fallbackSync,
-        onStatusMessage: (m) => statusMsgs.push(m),
-      }),
+    async function scanCatalog(fallbackSyncProvider: SyncProvider | null) {
+      render(
+        h(MetadataCatalogScanControl, {
+          sourceId: roProvider.sourceId,
+          sourceProvider: roProvider,
+          syncProvider: roProvider,
+          fallbackSyncProvider,
+          onStatusMessage: (m) => statusMsgs.push(m),
+        }),
+        host
+      );
       host
-    );
+        .querySelector<HTMLButtonElement>('[data-testid="scan-catalog-btn-webdav:ro-ui"]')!
+        .click();
+      await confirmAction();
+    }
 
-    (
-      host.querySelector('[data-testid="scan-catalog-btn-webdav:ro-ui"]') as HTMLButtonElement
-    ).click();
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="confirm-dialog-confirm"]')).not.toBeNull();
-    });
-    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+    await scanCatalog(fallbackSync);
     await vi.waitFor(() => {
       expect(statusMsgs.some((m) => m.includes('active sync cloud'))).toBe(true);
     });
@@ -4451,24 +4288,7 @@ describe('Phase 4.2b Recent-First Library, Drawer, Context Menu & Cloud Browser'
     // Case B: No active SyncProvider -> saves locally in IndexedDB and displays clear read-only notice
     await clearFolioDBDataForTests();
     statusMsgs.length = 0;
-    render(
-      h(MetadataCatalogScanControl, {
-        sourceId: roProvider.sourceId,
-        sourceProvider: roProvider,
-        syncProvider: roProvider,
-        fallbackSyncProvider: null,
-        onStatusMessage: (m) => statusMsgs.push(m),
-      }),
-      host
-    );
-
-    (
-      host.querySelector('[data-testid="scan-catalog-btn-webdav:ro-ui"]') as HTMLButtonElement
-    ).click();
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="confirm-dialog-confirm"]')).not.toBeNull();
-    });
-    (host.querySelector('[data-testid="confirm-dialog-confirm"]') as HTMLButtonElement).click();
+    await scanCatalog(null);
     await vi.waitFor(async () => {
       expect(statusMsgs.some((m) => m.includes('saved locally on this device only'))).toBe(true);
       const localCat = await getLocalMetadataCatalog('webdav:ro-ui');

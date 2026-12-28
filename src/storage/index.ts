@@ -14,5 +14,4 @@ export {
   isBlockedMixedContentWebDavUrl,
   type WebDavAuthConfig,
   type WebDavConnectionConfig,
-  type WebDavProviderOptions,
 } from './webdav/types';

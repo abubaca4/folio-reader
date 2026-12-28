@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 
 export const LONG_PRESS_DURATION_MS = 400;
-export const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
+const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
 
 const INTERACTIVE_TARGET_SELECTOR =
   'a[href], a[data-footnote], button, input, select, textarea, label, [role="button"], [role="link"]';

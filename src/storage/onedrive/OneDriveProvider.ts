@@ -543,6 +543,19 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     validateBookName(file.name);
     signal?.throwIfAborted();
     const parent = await this.bookParent(parts, signal);
+    const getConflictingTarget = async (err: unknown) => {
+      if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
+      const existing = await this.getItem(
+        'check book upload target',
+        itemPath(parent, file.name),
+        ITEM_FIELDS,
+        signal
+      );
+      if (!existing) throw err;
+      if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
+      return existing;
+    };
+
     // Create-first: probing the target upfront would 404 on every new file.
     // Only a conflict response triggers the existing-file lookup + replace.
     if (file.size <= this.simpleUploadLimitBytes) {
@@ -560,15 +573,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
           )
         );
       } catch (err) {
-        if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
-        const existing = await this.getItem(
-          'check book upload target',
-          itemPath(parent, file.name),
-          ITEM_FIELDS,
-          signal
-        );
-        if (!existing) throw err;
-        if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
+        const existing = await getConflictingTarget(err);
         discard(await put(`${itemUrl(existing.id)}/content`));
       }
       onProgress?.(file.size, file.size);
@@ -578,15 +583,7 @@ export class OneDriveProvider implements BookSourceProvider, SyncProvider {
     try {
       created = await this.createEmptyBookFile(parent, file.name, signal);
     } catch (err) {
-      if (signal?.aborted || isAbortError(err) || !isUploadConflict(err)) throw err;
-      const existing = await this.getItem(
-        'check book upload target',
-        itemPath(parent, file.name),
-        ITEM_FIELDS,
-        signal
-      );
-      if (!existing) throw err;
-      if (!existing.file || existing.remoteItem) throw error('NOT_FILE');
+      const existing = await getConflictingTarget(err);
       await this.uploadInSession(itemUrl(existing.id), file, onProgress, signal);
       return;
     }

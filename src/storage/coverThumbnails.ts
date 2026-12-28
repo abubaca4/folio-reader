@@ -12,12 +12,12 @@ import {
 } from './db';
 import { cloudThumbnailSourceId, parseSourceUri, stripLocalCloudCachePrefix } from './providers';
 
-export { notifyCoverThumbnailsUpdated, subscribeCoverThumbnailsUpdated };
+export { subscribeCoverThumbnailsUpdated };
 
-export const MAX_COVER_THUMB_WIDTH = 160;
-export const MAX_COVER_THUMB_HEIGHT = 240;
-export const WEBP_THUMB_QUALITY = 0.78;
-export const JPEG_THUMB_QUALITY = 0.8;
+const MAX_COVER_THUMB_WIDTH = 160;
+const MAX_COVER_THUMB_HEIGHT = 240;
+const WEBP_THUMB_QUALITY = 0.78;
+const JPEG_THUMB_QUALITY = 0.8;
 
 export interface DecodedCoverSource {
   width: number;

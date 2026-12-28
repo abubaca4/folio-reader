@@ -270,14 +270,21 @@ export async function listBooks(): Promise<BookMetadata[]> {
     .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
 }
 
-export async function putChaptersBatch(chapters: ChapterRecord[]): Promise<void> {
-  if (chapters.length === 0) return;
+async function putBookRecords<Store extends 'chapters' | 'footnotes'>(
+  store: Store,
+  records: FolioDBSchema[Store]['value'][]
+): Promise<void> {
+  if (records.length === 0) return;
   const db = await getFolioDB();
-  const tx = db.transaction('chapters', 'readwrite');
-  for (const ch of chapters) {
-    void tx.store.put(ch);
+  const tx = db.transaction(store, 'readwrite');
+  for (const record of records) {
+    void tx.store.put(record);
   }
   await tx.done;
+}
+
+export function putChaptersBatch(chapters: ChapterRecord[]): Promise<void> {
+  return putBookRecords('chapters', chapters);
 }
 
 export async function getChapter(
@@ -294,14 +301,8 @@ export async function getBookChapters(pathHash: string): Promise<ChapterRecord[]
   return list.sort((a, b) => a.chapterIndex - b.chapterIndex);
 }
 
-export async function putFootnotesBatch(footnotes: FootnoteRecord[]): Promise<void> {
-  if (footnotes.length === 0) return;
-  const db = await getFolioDB();
-  const tx = db.transaction('footnotes', 'readwrite');
-  for (const fn of footnotes) {
-    void tx.store.put(fn);
-  }
-  await tx.done;
+export function putFootnotesBatch(footnotes: FootnoteRecord[]): Promise<void> {
+  return putBookRecords('footnotes', footnotes);
 }
 
 export async function getFootnote(
@@ -642,9 +643,9 @@ export async function putCoverThumbnail(record: CoverThumbnailRecord): Promise<v
   notifyCoverThumbnailsUpdated();
 }
 
-function hydrateCoverThumbnailRecord(
-  rec: CoverThumbnailRecord | undefined
-): CoverThumbnailRecord | undefined {
+function hydrateBlobRecord<Record extends { blob?: Blob; data?: ArrayBuffer; mimeType: string }>(
+  rec: Record | undefined
+): Record | undefined {
   if (!rec) return undefined;
   if (rec.data && (typeof rec.blob?.size !== 'number' || typeof rec.blob?.slice !== 'function')) {
     return { ...rec, blob: new Blob([rec.data], { type: rec.mimeType }) };
@@ -656,7 +657,7 @@ export async function getCoverThumbnail(bookId: string): Promise<CoverThumbnailR
   const id = bookId.trim();
   if (!id) return undefined;
   const db = await getFolioDB();
-  return hydrateCoverThumbnailRecord(await db.get('coverThumbnails', id));
+  return hydrateBlobRecord(await db.get('coverThumbnails', id));
 }
 
 export async function getAllCoverThumbnails(): Promise<CoverThumbnailRecord[]> {
@@ -664,7 +665,7 @@ export async function getAllCoverThumbnails(): Promise<CoverThumbnailRecord[]> {
   const rows = await db.getAll('coverThumbnails');
   const hydrated: CoverThumbnailRecord[] = [];
   for (const row of rows) {
-    const rec = hydrateCoverThumbnailRecord(row);
+    const rec = hydrateBlobRecord(row);
     if (rec) hydrated.push(rec);
   }
   return hydrated;
@@ -705,16 +706,6 @@ export async function deleteCoverThumbnailsBySourcePathKey(
   return deleted;
 }
 
-function hydrateCustomAssetRecord(
-  rec: CustomAssetRecord | undefined
-): CustomAssetRecord | undefined {
-  if (!rec) return undefined;
-  if (rec.data && (typeof rec.blob?.size !== 'number' || typeof rec.blob?.slice !== 'function')) {
-    return { ...rec, blob: new Blob([rec.data], { type: rec.mimeType }) };
-  }
-  return rec;
-}
-
 export async function putCustomAsset(asset: CustomAssetRecord): Promise<void> {
   const needsArrayBuffer = asset.kind === 'font' || !supportsBlobStructuredClone();
   const data =
@@ -735,7 +726,7 @@ export async function putCustomAsset(asset: CustomAssetRecord): Promise<void> {
 
 export async function getCustomAssetRaw(id: string): Promise<CustomAssetRecord | undefined> {
   const db = await getFolioDB();
-  return hydrateCustomAssetRecord(await db.get('customAssets', id));
+  return hydrateBlobRecord(await db.get('customAssets', id));
 }
 
 export async function getCustomAsset(id: string): Promise<CustomAssetRecord | undefined> {
@@ -751,14 +742,14 @@ export async function listCustomAssets(kind?: 'font' | 'background'): Promise<Cu
     : await db.getAll('customAssets');
   return rows
     .filter((row) => !row.deleted)
-    .map((row) => hydrateCustomAssetRecord(row)!)
+    .map((row) => hydrateBlobRecord(row)!)
     .sort((a, b) => b.addedAt - a.addedAt);
 }
 
 export async function listAllCustomAssetRecords(): Promise<CustomAssetRecord[]> {
   const db = await getFolioDB();
   const rows = await db.getAll('customAssets');
-  return rows.map((row) => hydrateCustomAssetRecord(row)!);
+  return rows.map((row) => hydrateBlobRecord(row)!);
 }
 
 export async function deleteCustomAsset(id: string, options?: { purge?: boolean }): Promise<void> {

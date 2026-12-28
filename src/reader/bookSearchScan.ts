@@ -89,7 +89,7 @@ async function scanEpub(
   return results;
 }
 
-export function searchChapterRecord(
+function searchChapterRecord(
   chapter: ChapterRecord,
   lowerQuery: string,
   metrics: BookChapterMetrics,

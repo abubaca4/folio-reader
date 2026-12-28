@@ -4,7 +4,7 @@ import { WebHeavyComputeAdapter } from './compute';
 import { isTauri } from './env';
 import type { LocalFileStore, PlatformAdapter, StorageEstimate } from './types';
 
-export class WebPlatformAdapter implements PlatformAdapter {
+class WebPlatformAdapter implements PlatformAdapter {
   readonly isNative = false;
   readonly fileStore: LocalFileStore;
   readonly compute = new WebHeavyComputeAdapter();

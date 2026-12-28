@@ -1,3 +1,4 @@
+import { readResponseStream } from '@/utils/streams/readResponseStream';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
@@ -54,7 +55,7 @@ export class WebDavApiError extends CloudStorageError {
   }
 }
 
-export function mapWebDavErrorCode(status: number): CloudErrorCode {
+function mapWebDavErrorCode(status: number): CloudErrorCode {
   if (status === 401) return 'AUTH_EXPIRED';
   if (status === 403 || status === 405) return 'MISSING_PERMISSIONS';
   if (status === 404) return 'NOT_FOUND';
@@ -67,7 +68,7 @@ export function mapWebDavErrorCode(status: number): CloudErrorCode {
   return 'UNKNOWN';
 }
 
-export function encodeUtf8Base64(value: string): string {
+function encodeUtf8Base64(value: string): string {
   const bytes = new TextEncoder().encode(value);
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
@@ -309,25 +310,6 @@ function parsePropfindXmlResponses(params: {
   }
 
   return out;
-}
-
-function readStreamFallbackFromResponse(response: Response): ReadableStream<Uint8Array> {
-  if (response.body) {
-    return response.body;
-  }
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        const buf = new Uint8Array(await response.arrayBuffer());
-        if (buf.byteLength > 0) {
-          controller.enqueue(buf);
-        }
-        controller.close();
-      } catch (err) {
-        controller.error(err);
-      }
-    },
-  });
 }
 
 export class WebDavProvider implements BookSourceProvider, SyncProvider {
@@ -790,7 +772,7 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     const lastModified = Number.isFinite(parsedLm) && parsedLm > 0 ? parsedLm : undefined;
 
     return {
-      stream: readStreamFallbackFromResponse(response),
+      stream: readResponseStream(response),
       status: response.status,
       contentRangeStart: contentRange.start,
       contentRangeEnd: contentRange.end,

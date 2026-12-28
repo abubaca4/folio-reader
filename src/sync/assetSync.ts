@@ -17,7 +17,7 @@ import { normalizeRelativePosixPath, type SyncProvider } from '@/storage/provide
 import type { CustomAssetRecord } from '@/types/reader';
 
 export const ASSETS_MANIFEST_PATH = 'assets-manifest.json';
-export const REMOTE_ASSETS_DIR = 'assets';
+const REMOTE_ASSETS_DIR = 'assets';
 
 export interface SyncedAssetManifestEntry {
   id: string;
@@ -29,10 +29,6 @@ export interface SyncedAssetManifestEntry {
   updatedAt: number;
   deleted?: boolean;
   fileName?: string;
-}
-
-export interface AssetManifestPayload {
-  entries: SyncedAssetManifestEntry[];
 }
 
 export interface MergedAssetManifestPlan {
@@ -56,7 +52,7 @@ export interface AssetSyncResult {
   warnings: string[];
 }
 
-export function getRemoteAssetBinaryPath(assetId: string): string {
+function getRemoteAssetBinaryPath(assetId: string): string {
   return `${REMOTE_ASSETS_DIR}/${normalizeRelativePosixPath(assetId)}`;
 }
 
@@ -108,7 +104,7 @@ function normalizeManifestEntry(raw: unknown): SyncedAssetManifestEntry | null {
   };
 }
 
-export function parseRemoteAssetsManifest(raw: Uint8Array | null): SyncedAssetManifestEntry[] {
+function parseRemoteAssetsManifest(raw: Uint8Array | null): SyncedAssetManifestEntry[] {
   if (!raw || raw.byteLength === 0) return [];
   const text = new TextDecoder().decode(raw);
   const parsed = JSON.parse(text) as

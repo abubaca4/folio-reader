@@ -11,7 +11,7 @@ export function sanitizeOpfsKey(key: string): string {
   return cleaned || 'book_file';
 }
 
-export function isOpfsSupported(): boolean {
+function isOpfsSupported(): boolean {
   return (
     typeof navigator !== 'undefined' &&
     typeof navigator.storage !== 'undefined' &&

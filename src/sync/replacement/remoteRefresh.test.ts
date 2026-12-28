@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { createMemoryFileStore } from '@/platform/tests/memoryFileStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Fb2Parser } from '@/parsers/fb2/fb2Parser';
 import { parserVersion } from '@/parsers/core/parserVersion';
@@ -6,7 +7,7 @@ import { ensureLatestParserVersion } from '@/parsers/refresh/cachedBook';
 import { setPlatformFileStore } from '@/platform';
 import { clearFolioDBDataForTests, getBookMetadata, putBookMetadata } from '@/storage/db';
 import { CloudSyncEngine } from '../syncEngine';
-import { createMemoryFileStore, remoteFixture, valid } from './cloudFixture';
+import { remoteFixture, valid } from './cloudFixture';
 
 const fileStore = createMemoryFileStore();
 

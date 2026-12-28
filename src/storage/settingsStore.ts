@@ -138,7 +138,7 @@ function syncedFont({
   return font;
 }
 
-export const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
+const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   readingMode: 'paginated',
   pageTurnAnimation: 'slide',
   showProgressBarInFullscreen: true,

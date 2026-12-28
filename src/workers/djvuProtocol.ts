@@ -6,7 +6,7 @@ export interface DjvuPageInfo {
   dpi: number;
 }
 
-export interface DjvuTextZone {
+interface DjvuTextZone {
   t: string;
   x: number;
   y: number;

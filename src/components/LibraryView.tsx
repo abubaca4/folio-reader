@@ -32,7 +32,7 @@ import {
   parseCloudHashRoute,
   parseHashRoute,
 } from '@/router/hashRouter';
-import { useOverlayBackHandler } from '@/router/overlayHistory';
+import { useDismissibleOverlay } from '@/router/overlayHistory';
 import {
   CacheManager,
   deleteCoverThumbnailForBook,
@@ -198,19 +198,7 @@ function UncachedBookPromptModal({
 }) {
   const { t } = useI18n();
   const [showSources, setShowSources] = useState(false);
-  useOverlayBackHandler(true, onCancel);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onCancel]);
+  useDismissibleOverlay(onCancel);
 
   return (
     <div

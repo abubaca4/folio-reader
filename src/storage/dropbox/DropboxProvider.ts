@@ -1,3 +1,5 @@
+import { type BrowserKeyValueStorage, resolveBrowserStorage } from '@/platform/browserStorage';
+import { readResponseStream } from '@/utils/streams/readResponseStream';
 import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
@@ -47,11 +49,7 @@ export interface DropboxPkceTransaction {
   createdAt: number;
 }
 
-export interface DropboxKeyValueStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
+export type DropboxKeyValueStorage = BrowserKeyValueStorage;
 
 export interface DropboxProviderOptions {
   /** Unique source identifier for multi-account support (default: `'dropbox:default'`) */
@@ -125,7 +123,7 @@ function collectDropboxErrorTags(value: unknown, out: string[] = []): string[] {
   return out;
 }
 
-export function mapDropboxErrorCode(
+function mapDropboxErrorCode(
   status: number,
   summary?: string,
   tags: readonly string[] = []
@@ -221,38 +219,6 @@ interface DropboxTokenResponse {
   account_id?: string;
 }
 
-function createMemoryStorage(): DropboxKeyValueStorage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => {
-      map.set(k, v);
-    },
-    removeItem: (k) => {
-      map.delete(k);
-    },
-  };
-}
-
-function getDefaultStorage(kind: 'local' | 'session'): DropboxKeyValueStorage {
-  try {
-    const candidate = kind === 'session' ? globalThis.sessionStorage : globalThis.localStorage;
-    if (
-      candidate &&
-      typeof candidate.getItem === 'function' &&
-      typeof candidate.setItem === 'function'
-    ) {
-      return candidate;
-    }
-  } catch {
-    // Fall through to localStorage / memory fallback.
-  }
-  if (kind === 'session') {
-    return getDefaultStorage('local');
-  }
-  return createMemoryStorage();
-}
-
 /**
  * Compute path-agnostic OAuth redirectUri dynamically at runtime (`new URL('./', href).href`
  * with search & hash stripped) so the exact same static bundle works under `/`, `/reader/`,
@@ -316,25 +282,6 @@ function parseDropboxTimestamp(item: DropboxMetadataItem): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function readStreamFallbackFromResponse(response: Response): ReadableStream<Uint8Array> {
-  if (response.body) {
-    return response.body;
-  }
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (bytes.byteLength > 0) {
-          controller.enqueue(bytes);
-        }
-        controller.close();
-      } catch (err) {
-        controller.error(err);
-      }
-    },
-  });
-}
-
 /**
  * Dropbox adapter implementing both `BookSourceProvider` (App Folder + optional subfolder prefix)
  * and `SyncProvider` (`/.cloudreader/` metadata & progress store) with pure client-side PKCE OAuth.
@@ -371,8 +318,8 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     this.syncFolder =
       normalizeRelativePosixPath(options.syncFolder ?? DEFAULT_SYNC_DIR) || DEFAULT_SYNC_DIR;
     this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
-    this.tokenStorage = options.tokenStorage ?? getDefaultStorage('local');
-    this.pkceStorage = options.pkceStorage ?? getDefaultStorage('session');
+    this.tokenStorage = options.tokenStorage ?? resolveBrowserStorage('local');
+    this.pkceStorage = options.pkceStorage ?? resolveBrowserStorage('session');
     this.onAuthorizeRedirect = options.onAuthorizeRedirect;
     this.onTokensChanged = options.onTokensChanged;
     this.now = options.now ?? (() => Date.now());
@@ -928,9 +875,9 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     return response;
   }
 
-  private async apiRpc<T>(endpoint: string, payload: Record<string, unknown>): Promise<T> {
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}${endpoint}`, {
+  private postRpc(endpoint: string, payload: Record<string, unknown>): Promise<Response> {
+    return this.authorizedFetch((token) =>
+      this.performFetch(DROPBOX_API_BASE + endpoint, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -939,6 +886,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
         body: JSON.stringify(payload),
       })
     );
+  }
+
+  private async apiRpc<T>(endpoint: string, payload: Record<string, unknown>): Promise<T> {
+    const response = await this.postRpc(endpoint, payload);
 
     if (!response.ok) {
       const err = await this.buildApiError(response, `Dropbox API ${endpoint} failed`);
@@ -951,16 +902,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     endpoint: string,
     payload: Record<string, unknown>
   ): Promise<{ ok: true; data: T } | { ok: false; err: DropboxApiError }> {
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}${endpoint}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      })
-    );
+    const response = await this.postRpc(endpoint, payload);
 
     if (!response.ok) {
       const err = await this.buildApiError(response, `Dropbox API ${endpoint} failed`);
@@ -1003,19 +945,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     const normalized = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
     if (this.ensuredFolders.has(normalized)) return;
 
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}/files/create_folder_v2`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          path: normalized,
-          autorename: false,
-        }),
-      })
-    );
+    const response = await this.postRpc('/files/create_folder_v2', {
+      path: normalized,
+      autorename: false,
+    });
 
     if (response.ok) {
       this.ensuredFolders.add(normalized);
@@ -1135,19 +1068,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     const apiPath = this.toBooksApiPath(relativePath);
     if (!apiPath) return null;
 
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}/files/get_metadata`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          path: apiPath,
-          include_deleted: false,
-        }),
-      })
-    );
+    const response = await this.postRpc('/files/get_metadata', {
+      path: apiPath,
+      include_deleted: false,
+    });
 
     if (!response.ok) {
       const err = await this.buildApiError(response, 'Dropbox get_metadata failed');
@@ -1237,7 +1161,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
         : undefined);
 
     return {
-      stream: readStreamFallbackFromResponse(response),
+      stream: readResponseStream(response),
       status: response.status,
       contentRangeStart: contentRange.start,
       contentRangeEnd: contentRange.end,
@@ -1255,16 +1179,10 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     }
     const targetRel = joinRelativePosixPath(parentPath, validName);
     const apiPath = this.toBooksApiPath(targetRel);
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}/files/create_folder_v2`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ path: apiPath, autorename: false }),
-      })
-    );
+    const response = await this.postRpc('/files/create_folder_v2', {
+      path: apiPath,
+      autorename: false,
+    });
     if (!response.ok) {
       const err = await this.buildApiError(response, `Dropbox createFolder failed for ${apiPath}`);
       this.throwLoggedError(err, 'createFolder');
@@ -1364,33 +1282,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
         offset = end;
         onProgress?.(offset, total);
         if (offset === total) {
-          const finishOnlyResp = await this.authorizedFetch((token) =>
-            this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload_session/finish`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/octet-stream',
-                'Dropbox-API-Arg': encodeDropboxApiArg({
-                  cursor: { session_id: sessionId, offset },
-                  commit: {
-                    path: apiPath,
-                    mode: 'overwrite',
-                    autorename: false,
-                    mute: false,
-                  },
-                }),
-              },
-              body: new Uint8Array(0),
-              signal,
-            })
-          );
-          if (!finishOnlyResp.ok) {
-            const err = await this.buildApiError(
-              finishOnlyResp,
-              'Dropbox upload_session/finish failed'
-            );
-            this.throwLoggedError(err, 'upload_session/finish');
-          }
+          await this.finishUploadSession(apiPath, sessionId, offset, new Uint8Array(0), signal);
         }
       } else if (end < total) {
         const appendResp = await this.authorizedFetch((token) =>
@@ -1418,33 +1310,43 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
         offset = end;
         onProgress?.(offset, total);
       } else {
-        const finishResp = await this.authorizedFetch((token) =>
-          this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload_session/finish`, {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/octet-stream',
-              'Dropbox-API-Arg': encodeDropboxApiArg({
-                cursor: { session_id: sessionId, offset },
-                commit: {
-                  path: apiPath,
-                  mode: 'overwrite',
-                  autorename: false,
-                  mute: false,
-                },
-              }),
-            },
-            body: chunkBuf,
-            signal,
-          })
-        );
-        if (!finishResp.ok) {
-          const err = await this.buildApiError(finishResp, 'Dropbox upload_session/finish failed');
-          this.throwLoggedError(err, 'upload_session/finish');
-        }
+        await this.finishUploadSession(apiPath, sessionId, offset, chunkBuf, signal);
         offset = end;
         onProgress?.(offset, total);
       }
+    }
+  }
+
+  private async finishUploadSession(
+    apiPath: string,
+    sessionId: string,
+    offset: number,
+    chunk: Uint8Array<ArrayBuffer>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const finishResp = await this.authorizedFetch((token) =>
+      this.performFetch(`${DROPBOX_CONTENT_BASE}/files/upload_session/finish`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/octet-stream',
+          'Dropbox-API-Arg': encodeDropboxApiArg({
+            cursor: { session_id: sessionId, offset },
+            commit: {
+              path: apiPath,
+              mode: 'overwrite',
+              autorename: false,
+              mute: false,
+            },
+          }),
+        },
+        body: chunk,
+        signal,
+      })
+    );
+    if (!finishResp.ok) {
+      const err = await this.buildApiError(finishResp, 'Dropbox upload_session/finish failed');
+      this.throwLoggedError(err, 'upload_session/finish');
     }
   }
 
@@ -1464,20 +1366,11 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
     const toPath = this.toBooksApiPath(destRel);
     if (fromPath === toPath) return;
 
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}/files/move_v2`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from_path: fromPath,
-          to_path: toPath,
-          autorename: false,
-        }),
-      })
-    );
+    const response = await this.postRpc('/files/move_v2', {
+      from_path: fromPath,
+      to_path: toPath,
+      autorename: false,
+    });
     if (!response.ok) {
       const err = await this.buildApiError(response, `Dropbox renameEntry failed for ${fromPath}`);
       this.throwLoggedError(err, 'renameEntry');
@@ -1490,16 +1383,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
       throw new DropboxApiError('Delete path is required', 400, 'malformed_path', 'INVALID_PATH');
     }
     const apiPath = this.toBooksApiPath(normSrc);
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}/files/delete_v2`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ path: apiPath }),
-      })
-    );
+    const response = await this.postRpc('/files/delete_v2', { path: apiPath });
     if (!response.ok) {
       const err = await this.buildApiError(response, `Dropbox deleteEntry failed for ${apiPath}`);
       this.throwLoggedError(err, 'deleteEntry');
@@ -1686,16 +1570,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   async getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {
     const apiPath = this.toSyncApiPath(relativePath);
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}/files/get_metadata`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ path: apiPath }),
-      })
-    );
+    const response = await this.postRpc('/files/get_metadata', { path: apiPath });
     if (!response.ok) {
       return null;
     }
@@ -1723,16 +1598,7 @@ export class DropboxProvider implements BookSourceProvider, SyncProvider {
 
   async deleteSyncFile(relativePath: string): Promise<void> {
     const apiPath = this.toSyncApiPath(relativePath);
-    const response = await this.authorizedFetch((token) =>
-      this.performFetch(`${DROPBOX_API_BASE}/files/delete_v2`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ path: apiPath }),
-      })
-    );
+    const response = await this.postRpc('/files/delete_v2', { path: apiPath });
 
     if (!response.ok) {
       const err = await this.buildApiError(

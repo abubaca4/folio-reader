@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { resolveBrowserStorage } from '@/platform/browserStorage';
 import { getAppRouteHash } from '../router/hashRouter';
 import {
   computeCatalogSourceKey,
@@ -118,38 +119,6 @@ export interface ConnectionStoreOptions {
     DropboxProviderOptions,
     'fetchFn' | 'tokenStorage' | 'pkceStorage' | 'onAuthorizeRedirect' | 'now'
   >;
-}
-
-function createMemoryStorage(): DropboxKeyValueStorage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => {
-      map.set(k, v);
-    },
-    removeItem: (k) => {
-      map.delete(k);
-    },
-  };
-}
-
-function resolveBrowserStorage(kind: 'local' | 'session'): DropboxKeyValueStorage {
-  try {
-    const candidate = kind === 'session' ? globalThis.sessionStorage : globalThis.localStorage;
-    if (
-      candidate &&
-      typeof candidate.getItem === 'function' &&
-      typeof candidate.setItem === 'function'
-    ) {
-      return candidate;
-    }
-  } catch {
-    // Fall back to in-memory storage when web storage is unavailable.
-  }
-  if (kind === 'session') {
-    return resolveBrowserStorage('local');
-  }
-  return createMemoryStorage();
 }
 
 function sanitizeWebDavAuth(raw: unknown): WebDavAuthConfig {
@@ -574,7 +543,7 @@ function sanitizeRegistryState(raw: unknown): ConnectionRegistryState {
  * Strips `code`, `state`, `error`, and `error_description` OAuth params while preserving path,
  * unrelated query params, and hash route (`#/settings`, `#/reader/...`).
  */
-export function buildCleanUrlWithoutOAuthParams(currentHref: string): string {
+function buildCleanUrlWithoutOAuthParams(currentHref: string): string {
   const url = new URL(currentHref);
   url.searchParams.delete('code');
   url.searchParams.delete('state');

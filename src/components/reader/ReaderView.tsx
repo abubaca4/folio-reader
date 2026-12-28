@@ -95,7 +95,7 @@ const PdfView = lazyView(() => import('./PdfView').then((module) => module.PdfVi
 
 export { resolveDesktopExitFullscreenCompact } from './chrome/useDesktopExitGutter';
 
-export type ThemeCycleMode = 'light' | 'dark' | 'auto';
+type ThemeCycleMode = 'light' | 'dark' | 'auto';
 
 export interface ReaderViewProps {
   pathHash?: string;

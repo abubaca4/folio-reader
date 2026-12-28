@@ -18,11 +18,11 @@ import {
 } from '@/storage/providers';
 
 export const METADATA_CATALOG_PATH = 'metadata-catalog.json.gz';
-export const METADATA_CATALOG_SCHEMA_VERSION = 1 as const;
+const METADATA_CATALOG_SCHEMA_VERSION = 1 as const;
 const LOCAL_CATALOG_CACHE_PREFIX = '__metadata_catalog_v1_';
 const TREE_SCAN_CONCURRENCY = 5;
 
-export function resolveMetadataCatalogSourceIdentity(
+function resolveMetadataCatalogSourceIdentity(
   sourceProvider: BookSourceProvider
 ): CatalogSourceIdentity {
   if (typeof sourceProvider.getCatalogSourceIdentity === 'function') {
@@ -83,7 +83,7 @@ export interface MetadataCatalogScanProgress {
 
 export type CatalogPersistenceTarget = 'source' | 'sync-provider' | 'local-only';
 
-export function isReadOnlyPermissionError(err: unknown): boolean {
+function isReadOnlyPermissionError(err: unknown): boolean {
   if (err instanceof CloudStorageError) {
     return err.code === 'MISSING_PERMISSIONS' || err.status === 403 || err.status === 405;
   }
@@ -156,12 +156,6 @@ export async function saveLocalMetadataCatalog(
     value: catalog,
     updatedAt: catalog.updatedAt || Date.now(),
   });
-}
-
-export async function deleteLocalMetadataCatalog(sourceId: string): Promise<void> {
-  if (!sourceId.trim()) return;
-  const db = await getFolioDB();
-  await db.delete('syncCache', makeLocalCatalogKey(sourceId));
 }
 
 /**

@@ -77,13 +77,6 @@ function formatProviderDisplayName(providerType?: string): string {
   }
 }
 
-export type CloudErrorLike =
-  | CloudStorageError
-  | {
-      errorCode?: CloudErrorCode;
-      errorProvider?: string;
-    };
-
 /**
  * Formats any cloud/sync error or SyncEngine result into a clean localized user message.
  * Never surfaces raw provider JSON payloads or HTTP stack details to the end user.

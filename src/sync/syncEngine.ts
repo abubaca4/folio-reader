@@ -24,6 +24,7 @@ import {
   listBookStates,
   listSyncQueue,
   putSyncBackendBaseline,
+  type SyncBackendBaseline,
   readPersistedLastSyncAt,
   writePersistedLastSyncAt,
 } from '@/storage/db';
@@ -49,7 +50,7 @@ import {
   setSyncedSettingsUpdatedAt,
   subscribeSyncedSettingsDirty,
 } from '@/storage/settingsStore';
-import type { BookMetadata, BookStateRecord } from '@/types/book';
+import type { BookMetadata, BookStateRecord, SyncQueueItem } from '@/types/book';
 import type { SyncedReaderSettings } from '@/types/reader';
 import { type AssetSyncResult, syncCustomAssetsWithProvider } from './assetSync';
 import {
@@ -78,10 +79,10 @@ export const PROGRESS_INDEX_PATH = 'progress-index.json.gz';
 export const SYNC_SETTINGS_PATH = 'settings.json';
 export const DEFAULT_SYNC_INTERVAL_MS = 60_000;
 
-export const QUEUE_TYPE_BOOK_STATE = 'book-state';
-export const QUEUE_TYPE_SETTINGS = 'settings';
-export const QUEUE_TYPE_PROGRESS_INDEX = 'progress-index';
-export const QUEUE_TYPE_CUSTOM_ASSETS = 'custom-assets';
+const QUEUE_TYPE_BOOK_STATE = 'book-state';
+const QUEUE_TYPE_SETTINGS = 'settings';
+const QUEUE_TYPE_PROGRESS_INDEX = 'progress-index';
+const QUEUE_TYPE_CUSTOM_ASSETS = 'custom-assets';
 
 export type DeletionTombstones = Record<string, number>;
 
@@ -96,7 +97,7 @@ export interface RemoteSettingsFile {
   language?: LanguagePreference;
 }
 
-export type SyncOutcome =
+type SyncOutcome =
   | 'synced'
   | 'noop-clean'
   | 'offline'
@@ -1340,6 +1341,47 @@ export class CloudSyncEngine {
     };
   }
 
+  private async completeBackendSwitch(
+    baseline: Omit<SyncBackendBaseline, 'lastSyncAt'>,
+    queue: SyncQueueItem[],
+    assets: AssetSyncResult,
+    counts: Pick<SyncCycleResult, 'pulledBooks' | 'syncedBooks'>
+  ): Promise<SyncCycleResult> {
+    const assetWarning =
+      assets.warnings.length > 0 ? assets.warnings.slice(0, 2).join('; ') : undefined;
+    await deleteSyncQueueItems(
+      queue
+        .filter((q) => q.type !== QUEUE_TYPE_CUSTOM_ASSETS || !assets.failedCount)
+        .flatMap((q) => q.id ?? [])
+    );
+
+    const finishedAt = this.now();
+    this.lastBackgroundPullAt = finishedAt;
+    writePersistedLastSyncAt(baseline.backendId, finishedAt);
+    await putSyncBackendBaseline({ ...baseline, lastSyncAt: finishedAt });
+
+    this.updateStatus({
+      isSyncing: false,
+      lastSyncAt: finishedAt,
+      pendingCount: (await listSyncQueue()).length,
+      lastOutcome: 'synced',
+      lastAssetWarning: assetWarning,
+      lastError: undefined,
+      lastErrorCode: undefined,
+      lastErrorProvider: undefined,
+    });
+
+    this.emitSyncUpdated({ reason: 'sync-cycle', ...counts });
+
+    return {
+      outcome: 'synced',
+      lastSyncAt: finishedAt,
+      ...counts,
+      conflicts: 0,
+      ...(assetWarning ? { assetWarning } : {}),
+    };
+  }
+
   /**
    * Explicitly migrates, overwrites, or initializes sync state when switching Active Sync Backend:
    * - `'upload-local'` / `'use-local'`: initialize empty history conditionally / explicitly overwrite cloud history.
@@ -1570,50 +1612,17 @@ export class CloudSyncEngine {
         );
         const settingsTs = await this.syncSettingsWithProvider(targetProvider, false, 'pull-only');
         const assetRes = await syncCustomAssetsWithProvider(targetProvider, 'pull-cloud');
-        const assetWarning =
-          assetRes.warnings.length > 0 ? assetRes.warnings.slice(0, 2).join('; ') : undefined;
-        await deleteSyncQueueItems(
-          switchQueue
-            .filter((q) => q.type !== QUEUE_TYPE_CUSTOM_ASSETS || !assetRes.failedCount)
-            .flatMap((q) => q.id ?? [])
+        return await this.completeBackendSwitch(
+          {
+            backendId,
+            entries: remoteBundle.entries,
+            tombstones: remoteBundle.tombstones,
+            settingsUpdatedAt: settingsTs,
+          },
+          switchQueue,
+          assetRes,
+          { pulledBooks: remoteBundle.entries.length, syncedBooks: 0 }
         );
-
-        const finishedAt = this.now();
-        this.lastBackgroundPullAt = finishedAt;
-        writePersistedLastSyncAt(backendId, finishedAt);
-        await putSyncBackendBaseline({
-          backendId,
-          entries: remoteBundle.entries,
-          tombstones: remoteBundle.tombstones,
-          lastSyncAt: finishedAt,
-          settingsUpdatedAt: settingsTs,
-        });
-
-        this.updateStatus({
-          isSyncing: false,
-          lastSyncAt: finishedAt,
-          pendingCount: (await listSyncQueue()).length,
-          lastOutcome: 'synced',
-          lastAssetWarning: assetWarning,
-          lastError: undefined,
-          lastErrorCode: undefined,
-          lastErrorProvider: undefined,
-        });
-
-        this.emitSyncUpdated({
-          reason: 'sync-cycle',
-          pulledBooks: remoteBundle.entries.length,
-          syncedBooks: 0,
-        });
-
-        return {
-          outcome: 'synced',
-          lastSyncAt: finishedAt,
-          syncedBooks: 0,
-          pulledBooks: remoteBundle.entries.length,
-          conflicts: 0,
-          ...(assetWarning ? { assetWarning } : {}),
-        };
       }
     } catch (err) {
       return this.handleSyncCycleError(err);
@@ -1778,50 +1787,17 @@ export class CloudSyncEngine {
       for (const [hash, ts] of acknowledgements) this.recordSessionBaseUpdatedAt(hash, ts);
       const settingsTs = await this.syncSettingsWithProvider(provider, true, 'push-only');
       const assetRes = await syncCustomAssetsWithProvider(provider, 'push-local');
-      const assetWarning =
-        assetRes.warnings.length > 0 ? assetRes.warnings.slice(0, 2).join('; ') : undefined;
-      await deleteSyncQueueItems(
-        pushQueue
-          .filter((q) => q.type !== QUEUE_TYPE_CUSTOM_ASSETS || !assetRes.failedCount)
-          .flatMap((q) => q.id ?? [])
+      return await this.completeBackendSwitch(
+        {
+          backendId,
+          entries: sortedIndex,
+          tombstones: nextTombstones,
+          settingsUpdatedAt: settingsTs,
+        },
+        pushQueue,
+        assetRes,
+        { pulledBooks: 0, syncedBooks: sortedIndex.length }
       );
-
-      const finishedAt = this.now();
-      this.lastBackgroundPullAt = finishedAt;
-      writePersistedLastSyncAt(backendId, finishedAt);
-      await putSyncBackendBaseline({
-        backendId,
-        entries: sortedIndex,
-        tombstones: nextTombstones,
-        lastSyncAt: finishedAt,
-        settingsUpdatedAt: settingsTs,
-      });
-
-      this.updateStatus({
-        isSyncing: false,
-        lastSyncAt: finishedAt,
-        pendingCount: (await listSyncQueue()).length,
-        lastOutcome: 'synced',
-        lastAssetWarning: assetWarning,
-        lastError: undefined,
-        lastErrorCode: undefined,
-        lastErrorProvider: undefined,
-      });
-
-      this.emitSyncUpdated({
-        reason: 'sync-cycle',
-        pulledBooks: 0,
-        syncedBooks: sortedIndex.length,
-      });
-
-      return {
-        outcome: 'synced',
-        lastSyncAt: finishedAt,
-        syncedBooks: sortedIndex.length,
-        pulledBooks: 0,
-        conflicts: 0,
-        ...(assetWarning ? { assetWarning } : {}),
-      };
     } catch (err) {
       return this.handleSyncCycleError(err);
     }

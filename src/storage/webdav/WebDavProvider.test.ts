@@ -3,6 +3,9 @@ import { Window } from 'happy-dom';
 import { h, render } from 'preact';
 import { describe, expect, it, vi } from 'vitest';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { createMemoryKV } from '@/storage/tests/memoryKeyValue';
+import { openAddConnection } from '@/components/library/tests/connectionForm';
+import { readStreamToBytes } from '@/utils/streams/readStreamToBytes';
 import type { HeavyComputeAdapter } from '@/platform/types';
 import { CloudConnectionsModal } from '@/components/library/CloudConnectionsModal';
 import {
@@ -15,7 +18,6 @@ import {
   displaySourcePath,
   getCachedDirectoryListing,
   putCachedDirectoryListing,
-  type DropboxKeyValueStorage,
   isBlockedMixedContentWebDavUrl,
   putBookMetadata,
   putBookState,
@@ -73,22 +75,9 @@ function parentPathname(pathname: string): string {
   return trimmed.slice(0, trimmed.lastIndexOf('/') + 1);
 }
 
-function createMemoryStorage(): DropboxKeyValueStorage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => {
-      map.set(k, v);
-    },
-    removeItem: (k) => {
-      map.delete(k);
-    },
-  };
-}
-
 describe('WebDavProvider & WebDAV Integration', () => {
   it('clears previous WebDAV listings on an account change but keeps them on password rotation', async () => {
-    const store = new ConnectionStore({ storage: createMemoryStorage() });
+    const store = new ConnectionStore({ storage: createMemoryKV() });
     const update = (username: string, password: string) =>
       store.upsertWebDavConnection({
         baseUrl: 'https://nas.example/dav',
@@ -104,7 +93,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
   });
 
   it('resolves WebDAV history by login and host across devices, independent of password or local ID', () => {
-    const store = new ConnectionStore({ storage: createMemoryStorage() });
+    const store = new ConnectionStore({ storage: createMemoryKV() });
     const auth = { type: 'basic' as const, username: 'reader', password: 'changed' };
     store.upsertWebDavConnection({
       sourceId: 'webdav:default',
@@ -268,14 +257,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
     expect(await provider.getFileMeta('Missing.epub')).toBeNull();
 
     const stream = await provider.downloadFileStream('Book Case.epub');
-    const reader = stream.getReader();
-    const chunks: Uint8Array[] = [];
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (value) chunks.push(value);
-    }
-    expect(chunks.reduce((sum, c) => sum + c.byteLength, 0)).toBe(5);
+    expect((await readStreamToBytes(stream)).byteLength).toBe(5);
   });
 
   it('creates sync collections via MKCOL only when absent from the parent listing, PUTs/GETs/DELETEs, and maps HTTP & network errors', async () => {
@@ -388,7 +370,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
   it('forwards versioned GET and conditional PUT through the lazy connection provider', async () => {
     const fetchFn = vi.fn<typeof fetch>();
     const store = new ConnectionStore({
-      storage: createMemoryStorage(),
+      storage: createMemoryKV(),
       providerFactoryOptions: { fetchFn },
     });
     const conn = store.upsertWebDavConnection({
@@ -528,8 +510,8 @@ describe('WebDavProvider & WebDAV Integration', () => {
     };
 
     const store = new ConnectionStore({
-      storage: createMemoryStorage(),
-      sessionStorage: createMemoryStorage(),
+      storage: createMemoryKV(),
+      sessionStorage: createMemoryKV(),
       providerFactoryOptions: { fetchFn: mockServerFetch },
     });
     setConnectionStoreForTests(store);
@@ -539,19 +521,8 @@ describe('WebDavProvider & WebDAV Integration', () => {
     document.body.appendChild(host);
     try {
       render(h(CloudConnectionsModal, { open: true, onClose: () => {} }), host);
-      await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="add-connection-btn"]')).not.toBeNull();
-      });
-
-      (host.querySelector('[data-testid="add-connection-btn"]') as HTMLButtonElement).click();
-      await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="add-provider-type-select"]')).not.toBeNull();
-      });
-
       // Default Add Connection dropdown shows Dropbox + description
-      const providerSelect = host.querySelector(
-        '[data-testid="add-provider-type-select"]'
-      ) as HTMLSelectElement;
+      const providerSelect = await openAddConnection(host);
       expect(providerSelect).not.toBeNull();
       expect(providerSelect.value).toBe('dropbox');
       expect(

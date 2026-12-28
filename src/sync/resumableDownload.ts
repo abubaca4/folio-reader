@@ -21,8 +21,8 @@ import { MIN_RANGE_BYTES, writeAdaptiveRange } from './adaptiveDownloadRange';
 import { blobToReadableStream, writeStreamChunkWithFallback } from './download/stream';
 export { blobToReadableStream } from './download/stream';
 
-export const CHUNKED_DOWNLOAD_THRESHOLD_BYTES = 256 * 1024;
-export const TRANSIENT_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
+const CHUNKED_DOWNLOAD_THRESHOLD_BYTES = 256 * 1024;
+const TRANSIENT_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 
 const unidentifiedSourceKeys = new WeakMap<BookSourceProvider, string>();
 
@@ -115,7 +115,7 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
-export function isTransientDownloadError(err: unknown): boolean {
+function isTransientDownloadError(err: unknown): boolean {
   if (isAbortError(err)) return false;
   if (err instanceof CloudStorageError) {
     if (

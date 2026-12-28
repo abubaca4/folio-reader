@@ -1,3 +1,6 @@
+import { createMemoryKV } from '@/storage/tests/memoryKeyValue';
+import { readStreamToBytes } from '@/utils/streams/readStreamToBytes';
+import { dropboxDownloadArg } from '@/storage/tests/dropboxRequests';
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '@/i18n/en';
 import { ru } from '@/i18n/ru';
@@ -5,24 +8,10 @@ import { type CloudErrorCode, CloudStorageError, formatCloudError } from '@/stor
 import {
   computeRuntimeRedirectUri,
   DropboxApiError,
-  type DropboxKeyValueStorage,
   DropboxProvider,
   encodeDropboxApiArg,
   generatePkceChallenge,
 } from './DropboxProvider';
-
-function createMockStorage(initial: Record<string, string> = {}): DropboxKeyValueStorage {
-  const store = new Map<string, string>(Object.entries(initial));
-  return {
-    getItem: (k) => store.get(k) ?? null,
-    setItem: (k, v) => {
-      store.set(k, v);
-    },
-    removeItem: (k) => {
-      store.delete(k);
-    },
-  };
-}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -49,8 +38,8 @@ describe('DropboxProvider', () => {
   });
 
   it('performs full client-side OAuth 2.0 PKCE authorize + code exchange without client_secret', async () => {
-    const tokenStorage = createMockStorage();
-    const pkceStorage = createMockStorage();
+    const tokenStorage = createMemoryKV();
+    const pkceStorage = createMemoryKV();
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       expect(String(input)).toBe('https://api.dropboxapi.com/oauth2/token');
       expect(init?.method).toBe('POST');
@@ -118,7 +107,7 @@ describe('DropboxProvider', () => {
 
   it('deduplicates concurrent token refreshes and retries once on 401', async () => {
     let clock = 5_000_000;
-    const tokenStorage = createMockStorage({
+    const tokenStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'stale-access',
         refreshToken: 'refresh-tok',
@@ -147,7 +136,7 @@ describe('DropboxProvider', () => {
       appKey: 'app-key',
       fetchFn: fetchMock,
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => clock,
     });
 
@@ -182,7 +171,7 @@ describe('DropboxProvider', () => {
   });
 
   it('lists directories with continue pagination, App Folder subfolder prefix, and providerHash', async () => {
-    const tokenStorage = createMockStorage({
+    const tokenStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'valid-token',
         refreshToken: 'refresh-tok',
@@ -260,7 +249,7 @@ describe('DropboxProvider', () => {
       booksSubfolder: '/Library/',
       fetchFn: fetchMock,
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
     });
 
@@ -294,7 +283,7 @@ describe('DropboxProvider', () => {
   });
 
   it('does not call create_folder_v2 when /Books already exists, and creates it lazily only on path/not_found', async () => {
-    const tokenStorage = createMockStorage({
+    const tokenStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'valid-token',
         expiresAt: 9_999_999_999,
@@ -315,7 +304,7 @@ describe('DropboxProvider', () => {
         throw new Error(`Unexpected URL: ${url}`);
       }),
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
     });
     await existingProvider.listDirectory('');
@@ -347,7 +336,7 @@ describe('DropboxProvider', () => {
         throw new Error(`Unexpected URL: ${url}`);
       }),
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
     });
 
@@ -357,7 +346,7 @@ describe('DropboxProvider', () => {
   });
 
   it('stores cloud-config.json in /.cloudreader/cloud-config.json, falls back to legacy /cloud-config.json, and avoids 409 download when absent', async () => {
-    const tokenStorage = createMockStorage({
+    const tokenStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'valid-token',
         expiresAt: 9_999_999_999,
@@ -369,7 +358,7 @@ describe('DropboxProvider', () => {
     const emptyProvider = new DropboxProvider({
       appKey: 'app-key',
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
       fetchFn: vi.fn<typeof fetch>(async (input) => {
         const url = String(input);
@@ -392,7 +381,7 @@ describe('DropboxProvider', () => {
     const legacyProvider = new DropboxProvider({
       appKey: 'app-key',
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
       fetchFn: vi.fn<typeof fetch>(async (input, init) => {
         const url = String(input);
@@ -446,7 +435,7 @@ describe('DropboxProvider', () => {
 
   it('streams downloads and implements SyncProvider read/write/delete under /.cloudreader/', async () => {
     const syncFiles = new Map<string, Uint8Array>();
-    const tokenStorage = createMockStorage({
+    const tokenStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'valid-token',
         expiresAt: 9_999_999_999,
@@ -457,12 +446,12 @@ describe('DropboxProvider', () => {
       const url = String(input);
       const headers = new Headers(init?.headers);
 
-      if (url === 'https://content.dropboxapi.com/2/files/download') {
-        const arg = JSON.parse(headers.get('Dropbox-API-Arg') ?? '{}') as { path: string };
-        if (arg.path === '/Книги/Test.fb2') {
+      const download = dropboxDownloadArg(url, headers);
+      if (download) {
+        if (download.path === '/Книги/Test.fb2') {
           return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
         }
-        const stored = syncFiles.get(arg.path);
+        const stored = syncFiles.get(download.path);
         if (!stored) {
           return jsonResponse({ error_summary: 'path/not_found/.' }, 409);
         }
@@ -501,20 +490,13 @@ describe('DropboxProvider', () => {
       appKey: 'app-key',
       fetchFn: fetchMock,
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
     });
 
     // BookSourceProvider downloadFileStream with Cyrillic path
     const stream = await provider.downloadFileStream('Книги/Test.fb2');
-    const reader = stream.getReader();
-    const chunks: Uint8Array[] = [];
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (value) chunks.push(value);
-    }
-    expect(chunks.reduce((sum, c) => sum + c.byteLength, 0)).toBe(4);
+    expect((await readStreamToBytes(stream)).byteLength).toBe(4);
 
     // SyncProvider operations under /.cloudreader/
     expect(await provider.readSyncFile('recent.json')).toBeNull();
@@ -543,7 +525,7 @@ describe('DropboxProvider', () => {
     const provider = new DropboxProvider({
       syncFolder: 'sync',
       fetchFn,
-      tokenStorage: createMockStorage({
+      tokenStorage: createMemoryKV({
         'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
           accessToken: 'token',
           expiresAt: Date.now() + 3600000,
@@ -599,13 +581,13 @@ describe('DropboxProvider', () => {
       new DropboxProvider({
         appKey: 'app-key',
         fetchFn: impl,
-        tokenStorage: createMockStorage({
+        tokenStorage: createMemoryKV({
           'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
             accessToken: 'valid-token',
             expiresAt: 9_999_999_999,
           }),
         }),
-        pkceStorage: createMockStorage(),
+        pkceStorage: createMemoryKV(),
         now: () => 1_000,
       });
 
@@ -811,7 +793,7 @@ describe('DropboxProvider', () => {
   });
 
   it('implements native searchFiles via /2/files/search_v2 for folders and browsable formats', async () => {
-    const tokenStorage = createMockStorage({
+    const tokenStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'valid-token',
         expiresAt: 9_999_999_999,
@@ -902,7 +884,7 @@ describe('DropboxProvider', () => {
       booksSubfolder: '/Library',
       fetchFn: fetchMock,
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
     });
 
@@ -926,7 +908,7 @@ describe('DropboxProvider', () => {
   });
 
   it('stores, reads, and deletes custom asset binaries under /.cloudreader/assets/<id> inside App Folder', async () => {
-    const tokenStorage = createMockStorage({
+    const tokenStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'valid-token',
         expiresAt: 9_999_999_999,
@@ -964,7 +946,7 @@ describe('DropboxProvider', () => {
       appKey: 'app-key',
       fetchFn: fetchMock,
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
     });
 
@@ -983,7 +965,7 @@ describe('DropboxProvider', () => {
     const rangeDbx = new DropboxProvider({
       appKey: 'app-key',
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       now: () => 1_000,
       fetchFn: async (_input, init) => {
         seenRange = new Headers(init?.headers).get('Range');
@@ -1016,7 +998,7 @@ describe('DropboxProvider', () => {
   });
 
   it('supports createFolder, simple & chunked uploadFile, renameEntry (move_v2), and deleteEntry (delete_v2)', async () => {
-    const tokenStorage = createMockStorage({
+    const tokenStorage = createMemoryKV({
       'folio-reader:dropbox:tokens:dropbox:default': JSON.stringify({
         accessToken: 'tok-write-1',
         expiresAt: Date.now() + 3_600_000,
@@ -1030,7 +1012,7 @@ describe('DropboxProvider', () => {
       appKey: 'app-key',
       booksSubfolder: 'Books',
       tokenStorage,
-      pkceStorage: createMockStorage(),
+      pkceStorage: createMemoryKV(),
       uploadSessionThresholdBytes: 1024, // lower threshold for fast chunked test
       uploadChunkSizeBytes: 500,
       fetchFn: async (input, init) => {

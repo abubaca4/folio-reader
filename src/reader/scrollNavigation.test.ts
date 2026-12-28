@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { h, render } from 'preact';
+import { type ComponentProps, h, render } from 'preact';
 import { expect, it, vi } from 'vitest';
 import { ChapterScrollView } from '@/components/reader/ChapterScrollView';
 import { ContinuousScrollView } from '@/components/reader/ContinuousScrollView';
@@ -10,6 +10,20 @@ import { buildAnchorFromBlock } from './anchor';
 import * as chapterLoader from './chapterLoader';
 import { buildChapterMetrics } from './chapterMetrics';
 import { getDocumentScrollY } from './scrollChrome';
+
+function renderScrollReader(
+  mode: 'chapter' | 'continuous',
+  host: HTMLElement,
+  chapter: ChapterRecord,
+  common: Omit<ComponentProps<typeof ChapterScrollView>, 'chapter' | 'onRequestChapter'>
+) {
+  render(
+    mode === 'chapter'
+      ? h(ChapterScrollView, { ...common, chapter, onRequestChapter: vi.fn() })
+      : h(ContinuousScrollView, { ...common, initialChapterIndex: 0 }),
+    host
+  );
+}
 
 it.each(['chapter', 'continuous'] as const)(
   'aligns to a fragment when geometry changes and yields to the reader (%s)',
@@ -71,12 +85,7 @@ it.each(['chapter', 'continuous'] as const)(
       onOpenFootnote: vi.fn(),
     };
     try {
-      render(
-        mode === 'chapter'
-          ? h(ChapterScrollView, { ...common, chapter, onRequestChapter: vi.fn() })
-          : h(ContinuousScrollView, { ...common, initialChapterIndex: 0 }),
-        host
-      );
+      renderScrollReader(mode, host, chapter, common);
       await vi.waitFor(() => expect(getDocumentScrollY()).toBe(500));
 
       const frames: FrameRequestCallback[] = [];
@@ -173,12 +182,7 @@ it.each([
     onOpenFootnote: vi.fn(),
   };
   try {
-    render(
-      mode === 'chapter'
-        ? h(ChapterScrollView, { ...common, chapter, onRequestChapter: vi.fn() })
-        : h(ContinuousScrollView, { ...common, initialChapterIndex: 0 }),
-      host
-    );
+    renderScrollReader(mode, host, chapter, common);
     await vi.waitFor(() => expect(getDocumentScrollY()).toBe(520));
     // The new layout can wrap differently. Keep the original character on
     // the return trip, then resume live capture as soon as the reader moves.

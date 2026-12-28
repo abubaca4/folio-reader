@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { createMemoryFileStore } from '@/platform/tests/memoryFileStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as parserClient from '@/parsers/import/client';
 import { forgetPdfPassword, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
@@ -14,7 +15,7 @@ import {
   resetFolioDBForTests,
 } from '@/storage';
 import { handleUploadedCloudBookFile, openOrCacheCloudBook } from '../cloudBookLoader';
-import { cachedPdfFixture, createMemoryFileStore, remoteFixture, valid } from './cloudFixture';
+import { cachedPdfFixture, remoteFixture, valid } from './cloudFixture';
 
 describe('cloud edition publication', () => {
   beforeEach(async () => {

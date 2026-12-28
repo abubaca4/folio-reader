@@ -1,7 +1,7 @@
 import { isFixedPageFormat } from '@/types/book';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 
-export const VIRTUAL_CHARS_PER_PAGE = 1024;
+const VIRTUAL_CHARS_PER_PAGE = 1024;
 
 export function hasChapterToc(
   book: BookMetadata | null,

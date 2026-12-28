@@ -6,6 +6,7 @@ import { adjacentColumnAnchor, columnTopAnchor } from '@/reader/columnLayout';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
 import { type BookChapterMetrics, computeGlobalPercent } from '@/reader/chapterMetrics';
 import {
+  handleFootnoteClick,
   isInteractiveOrSelectionTap,
   isTouchOrMobileViewport,
   resolveTapZoneFromPoint,
@@ -611,14 +612,7 @@ export function PaginatedView({
 
     const target = e.target as HTMLElement | null;
     // Priority 1: Footnote link
-    const fnLink = target?.closest('a[data-footnote]') as HTMLAnchorElement | null;
-    if (fnLink) {
-      e.preventDefault();
-      e.stopPropagation();
-      const rawId = fnLink.getAttribute('data-footnote') ?? '';
-      if (rawId) onOpenFootnote(rawId);
-      return;
-    }
+    if (handleFootnoteClick(e, target, onOpenFootnote)) return;
 
     // Priority 2: Links, interactive UI controls, and active text selection
     if (isInteractiveOrSelectionTap(target)) {

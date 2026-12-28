@@ -1,10 +1,4 @@
-import {
-  cachedPdfFixture,
-  createMemoryFileStore,
-  makeFb2Doc,
-  remoteFixture,
-  valid,
-} from './replacement/cloudFixture';
+import { cachedPdfFixture, makeFb2Doc, remoteFixture, valid } from './replacement/cloudFixture';
 import '@/components/parserPrompts';
 import 'fake-indexeddb/auto';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
@@ -20,6 +14,7 @@ import { computeSampledContentHash } from './bookIdentity';
 import { CloudSyncEngine, PROGRESS_INDEX_PATH } from './syncEngine';
 import { upsertLocalProgressIndexForBook } from './localHistory';
 import { getPlatform, setPlatformFileStore } from '@/platform';
+import { createMemoryFileStore } from '@/platform/tests/memoryFileStore';
 import {
   CacheManager,
   clearFolioDBDataForTests,
