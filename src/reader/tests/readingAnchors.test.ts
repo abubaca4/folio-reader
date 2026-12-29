@@ -20,9 +20,14 @@ import {
 } from '@/reader/anchor';
 import { buildChapterMetrics } from '@/reader/chapterMetrics';
 import { getDocumentScrollY, setDocumentScrollY } from '@/reader/scrollChrome';
-import { makeMeta, resetReaderTestState } from './readerFixtures';
+import {
+  makeMeta,
+  renderLightReader,
+  resetReaderTestState,
+  waitForReaderLoaded,
+} from './readerFixtures';
 
-function mockModeSwitchLayout() {
+function mockModeSwitchLayout(blockSpacing = (_block: HTMLElement) => 300) {
   const origInnerHeight = window.innerHeight;
   const origScrollTo = window.scrollTo;
   const origDocScrollH = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
@@ -74,7 +79,7 @@ function mockModeSwitchLayout() {
       const chOffset = sectionEl
         ? Number.parseInt(sectionEl.getAttribute('data-continuous-chapter') ?? '0', 10) * 900
         : 0;
-      const y = chOffset + idx * 300 + 20 - scrollY;
+      const y = chOffset + idx * blockSpacing(el) + 20 - scrollY;
       return new DOMRect(0, y, 480, 40);
     }
     const contCh = el.getAttribute('data-continuous-chapter');
@@ -326,6 +331,52 @@ describe('reading anchors', () => {
       restoreLayout();
     }
   });
+
+  it.each(['chapter-scroll', 'continuous-scroll'] as const)(
+    'keeps the visible paragraph when Ctrl+wheel reflows %s',
+    async (readingMode) => {
+      const meta = makeMeta({ chapterCount: 1, chapterIds: ['ch-0'], chapterWeights: [120] });
+      await putBookMetadata(meta);
+      await putChaptersBatch([
+        {
+          pathHash: meta.pathHash,
+          chapterIndex: 0,
+          chapterId: 'ch-0',
+          title: 'Chapter',
+          html: '<p data-block="0">First paragraph.</p><p data-block="1">Keep this paragraph at the top after zoom.</p>',
+          charCount: 120,
+          cumulativeCharOffset: 0,
+          blockCount: 2,
+        },
+      ]);
+      saveReaderSettings({ ...loadReaderSettings(), readingMode, fontSize: 18 });
+      const host = document.body.appendChild(document.createElement('div'));
+      const restoreLayout = mockModeSwitchLayout((block) => {
+        const viewport = block.closest<HTMLElement>('.chapter-scroll-viewport');
+        return viewport?.style.getPropertyValue('--reader-font-size') === '19px' ? 350 : 300;
+      });
+
+      try {
+        renderLightReader(host, meta.pathHash, false);
+        await waitForReaderLoaded(host);
+        setDocumentScrollY(308);
+        const target = host.querySelector('[data-block="1"]')!;
+        const zoom = new WheelEvent('wheel', {
+          deltaY: -100,
+          bubbles: true,
+          cancelable: true,
+        });
+        Object.defineProperty(zoom, 'ctrlKey', { value: true });
+        target.dispatchEvent(zoom);
+        expect(zoom.defaultPrevented).toBe(true);
+        await vi.waitFor(() => expect(getDocumentScrollY()).toBe(370));
+      } finally {
+        render(null, host);
+        host.remove();
+        restoreLayout();
+      }
+    }
+  );
 
   it('recomputes the previous chapter end after an image loads without pinning the provisional text', async () => {
     const book = makeMeta({ pathHash: 'illustrated', chapterCount: 1, chapterWeights: [40] });

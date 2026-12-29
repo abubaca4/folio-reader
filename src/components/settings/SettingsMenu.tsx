@@ -42,6 +42,7 @@ const SECTIONS = [
       ['reading', 'reader.modeLabel'],
       ['controls', 'settings.mobileControls'],
       ['tapZones', 'settings.tapZonesTitle'],
+      ['shortcuts', 'settings.shortcuts'],
     ],
   },
   {

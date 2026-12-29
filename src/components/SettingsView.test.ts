@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
+import { getLanguagePreference, setLanguagePreference } from '@/i18n';
 import {
   clearFolioDBDataForTests,
   putCoverThumbnail,
@@ -30,6 +31,62 @@ function resizeSettingsViewport(width: number) {
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
   window.dispatchEvent(new Event('resize'));
 }
+
+it.each([
+  {
+    viewport: 1280,
+    locale: 'en',
+    title: 'Keyboard shortcuts',
+    fontSize: 'Change text size',
+    pageZoom: 'Zoom the page',
+    wheel: 'Wheel',
+  },
+  {
+    viewport: 390,
+    locale: 'ru',
+    title: 'Горячие клавиши',
+    fontSize: 'Изменить размер текста',
+    pageZoom: 'Изменить масштаб страницы',
+    wheel: 'Колесо',
+  },
+] as const)('shows a read-only shortcut list at $viewport in $locale', async (entry) => {
+  const width = window.innerWidth;
+  const language = getLanguagePreference();
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
+  try {
+    resizeSettingsViewport(entry.viewport);
+    await setLanguagePreference(entry.locale);
+    await act(() => render(h(SettingsView, {}), host));
+    await click('#settings-section-reader');
+    expect(host.querySelector('#settings-group-shortcuts')?.textContent).toContain(entry.title);
+    await click('#settings-group-shortcuts');
+    expect(document.activeElement?.textContent).toBe(entry.title);
+    const shortcuts = host.querySelector('[data-testid="settings-shortcuts"]')!;
+    const rows = Array.from(shortcuts.querySelectorAll('dl > div'));
+    const bindingsFor = (action: string) =>
+      Array.from(
+        rows
+          .find((row) => row.querySelector('dt')?.firstChild?.textContent === action)
+          ?.querySelectorAll('dd > span') ?? [],
+        (binding) => binding.textContent
+      );
+    expect(bindingsFor(entry.fontSize)).toEqual([`Ctrl + ${entry.wheel}`]);
+    expect(bindingsFor(entry.pageZoom)).toEqual([`Ctrl + ${entry.wheel}`, `Cmd + ${entry.wheel}`]);
+    expect(shortcuts.textContent).toContain('PDF');
+    expect(shortcuts.textContent).toContain('DjVu');
+    expect(shortcuts.querySelector('button, input, select')).toBeNull();
+    expect(host.querySelector('[data-testid="settings-draft-apply"]')).toBeNull();
+    await click('[data-testid="settings-menu-back"]');
+    expect(document.activeElement?.id).toBe('settings-group-shortcuts');
+  } finally {
+    render(null, host);
+    resizeSettingsViewport(width);
+    host.remove();
+    await setLanguagePreference(language);
+  }
+});
 
 it('opens Parser directly and applies its preferences only to this device', async () => {
   const width = window.innerWidth;

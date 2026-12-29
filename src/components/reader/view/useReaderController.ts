@@ -257,13 +257,7 @@ function useReaderCommands({
     t
   );
 
-  const { handleModeSwitch, handleLayoutChange } = useReaderModeActions(
-    bookState,
-    progress,
-    preferences,
-    navigation,
-    overlays
-  );
+  const modeActions = useReaderModeActions(bookState, progress, preferences, navigation, overlays);
 
   const requestPageTurn = useReaderPageTurns(bookState, modes, navigation);
 
@@ -288,8 +282,7 @@ function useReaderCommands({
     handleToggleBookmark,
     handleDeleteBookmark,
     handleManualSync,
-    handleModeSwitch,
-    handleLayoutChange,
+    ...modeActions,
     handleTapZone,
     handleTogglePin,
   };

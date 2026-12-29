@@ -121,6 +121,12 @@ intact and the link still opens correctly.
 
 ## Input, notes and navigation
 
+- Open Settings → Reading & Controls → Keyboard shortcuts for the read-only
+  reference for keyboard and mouse shortcuts.
+- Ctrl + wheel over reflowable book text or its margins changes the body
+  font size in one-pixel steps and keeps the current reading position.
+  The shortcut uses the same device-local size and limits as the reader
+  menu. Browser zoom remains available over the controls and overlays.
 - Map the invisible, configurable [3 × 3 grid](../src/reader/tapZones.ts) to the
   visible text container. By default the sides turn pages, top center goes back
   and the other center zones toggle chrome. Links, footnotes, controls and

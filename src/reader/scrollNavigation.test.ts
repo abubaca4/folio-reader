@@ -174,7 +174,7 @@ it.each([
       chapterIndex: 0,
       revision: 1,
       anchor,
-      fromModeSwitch: true,
+      retainAnchor: true,
     },
     anchorCaptureRef,
     turnRequest: null,

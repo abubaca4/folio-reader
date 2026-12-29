@@ -4,7 +4,7 @@ import type { DocumentLayout } from '@/reader/session/documentLayout';
 import type { LoadedReaderChapters } from '@/reader/session/readerChapter';
 import { getReadingMode, hasNoSections } from '@/reader/session/readerFormat';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
-import { updateDeviceSettings, useReaderSettings } from '@/storage';
+import { loadDeviceSettings, saveDeviceSettings, useReaderSettings } from '@/storage';
 import { getReaderViewportWidth, resolveReaderFontSizes } from '@/styles/themePresets';
 import {
   isFixedPageFormat,
@@ -27,12 +27,16 @@ export function useReaderPreferences() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const changeBodySize = (update: (size: number) => number) =>
-    updateDeviceSettings((prev) => {
-      const { key, size, min, max } = resolveReaderFontSizes(prev).body;
-      return { ...prev, [key]: Math.max(min, Math.min(max, update(size))) };
-    });
   return { settings, updateSettings, fontSizes, changeBodySize };
+}
+
+function changeBodySize(update: (size: number) => number, beforeChange?: () => void) {
+  const prev = loadDeviceSettings();
+  const { key, size, min, max } = resolveReaderFontSizes(prev).body;
+  const next = Math.max(min, Math.min(max, update(size)));
+  if (next === size) return;
+  beforeChange?.();
+  saveDeviceSettings({ ...prev, [key]: next });
 }
 
 export type ReaderPreferences = ReturnType<typeof useReaderPreferences>;

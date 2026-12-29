@@ -39,31 +39,31 @@ export function useReaderModeActions(
   { navigateToTarget }: ReaderNavigation,
   { setShowInfo }: ReaderOverlayState
 ) {
-  const preserveModeAnchor = () => {
+  const preserveReadingAnchor = useCallback(() => {
     const anchor = anchorCaptureRef.current?.() ?? locationRef.current?.anchor;
     setTurnRequest(null);
     if (book && anchor) {
       navigateToTarget(
         resolveChapterIndexForAnchor(book, anchor),
-        { kind: 'anchor', anchor, fromModeSwitch: true },
+        { kind: 'anchor', anchor, retainAnchor: true },
         false
       );
     }
-  };
+  }, [anchorCaptureRef, book, locationRef, navigateToTarget, setTurnRequest]);
 
   const handleModeSwitch = (nextMode: ReadingMode) => {
     if (nextMode === settings.readingMode) return;
-    preserveModeAnchor();
+    preserveReadingAnchor();
     updateSettings((prev) => ({ ...prev, readingMode: nextMode }));
   };
 
   const handleLayoutChange = (layout: DocumentLayout) => {
     if (layout === documentLayout) return;
-    preserveModeAnchor();
+    preserveReadingAnchor();
     setDocumentLayout(layout);
     setShowInfo(false);
   };
-  return { handleModeSwitch, handleLayoutChange };
+  return { handleModeSwitch, handleLayoutChange, preserveReadingAnchor };
 }
 
 export function useReaderPageTurns(

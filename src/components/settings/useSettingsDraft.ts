@@ -4,6 +4,14 @@ import type { DeviceLocalSettings, ReaderSettings } from '@/types/reader';
 import { mergeSettingsDraft } from './SettingsEditor';
 import type { SettingsGroup } from './SettingsMenu';
 
+const GROUPS_WITHOUT_DRAFTS = new Set<SettingsGroup | null>([
+  null,
+  'typographyReset',
+  'assets',
+  'service',
+  'shortcuts',
+]);
+
 export type SettingsUpdater = (updater: (previous: ReaderSettings) => ReaderSettings) => void;
 export type DeviceSettingsUpdater = (
   updater: (previous: DeviceLocalSettings) => DeviceLocalSettings
@@ -23,8 +31,7 @@ export function useSettingsDraft(
   [savedDeviceSettings, persistDeviceSettings]: [DeviceLocalSettings, DeviceSettingsUpdater],
   { preference, setPreference }: Pick<ReturnType<typeof useI18n>, 'preference' | 'setPreference'>
 ) {
-  const draftGroup =
-    group !== 'typographyReset' && group !== 'assets' && group !== 'service' ? group : null;
+  const draftGroup = GROUPS_WITHOUT_DRAFTS.has(group) ? null : group;
   const [draft, setDraft] = useState<{
     group: SettingsGroup;
     baseline: ReaderSettings;

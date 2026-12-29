@@ -15,6 +15,7 @@ import { ReaderInteractionsSection } from '@/components/settings/ReaderInteracti
 import { readingModeLabels } from '@/components/settings/ReaderSettingsFields';
 import { SettingsPreview } from '@/components/settings/SettingsEditor';
 import { type SettingsGroup, useSettingsMenu } from '@/components/settings/SettingsMenu';
+import { ShortcutsSection } from '@/components/settings/ShortcutsSection';
 import { ThemeProfilesSection } from '@/components/settings/ThemeProfilesSection';
 import { TypographySettingsSection } from '@/components/settings/TypographySettingsSection';
 import {
@@ -195,6 +196,7 @@ function SettingsSections({
       <ReaderInteractionsSection
         {...{ group, settings, updateSettings, setPendingDestructiveChange }}
       />
+      {group === 'shortcuts' && <ShortcutsSection mobile={mobile} />}
       {group === 'parser' && (
         <section class="card" data-testid="parser-settings-section">
           <ParserSettingsFields

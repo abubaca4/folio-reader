@@ -4,6 +4,7 @@ import { lazyView } from '../../lazyView';
 import { PaginatedView } from '../PaginatedView';
 import { formatReaderHeader } from '../chrome/ReaderBars';
 import type { ReaderPresentationProps } from './useReaderController';
+import { useReaderWheelZoom } from './useReaderWheelZoom';
 
 export function ReaderArticle({ model, props }: ReaderPresentationProps) {
   const { isFullscreen, onFullscreenChange } = props;
@@ -19,6 +20,7 @@ export function ReaderArticle({ model, props }: ReaderPresentationProps) {
   const { currentPercent } = model;
   const { currentChapterTitle } = model;
   const { showExitFullscreenButton } = model;
+  useReaderWheelZoom(model);
 
   return (
     <div

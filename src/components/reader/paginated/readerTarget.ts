@@ -14,7 +14,7 @@ export interface PaginatedTarget {
   chapterIndex: number;
   fraction?: number;
   anchor?: ReadingAnchor;
-  fromModeSwitch?: boolean;
+  retainAnchor?: boolean;
   revision: number;
 }
 

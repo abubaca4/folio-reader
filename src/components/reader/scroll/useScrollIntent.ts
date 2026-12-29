@@ -22,7 +22,7 @@ export function retainedScrollAnchor(
   lastScrollY: number,
   preserveTarget = false
 ) {
-  return target && (preserveTarget || target.fromModeSwitch) && lastScrollY === getDocumentScrollY()
+  return target && (preserveTarget || target.retainAnchor) && lastScrollY === getDocumentScrollY()
     ? target.anchor
     : undefined;
 }
@@ -41,6 +41,7 @@ export function useScrollIntent(
       target === document.documentElement ||
       (target instanceof Node && viewportRef.current?.contains(target));
     const onScrollGesture = (event: Event) => {
+      if (event.type === 'wheel' && event.defaultPrevented) return;
       if (belongsToReader(event.target)) cancelTarget();
     };
     const onKeyDown = (event: KeyboardEvent) => {
