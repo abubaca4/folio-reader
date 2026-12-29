@@ -76,6 +76,16 @@ it('preserves a successful empty run without reporting a pass', () => {
   });
 });
 
+it('honors an explicit watchdog timeout', () => {
+  const { status, stderr } = spawnSync(process.execPath, [script, '--compact'], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FORCE_COLOR: '0', TEST_TIMEOUT_MS: '1' },
+  });
+  expect(status).toBe(124);
+  expect(stderr).toContain('ERROR: Test suite exceeded hard timeout');
+});
+
 it('preserves explicit reporter selection and output files', () => {
   const { status, stdout, stderr } = run(
     'passes with output',

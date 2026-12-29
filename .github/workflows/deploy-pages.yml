@@ -70,6 +70,8 @@ jobs:
         run: npm run typecheck
 
       - name: Run tests
+        env:
+          TEST_TIMEOUT_MS: '180000'
         run: npm test
 
       - name: Build static site

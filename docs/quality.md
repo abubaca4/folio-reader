@@ -23,6 +23,10 @@ report are saved under ignored `test-results/tests-*` directories. Use
 `npm run test:raw` for direct Vitest output, or `npm run test:watch` for
 interactive reruns.
 
+The watchdog defaults to 45 seconds. The GitHub Pages workflow sets
+`TEST_TIMEOUT_MS=180000` for its `Run tests` step to give the full suite
+three minutes on the hosted runner. A watchdog timeout exits with code 124.
+
 Full logs and the Vitest JSON report are saved under an ignored
 `test-results/verify-*` directory for each run. Use targeted checks while
 editing and run `npm run --silent verify` once for the final candidate.
