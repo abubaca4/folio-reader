@@ -28,7 +28,7 @@ import {
 import { CloudStorageError } from '@/storage/errors';
 import { CloudSyncEngine, computeSampledContentHash } from '@/sync';
 import type { BookMetadata } from '@/types/book';
-import { WebDavProvider } from './WebDavProvider';
+import { WebDavApiError, WebDavProvider } from './WebDavProvider';
 
 if (typeof DOMParser === 'undefined') {
   const domWindow = new Window();
@@ -73,6 +73,124 @@ function buildPropfindListingXml(
 function parentPathname(pathname: string): string {
   const trimmed = pathname.replace(/\/+$/, '');
   return trimmed.slice(0, trimmed.lastIndexOf('/') + 1);
+}
+
+function createMockDavServer() {
+  const collections = new Set<string>();
+  const davFiles = new Map<string, Uint8Array>();
+  const versions = new Map<string, string>();
+  let revision = 0;
+
+  const listCollection = (path: string) => {
+    if (path !== '/dav/' && !collections.has(path)) {
+      return new Response(null, { status: 404 });
+    }
+    const children = [
+      ...[...collections]
+        .filter((c) => c !== path && parentPathname(c) === path)
+        .map((href) => ({ href, isFolder: true })),
+      ...[...davFiles.keys()]
+        .filter((f) => parentPathname(f) === path)
+        .map((href) => ({ href, isFolder: false, size: davFiles.get(href)!.byteLength })),
+    ];
+    return new Response(buildPropfindListingXml(path, children), { status: 207 });
+  };
+
+  const putFile = (path: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    if (
+      (headers.get('If-None-Match') === '*' && davFiles.has(path)) ||
+      (headers.has('If-Match') && headers.get('If-Match') !== versions.get(path))
+    ) {
+      return new Response(null, { status: 412 });
+    }
+    versions.set(path, `"${++revision}"`);
+    davFiles.set(path, new Uint8Array(init?.body as Uint8Array));
+    return new Response(null, { status: 201 });
+  };
+
+  const mockServerFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    const path = url.pathname;
+
+    if (method === 'PROPFIND') return listCollection(path);
+    if (method === 'MKCOL') {
+      if (collections.has(path)) return new Response(null, { status: 405 });
+      collections.add(path);
+      return new Response(null, { status: 201 });
+    }
+    if (method === 'PUT') return putFile(path, init);
+    if (method === 'GET') {
+      const hit = davFiles.get(path);
+      return hit
+        ? new Response(new Uint8Array(hit), { headers: { ETag: versions.get(path)! } })
+        : new Response(null, { status: 404 });
+    }
+    if (method === 'DELETE') {
+      if (!davFiles.has(path)) return new Response(null, { status: 404 });
+      davFiles.delete(path);
+      versions.delete(path);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(null, { status: 500 });
+  };
+  return { mockServerFetch, davFiles };
+}
+
+async function addWebDavConnectionThroughModal(): Promise<void> {
+  // 1. UI: CloudConnectionsModal lets user add & test WebDAV server cleanly alongside Dropbox
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  try {
+    render(h(CloudConnectionsModal, { open: true, onClose: () => {} }), host);
+    // Default Add Connection dropdown shows Dropbox + description
+    const providerSelect = await openAddConnection(host);
+    expect(providerSelect).not.toBeNull();
+    expect(providerSelect.value).toBe('dropbox');
+    expect(host.querySelector('[data-testid="provider-type-description"]')?.textContent).toContain(
+      'OAuth'
+    );
+    expect(host.querySelector('[data-testid="add-dropbox-form"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="add-webdav-form"]')).toBeNull();
+
+    // Switch provider dropdown to WebDAV -> renders WebDAV form with empty subfolder default
+    providerSelect.value = 'webdav';
+    providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="webdav-name-input"]')).not.toBeNull();
+    });
+
+    expect(host.querySelector('[data-testid="add-dropbox-form"]')).toBeNull();
+    const nameIn = host.querySelector('[data-testid="webdav-name-input"]') as HTMLInputElement;
+    const urlIn = host.querySelector('[data-testid="webdav-url-input"]') as HTMLInputElement;
+    const rootIn = host.querySelector('[data-testid="webdav-root-input"]') as HTMLInputElement;
+    expect(rootIn.value).toBe('');
+    expect(rootIn.placeholder).toBe('Books');
+    nameIn.value = 'Synology NAS';
+    nameIn.dispatchEvent(new Event('input', { bubbles: true }));
+    urlIn.value = 'https://nas.local/dav';
+    urlIn.dispatchEvent(new Event('input', { bubbles: true }));
+    rootIn.value = 'Books';
+    rootIn.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    (host.querySelector('[data-testid="webdav-test-btn"]') as HTMLButtonElement).click();
+    const deadline = Date.now() + 2000;
+    while (!host.querySelector('[data-testid="webdav-test-success"]') && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(host.querySelector('[data-testid="webdav-test-error"]')).toBeNull();
+    expect(host.querySelector('[data-testid="webdav-test-success"]')).not.toBeNull();
+
+    (host.querySelector('[data-testid="webdav-save-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="conn-card-webdav:default"]')).not.toBeNull();
+    });
+  } finally {
+    render(null, host);
+    host.remove();
+  }
 }
 
 describe('WebDavProvider & WebDAV Integration', () => {
@@ -349,6 +467,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
           caught = err;
         }
         expect(caught).toBeInstanceOf(CloudStorageError);
+        expect(caught).toBeInstanceOf(WebDavApiError);
         expect((caught as CloudStorageError).code).toBe(code);
       }
 
@@ -453,61 +572,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
     await clearPersistedSyncCache();
     await clearSyncQueue();
 
-    const collections = new Set<string>();
-    const davFiles = new Map<string, Uint8Array>();
-    const versions = new Map<string, string>();
-    let revision = 0;
-
-    const mockServerFetch: typeof fetch = async (input, init) => {
-      const url = new URL(String(input));
-      const method = init?.method ?? 'GET';
-      const path = url.pathname;
-
-      if (method === 'PROPFIND') {
-        if (path !== '/dav/' && !collections.has(path)) {
-          return new Response(null, { status: 404 });
-        }
-        const children = [
-          ...[...collections]
-            .filter((c) => c !== path && parentPathname(c) === path)
-            .map((href) => ({ href, isFolder: true })),
-          ...[...davFiles.keys()]
-            .filter((f) => parentPathname(f) === path)
-            .map((href) => ({ href, isFolder: false, size: davFiles.get(href)!.byteLength })),
-        ];
-        return new Response(buildPropfindListingXml(path, children), { status: 207 });
-      }
-      if (method === 'MKCOL') {
-        if (collections.has(path)) return new Response(null, { status: 405 });
-        collections.add(path);
-        return new Response(null, { status: 201 });
-      }
-      if (method === 'PUT') {
-        const headers = new Headers(init?.headers);
-        if (
-          (headers.get('If-None-Match') === '*' && davFiles.has(path)) ||
-          (headers.has('If-Match') && headers.get('If-Match') !== versions.get(path))
-        ) {
-          return new Response(null, { status: 412 });
-        }
-        versions.set(path, `"${++revision}"`);
-        davFiles.set(path, new Uint8Array(init?.body as Uint8Array));
-        return new Response(null, { status: 201 });
-      }
-      if (method === 'GET') {
-        const hit = davFiles.get(path);
-        return hit
-          ? new Response(new Uint8Array(hit), { headers: { ETag: versions.get(path)! } })
-          : new Response(null, { status: 404 });
-      }
-      if (method === 'DELETE') {
-        if (!davFiles.has(path)) return new Response(null, { status: 404 });
-        davFiles.delete(path);
-        versions.delete(path);
-        return new Response(null, { status: 204 });
-      }
-      return new Response(null, { status: 500 });
-    };
+    const { mockServerFetch, davFiles } = createMockDavServer();
 
     const store = new ConnectionStore({
       storage: createMemoryKV(),
@@ -516,58 +581,7 @@ describe('WebDavProvider & WebDAV Integration', () => {
     });
     setConnectionStoreForTests(store);
 
-    // 1. UI: CloudConnectionsModal lets user add & test WebDAV server cleanly alongside Dropbox
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    try {
-      render(h(CloudConnectionsModal, { open: true, onClose: () => {} }), host);
-      // Default Add Connection dropdown shows Dropbox + description
-      const providerSelect = await openAddConnection(host);
-      expect(providerSelect).not.toBeNull();
-      expect(providerSelect.value).toBe('dropbox');
-      expect(
-        host.querySelector('[data-testid="provider-type-description"]')?.textContent
-      ).toContain('OAuth');
-      expect(host.querySelector('[data-testid="add-dropbox-form"]')).not.toBeNull();
-      expect(host.querySelector('[data-testid="add-webdav-form"]')).toBeNull();
-
-      // Switch provider dropdown to WebDAV -> renders WebDAV form with empty subfolder default
-      providerSelect.value = 'webdav';
-      providerSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="webdav-name-input"]')).not.toBeNull();
-      });
-
-      expect(host.querySelector('[data-testid="add-dropbox-form"]')).toBeNull();
-      const nameIn = host.querySelector('[data-testid="webdav-name-input"]') as HTMLInputElement;
-      const urlIn = host.querySelector('[data-testid="webdav-url-input"]') as HTMLInputElement;
-      const rootIn = host.querySelector('[data-testid="webdav-root-input"]') as HTMLInputElement;
-      expect(rootIn.value).toBe('');
-      expect(rootIn.placeholder).toBe('Books');
-      nameIn.value = 'Synology NAS';
-      nameIn.dispatchEvent(new Event('input', { bubbles: true }));
-      urlIn.value = 'https://nas.local/dav';
-      urlIn.dispatchEvent(new Event('input', { bubbles: true }));
-      rootIn.value = 'Books';
-      rootIn.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
-
-      (host.querySelector('[data-testid="webdav-test-btn"]') as HTMLButtonElement).click();
-      const deadline = Date.now() + 2000;
-      while (!host.querySelector('[data-testid="webdav-test-success"]') && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 15));
-      }
-      expect(host.querySelector('[data-testid="webdav-test-error"]')).toBeNull();
-      expect(host.querySelector('[data-testid="webdav-test-success"]')).not.toBeNull();
-
-      (host.querySelector('[data-testid="webdav-save-btn"]') as HTMLButtonElement).click();
-      await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="conn-card-webdav:default"]')).not.toBeNull();
-      });
-    } finally {
-      render(null, host);
-      host.remove();
-    }
+    await addWebDavConnectionThroughModal();
 
     // 2. SyncEngine roundtrip using LazyWebDavProvider from ConnectionStore
     store.setActiveSyncSourceId('webdav:default');
@@ -647,15 +661,15 @@ describe('WebDavProvider & WebDAV Integration', () => {
     expect(cachedIdx[0]!.anchor?.chapterId).toBe('ch-1');
   });
 
-  it('enforces trailing slashes, HTTPS mixed-content checks, two-step testConnection MKCOL, and PUT 409 retry', async () => {
-    // 1. Mixed-content check blocks non-local http:// from https:// pages while allowing localhost
+  it('blocks insecure non-local WebDAV URLs on HTTPS pages', () => {
     expect(isBlockedMixedContentWebDavUrl('http://nas.local/dav', 'https:')).toBe(true);
     expect(isBlockedMixedContentWebDavUrl('https://nas.local/dav', 'https:')).toBe(false);
     expect(isBlockedMixedContentWebDavUrl('http://localhost:8080/dav', 'https:')).toBe(false);
     expect(isBlockedMixedContentWebDavUrl('http://127.0.0.1:8080/dav', 'https:')).toBe(false);
     expect(isBlockedMixedContentWebDavUrl('http://nas.local/dav', 'http:')).toBe(false);
+  });
 
-    // 2. Two-step testConnection(): base 207, parent listings show Library exists but
+  it('uses collection URLs with trailing slashes and creates only missing books folders', async () => {
     // Fiction is missing -> MKCOL only for the missing segment (no 405 for Library)
     const trace: string[] = [];
     const autoMkcolProvider = new WebDavProvider({
@@ -687,8 +701,9 @@ describe('WebDavProvider & WebDAV Integration', () => {
       'PROPFIND https://nas.example.com/dav/',
       'MKCOL https://nas.example.com/dav/Library/Fiction/',
     ]);
+  });
 
-    // 3. Read-only subfolder where MKCOL returns 403 -> SUBFOLDER_CREATE_FAILED
+  it('reports a permission failure creating a books folder', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const readOnlyProvider = new WebDavProvider({
@@ -715,8 +730,9 @@ describe('WebDavProvider & WebDAV Integration', () => {
     } finally {
       errSpy.mockRestore();
     }
+  });
 
-    // 4. writeSyncFile retries MKCOL + PUT when initial PUT hits 409 Conflict
+  it('re-creates sync collections and retries PUT after a 409', async () => {
     let putCount = 0;
     let mkcolCount = 0;
     const retryProvider = new WebDavProvider({
@@ -744,8 +760,9 @@ describe('WebDavProvider & WebDAV Integration', () => {
     ).resolves.toBeUndefined();
     expect(mkcolCount).toBe(2);
     expect(putCount).toBe(2);
+  });
 
-    // 5. Binary custom assets under assets/<id> create /.cloudreader/assets/ via MKCOL and support GET/DELETE
+  it('creates nested asset collections and reads and deletes custom assets', async () => {
     const mkcolUrls: string[] = [];
     const storedAssetPayloads = new Map<string, Uint8Array>();
     const assetProvider = new WebDavProvider({
@@ -782,8 +799,9 @@ describe('WebDavProvider & WebDAV Integration', () => {
     expect(fetchedAsset).toEqual(fontBytes);
     await assetProvider.deleteSyncFile('assets/font-MyFont.woff2');
     expect(await assetProvider.readSyncFile('assets/font-MyFont.woff2')).toBeNull();
+  });
 
-    // 6. downloadFileRange sends Range header, parses 206 Content-Range/ETag/Last-Modified, handles 200 fallback and 416
+  it('downloads a byte range with response metadata and handles a 416', async () => {
     const rangeProvider = new WebDavProvider({
       baseUrl: 'https://nas.example.com/dav',
       fetchFn: async (_input, init) => {

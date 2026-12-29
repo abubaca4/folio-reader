@@ -1,6 +1,6 @@
 import type { FileEntry } from '@zip.js/zip.js';
-import { resolvePosixPath } from '../packages/paths';
-import { withZipReader } from '../packages/zipReader';
+import { resolvePosixPath } from '../archive/paths';
+import { withZipReader } from '../archive/zipReader';
 import { createDocxXmlParser, readDocxXml } from './docxXml';
 
 const PACKAGE_RELS_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';

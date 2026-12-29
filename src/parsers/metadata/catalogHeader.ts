@@ -3,8 +3,8 @@ import { PAGE_BYTES, type HeaderPageReader } from './catalogHeaderPort';
 import { type ExtractedCloudBookMetadata, type HeaderInfo, stripStem } from './catalogMetadata';
 import { epubRootfilePath, parseEpubOpfMetadata } from './epubMetadata';
 import { createFb2HeaderReader, FB2_HEADER_MAX_BYTES } from './fb2HeaderReader';
-import { stripArchiveRoot } from '../packages/paths';
-import { withZipReader } from '../packages/zipReader';
+import { stripArchiveRoot } from '../archive/paths';
+import { withZipReader } from '../archive/zipReader';
 import { readMetadataXml } from './metadataZip';
 class PagedZipReader extends Reader<void> {
   private pages = new Map<number, Promise<Uint8Array>>();

@@ -1,0 +1,253 @@
+.chapter-scroll-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--reader-margin-y, 12px)
+    calc(var(--reader-margin-x, 18px) + var(--reader-safe-right, 0px)) var(--reader-margin-y, 12px)
+    calc(var(--reader-margin-x, 18px) + var(--reader-safe-left, 0px));
+}
+
+.continuous-scroll-viewport {
+  overflow-anchor: none;
+}
+
+.chapter-scroll-inner {
+  max-width: 100%;
+  /* Match the integer CSS pixel width used by the paginated viewport.
+     Subpixel differences can change every wrap in a long paragraph. */
+  width: round(down, 100%, 1px);
+  margin-inline: auto;
+}
+
+.chapter-nav-strip {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 16px;
+}
+
+.chapter-nav-strip-bottom {
+  padding: 20px 0 8px;
+}
+
+.continuous-chapter {
+  padding-bottom: 28px;
+  margin-bottom: 18px;
+  border-bottom: 1px dashed var(--color-border);
+}
+
+.continuous-chapter-loading {
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.continuous-text-section {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
+.continuous-spacer {
+  width: 100%;
+  pointer-events: none;
+}
+
+.reader-prose {
+  font-family: var(--font-body);
+  font-size: var(--reader-font-size);
+  font-weight: var(--reader-body-weight);
+  font-style: var(--reader-body-style);
+  letter-spacing: var(--reader-body-spacing);
+  line-height: var(--reader-line-height);
+  text-align: var(--reader-text-align);
+  hyphens: var(--reader-hyphens);
+  -webkit-hyphens: var(--reader-hyphens);
+  overflow-wrap: break-word;
+}
+
+.reader-prose p {
+  margin: 0 0 var(--reader-paragraph-spacing, 0.2em);
+  text-indent: var(--reader-indent);
+}
+
+.reader-prose .txt-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.reader-prose h1,
+.reader-prose h2,
+.reader-prose h3 {
+  font-family: var(--font-heading);
+  font-weight: var(--reader-heading-weight);
+  font-style: var(--reader-heading-style);
+  letter-spacing: var(--reader-heading-spacing);
+  line-height: var(--reader-heading-line-height);
+  margin: 1.1em 0 0.55em;
+  border-bottom: none;
+}
+
+.reader-prose h1 {
+  font-size: calc(var(--reader-heading-size) * 1.15);
+}
+
+.reader-prose h2 {
+  font-size: var(--reader-heading-size);
+}
+
+.reader-prose h3 {
+  font-size: calc(var(--reader-heading-size) * 0.9);
+}
+
+.reader-prose h1.fb2-chapter-title,
+.reader-prose h2.fb2-chapter-title,
+.reader-prose .fb2-poem-title,
+.reader-prose h3.fb2-subtitle {
+  text-align: center;
+  border-bottom: none;
+}
+
+.reader-prose h3.fb2-subtitle {
+  font-weight: 600;
+  margin: 1.15em 0 0.7em;
+}
+
+@media (width < 768px) {
+  .reader-prose :where(h1, h2, h3, h4, h5, h6) {
+    text-align: start;
+  }
+
+  .reader-prose :is(h1, h2, h3, .fb2-subtitle) {
+    margin-block: 0.65em 0.45em;
+  }
+}
+
+.reader-prose .fb2-empty-line {
+  height: 1em;
+  border: none;
+  margin: 0;
+}
+
+.reader-prose blockquote {
+  margin: 0.8em 1.2em;
+  padding-left: 12px;
+  border-left: 2px solid var(--color-border);
+  font-style: italic;
+}
+
+.reader-prose blockquote.fb2-epigraph {
+  margin: 0.75em 0 1.1em 22%;
+  padding-left: 0;
+  border-left: none;
+  font-style: italic;
+  color: var(--color-text-muted);
+}
+
+.reader-prose blockquote.fb2-epigraph p {
+  text-indent: 0;
+  margin: 0 0 0.45em;
+}
+
+.reader-prose p.fb2-text-author {
+  text-align: right;
+  text-indent: 0;
+  font-style: italic;
+  margin: 0.2em 0 0.6em;
+}
+
+.reader-prose .fb2-poem {
+  margin: 0.85em 1.5em;
+  font-style: italic;
+}
+
+.reader-prose .fb2-stanza {
+  margin: 0 0 0.75em;
+}
+
+.reader-prose p.fb2-verse {
+  text-indent: 0;
+  margin: 0 0 0.25em;
+}
+
+.reader-prose .fb2-front-cover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 0 1.2em;
+}
+
+.reader-prose .fb2-cover-image {
+  max-width: 100%;
+  max-height: 82dvh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.paginated-prose .fb2-front-cover {
+  height: var(--paginated-col-height, 500px);
+  margin: 0;
+  break-inside: avoid;
+  break-after: column;
+  -webkit-column-break-after: always;
+}
+
+.paginated-prose .fb2-cover-image {
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+}
+
+.reader-prose h1.fb2-front-title {
+  text-align: center;
+  margin: 0.4em 0 0.5em;
+}
+
+.reader-prose p.fb2-front-authors {
+  text-align: center;
+  text-indent: 0;
+  color: var(--color-text-muted);
+  margin: 0 0 1em;
+}
+
+.reader-prose .fb2-front-annotation {
+  font-style: italic;
+  margin: 0.6em 0 1em;
+}
+
+.reader-prose .fb2-front-annotation p {
+  margin: 0 0 0.65em;
+}
+
+.reader-prose p.fb2-front-series {
+  text-align: right;
+  text-indent: 0;
+  color: var(--color-text-muted);
+  font-style: italic;
+  margin: 0.8em 0 0;
+}
+
+.reader-prose img.folio-book-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px auto;
+}
+
+/* Justified prose must not stretch spaces inside a link across the
+   line (a space inside a displayed URL would otherwise gape while
+   the href stays intact). */
+.reader-prose a {
+  text-justify: none;
+}
+
+.reader-prose a.folio-footnote-ref {
+  color: var(--color-link);
+  font-size: 0.76em;
+  vertical-align: super;
+  text-decoration: none;
+  padding: 0 2px;
+  font-family: var(--font-status);
+}

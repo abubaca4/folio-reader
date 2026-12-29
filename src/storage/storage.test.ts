@@ -28,7 +28,7 @@ import {
   putPersistedProgressIndex,
   resetFolioDBForTests,
 } from './db';
-import { sanitizeOpfsKey } from './opfsStore';
+import { OPFSFileStore, sanitizeOpfsKey } from './opfsStore';
 import { clearPdfPasswords, recallPdfPassword, rememberPdfPassword } from '@/parsers/pdfPassword';
 import { loadReaderSettings, saveReaderSettings } from './settingsStore';
 import type { BookMetadata } from '@/types/book';
@@ -64,6 +64,31 @@ describe('storage & LRU cache manager', () => {
   it('sanitizes OPFS keys safely', () => {
     expect(sanitizeOpfsKey('folder/book (1).fb2')).toBe('folder_book__1_.fb2');
     expect(sanitizeOpfsKey('')).toBe('book_file');
+  });
+
+  it('calls OPFS chunk progress with the options object as its receiver', async () => {
+    const writable = { write: vi.fn(), close: vi.fn() };
+    const dir = { getFileHandle: async () => ({ createWritable: async () => writable }) };
+    vi.stubGlobal('navigator', {
+      storage: { getDirectory: async () => ({ getDirectoryHandle: async () => dir }) },
+    });
+    const options = {
+      bytes: 0,
+      onChunkBytes(bytes: number) {
+        this.bytes += bytes;
+      },
+    };
+    try {
+      const data = new Uint8Array([1, 2, 3]);
+      await expect(new OPFSFileStore().writeChunkAtOffset('book', 0, data, options)).resolves.toBe(
+        3
+      );
+      expect(options.bytes).toBe(3);
+      expect(writable.write).toHaveBeenCalledWith(data.buffer);
+      expect(writable.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('evicts oldest unpinned books first while preserving pinned books and reading states', async () => {

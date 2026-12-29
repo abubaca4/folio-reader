@@ -1,7 +1,7 @@
 import { Reader, type FileEntry } from '@zip.js/zip.js';
 import { SaxesParser } from 'saxes';
-import { normalizeArchiveSlashes, stripArchiveRoot } from '../packages/paths';
-import { streamZipEntry, withZipReader } from '../packages/zipReader';
+import { normalizeArchiveSlashes, stripArchiveRoot } from '../archive/paths';
+import { streamZipEntry, withZipReader } from '../archive/zipReader';
 import { createXmlDecoder } from '../xml/encoding';
 import { readRange } from './bytes';
 

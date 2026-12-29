@@ -1,0 +1,91 @@
+import { useLayoutEffect, useState } from 'preact/hooks';
+import type { LanguagePreference, useI18n } from '@/i18n';
+import type { DeviceLocalSettings, ReaderSettings } from '@/types/reader';
+import { mergeSettingsDraft } from './SettingsEditor';
+import type { SettingsGroup } from './SettingsMenu';
+
+export type SettingsUpdater = (updater: (previous: ReaderSettings) => ReaderSettings) => void;
+export type DeviceSettingsUpdater = (
+  updater: (previous: DeviceLocalSettings) => DeviceLocalSettings
+) => void;
+
+export interface SettingsConfirmation {
+  title: string;
+  message: string;
+  label: string;
+  apply: () => void;
+}
+
+export function useSettingsDraft(
+  group: SettingsGroup | null,
+  closeGroup: () => void,
+  [savedSettings, persistSettings]: [ReaderSettings, SettingsUpdater],
+  [savedDeviceSettings, persistDeviceSettings]: [DeviceLocalSettings, DeviceSettingsUpdater],
+  { preference, setPreference }: Pick<ReturnType<typeof useI18n>, 'preference' | 'setPreference'>
+) {
+  const draftGroup =
+    group !== 'typographyReset' && group !== 'assets' && group !== 'service' ? group : null;
+  const [draft, setDraft] = useState<{
+    group: SettingsGroup;
+    baseline: ReaderSettings;
+    current: ReaderSettings;
+  } | null>(null);
+  const [draftLanguage, setDraftLanguage] = useState<LanguagePreference | null>(null);
+  const activeDraft = draft?.group === draftGroup ? draft : null;
+  const settings = activeDraft?.current ?? savedSettings;
+  const deviceSettings = activeDraft?.current ?? savedDeviceSettings;
+  const hasSettingChanges = Boolean(
+    activeDraft &&
+    mergeSettingsDraft(activeDraft.baseline, activeDraft.current, activeDraft.baseline) !==
+      activeDraft.baseline
+  );
+  const hasLanguageChanges =
+    draftGroup === 'language' && draftLanguage !== null && draftLanguage !== preference;
+  useLayoutEffect(() => {
+    setDraft(null);
+    setDraftLanguage(null);
+  }, [draftGroup]);
+  const updateSettings = (updater: (previous: ReaderSettings) => ReaderSettings) => {
+    if (!draftGroup) {
+      persistSettings(updater);
+      return;
+    }
+    setDraft((previous) => {
+      const base =
+        previous?.group === draftGroup
+          ? previous
+          : {
+              group: draftGroup,
+              baseline: savedSettings,
+              current: savedSettings,
+            };
+      return { ...base, current: updater(base.current) };
+    });
+  };
+  const updateDeviceSettings = (
+    updater: (previous: DeviceLocalSettings) => DeviceLocalSettings
+  ) => {
+    if (!draftGroup) persistDeviceSettings(updater);
+    else updateSettings((previous) => ({ ...previous, ...updater(previous) }));
+  };
+  const applyDraft = () => {
+    if (activeDraft && hasSettingChanges) {
+      persistSettings((latest) =>
+        mergeSettingsDraft(activeDraft.baseline, activeDraft.current, latest)
+      );
+    }
+    if (hasLanguageChanges) setPreference(draftLanguage);
+    closeGroup();
+  };
+  return {
+    draftGroup,
+    settings,
+    deviceSettings,
+    updateSettings,
+    updateDeviceSettings,
+    language: draftLanguage ?? preference,
+    setDraftLanguage,
+    hasChanges: hasSettingChanges || hasLanguageChanges,
+    applyDraft,
+  };
+}

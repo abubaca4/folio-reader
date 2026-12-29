@@ -3,7 +3,7 @@ import type { LocalFileStore } from '@/platform/types';
 import { getChapter } from '@/storage/db';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import { unpackEpub } from '../archive/epubMember';
-import { withEpubEntries, type EpubEntryLookup } from '../packages/epubEntries';
+import { withEpubEntries, type EpubEntryLookup } from '../archive/epubEntries';
 import { readChapterContent } from './chapterContent';
 
 async function openSearchArchive(blob: Blob, book: BookMetadata, signal?: AbortSignal) {

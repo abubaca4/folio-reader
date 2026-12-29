@@ -1,5 +1,5 @@
 import { escapeAttr } from '@/utils/xmlSanitize';
-import { resolvePosixPath } from '../packages/paths';
+import { resolvePosixPath } from '../archive/paths';
 import type { XmlAttributes } from '../xml/attributes';
 
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];

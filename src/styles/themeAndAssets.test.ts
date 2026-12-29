@@ -24,6 +24,7 @@ import {
   unregisterFontAssetFromBrowser,
 } from '@/storage';
 import { applyReaderVisualTokens, resolveReaderFontSizes, THEME_PRESETS } from './themePresets';
+import { readAppStyles } from './tests/readAppStyles';
 
 describe('theme profiles, typography tokens, wake lock & custom assets', () => {
   beforeEach(async () => {
@@ -145,9 +146,8 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
     applyReaderVisualTokens(settings, 'light', null, 768);
     expect(sizes()).toEqual(['44px', '51px', '29px']);
 
-    const css = ['app.css', 'tokens.css']
-      .map((file) => fs.readFileSync(path.resolve(__dirname, file), 'utf8'))
-      .join('\n');
+    const tokensCss = fs.readFileSync(path.resolve(__dirname, 'tokens.css'), 'utf8');
+    const css = [readAppStyles(), tokensCss].join('\n');
     expect(css).not.toMatch(
       /\b(?:clamp|min|max)\([^;{}]*var\(--reader-(?:font|heading|status|mobile-heading)-size\)/
     );
@@ -487,7 +487,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
   });
 
   it('top-aligns Recent progress beside the mobile menu even without a cache badge', () => {
-    const css = fs.readFileSync(path.join(__dirname, 'app.css'), 'utf8');
+    const css = readAppStyles();
     const mobile = css.split('@media (max-width: 767px) {')[1]?.split('@media')[0];
     expect(mobile).toMatch(
       /\.recent-book-row \.book-row-status-meta\s*\{[^}]*align-self:\s*start;/
@@ -500,7 +500,7 @@ describe('theme profiles, typography tokens, wake lock & custom assets', () => {
   it('configures viewport-fit=cover and safe-area-inset protection across bottom bar, drawers, modals, and extended fullscreen CSS', () => {
     const rootDir = path.resolve(__dirname, '../..');
     const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
-    const appCss = fs.readFileSync(path.join(rootDir, 'src/styles/app.css'), 'utf8');
+    const appCss = readAppStyles();
     const tokensCss = fs.readFileSync(path.join(rootDir, 'src/styles/tokens.css'), 'utf8');
 
     expect(html).toContain('viewport-fit=cover');

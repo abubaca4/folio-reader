@@ -1,16 +1,8 @@
 import type { ParseProgress } from '@/parsers';
-import { inferBookFormatFromFileName } from '@/parsers/registry';
-import { BookParseError } from '@/parsers/import/bookParseError';
-import { importBookFromOpfsFile } from '@/parsers/import/client';
 import { releaseUnownedSource } from '@/parsers/import/localSource';
 import { getPlatform } from '@/platform';
 import {
   CacheManager,
-  deleteCoverThumbnailForBook,
-  deleteCoverThumbnailsBySourcePathKey,
-  ensureCoverThumbnailFromBlob,
-  getAsset,
-  deleteBookContentData,
   getBookMetadata,
   getPersistedProgressIndex,
   syncUpdatedBookCoverThumbnail,
@@ -22,22 +14,17 @@ import {
   stripLocalCloudCachePrefix,
 } from '@/storage/providers';
 import type { BookMetadata, BookStateRecord, ZipCodepage } from '@/types/book';
+import type { ProgressIndexEntry } from './bookIdentity';
 import {
-  computeSampledContentHash,
-  getProgressLastOpenedAt,
-  matchBookIdentity,
-  matchRemoteEntryProgress,
-  type ProgressIndexEntry,
-} from './bookIdentity';
+  findCloudBookProgressMatch,
+  newCloudBook,
+  withRemoteVersionFields,
+} from './replacement/cloudEdition';
 import { upsertLocalProgressIndexForBook } from './localHistory';
-import {
-  blobToReadableStream,
-  downloadCloudFileResumable,
-  type DownloadProgressInfo,
-} from './resumableDownload';
+import { downloadCloudFileResumable, type DownloadProgressInfo } from './resumableDownload';
 import type { CloudSyncEngine } from './syncEngine';
 import { stageBookReplacement, stageCloudBook } from './bookReplacement';
-import { findRemoteSourceRefresh, isCachedRemoteEdition } from './replacement/remoteVersion';
+import { findRemoteSourceRefresh } from './replacement/remoteVersion';
 import {
   linkCloudEdition,
   readCachedEdition,
@@ -48,8 +35,6 @@ import {
   getCloudBookCacheLocation,
   listCachedArchiveMembers,
   matchesCachedBook,
-  matchesCloudCachedAccount,
-  mayMatchCloudBookByPath,
   readDownloadFallback,
   resolveSourceUri,
 } from './replacement/cloudLocation';
@@ -58,16 +43,12 @@ export {
   matchesCloudCachedAccount,
   mayMatchCloudBookByPath,
 } from './replacement/cloudLocation';
+export {
+  handleUploadedCloudBookFile,
+  refreshCachedCloudBookFromFile,
+} from './replacement/uploadedEdition';
+export { cacheCloudFolderBook, isCloudFolderBookCached } from './replacement/folderEdition';
 export { hasRemoteBookVersionChanged } from './replacement/remoteVersion';
-
-async function parseDownloadedBook(options: Parameters<typeof importBookFromOpfsFile>[0]) {
-  try {
-    return await importBookFromOpfsFile(options);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new BookParseError(options.fileName, error);
-  }
-}
 
 export interface OpenCloudBookOptions {
   sourceProvider: BookSourceProvider;
@@ -85,129 +66,6 @@ export interface OpenCloudBookOptions {
   onProgress?: (progress: ParseProgress) => void;
   onDownloadProgress?: (info: DownloadProgressInfo) => void;
   signal?: AbortSignal;
-}
-
-export async function isCloudFolderBookCached(
-  sourceProvider: BookSourceProvider,
-  entry: CloudFileEntry
-) {
-  const sourceUri = resolveSourceUri(sourceProvider, entry.relativePath);
-  const { existingMeta } = await getCloudBookCacheLocation(sourceProvider, entry.relativePath);
-  return Boolean(
-    (await isCachedRemoteEdition(existingMeta, entry, getPlatform().fileStore)) &&
-    resolveSourceUri(sourceProvider, entry.relativePath) === sourceUri
-  );
-}
-
-function findCloudBookProgressMatch(
-  progress: readonly ProgressIndexEntry[],
-  provider: BookSourceProvider,
-  entry: CloudFileEntry,
-  meta: BookMetadata,
-  contentHash: string,
-  sourceUri: string
-) {
-  return matchBookIdentity(
-    progress.filter(
-      (item) =>
-        (contentHash && item.contentHash.trim().toLowerCase() === contentHash) ||
-        mayMatchCloudBookByPath(provider, item)
-    ),
-    {
-      contentHash: contentHash || undefined,
-      providerHash: entry.providerHash,
-      providerHashKey: provider.sourceId,
-      pathOrUri: sourceUri,
-      fileName: meta.archiveInnerPath ? meta.fileName : entry.name,
-      archiveInnerPath: meta.archiveInnerPath,
-      title: meta.title,
-      author: meta.authors[0],
-    }
-  );
-}
-
-/** Stage a folder download item while leaving the existing copy and other books intact. */
-export async function cacheCloudFolderBook(
-  sourceProvider: BookSourceProvider,
-  entry: CloudFileEntry,
-  zipCodepage: ZipCodepage,
-  signal: AbortSignal,
-  byteLimit: number,
-  validateFolder?: () => boolean
-): Promise<'downloaded' | 'cached'> {
-  const platform = getPlatform();
-  const sourceUri = resolveSourceUri(sourceProvider, entry.relativePath);
-  const sourcePathKey = buildCloudSourcePathKey(sourceProvider, entry.relativePath);
-  const validateSource = () =>
-    validateFolder?.() !== false &&
-    resolveSourceUri(sourceProvider, entry.relativePath) === sourceUri;
-  const location = await getCloudBookCacheLocation(sourceProvider, entry.relativePath);
-  const existing = location.existingMeta;
-  const cached = await isCachedRemoteEdition(existing, entry, platform.fileStore);
-  signal.throwIfAborted();
-  if (!validateSource()) throw new DOMException('Cloud account changed', 'AbortError');
-  if (cached) return 'cached';
-  if (entry.size > byteLimit || byteLimit <= 0)
-    throw new DOMException('Cache is full', 'QuotaExceededError');
-  const staged = await stageBookReplacement({
-    book: existing ?? newCloudBook(location, entry, true),
-    fileStore: platform.fileStore,
-    fileName: entry.name,
-    zipCodepage,
-    signal,
-    batch: true,
-    validateSource,
-    createIfMissing: !existing,
-    write: async (key) => {
-      signal.throwIfAborted();
-      const stream = await sourceProvider.downloadFileStream(entry.relativePath, signal);
-      let bytes = 0;
-      await platform.fileStore.writeFromStream(
-        key,
-        stream.pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, controller) {
-              signal.throwIfAborted();
-              bytes += chunk.byteLength;
-              if (bytes > byteLimit) throw new DOMException('Cache is full', 'QuotaExceededError');
-              controller.enqueue(chunk);
-            },
-          }),
-          { signal }
-        )
-      );
-    },
-  });
-  try {
-    const matched = !existing
-      ? findCloudBookProgressMatch(
-          await getPersistedProgressIndex(),
-          sourceProvider,
-          entry,
-          staged.metadata,
-          staged.contentHash ?? '',
-          sourceUri
-        )?.entry
-      : undefined;
-    const { metadata: updated } = await staged.commit(
-      (parsed, current) =>
-        withRemoteVersionFields(parsed, sourceProvider, entry, {
-          sourceUri,
-          contentHash: staged.contentHash,
-          syncBookId: current.syncBookId ?? matched?.bookId,
-        }),
-      matched
-    );
-    if (validateSource())
-      await syncUpdatedBookCoverThumbnail({
-        meta: updated,
-        prevMeta: existing,
-        sourcePathKey,
-      }).catch(() => {});
-    return 'downloaded';
-  } finally {
-    await staged.discard();
-  }
 }
 
 interface CloudBookResult {
@@ -236,282 +94,6 @@ export type OpenCloudBookResult =
       entries: import('@/parsers').ZipBookEntry[];
     };
 
-function newCloudBook(
-  location: { localRelPath: string; expectedPathHash: string },
-  entry: CloudFileEntry,
-  cacheOnly?: boolean,
-  pinAfterCache?: boolean
-): BookMetadata {
-  const addedAt = Date.now();
-  return {
-    pathHash: location.expectedPathHash,
-    relativePath: location.localRelPath,
-    fileName: entry.name,
-    format: inferBookFormatFromFileName(entry.name) ?? 'fb2',
-    title: entry.name,
-    authors: [],
-    genres: [],
-    toc: [],
-    fileSize: entry.size,
-    chapterCount: 0,
-    totalChars: 0,
-    isPinned: Boolean(pinAfterCache),
-    lastOpenedAt: cacheOnly ? 0 : addedAt,
-    addedAt,
-    cachedWithoutReading: cacheOnly,
-  };
-}
-
-function withRemoteVersionFields(
-  meta: BookMetadata,
-  provider: BookSourceProvider,
-  entry: Pick<CloudFileEntry, 'eTag' | 'size' | 'mtime' | 'providerHash'>,
-  extras?: { sourceUri?: string; contentHash?: string; syncBookId?: string; isPinned?: boolean }
-): BookMetadata {
-  return {
-    ...meta,
-    sourceId: provider.sourceId,
-    ...(extras?.sourceUri !== undefined ? { sourceUri: extras.sourceUri } : {}),
-    ...(extras?.contentHash !== undefined ? { contentHash: extras.contentHash } : {}),
-    ...(extras?.syncBookId !== undefined ? { syncBookId: extras.syncBookId } : {}),
-    ...(extras?.isPinned !== undefined ? { isPinned: extras.isPinned } : {}),
-    providerHash: entry.providerHash ?? meta.providerHash,
-    remoteEtag: entry.eTag,
-    ...(provider.providerType === 'dropbox' && entry.eTag ? { remoteRev: entry.eTag } : {}),
-    remoteSize: entry.size,
-    remoteMtime: entry.mtime,
-    remoteLastModified: entry.mtime,
-  };
-}
-
-/**
- * Immediately refreshes a locally cached book after THIS client replaces its cloud file via
- * `uploadFile`, writing the uploaded `File` into OPFS cleanly (no duplicate download), resolving
- * the saved `ReadingAnchor` against the parsed chapters, recalculating `%` and `fileSize` in
- * IndexedDB + `progressIndex`, and updating the persisted cover thumbnail.
- */
-export async function refreshCachedCloudBookFromFile(params: {
-  sourceProvider: BookSourceProvider;
-  entry: CloudFileEntry;
-  file: File;
-  existingMeta: BookMetadata;
-  zipCodepage?: ZipCodepage;
-  createIfMissing?: boolean;
-  syncEngine?: CloudSyncEngine | null;
-  fallbackProgressEntry?: ProgressIndexEntry;
-  validateSource?: () => boolean;
-}): Promise<{ metadata: BookMetadata; state?: BookStateRecord } | null> {
-  const {
-    sourceProvider,
-    entry,
-    file,
-    existingMeta,
-    zipCodepage = 'auto',
-    createIfMissing,
-    syncEngine,
-    fallbackProgressEntry,
-    validateSource,
-  } = params;
-  if (!matchesCachedBook(sourceProvider, existingMeta) || validateSource?.() === false) return null;
-  const platform = getPlatform();
-  const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
-  const sourcePathKey = buildCloudSourcePathKey(sourceProvider, cleanRemotePath);
-  const sourceUri = resolveSourceUri(sourceProvider, cleanRemotePath);
-
-  const staged = await stageBookReplacement({
-    book: existingMeta,
-    fileStore: platform.fileStore,
-    write: (key) => platform.fileStore.writeFromStream(key, blobToReadableStream(file)),
-    fileName: entry.name,
-    zipCodepage,
-    createIfMissing,
-    fallbackProgressEntry,
-    validateSource: () =>
-      validateSource?.() !== false &&
-      resolveSourceUri(sourceProvider, cleanRemotePath) === sourceUri,
-  });
-  let replacement: Awaited<ReturnType<typeof staged.commit>>;
-  try {
-    replacement = await staged.commit((parsed, current) =>
-      withRemoteVersionFields(parsed, sourceProvider, entry, {
-        sourceUri,
-        contentHash: staged.contentHash,
-        syncBookId: current.syncBookId ?? fallbackProgressEntry?.bookId,
-      })
-    );
-  } finally {
-    await staged.discard();
-  }
-
-  const { metadata: updatedMeta } = replacement;
-  await upsertLocalProgressIndexForBook(updatedMeta).catch(() => {});
-
-  let fallbackCoverBlob: Blob | null = null;
-  if (!updatedMeta.coverAssetId) {
-    const { extractCoverBlobFromFile } = await import('@/parsers/metadata/coverExtractor');
-    fallbackCoverBlob = await extractCoverBlobFromFile(file, zipCodepage).catch(() => null);
-  }
-  await syncUpdatedBookCoverThumbnail({
-    meta: updatedMeta,
-    prevMeta: existingMeta,
-    sourcePathKey,
-    fallbackCoverBlob,
-  }).catch(() => {});
-
-  if (syncEngine) {
-    await syncEngine.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
-  }
-  return replacement;
-}
-
-/**
- * Handles post-upload local processing in `CloudBrowserView` for any supported book file:
- * - If an existing cached book OR `progressIndex` reading history entry matches `(account, path)`,
- *   parses the uploaded `File` in the background parser worker, resolves its saved anchor/% and
- *   updates `BookState` + `progressIndex` + cached metadata + cover thumbnail.
- * - For brand-new uploaded books with no history/cache yet, extracts only the cover image directly
- *   from the already-local `File` and caches its downscaled WebP/JPEG thumbnail in `coverThumbnails`.
- */
-export async function handleUploadedCloudBookFile(params: {
-  sourceProvider: BookSourceProvider;
-  entry: CloudFileEntry;
-  file: File;
-  existingCachedMeta?: BookMetadata;
-  progressIndex?: readonly ProgressIndexEntry[];
-  zipCodepage?: ZipCodepage;
-  syncEngine?: CloudSyncEngine | null;
-  validateSource?: () => boolean;
-}): Promise<{ updatedHistoryOrCache: boolean; cachedThumbnail: boolean }> {
-  const {
-    sourceProvider,
-    entry,
-    file,
-    existingCachedMeta,
-    progressIndex = [],
-    zipCodepage = 'auto',
-    syncEngine,
-  } = params;
-  const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
-  const sourcePathKey = buildCloudSourcePathKey(sourceProvider, cleanRemotePath);
-  const sourceUri = resolveSourceUri(sourceProvider, cleanRemotePath);
-  const validateSource = () =>
-    params.validateSource?.() !== false &&
-    resolveSourceUri(sourceProvider, cleanRemotePath) === sourceUri;
-  const skipped = { updatedHistoryOrCache: false, cachedThumbnail: false };
-  if (!validateSource()) return skipped;
-
-  const matchedProgress =
-    matchRemoteEntryProgress(
-      progressIndex.filter((item) => matchesCloudCachedAccount(sourceProvider, item.sourceUri)),
-      {
-        relativePath: cleanRemotePath,
-        name: entry.name,
-        size: entry.size || file.size,
-        providerHash: entry.providerHash,
-        providerHashKey: sourceProvider.sourceId,
-      }
-    ) ?? null;
-
-  const location = await getCloudBookCacheLocation(sourceProvider, cleanRemotePath);
-  if (!validateSource()) return skipped;
-  const cached = location.existingMeta ?? existingCachedMeta;
-  if (cached && matchesCachedBook(sourceProvider, cached)) {
-    const res = await refreshCachedCloudBookFromFile({
-      sourceProvider,
-      entry,
-      file,
-      existingMeta: cached,
-      zipCodepage,
-      syncEngine,
-      fallbackProgressEntry: matchedProgress?.entry,
-      validateSource,
-    });
-    return { updatedHistoryOrCache: Boolean(res), cachedThumbnail: Boolean(res) };
-  }
-
-  if (matchedProgress) {
-    const { localRelPath, expectedPathHash: expectedHash } = location;
-    const syntheticExisting: BookMetadata = {
-      pathHash: expectedHash,
-      opfsKey: `raw_${expectedHash}_${entry.name}`,
-      relativePath: localRelPath,
-      fileName: entry.name,
-      format: inferBookFormatFromFileName(entry.name) ?? 'fb2',
-      title: matchedProgress.entry.title || entry.name,
-      authors: matchedProgress.entry.author ? [matchedProgress.entry.author] : [],
-      genres: [],
-      toc: [],
-      chapterCount: Math.max(1, (matchedProgress.entry.anchor?.chapterIndex ?? 0) + 1),
-      totalChars: Math.max(1000, matchedProgress.entry.fileSize ?? file.size),
-      fileSize: matchedProgress.entry.fileSize ?? file.size,
-      isPinned: false,
-      lastOpenedAt: getProgressLastOpenedAt(matchedProgress.entry),
-      addedAt: Date.now(),
-      sourceId: sourceProvider.sourceId,
-      sourceUri,
-      syncBookId: matchedProgress.entry.bookId,
-      contentHash: matchedProgress.entry.contentHash,
-    };
-
-    const res = await refreshCachedCloudBookFromFile({
-      sourceProvider,
-      entry,
-      file,
-      existingMeta: syntheticExisting,
-      zipCodepage,
-      createIfMissing: true,
-      syncEngine,
-      fallbackProgressEntry: matchedProgress.entry,
-      validateSource,
-    });
-    return { updatedHistoryOrCache: Boolean(res), cachedThumbnail: Boolean(res) };
-  }
-
-  const coverBlob = await parseUploadedCover(file, zipCodepage);
-
-  const contentHash = await computeSampledContentHash(file);
-  if (!validateSource()) return skipped;
-  const bookId = `bk_${contentHash.slice(0, 24)}`;
-  if (!coverBlob) {
-    await deleteCoverThumbnailForBook({ bookId, sourcePathKey }).catch(() => {});
-    return { updatedHistoryOrCache: false, cachedThumbnail: false };
-  }
-  await deleteCoverThumbnailsBySourcePathKey(sourcePathKey, bookId).catch(() => {});
-  const stored = await ensureCoverThumbnailFromBlob(bookId, coverBlob, {
-    force: true,
-    sourcePathKey,
-  }).catch(() => null);
-  return { updatedHistoryOrCache: false, cachedThumbnail: Boolean(stored) };
-}
-
-async function parseUploadedCover(file: File, zipCodepage: ZipCodepage) {
-  // Validate with the same worker as an open. A book without artwork is valid;
-  // a corrupt book must not silently erase the last usable thumbnail.
-  const store = getPlatform().fileStore;
-  const scratchKey = `upload_${crypto.randomUUID()}`;
-  let parsedHash: string | undefined;
-  let coverBlob: Blob | null = null;
-  try {
-    await store.writeFromStream(scratchKey, blobToReadableStream(file));
-    const parsed = await parseDownloadedBook({
-      opfsKey: scratchKey,
-      relativePath: scratchKey,
-      fileName: file.name,
-      zipCodepage,
-    });
-    if (parsed.kind === 'book') {
-      parsedHash = parsed.metadata.pathHash;
-      if (parsed.metadata.coverAssetId) {
-        coverBlob = (await getAsset(parsedHash, parsed.metadata.coverAssetId))?.blob ?? null;
-      }
-    }
-  } finally {
-    if (parsedHash) await deleteBookContentData(parsedHash);
-    await store.deleteFile(scratchKey);
-  }
-  return coverBlob;
-}
-
 /**
  * Streams a remote book from a `BookSourceProvider` into OPFS via chunked HTTP `Range`
  * + `.part` resumable downloads, parses it in the Worker, computes sampled `contentHash`,
@@ -521,19 +103,9 @@ async function parseUploadedCover(file: File, zipCodepage: ZipCodepage) {
 export async function openOrCacheCloudBook(
   options: OpenCloudBookOptions
 ): Promise<OpenCloudBookResult> {
-  const {
-    sourceProvider,
-    entry,
-    zipCodepage = 'auto',
-    pinAfterCache,
-    cacheOnly,
-    syncEngine,
-    onProgress,
-    onDownloadProgress,
-    signal,
-  } = options;
-  const platform = getPlatform();
-  const cache = new CacheManager(platform.fileStore);
+  const { sourceProvider, entry } = options;
+  const fileStore = getPlatform().fileStore;
+  const cache = new CacheManager(fileStore);
   const cleanRemotePath = stripLocalCloudCachePrefix(entry.relativePath);
   const sourceUri = resolveSourceUri(sourceProvider, cleanRemotePath);
   const validateSource = () => resolveSourceUri(sourceProvider, cleanRemotePath) === sourceUri;
@@ -544,118 +116,203 @@ export async function openOrCacheCloudBook(
     options.archiveInnerPath,
     options.preferredMember
   );
-  const { expectedPathHash, existingMeta } = location;
-  let downloadedEntry: CloudFileEntry | undefined;
-  const fetchEdition = async (
-    remoteEntry: CloudFileEntry,
-    finalOpfsKey: string,
-    protectedPathHashes: readonly string[]
-  ) => {
-    const download = await downloadCloudFileResumable({
-      protectedPathHashes,
-      validateSource,
-      sourceProvider,
-      entry: { ...remoteEntry, relativePath: cleanRemotePath },
-      finalOpfsKey,
-      fileStore: platform.fileStore,
-      signal,
-      onProgress: (info) => {
-        onDownloadProgress?.(info);
-        onProgress?.({ stage: 'reading', percent: Math.min(20, Math.round(info.percent * 0.2)) });
-      },
-    });
-    downloadedEntry = {
-      ...remoteEntry,
-      size: download.totalBytes,
-      eTag: download.eTag ?? download.rev ?? remoteEntry.eTag,
-      mtime: download.lastModified ?? remoteEntry.mtime,
-    };
+  const session: CloudBookOpenSession = {
+    fileStore,
+    cache,
+    cleanRemotePath,
+    sourcePathKey,
+    sourceUri,
+    validateSource,
+    location,
   };
-  if (existingMeta) {
-    let latestMeta = await getBookMetadata(expectedPathHash);
-    if (!latestMeta || !validateSource() || !matchesCachedBook(sourceProvider, latestMeta))
-      throw new DOMException('Cached book changed', 'AbortError');
-    if (pinAfterCache)
-      latestMeta = await pinCloudEdition(
-        cache,
-        latestMeta,
-        () => validateSource() && !signal?.aborted
-      );
+  return location.existingMeta
+    ? openCachedCloudBook(options, session)
+    : openNewCloudBook(options, session);
+}
 
-    const effectiveEntry = await findRemoteSourceRefresh(
-      sourceProvider,
+interface CloudBookOpenSession {
+  fileStore: ReturnType<typeof getPlatform>['fileStore'];
+  cache: CacheManager;
+  cleanRemotePath: string;
+  sourcePathKey: string;
+  sourceUri: string;
+  validateSource: () => boolean;
+  location: Awaited<ReturnType<typeof getCloudBookCacheLocation>>;
+  downloadedEntry?: CloudFileEntry;
+}
+
+async function fetchCloudEdition(
+  options: OpenCloudBookOptions,
+  session: CloudBookOpenSession,
+  remoteEntry: CloudFileEntry,
+  finalOpfsKey: string,
+  protectedPathHashes: readonly string[]
+) {
+  const { sourceProvider, signal, onProgress, onDownloadProgress } = options;
+  const { fileStore, validateSource, cleanRemotePath } = session;
+  const download = await downloadCloudFileResumable({
+    protectedPathHashes,
+    validateSource,
+    sourceProvider,
+    entry: { ...remoteEntry, relativePath: cleanRemotePath },
+    finalOpfsKey,
+    fileStore,
+    signal,
+    onProgress: (info) => {
+      onDownloadProgress?.(info);
+      onProgress?.({ stage: 'reading', percent: Math.min(20, Math.round(info.percent * 0.2)) });
+    },
+  });
+  session.downloadedEntry = {
+    ...remoteEntry,
+    size: download.totalBytes,
+    eTag: download.eTag ?? download.rev ?? remoteEntry.eTag,
+    mtime: download.lastModified ?? remoteEntry.mtime,
+  };
+}
+async function openCachedCloudBook(
+  options: OpenCloudBookOptions,
+  session: CloudBookOpenSession
+): Promise<CloudBookResult> {
+  const {
+    sourceProvider,
+    entry,
+    pinAfterCache,
+    zipCodepage = 'auto',
+    signal,
+    cacheOnly,
+    syncEngine,
+    onProgress,
+  } = options;
+  const { cache, fileStore, cleanRemotePath, validateSource, location } = session;
+  const { expectedPathHash } = location;
+  let latestMeta = requireOpenCloudEdition(
+    await getBookMetadata(expectedPathHash),
+    options,
+    session
+  );
+  if (pinAfterCache)
+    latestMeta = await pinCloudEdition(
+      cache,
       latestMeta,
-      entry,
-      cleanRemotePath,
-      options.checkRemoteUpdate
+      () => validateSource() && !signal?.aborted
     );
-    if (!effectiveEntry) {
-      const cached = await readCachedEdition(expectedPathHash);
-      if (!cached || !validateSource() || !matchesCachedBook(sourceProvider, cached.metadata))
-        throw new DOMException('Cached book changed', 'AbortError');
-      return { kind: 'book', ...cached, fromCache: true };
-    }
 
-    onProgress?.({ stage: 'reading', percent: 2 });
-    if (!cacheOnly && latestMeta.format === 'txt') await syncEngine?.getCachedOrLoadProgressIndex();
-    const staged = await stageBookReplacement({
-      book: latestMeta,
-      fileStore: platform.fileStore,
-      fileName: effectiveEntry.name,
-      interactiveText: latestMeta.format === 'txt',
-      zipCodepage,
-      signal,
-      onProgress,
-      validateSource,
-      archiveInnerPath: options.archiveInnerPath,
-      write: (finalOpfsKey, protectedPaths) =>
-        fetchEdition(effectiveEntry, finalOpfsKey, protectedPaths),
-    }).catch((error) =>
-      readDownloadFallback(error, {
-        pathHash: expectedPathHash,
-        downloaded: Boolean(downloadedEntry),
-        sourceProvider,
-        validateSource,
-        signal,
-        fileStore: platform.fileStore,
-      })
-    );
-    if ('fallback' in staged)
-      return {
-        kind: 'book',
-        ...staged.fallback,
-        fromCache: true,
-      };
-
-    let replacement: Awaited<ReturnType<typeof staged.commit>>;
-    try {
-      replacement = await staged.commit((parsed, current) =>
-        withRemoteVersionFields(parsed, sourceProvider, downloadedEntry ?? effectiveEntry, {
-          sourceUri,
-          contentHash: staged.contentHash,
-          syncBookId: current.syncBookId,
-        })
-      );
-    } finally {
-      await staged.discard();
-    }
-
-    const { metadata: updatedMeta } = replacement;
-    if (!validateSource()) throw new DOMException('Cloud account changed', 'AbortError');
-    if (!cacheOnly) await upsertLocalProgressIndexForBook(updatedMeta).catch(() => {});
-    await syncUpdatedBookCoverThumbnail({
-      meta: updatedMeta,
-      prevMeta: latestMeta,
-      sourcePathKey,
-    }).catch(() => {});
-    if (!cacheOnly && validateSource())
-      await syncEngine?.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
-    const current = await readCachedEdition(updatedMeta.pathHash);
-    if (!current || !validateSource()) throw new DOMException('Cached book changed', 'AbortError');
-    const updatedFromCloud = isSameCachedEdition(updatedMeta, current.metadata);
-    return { kind: 'book', ...current, fromCache: !updatedFromCloud, updatedFromCloud };
+  const effectiveEntry = await findRemoteSourceRefresh(
+    sourceProvider,
+    latestMeta,
+    entry,
+    cleanRemotePath,
+    options.checkRemoteUpdate
+  );
+  if (!effectiveEntry) {
+    const cached = await readCachedEdition(expectedPathHash);
+    const metadata = requireOpenCloudEdition(cached?.metadata, options, session);
+    return { kind: 'book', ...cached, metadata, fromCache: true };
   }
 
+  onProgress?.({ stage: 'reading', percent: 2 });
+  if (!cacheOnly && latestMeta.format === 'txt') await syncEngine?.getCachedOrLoadProgressIndex();
+  const staged = await stageBookReplacement({
+    book: latestMeta,
+    fileStore,
+    fileName: effectiveEntry.name,
+    interactiveText: latestMeta.format === 'txt',
+    zipCodepage,
+    signal,
+    onProgress,
+    validateSource,
+    archiveInnerPath: options.archiveInnerPath,
+    write: (finalOpfsKey, protectedPaths) =>
+      fetchCloudEdition(options, session, effectiveEntry, finalOpfsKey, protectedPaths),
+  }).catch((error) =>
+    readDownloadFallback(error, {
+      pathHash: expectedPathHash,
+      downloaded: Boolean(session.downloadedEntry),
+      sourceProvider,
+      validateSource,
+      signal,
+      fileStore,
+    })
+  );
+  if ('fallback' in staged)
+    return {
+      kind: 'book',
+      ...staged.fallback,
+      fromCache: true,
+    };
+
+  return publishRefreshedCloudBook(options, session, staged, effectiveEntry, latestMeta);
+}
+
+async function publishRefreshedCloudBook(
+  options: OpenCloudBookOptions,
+  session: CloudBookOpenSession,
+  staged: Awaited<ReturnType<typeof stageBookReplacement>>,
+  effectiveEntry: CloudFileEntry,
+  latestMeta: BookMetadata
+): Promise<CloudBookResult> {
+  const { sourceProvider, cacheOnly, syncEngine } = options;
+  const { sourceUri, sourcePathKey, validateSource, downloadedEntry } = session;
+  let replacement: Awaited<ReturnType<typeof staged.commit>>;
+  try {
+    replacement = await staged.commit((parsed, current) =>
+      withRemoteVersionFields(parsed, sourceProvider, downloadedEntry ?? effectiveEntry, {
+        sourceUri,
+        contentHash: staged.contentHash,
+        syncBookId: current.syncBookId,
+      })
+    );
+  } finally {
+    await staged.discard();
+  }
+
+  const { metadata: updatedMeta } = replacement;
+  if (!validateSource()) throw new DOMException('Cloud account changed', 'AbortError');
+  if (!cacheOnly) await upsertLocalProgressIndexForBook(updatedMeta).catch(() => {});
+  await syncUpdatedBookCoverThumbnail({
+    meta: updatedMeta,
+    prevMeta: latestMeta,
+    sourcePathKey,
+  }).catch(() => {});
+  if (!cacheOnly && validateSource())
+    await syncEngine?.markBookStateDirty(updatedMeta.pathHash).catch(() => {});
+  const current = await readCachedEdition(updatedMeta.pathHash);
+  if (!current || !validateSource()) throw new DOMException('Cached book changed', 'AbortError');
+  const updatedFromCloud = isSameCachedEdition(updatedMeta, current.metadata);
+  return { kind: 'book', ...current, fromCache: !updatedFromCloud, updatedFromCloud };
+}
+
+function requireOpenCloudEdition(
+  metadata: BookMetadata | null | undefined,
+  options: OpenCloudBookOptions,
+  session: CloudBookOpenSession
+): BookMetadata {
+  if (
+    !metadata ||
+    !session.validateSource() ||
+    !matchesCachedBook(options.sourceProvider, metadata)
+  ) {
+    throw new DOMException('Cached book changed', 'AbortError');
+  }
+  return metadata;
+}
+
+async function openNewCloudBook(
+  options: OpenCloudBookOptions,
+  session: CloudBookOpenSession
+): Promise<OpenCloudBookResult> {
+  const {
+    sourceProvider,
+    entry,
+    pinAfterCache,
+    zipCodepage = 'auto',
+    signal,
+    cacheOnly,
+    syncEngine,
+    onProgress,
+  } = options;
+  const { cache, fileStore, cleanRemotePath, validateSource, sourceUri, location } = session;
   onProgress?.({ stage: 'reading', percent: 2 });
   if (!cacheOnly && /\.(txt|zip)$/i.test(entry.name))
     await syncEngine?.getCachedOrLoadProgressIndex();
@@ -665,7 +322,7 @@ export async function openOrCacheCloudBook(
       ? await listCachedArchiveMembers(sourceProvider, cleanRemotePath)
       : [];
   const stageOptions = {
-    fileStore: platform.fileStore,
+    fileStore,
     zipCodepage,
     interactiveText: true,
     validateSource,
@@ -674,7 +331,8 @@ export async function openOrCacheCloudBook(
   const staged = await stageCloudBook({
     ...stageOptions,
     book: newCloudBook(location, entry, cacheOnly, pinAfterCache),
-    write: (finalOpfsKey, protectedPaths) => fetchEdition(entry, finalOpfsKey, protectedPaths),
+    write: (finalOpfsKey, protectedPaths) =>
+      fetchCloudEdition(options, session, entry, finalOpfsKey, protectedPaths),
     signal,
     archiveInnerPath: options.archiveInnerPath,
     allowArchiveDirectory: true,
@@ -688,7 +346,7 @@ export async function openOrCacheCloudBook(
     publishDownloadedEdition(
       candidate,
       options,
-      downloadedEntry ?? entry,
+      session.downloadedEntry ?? entry,
       sourceUri,
       validateSource,
       existing

@@ -75,6 +75,26 @@ export interface ProgressTextEncoding {
   textEncodingUpdatedAt: number;
 }
 
+function matchesTextEncoding(
+  entry: ProgressIndexEntry,
+  hash: string,
+  textEncodingFingerprint: string | undefined,
+  minimumTime: number
+): entry is ProgressIndexEntry & ProgressTextEncoding {
+  const { format, textEncoding, textEncodingUpdatedAt } = entry;
+  return !(
+    format !== 'txt' ||
+    typeof entry.contentHash !== 'string' ||
+    entry.contentHash.toLowerCase() !== hash ||
+    entry.textEncodingFingerprint !== textEncodingFingerprint ||
+    typeof textEncoding !== 'string' ||
+    typeof textEncodingUpdatedAt !== 'number' ||
+    !Number.isFinite(textEncodingUpdatedAt) ||
+    textEncodingUpdatedAt <= 0 ||
+    textEncodingUpdatedAt < minimumTime
+  );
+}
+
 export function findProgressTextEncoding(
   entries: readonly ProgressIndexEntry[],
   contentHash: string | undefined,
@@ -84,19 +104,11 @@ export function findProgressTextEncoding(
   const hash = contentHash.toLowerCase();
   let best: ProgressTextEncoding | undefined;
   for (const entry of entries) {
-    const { format, textEncoding, textEncodingUpdatedAt } = entry;
     if (
-      format !== 'txt' ||
-      typeof entry.contentHash !== 'string' ||
-      entry.contentHash.toLowerCase() !== hash ||
-      entry.textEncodingFingerprint !== textEncodingFingerprint ||
-      typeof textEncoding !== 'string' ||
-      typeof textEncodingUpdatedAt !== 'number' ||
-      !Number.isFinite(textEncodingUpdatedAt) ||
-      textEncodingUpdatedAt <= 0 ||
-      (best && textEncodingUpdatedAt < best.textEncodingUpdatedAt)
+      !matchesTextEncoding(entry, hash, textEncodingFingerprint, best?.textEncodingUpdatedAt ?? 0)
     )
       continue;
+    const { textEncoding, textEncodingUpdatedAt } = entry;
     try {
       const encoding = new TextDecoder(textEncoding).encoding;
       if (
@@ -353,12 +365,93 @@ function resolveProviderHashMatch(entry: ProgressIndexEntry, query: BookIdentity
   });
 }
 
+function latestMatchingEntry(
+  entries: readonly ProgressIndexEntry[],
+  matches: (entry: ProgressIndexEntry) => boolean
+): ProgressIndexEntry | undefined {
+  let best: ProgressIndexEntry | undefined;
+  for (const entry of entries) {
+    if (matches(entry) && (!best || entry.t > best.t)) best = entry;
+  }
+  return best;
+}
+
+function sourceCandidates(entries: readonly ProgressIndexEntry[], query: BookIdentityQuery) {
+  const source = query.pathOrUri ? parseSourceUri(query.pathOrUri) : null;
+  const member = query.archiveInnerPath;
+  const candidates = member
+    ? entries.filter((entry) => historyArchiveMember(entry) === member)
+    : entries;
+  if (source?.providerType !== 'webdav' || !source.accountLabel) return candidates;
+
+  const account = createHistoryAccountResolver([...candidates, source]);
+  return candidates.filter((entry) => {
+    const other = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
+    return (
+      other?.providerType !== 'webdav' || account(entry.sourceUri) === account(source.sourceUri)
+    );
+  });
+}
+
+function matchPathSuffix(
+  entries: readonly ProgressIndexEntry[],
+  query: BookIdentityQuery,
+  querySegments: string[]
+): BookIdentityMatchResult | null {
+  if (querySegments.length < 2) return null;
+  let best: { entry: ProgressIndexEntry; matchedSegments: number; metaScore: number } | undefined;
+  for (const entry of entries) {
+    const entryPath = normalizePathSuffix(entry.pathSuffix || entry.sourceUri || entry.fileName);
+    const common = commonTrailingSegments(querySegments, splitPathSegments(entryPath));
+    if (common < 2) continue;
+    const meta = evaluateMetadata(query.title, query.author, entry.title, entry.author);
+    if (meta.verdict === 'conflict') continue;
+    if (
+      !best ||
+      common > best.matchedSegments ||
+      (common === best.matchedSegments && meta.score > best.metaScore) ||
+      (common === best.matchedSegments && meta.score === best.metaScore && entry.t > best.entry.t)
+    ) {
+      best = { entry, matchedSegments: common, metaScore: meta.score };
+    }
+  }
+  return best
+    ? { entry: best.entry, tier: 'pathSuffix', matchedSegments: best.matchedSegments }
+    : null;
+}
+
+function matchingSizeBonus(querySize?: number, entrySize?: number): number {
+  return querySize !== undefined && querySize > 0 && querySize === entrySize ? 2 : 0;
+}
+
+function matchFileName(
+  entries: readonly ProgressIndexEntry[],
+  query: BookIdentityQuery,
+  normalizedQueryPath: string
+): BookIdentityMatchResult | null {
+  const name = normalizeFileName(query.fileName || normalizedQueryPath);
+  if (!name) return null;
+  let best: { entry: ProgressIndexEntry; score: number } | undefined;
+  for (const entry of entries) {
+    const entryFileName = normalizeFileName(
+      entry.fileName || entry.pathSuffix || entry.sourceUri || ''
+    );
+    if (entryFileName !== name) continue;
+    const meta = evaluateMetadata(query.title, query.author, entry.title, entry.author);
+    // Reject conflicting metadata to protect generic filenames like `book.fb2`.
+    if (meta.verdict === 'conflict') continue;
+    const score = meta.score + matchingSizeBonus(query.fileSize, entry.fileSize);
+    if (!best || score > best.score || (score === best.score && entry.t > best.entry.t)) {
+      best = { entry, score };
+    }
+  }
+  return best ? { entry: best.entry, tier: 'fileName' } : null;
+}
+
 /**
- * Match a book or remote catalog item against `progress-index.json.gz` using the strict priority hierarchy:
- * 1. Exact sampled `contentHash` match
- * 1b. Exact `providerHash` match (for instant download-free matching in cloud folders)
- * 2. Longest trailing normalized `pathSuffix` (`>= 2` segments, stripped of `<account>@<provider>:/`) + metadata confirmation
- * 3. Normalized `fileName` match (+ metadata confirmation to avoid colliding generic filenames like `book.fb2`)
+ * Prefer the newest exact content hash, then the newest provider hash, then the
+ * longest matching path suffix, then filename. Use metadata to reject conflicting
+ * paths and filenames.
  */
 export function matchBookIdentity(
   entries: readonly ProgressIndexEntry[],
@@ -374,142 +467,26 @@ export function matchBookIdentity(
       return other === undefined || other === member;
     });
 
-  // Priority 1: Exact contentHash match
-  const normalizedContentHash = query.contentHash?.trim().toLowerCase();
-  if (normalizedContentHash) {
-    let bestHashEntry: ProgressIndexEntry | null = null;
-    for (const entry of entries) {
-      if (entry.contentHash.trim().toLowerCase() === normalizedContentHash) {
-        if (!bestHashEntry || entry.t > bestHashEntry.t) {
-          bestHashEntry = entry;
-        }
-      }
-    }
-    if (bestHashEntry) {
-      return { entry: bestHashEntry, tier: 'contentHash' };
-    }
+  const contentHash = query.contentHash?.trim().toLowerCase();
+  if (contentHash) {
+    const entry = latestMatchingEntry(
+      entries,
+      (e) => e.contentHash.trim().toLowerCase() === contentHash
+    );
+    if (entry) return { entry, tier: 'contentHash' };
   }
 
-  const source = query.pathOrUri ? parseSourceUri(query.pathOrUri) : null;
-  let candidates = member
-    ? entries.filter((entry) => historyArchiveMember(entry) === member)
-    : entries;
-  if (source?.providerType === 'webdav' && source.accountLabel) {
-    const account = createHistoryAccountResolver([...candidates, source]);
-    candidates = candidates.filter((entry) => {
-      const other = entry.sourceUri ? parseSourceUri(entry.sourceUri) : null;
-      return (
-        other?.providerType !== 'webdav' || account(entry.sourceUri) === account(source.sourceUri)
-      );
-    });
-  }
-
-  // Priority 1b: Provider content hash match (download-free cloud matching, handles renames/moves)
+  const candidates = sourceCandidates(entries, query);
   if (query.providerHash?.trim()) {
-    let bestProviderEntry: ProgressIndexEntry | null = null;
-    for (const entry of candidates) {
-      if (resolveProviderHashMatch(entry, query)) {
-        if (!bestProviderEntry || entry.t > bestProviderEntry.t) {
-          bestProviderEntry = entry;
-        }
-      }
-    }
-    if (bestProviderEntry) {
-      return { entry: bestProviderEntry, tier: 'providerHash' };
-    }
+    const entry = latestMatchingEntry(candidates, (e) => resolveProviderHashMatch(e, query));
+    if (entry) return { entry, tier: 'providerHash' };
   }
 
-  const normalizedQueryPath = query.pathOrUri ? normalizePathSuffix(query.pathOrUri) : '';
-  const querySegments = splitPathSegments(normalizedQueryPath);
-
-  // Priority 2: Path Suffix (>= 2 trailing segments including filename)
-  if (querySegments.length >= 2) {
-    let bestCandidate: {
-      entry: ProgressIndexEntry;
-      matchedSegments: number;
-      metaScore: number;
-    } | null = null;
-
-    for (const entry of candidates) {
-      const entryPath = normalizePathSuffix(entry.pathSuffix || entry.sourceUri || entry.fileName);
-      const entrySegments = splitPathSegments(entryPath);
-      const common = commonTrailingSegments(querySegments, entrySegments);
-      if (common < 2) continue;
-
-      const meta = evaluateMetadata(query.title, query.author, entry.title, entry.author);
-      if (meta.verdict === 'conflict') {
-        continue;
-      }
-
-      if (
-        !bestCandidate ||
-        common > bestCandidate.matchedSegments ||
-        (common === bestCandidate.matchedSegments && meta.score > bestCandidate.metaScore) ||
-        (common === bestCandidate.matchedSegments &&
-          meta.score === bestCandidate.metaScore &&
-          entry.t > bestCandidate.entry.t)
-      ) {
-        bestCandidate = { entry, matchedSegments: common, metaScore: meta.score };
-      }
-    }
-
-    if (bestCandidate) {
-      return {
-        entry: bestCandidate.entry,
-        tier: 'pathSuffix',
-        matchedSegments: bestCandidate.matchedSegments,
-      };
-    }
-  }
-
-  // Priority 3: Filename match (+ metadata confirmation)
-  const queryFileName = query.fileName
-    ? normalizeFileName(query.fileName)
-    : normalizedQueryPath
-      ? normalizeFileName(normalizedQueryPath)
-      : '';
-
-  if (queryFileName) {
-    let bestFileCandidate: {
-      entry: ProgressIndexEntry;
-      metaScore: number;
-    } | null = null;
-
-    for (const entry of candidates) {
-      const entryFileName = normalizeFileName(
-        entry.fileName || entry.pathSuffix || entry.sourceUri || ''
-      );
-      if (entryFileName !== queryFileName) continue;
-
-      const meta = evaluateMetadata(query.title, query.author, entry.title, entry.author);
-      // Reject conflicting metadata on Tier 3 to protect generic filenames like `book.fb2`.
-      if (meta.verdict === 'conflict') {
-        continue;
-      }
-      const sizeBonus =
-        query.fileSize && query.fileSize > 0 && entry.fileSize && entry.fileSize === query.fileSize
-          ? 2
-          : 0;
-      const candidateScore = meta.score + sizeBonus;
-
-      if (
-        !bestFileCandidate ||
-        candidateScore > bestFileCandidate.metaScore ||
-        (candidateScore === bestFileCandidate.metaScore && entry.t > bestFileCandidate.entry.t)
-      ) {
-        bestFileCandidate = { entry, metaScore: candidateScore };
-      }
-    }
-
-    if (bestFileCandidate) {
-      return {
-        entry: bestFileCandidate.entry,
-        tier: 'fileName',
-      };
-    }
-  }
-
-  return null;
+  const path = query.pathOrUri ? normalizePathSuffix(query.pathOrUri) : '';
+  return (
+    matchPathSuffix(candidates, query, splitPathSegments(path)) ??
+    matchFileName(candidates, query, path)
+  );
 }
 
 /**

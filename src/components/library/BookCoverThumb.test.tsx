@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { render } from 'preact';
 import { expect, it, vi } from 'vitest';
-import { BookPropertiesModal } from '@/components/reader/BookPropertiesModal';
+import { BookPropertiesModal } from '@/components/reader/dialogs/BookPropertiesModal';
 import { clearFolioDBDataForTests, putAssetsBatch } from '@/storage';
 import type { BookMetadata } from '@/types/book';
 import { BookCoverThumb } from './BookCoverThumb';

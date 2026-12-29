@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import {
   CloudIcon,
@@ -131,6 +132,58 @@ export function CachedBooksView({
       compare(a.source.key, b.source.key) ||
       compare(a.book.pathHash, b.book.pathHash)
   );
+  const labels = getSourceLabels(folder, connections, t);
+  const renderSource = (source: Source) => (
+    <CachedBookSource type={source.type} label={labels.get(source.key)} />
+  );
+  return (
+    <section
+      class="card cached-books-view"
+      aria-labelledby="cached-books-heading"
+      data-testid="cached-books-view"
+    >
+      <header class="cached-books-header">
+        <button
+          type="button"
+          class="nav-btn"
+          data-testid="cached-folder-up"
+          onClick={() => onNavigate(parts.length ? parts.slice(0, -1).join('/') : null)}
+        >
+          ← {t('library.back')}
+        </button>
+        <h1 id="cached-books-heading">{t('library.cachedBooksView')}</h1>
+        {folder.sources.size === 1 && renderSource(folder.sources.values().next().value!)}
+      </header>
+      <CachedBreadcrumbs parts={parts} onNavigate={onNavigate} />
+      {!ready && !snapshot && <p role="status">{t('common.loading')}</p>}
+      {ready && names.length + files.length === 0 && (
+        <p class="muted">{t('library.emptyCachedBooks')}</p>
+      )}
+      {names.length + files.length > 0 && (
+        <CachedFolderContents
+          entries={{ names, files, sourceCount: folder.sources.size }}
+          limit={limit}
+          path={path}
+          renderSource={renderSource}
+          onNavigate={onNavigate}
+          onOpen={onOpen}
+          onActions={onActions}
+        />
+      )}
+      {limit < names.length + files.length && (
+        <button type="button" class="nav-btn" onClick={() => setLimit((value) => value + BATCH)}>
+          {t('library.cachedShowMore')}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function getSourceLabels(
+  folder: Folder,
+  connections: Props['connections'],
+  t: ReturnType<typeof useI18n>['t']
+) {
   const labels = new Map<string, string>();
   const groups = new Map<string, Source[]>();
   for (const source of folder.sources.values()) {
@@ -161,111 +214,116 @@ export function CachedBooksView({
       )
     );
   }
-  const renderSource = (source: Source) => {
-    const Icon =
-      source.type === 'webdav'
-        ? WebDavServerIcon
-        : source.type === 'dropbox'
-          ? DropboxIcon
-          : source.type === 'local'
-            ? LocalFileIcon
-            : CloudIcon;
-    return (
-      <span class="cached-book-source">
-        <Icon className="ui-icon" />
-        {labels.get(source.key)}
-      </span>
-    );
-  };
+  return labels;
+}
+
+function CachedBookSource({ type, label }: { type: string; label: string | undefined }) {
+  const Icon =
+    type === 'webdav'
+      ? WebDavServerIcon
+      : type === 'dropbox'
+        ? DropboxIcon
+        : type === 'local'
+          ? LocalFileIcon
+          : CloudIcon;
   return (
-    <section
-      class="card cached-books-view"
-      aria-labelledby="cached-books-heading"
-      data-testid="cached-books-view"
-    >
-      <header class="cached-books-header">
+    <span class="cached-book-source">
+      <Icon className="ui-icon" />
+      {label}
+    </span>
+  );
+}
+
+function CachedBreadcrumbs({
+  parts,
+  onNavigate,
+}: {
+  parts: string[];
+  onNavigate: Props['onNavigate'];
+}) {
+  const { t } = useI18n();
+  if (parts.length === 0) return null;
+  return (
+    <nav class="cloud-breadcrumbs" aria-label={t('library.cachedBookFolders')}>
+      <button type="button" class="cloud-crumb-btn" onClick={() => onNavigate('')}>
+        {t('library.cachedBooksView')}
+      </button>
+      {parts.map((part, index) => (
         <button
+          key={index}
           type="button"
-          class="nav-btn"
-          data-testid="cached-folder-up"
-          onClick={() => onNavigate(parts.length ? parts.slice(0, -1).join('/') : null)}
+          class="cloud-crumb-btn"
+          aria-current={index === parts.length - 1 ? 'location' : undefined}
+          onClick={() => onNavigate(parts.slice(0, index + 1).join('/'))}
         >
-          ← {t('library.back')}
+          {part}
         </button>
-        <h1 id="cached-books-heading">{t('library.cachedBooksView')}</h1>
-        {folder.sources.size === 1 && renderSource(folder.sources.values().next().value!)}
-      </header>
-      {parts.length > 0 && (
-        <nav class="cloud-breadcrumbs" aria-label={t('library.cachedBookFolders')}>
-          <button type="button" class="cloud-crumb-btn" onClick={() => onNavigate('')}>
-            {t('library.cachedBooksView')}
+      ))}
+    </nav>
+  );
+}
+
+function CachedFolderContents({
+  entries,
+  limit,
+  path,
+  renderSource,
+  onNavigate,
+  onOpen,
+  onActions,
+}: {
+  entries: { names: string[]; files: Folder['files']; sourceCount: number };
+  limit: number;
+  path: string;
+  renderSource: (source: Source) => ComponentChildren;
+  onNavigate: Props['onNavigate'];
+  onOpen: Props['onOpen'];
+  onActions: Props['onActions'];
+}) {
+  const { t } = useI18n();
+  const { names, files, sourceCount } = entries;
+  return (
+    <ul class="book-list">
+      {names.slice(0, limit).map((name) => (
+        <li key={name}>
+          <button
+            type="button"
+            class="nav-btn cached-folder-button"
+            data-testid="cached-folder"
+            onClick={() => onNavigate(path ? path + '/' + name : name)}
+          >
+            <FolderIcon className="ui-icon" />
+            {name}
           </button>
-          {parts.map((part, index) => (
-            <button
-              key={index}
-              type="button"
-              class="cloud-crumb-btn"
-              aria-current={index === parts.length - 1 ? 'location' : undefined}
-              onClick={() => onNavigate(parts.slice(0, index + 1).join('/'))}
-            >
-              {part}
-            </button>
-          ))}
-        </nav>
-      )}
-      {!ready && !snapshot && <p role="status">{t('common.loading')}</p>}
-      {ready && names.length + files.length === 0 && (
-        <p class="muted">{t('library.emptyCachedBooks')}</p>
-      )}
-      {names.length + files.length > 0 && (
-        <ul class="book-list">
-          {names.slice(0, limit).map((name) => (
-            <li key={name}>
-              <button
-                type="button"
-                class="nav-btn cached-folder-button"
-                data-testid="cached-folder"
-                onClick={() => onNavigate(path ? path + '/' + name : name)}
-              >
-                <FolderIcon className="ui-icon" />
-                {name}
-              </button>
-            </li>
-          ))}
-          {files.slice(0, Math.max(0, limit - names.length)).map(({ book, source }) => (
-            <li
-              class="book-row cached-file-row"
-              key={book.pathHash}
-              data-testid={'cached-file-' + book.pathHash}
-            >
-              <button
-                type="button"
-                class="recent-book-open"
-                title={book.title}
-                onClick={() => onOpen(book)}
-              >
-                <span class="book-row-title">{book.title}</span>
-                {book.fileName !== book.title && <span class="book-row-meta">{book.fileName}</span>}
-                {folder.sources.size > 1 && renderSource(source)}
-              </button>
-              <button
-                type="button"
-                class="nav-btn icon-only-btn"
-                aria-haspopup="dialog"
-                aria-label={t('library.bookActionsMenu')}
-                onClick={() => onActions(book)}
-              >
-                <MoreVerticalIcon className="ui-icon" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {limit < names.length + files.length && (
-        <button type="button" class="nav-btn" onClick={() => setLimit((value) => value + BATCH)}>
-          {t('library.cachedShowMore')}
-        </button>
-      )}
-    </section>
+        </li>
+      ))}
+      {files.slice(0, Math.max(0, limit - names.length)).map(({ book, source }) => (
+        <li
+          class="book-row cached-file-row"
+          key={book.pathHash}
+          data-testid={'cached-file-' + book.pathHash}
+        >
+          <button
+            type="button"
+            class="recent-book-open"
+            title={book.title}
+            onClick={() => onOpen(book)}
+          >
+            <span class="book-row-title">{book.title}</span>
+            {book.fileName !== book.title && <span class="book-row-meta">{book.fileName}</span>}
+            {sourceCount > 1 && renderSource(source)}
+          </button>
+          <button
+            type="button"
+            class="nav-btn icon-only-btn"
+            aria-haspopup="dialog"
+            aria-label={t('library.bookActionsMenu')}
+            onClick={() => onActions(book)}
+          >
+            <MoreVerticalIcon className="ui-icon" />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

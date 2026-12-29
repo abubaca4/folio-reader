@@ -97,6 +97,49 @@ export async function removeBookPayload(pathHash: string, fileStore: LocalFileSt
   return meta;
 }
 
+async function removeBookHistoryEntries(meta: BookMetadata, pathHash: string): Promise<void> {
+  const canonicalBookId =
+    meta.syncBookId ?? `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
+  const cleanRel = meta.relativePath
+    ? stripLocalCloudCachePrefix(meta.relativePath).replace(/^\/+/, '').toLowerCase()
+    : '';
+  // A cloud URI/path may identify the outer archive rather than the selected entry.
+  const entrySpecificPath = !meta.archiveInnerPath || cleanRel.includes('::');
+  const sourcePathKey =
+    meta.sourceId && cleanRel && entrySpecificPath ? `${meta.sourceId}:${cleanRel}` : undefined;
+  await deleteCoverThumbnailForBook({
+    bookId: canonicalBookId,
+    pathHash,
+    sourcePathKey,
+  }).catch(() => {});
+  await removeLocalProgressIndexEntries({
+    bookId: canonicalBookId,
+    sourceUri: meta.archiveInnerPath ? undefined : meta.sourceUri,
+    pathSuffix:
+      !meta.sourceUri && !meta.sourceId && meta.relativePath && entrySpecificPath
+        ? normalizePathSuffix(meta.relativePath)
+        : undefined,
+  }).catch(() => {});
+}
+
+async function getQuotaEvictionCandidates(
+  protectedPaths: ReadonlySet<string>,
+  pinned: boolean
+): Promise<BookMetadata[]> {
+  return (await listBooks())
+    .filter((book) => Boolean(book.isPinned) === pinned && !protectedPaths.has(book.pathHash))
+    .sort((a, b) => (a.lastOpenedAt || a.addedAt) - (b.lastOpenedAt || b.addedAt));
+}
+
+async function getCurrentUnpinnedCandidate(
+  candidate: BookMetadata
+): Promise<BookMetadata | undefined> {
+  const current = await getBookMetadata(candidate.pathHash);
+  return current && !current.isPinned && current.opfsKey === candidate.opfsKey
+    ? current
+    : undefined;
+}
+
 export class CacheManager {
   private readonly fileStore: LocalFileStore;
   private persistenceRequested = false;
@@ -160,28 +203,7 @@ export class CacheManager {
     const meta = await removeBookPayload(pathHash, this.fileStore);
     await deleteBookState(pathHash);
     if (meta && !options?.preserveIndexEntry) {
-      const canonicalBookId =
-        meta.syncBookId ?? `bk_${(meta.contentHash || meta.pathHash).slice(0, 24)}`;
-      const cleanRel = meta.relativePath
-        ? stripLocalCloudCachePrefix(meta.relativePath).replace(/^\/+/, '').toLowerCase()
-        : '';
-      // A cloud URI/path may identify the outer archive rather than the selected entry.
-      const entrySpecificPath = !meta.archiveInnerPath || cleanRel.includes('::');
-      const sourcePathKey =
-        meta.sourceId && cleanRel && entrySpecificPath ? `${meta.sourceId}:${cleanRel}` : undefined;
-      await deleteCoverThumbnailForBook({
-        bookId: canonicalBookId,
-        pathHash,
-        sourcePathKey,
-      }).catch(() => {});
-      await removeLocalProgressIndexEntries({
-        bookId: canonicalBookId,
-        sourceUri: meta.archiveInnerPath ? undefined : meta.sourceUri,
-        pathSuffix:
-          !meta.sourceUri && !meta.sourceId && meta.relativePath && entrySpecificPath
-            ? normalizePathSuffix(meta.relativePath)
-            : undefined,
-      }).catch(() => {});
+      await removeBookHistoryEntries(meta, pathHash);
     } else {
       await deleteCoverThumbnail(pathHash).catch(() => {});
     }
@@ -381,14 +403,12 @@ export class CacheManager {
 
       const protectedPaths = new Set(options?.protectedPathHashes);
       if (options?.protectedPathHash) protectedPaths.add(options.protectedPathHash);
-      const candidates = (await listBooks())
-        .filter((book) => !book.isPinned && !protectedPaths.has(book.pathHash))
-        .sort((a, b) => (a.lastOpenedAt || a.addedAt) - (b.lastOpenedAt || b.addedAt));
+      const candidates = await getQuotaEvictionCandidates(protectedPaths, false);
       // A single eviction may already make enough room, particularly for a
       // small metadata transaction. Recheck pins before each eviction.
       for (const candidate of candidates) {
-        const current = await getBookMetadata(candidate.pathHash);
-        if (!current || current.isPinned || current.opfsKey !== candidate.opfsKey) continue;
+        const current = await getCurrentUnpinnedCandidate(candidate);
+        if (!current) continue;
         await this.evictBook(current.pathHash);
         try {
           return await operation();
@@ -398,17 +418,10 @@ export class CacheManager {
       }
 
       if (options?.allowPinnedFallback) {
-        const pinned = (await listBooks())
-          .filter((b) => b.isPinned && !protectedPaths.has(b.pathHash))
-          .sort((a, b) => (a.lastOpenedAt || a.addedAt) - (b.lastOpenedAt || b.addedAt));
-        if (pinned.length > 0) {
-          const evictedTitles: string[] = [];
-          const victim = pinned[0];
-          if (victim) {
-            await this.evictBook(victim.pathHash);
-            evictedTitles.push(victim.title);
-          }
-          options?.onPinnedEvictionWarning?.(evictedTitles);
+        const [victim] = await getQuotaEvictionCandidates(protectedPaths, true);
+        if (victim) {
+          await this.evictBook(victim.pathHash);
+          options.onPinnedEvictionWarning?.([victim.title]);
           return await operation();
         }
       }

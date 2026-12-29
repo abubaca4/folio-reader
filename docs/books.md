@@ -11,7 +11,7 @@ for byte buffering and chapter building. PDF and DjVu share
 for session lifetime and physical page metadata. Keep each handler stateless.
 
 Compose the [XML helpers](../src/parsers/xml/) and
-[ZIP helpers](../src/parsers/packages/) where policies match. FB2 tolerates
+[ZIP helpers](../src/parsers/archive/) where policies match. FB2 tolerates
 malformed streaming XML, EPUB defers XHTML sanitization, and DOCX streams
 strict namespace-aware parts with inflation limits. Header and cover readers
 reuse individual helpers and can stop before full ingestion.
@@ -194,7 +194,7 @@ metadata directly for its callers.
 [Format descriptors](../src/parsers/core/formats.ts) supply picker suffixes,
 archive eligibility and worker routing before any parser loads. Keep provider
 filters separate for .7z and .rar. Add each implementation to the exhaustive
-[lazy loader map](../src/parsers/registry/loaders.ts). Concurrent callers share
+[lazy loader map](../src/parsers/core/loaders.ts). Concurrent callers share
 a load and can retry after failure.
 
 The [application prompt adapter](../src/components/parserPrompts.ts) installs
@@ -204,7 +204,7 @@ ignores results delivered after the page is disposed.
 
 ## Opening a book
 
-[Scoped ZIP access](../src/parsers/packages/zipReader.ts) closes the reader after
+[Scoped ZIP access](../src/parsers/archive/zipReader.ts) closes the reader after
 the operation succeeds or fails. It accepts a local blob or the catalog's paged
 reader so package metadata can use range requests. The
 [DOCX package reader](../src/parsers/docx/docxPackage.ts) resolves internal
@@ -214,7 +214,7 @@ rejects DOCTYPE declarations. It feeds XML in steps of at most 32 KiB and
 waits for chapter batch writes between steps. Enforce limits on both declared
 and inflated sizes of XML parts and referenced images. The limits are 256 MiB
 for document XML, 8 MiB for auxiliary XML and 32 MiB for each image.
-[EPUB reading](../src/parsers/packages/epubEntries.ts) applies its own case and
+[EPUB reading](../src/parsers/archive/epubEntries.ts) applies its own case and
 percent-encoding fallbacks. Archive entry selection separately applies filename
 code pages and filters common sidecar files.
 
@@ -551,7 +551,7 @@ production Vite builds to measure shipped chunk sizes and browser behavior.
    Add a stable node to the [output counter graph](../src/parsers/core/versions.json)
    and link only dependencies that affect saved output.
 3. Add a literal dynamic import to the
-   [loader map](../src/parsers/registry/loaders.ts). Use the generic parser
+   [loader map](../src/parsers/core/loaders.ts). Use the generic parser
    worker with its direct fallback, or route from the window to a dedicated
    decoder worker. Use the [worker protocol](../src/workers/parserProtocol.ts)
    for any new generic worker requests and keep UI prompts on the main thread.

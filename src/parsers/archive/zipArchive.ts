@@ -1,7 +1,7 @@
 import type { BookFormat, ZipCodepage } from '@/types/book';
 import { archiveMemberFormat } from '../core/formats';
-import { normalizeArchiveSlashes } from '../packages/paths';
-import { readZipEntryBlob, withZipReader } from '../packages/zipReader';
+import { normalizeArchiveSlashes } from './paths';
+import { readZipEntryBlob, withZipReader } from './zipReader';
 
 export interface ZipBookEntry {
   entryIndex: number;

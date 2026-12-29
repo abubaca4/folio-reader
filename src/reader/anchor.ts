@@ -16,33 +16,39 @@ function measureCharacterRect(node: Text, offset: number): DOMRect | null {
   return rect.width > 0 || rect.height > 0 ? rect : null;
 }
 
+function hasArea(rect: DOMRect | undefined): rect is DOMRect {
+  return !!rect && (rect.width > 0 || rect.height > 0);
+}
+
+function measureFollowingCharacter(range: Range, start: Text, blockEl: HTMLElement | null) {
+  // A collapsed caret at a wrap or inline boundary can be on the preceding line.
+  let node: Text | null = start;
+  let offset = range.startOffset;
+  if (offset === start.length && blockEl) {
+    const walker = blockEl.ownerDocument.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
+    walker.currentNode = start;
+    do {
+      node = walker.nextNode() as Text | null;
+    } while (node && !node.length);
+    offset = 0;
+  }
+  return node && offset < node.length ? measureCharacterRect(node, offset) : null;
+}
+
 export function measureAnchorRect({ range, blockEl }: AnchorResolutionResult): DOMRect | null {
   const start = range?.startContainer;
   if (range && start instanceof Text) {
-    // A collapsed caret at a wrap or inline boundary can be on the preceding line.
-    let node: Text | null = start;
-    let offset = range.startOffset;
-    if (offset === start.length && blockEl) {
-      const walker = blockEl.ownerDocument.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
-      walker.currentNode = start;
-      do {
-        node = walker.nextNode() as Text | null;
-      } while (node && !node.length);
-      offset = 0;
-    }
-    if (node && offset < node.length) {
-      const rect = measureCharacterRect(node, offset);
-      if (rect) return rect;
-    }
+    const following = measureFollowingCharacter(range, start, blockEl);
+    if (following) return following;
   }
   const caret = range?.getBoundingClientRect();
-  if (caret && (caret.width > 0 || caret.height > 0)) return caret;
+  if (hasArea(caret)) return caret;
   if (start instanceof Text && start.length && range?.startOffset === start.length) {
     const rect = measureCharacterRect(start, start.length - 1);
     if (rect) return rect;
   }
   const block = blockEl?.getBoundingClientRect();
-  return block && (block.width > 0 || block.height > 0) ? block : null;
+  return hasArea(block) ? block : null;
 }
 
 export function resolveChapterIndexForAnchor(
@@ -173,6 +179,45 @@ export function capturePaginatedAnchor(
   chapter: Pick<ChapterRecord, 'chapterId' | 'chapterIndex'>,
   globalPercent: number
 ): ReadingAnchor {
+  const hit = probePaginatedCaret(container, viewportRect);
+  if (hit) return buildAnchorFromBlock(chapter, hit.block, hit.offset, globalPercent);
+
+  const blocks = container.querySelectorAll<HTMLElement>('[data-block]');
+  const bestBlock = firstPaginatedBlock(blocks, viewportRect);
+  if (bestBlock) {
+    return buildAnchorFromBlock(chapter, bestBlock, 0, globalPercent);
+  }
+  const adjacent = adjacentDocxGapBlock(container, viewportRect, blocks);
+  if (adjacent)
+    return buildAnchorFromBlock(chapter, adjacent.block, adjacent.offset, globalPercent);
+
+  return buildChapterStartAnchor(chapter, globalPercent);
+}
+
+function buildChapterStartAnchor(
+  chapter: Pick<ChapterRecord, 'chapterId' | 'chapterIndex'>,
+  globalPercent: number
+): ReadingAnchor {
+  return {
+    chapterId: chapter.chapterId,
+    chapterIndex: chapter.chapterIndex,
+    blockIndex: 0,
+    charOffset: 0,
+    contextBefore: '',
+    contextAfter: '',
+    globalPercent: Math.max(0, Math.min(100, Math.round(globalPercent * 100) / 100)),
+    updatedAt: Date.now(),
+  };
+}
+
+function blockContainingCaret(container: HTMLElement, node: Node): Element | null {
+  if (!container.contains(node)) return null;
+  const parent = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  const block = parent?.closest('[data-block]');
+  return block && container.contains(block) ? block : null;
+}
+
+function probePaginatedCaret(container: HTMLElement, viewportRect: DOMRect) {
   const doc = container.ownerDocument;
   // Probe top-left lines of current visible page with caret APIs for sub-paragraph accuracy.
   // Probe two X offsets so first-line text-indent whitespace doesn't miss the top line.
@@ -184,22 +229,17 @@ export function capturePaginatedAnchor(
     const probeY = viewportRect.top + dy;
     for (const probeX of probeXs) {
       const caret = caretOffsetFromPoint(doc, probeX, probeY);
-      if (caret && container.contains(caret.node)) {
-        const parentEl =
-          caret.node.nodeType === Node.ELEMENT_NODE
-            ? (caret.node as Element)
-            : caret.node.parentElement;
-        const blockEl = parentEl?.closest('[data-block]');
-        if (blockEl && container.contains(blockEl)) {
-          const offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
-          return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
-        }
-      }
+      if (!caret) continue;
+      const block = blockContainingCaret(container, caret.node);
+      if (block)
+        return { block, offset: getCharOffsetWithinBlock(block, caret.node, caret.offset) };
     }
   }
+  return null;
+}
 
+function firstPaginatedBlock(blocks: NodeListOf<HTMLElement>, viewportRect: DOMRect) {
   // Fallback: top-most [data-block] fragment overlapping viewport bounds.
-  const blocks = container.querySelectorAll<HTMLElement>('[data-block]');
   let bestBlock: HTMLElement | null = null;
   let bestTop = Number.POSITIVE_INFINITY;
   for (const block of blocks) {
@@ -216,23 +256,7 @@ export function capturePaginatedAnchor(
       }
     }
   }
-  if (bestBlock) {
-    return buildAnchorFromBlock(chapter, bestBlock, 0, globalPercent);
-  }
-  const adjacent = adjacentDocxGapBlock(container, viewportRect, blocks);
-  if (adjacent)
-    return buildAnchorFromBlock(chapter, adjacent.block, adjacent.offset, globalPercent);
-
-  return {
-    chapterId: chapter.chapterId,
-    chapterIndex: chapter.chapterIndex,
-    blockIndex: 0,
-    charOffset: 0,
-    contextBefore: '',
-    contextAfter: '',
-    globalPercent: Math.max(0, Math.min(100, Math.round(globalPercent * 100) / 100)),
-    updatedAt: Date.now(),
-  };
+  return bestBlock;
 }
 
 function overlapsPaginatedViewport(rect: DOMRect, viewport: DOMRect): boolean {
@@ -292,6 +316,23 @@ export function captureVerticalAnchor(
   chapter: Pick<ChapterRecord, 'chapterId' | 'chapterIndex'>,
   globalPercent: number
 ): ReadingAnchor {
+  const hit = probeVerticalCaret(container, topBoundaryY);
+  if (hit) return buildAnchorFromBlock(chapter, hit.block, hit.offset, globalPercent);
+
+  const blocks = container.querySelectorAll<HTMLElement>('[data-block]');
+  for (const block of blocks) {
+    const rect = block.getBoundingClientRect();
+    if (rect.height === 0 && block.tagName !== 'HR') continue;
+    if (rect.bottom > topBoundaryY + 4) {
+      const offset = rect.top < topBoundaryY ? firstVisibleTextOffset(block, topBoundaryY) : 0;
+      return buildAnchorFromBlock(chapter, block, offset, globalPercent);
+    }
+  }
+
+  return buildChapterStartAnchor(chapter, globalPercent);
+}
+
+function probeVerticalCaret(container: HTMLElement, topBoundaryY: number) {
   const doc = container.ownerDocument;
   const containerRect = container.getBoundingClientRect();
   const probeXs = [
@@ -304,48 +345,26 @@ export function captureVerticalAnchor(
   for (const dy of [8, 18, 30, 44]) {
     for (const probeX of probeXs) {
       const caret = caretOffsetFromPoint(doc, probeX, topBoundaryY + dy);
-      if (caret?.node.nodeType === Node.TEXT_NODE && container.contains(caret.node)) {
-        const blockEl = caret.node.parentElement?.closest('[data-block]');
-        if (blockEl && container.contains(blockEl)) {
-          const rect = blockEl.getBoundingClientRect();
-          if (rect.bottom > topBoundaryY + 2 || (rect.width === 0 && rect.height === 0)) {
-            let offset = getCharOffsetWithinBlock(blockEl, caret.node, caret.offset);
-            if (probeX !== probeXs[0]) {
-              // An inset probe can land inside a word. Bound the rewind for
-              // unspaced scripts and very large text nodes.
-              const text = blockEl.textContent ?? '';
-              const word = text
-                .slice(Math.max(0, offset - 48), offset)
-                .match(/(?:^|\s)(\S+)$/)?.[1];
-              if (word && word.length < 48) offset -= word.length;
-            }
-            return buildAnchorFromBlock(chapter, blockEl, offset, globalPercent);
-          }
-        }
-      }
+      if (caret?.node.nodeType !== Node.TEXT_NODE) continue;
+      const block = blockContainingCaret(container, caret.node);
+      if (!block) continue;
+      const rect = block.getBoundingClientRect();
+      if (!(rect.bottom > topBoundaryY + 2 || (rect.width === 0 && rect.height === 0))) continue;
+      const offset = getCharOffsetWithinBlock(block, caret.node, caret.offset);
+      return {
+        block,
+        offset: probeX === probeXs[0] ? offset : rewindToWordStart(block.textContent ?? '', offset),
+      };
     }
   }
+  return null;
+}
 
-  const blocks = container.querySelectorAll<HTMLElement>('[data-block]');
-  for (const block of blocks) {
-    const rect = block.getBoundingClientRect();
-    if (rect.height === 0 && block.tagName !== 'HR') continue;
-    if (rect.bottom > topBoundaryY + 4) {
-      const offset = rect.top < topBoundaryY ? firstVisibleTextOffset(block, topBoundaryY) : 0;
-      return buildAnchorFromBlock(chapter, block, offset, globalPercent);
-    }
-  }
-
-  return {
-    chapterId: chapter.chapterId,
-    chapterIndex: chapter.chapterIndex,
-    blockIndex: 0,
-    charOffset: 0,
-    contextBefore: '',
-    contextAfter: '',
-    globalPercent: Math.max(0, Math.min(100, Math.round(globalPercent * 100) / 100)),
-    updatedAt: Date.now(),
-  };
+function rewindToWordStart(text: string, offset: number): number {
+  // An inset probe can land inside a word. Bound the rewind for
+  // unspaced scripts and very large text nodes.
+  const word = text.slice(Math.max(0, offset - 48), offset).match(/(?:^|\s)(\S+)$/)?.[1];
+  return word && word.length < 48 ? offset - word.length : offset;
 }
 
 function normalizeWs(str: string): string {
@@ -404,83 +423,9 @@ export function resolveAnchorInContainer(
   const exact = resolveExactAnchor(targetBlock, anchor);
   if (exact) return exact;
 
-  // Fuzzy context search across all blocks in the chapter.
-  const combinedNeedle = `${anchor.contextBefore}${anchor.contextAfter}`;
   const blocks = container.querySelectorAll<HTMLElement>(scope);
-
-  if (combinedNeedle.length >= 4) {
-    for (const block of blocks) {
-      const text = block.textContent ?? '';
-      const exactCombinedIdx = text.indexOf(combinedNeedle);
-      if (exactCombinedIdx >= 0) {
-        const offset = exactCombinedIdx + anchor.contextBefore.length;
-        const bIdx = Number.parseInt(block.getAttribute('data-block') ?? '0', 10) || 0;
-        return {
-          blockEl: block,
-          range: createRangeAtCharOffset(block, offset),
-          blockIndex: bIdx,
-          charOffset: offset,
-          matchQuality: 'fuzzy',
-        };
-      }
-    }
-
-    // Secondary fuzzy search: match contextAfter or contextBefore independently with best snippet overlap.
-    const candidates: Array<{ block: HTMLElement; offset: number; score: number }> = [];
-    const probeAfter = anchor.contextAfter.trim();
-    const probeBefore = anchor.contextBefore.trim();
-
-    for (const block of blocks) {
-      const text = block.textContent ?? '';
-      if (!text) continue;
-
-      if (probeAfter.length >= 4) {
-        let idx = text.indexOf(probeAfter);
-        while (idx >= 0) {
-          let score = probeAfter.length * 2;
-          if (probeBefore.length > 0) {
-            const actualBefore = text.slice(Math.max(0, idx - anchor.contextBefore.length), idx);
-            for (let k = 1; k <= Math.min(actualBefore.length, anchor.contextBefore.length); k++) {
-              if (
-                actualBefore[actualBefore.length - k] ===
-                anchor.contextBefore[anchor.contextBefore.length - k]
-              ) {
-                score += 1;
-              } else {
-                break;
-              }
-            }
-          }
-          candidates.push({ block, offset: idx, score });
-          idx = text.indexOf(probeAfter, idx + 1);
-        }
-      }
-
-      if (probeBefore.length >= 4 && candidates.length === 0) {
-        const idx = text.indexOf(probeBefore);
-        if (idx >= 0) {
-          candidates.push({
-            block,
-            offset: idx + probeBefore.length,
-            score: probeBefore.length,
-          });
-        }
-      }
-    }
-
-    if (candidates.length > 0) {
-      candidates.sort((a, b) => b.score - a.score);
-      const best = candidates[0]!;
-      const bIdx = Number.parseInt(best.block.getAttribute('data-block') ?? '0', 10) || 0;
-      return {
-        blockEl: best.block,
-        range: createRangeAtCharOffset(best.block, best.offset),
-        blockIndex: bIdx,
-        charOffset: best.offset,
-        matchQuality: 'fuzzy',
-      };
-    }
-  }
+  const fuzzy = resolveFuzzyAnchor(blocks, anchor);
+  if (fuzzy) return fuzzy;
 
   if (targetBlock) {
     const text = targetBlock.textContent ?? '';
@@ -500,5 +445,69 @@ export function resolveAnchorInContainer(
     blockIndex: 0,
     charOffset: 0,
     matchQuality: 'chapter-start',
+  };
+}
+
+function resolveFuzzyAnchor(
+  blocks: NodeListOf<HTMLElement>,
+  anchor: ReadingAnchor
+): AnchorResolutionResult | null {
+  const combinedNeedle = `${anchor.contextBefore}${anchor.contextAfter}`;
+  if (combinedNeedle.length < 4) return null;
+  for (const block of blocks) {
+    const index = (block.textContent ?? '').indexOf(combinedNeedle);
+    if (index >= 0) return fuzzyAnchorResult(block, index + anchor.contextBefore.length);
+  }
+
+  // Match contextAfter or contextBefore independently with best snippet overlap.
+  const candidates: Array<{ block: HTMLElement; offset: number; score: number }> = [];
+  const probeAfter = anchor.contextAfter.trim();
+  const probeBefore = anchor.contextBefore.trim();
+  for (const block of blocks) {
+    const text = block.textContent ?? '';
+    if (!text) continue;
+    if (probeAfter.length >= 4) {
+      for (
+        let offset = text.indexOf(probeAfter);
+        offset >= 0;
+        offset = text.indexOf(probeAfter, offset + 1)
+      ) {
+        const overlap =
+          probeBefore.length > 0 ? precedingOverlap(text, offset, anchor.contextBefore) : 0;
+        candidates.push({ block, offset, score: probeAfter.length * 2 + overlap });
+      }
+    }
+    if (probeBefore.length >= 4 && candidates.length === 0) {
+      const index = text.indexOf(probeBefore);
+      if (index >= 0) {
+        candidates.push({ block, offset: index + probeBefore.length, score: probeBefore.length });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  return best ? fuzzyAnchorResult(best.block, best.offset) : null;
+}
+
+function precedingOverlap(text: string, offset: number, before: string): number {
+  const actual = text.slice(Math.max(0, offset - before.length), offset);
+  let length = 0;
+  while (
+    length < actual.length &&
+    actual[actual.length - 1 - length] === before[before.length - 1 - length]
+  ) {
+    length++;
+  }
+  return length;
+}
+
+function fuzzyAnchorResult(block: HTMLElement, offset: number): AnchorResolutionResult {
+  return {
+    blockEl: block,
+    range: createRangeAtCharOffset(block, offset),
+    blockIndex: Number.parseInt(block.getAttribute('data-block') ?? '0', 10) || 0,
+    charOffset: offset,
+    matchQuality: 'fuzzy',
   };
 }

@@ -1,6 +1,6 @@
 import type { ParseJob } from '../core/abstractBookParser';
-import type { EpubEntryLookup } from '../packages/epubEntries';
-import { readZipEntryBlob } from '../packages/zipReader';
+import type { EpubEntryLookup } from '../archive/epubEntries';
+import { readZipEntryBlob } from '../archive/zipReader';
 import { guessMimeFromPath } from './mime';
 import type { EpubPackage } from './package';
 

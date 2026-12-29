@@ -3,8 +3,7 @@
 // The JS bindings expose rendered pages and OCR but no raw NAVM/DIRM decoder.
 const LIMIT = 4 * 1024 * 1024;
 
-export function decodeBzz(input: Uint8Array): Uint8Array {
-  if (input.length < 2 || input.length > LIMIT) throw new Error('Invalid BZZ metadata size');
+function createZpReader(input: Uint8Array) {
   const contexts = new Uint8Array(300);
   let code = (input[0]! << 8) | input[1]!;
   let a = 0;
@@ -41,6 +40,73 @@ export function decodeBzz(input: Uint8Array): Uint8Array {
     return (state & 1) ^ Number(lessLikely);
   }
 
+  return read;
+}
+
+function invertBlock(ranks: Uint32Array, counts: Uint32Array, marker: number) {
+  // Invert the Burrows-Wheeler transform, reserving row zero for the marker.
+  let start = 1;
+  for (let i = 0; i < counts.length; i++) {
+    const count = counts[i]!;
+    counts[i] = start;
+    start += count;
+  }
+  const block = new Uint8Array(ranks.length - 1);
+  let row = 0;
+  for (let i = block.length - 1; i >= 0; i--) {
+    if (row === marker) throw new Error('Invalid BZZ permutation');
+    const entry = ranks[row]!;
+    const symbol = entry >>> 24;
+    block[i] = symbol;
+    row = counts[symbol]! + (entry & 0xffffff);
+  }
+  if (row !== marker) throw new Error('Missing BZZ marker');
+  return block;
+}
+
+function decodeBlock(size: number, shift: number, position: (previous: number) => number) {
+  const order = Uint8Array.from({ length: 256 }, (_, i) => i);
+  const freq = new Uint32Array(4);
+  const counts = new Uint32Array(256);
+  const ranks = new Uint32Array(size);
+  let increment = 4;
+  let previous = 3;
+  let marker = -1;
+  for (let i = 0; i < size; i++) {
+    const index = position(previous);
+    previous = index;
+    if (index === 256) {
+      if (marker !== -1) throw new Error('Duplicate BZZ marker');
+      marker = i;
+      continue;
+    }
+    const symbol = order[index]!;
+    ranks[i] = (symbol << 24) | counts[symbol]!;
+    counts[symbol] = counts[symbol]! + 1;
+
+    // Frequency-biased move-to-front ordering for the next symbol.
+    increment += increment >>> shift;
+    if (increment > 0x10000000) {
+      increment >>>= 24;
+      for (let k = 0; k < freq.length; k++) freq[k] = freq[k]! >>> 24;
+    }
+    const weight = increment + (freq[index] ?? 0);
+    let dest = Math.min(index, 3);
+    while (dest > 0 && weight >= freq[dest - 1]!) {
+      freq[dest] = freq[dest - 1]!;
+      dest--;
+    }
+    freq[dest] = weight;
+    order.copyWithin(dest + 1, dest, index);
+    order[dest] = symbol;
+  }
+  return invertBlock(ranks, counts, marker);
+}
+
+export function decodeBzz(input: Uint8Array): Uint8Array {
+  if (input.length < 2 || input.length > LIMIT) throw new Error('Invalid BZZ metadata size');
+  const read = createZpReader(input);
+
   function position(previous: number) {
     const context = Math.min(previous, 2);
     if (read(context)) return 0;
@@ -64,59 +130,7 @@ export function decodeBzz(input: Uint8Array): Uint8Array {
     if (size < 2 || length + size - 1 > LIMIT || blocks.length >= 256)
       throw new Error('Invalid BZZ block');
     const shift = read() ? 1 + read() : 0;
-    const order = Uint8Array.from({ length: 256 }, (_, i) => i);
-    const freq = new Uint32Array(4);
-    const counts = new Uint32Array(256);
-    const ranks = new Uint32Array(size);
-    let increment = 4;
-    let previous = 3;
-    let marker = -1;
-    for (let i = 0; i < size; i++) {
-      const index = position(previous);
-      previous = index;
-      if (index === 256) {
-        if (marker !== -1) throw new Error('Duplicate BZZ marker');
-        marker = i;
-        continue;
-      }
-      const symbol = order[index]!;
-      ranks[i] = (symbol << 24) | counts[symbol]!;
-      counts[symbol] = counts[symbol]! + 1;
-
-      // Frequency-biased move-to-front ordering for the next symbol.
-      increment += increment >>> shift;
-      if (increment > 0x10000000) {
-        increment >>>= 24;
-        for (let k = 0; k < freq.length; k++) freq[k] = freq[k]! >>> 24;
-      }
-      const weight = increment + (freq[index] ?? 0);
-      let dest = Math.min(index, 3);
-      while (dest > 0 && weight >= freq[dest - 1]!) {
-        freq[dest] = freq[dest - 1]!;
-        dest--;
-      }
-      freq[dest] = weight;
-      order.copyWithin(dest + 1, dest, index);
-      order[dest] = symbol;
-    }
-
-    // Invert the Burrows-Wheeler transform, reserving row zero for the marker.
-    let start = 1;
-    for (let i = 0; i < counts.length; i++) {
-      const count = counts[i]!;
-      counts[i] = start;
-      start += count;
-    }
-    const block = new Uint8Array(size - 1);
-    let row = 0;
-    for (let i = block.length - 1; i >= 0; i--) {
-      if (row === marker) throw new Error('Invalid BZZ permutation');
-      const entry = ranks[row]!;
-      const symbol = entry >>> 24;
-      block[i] = symbol;
-      row = counts[symbol]! + (entry & 0xffffff);
-    }
-    if (row !== marker) throw new Error('Missing BZZ marker');
+    const block = decodeBlock(size, shift, position);
     blocks.push(block);
     length += block.length;
   }

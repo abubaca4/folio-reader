@@ -1,3 +1,15 @@
+import {
+  assetManifestChanged,
+  mergeAssetManifests,
+  parseRemoteAssetsManifest,
+  sortAssetManifest,
+  type SyncedAssetManifestEntry,
+} from './assets/manifest';
+export {
+  mergeAssetManifests,
+  type MergedAssetManifestPlan,
+  type SyncedAssetManifestEntry,
+} from './assets/manifest';
 import { getPlatform } from '@/platform';
 import {
   computeAssetSha256Hex,
@@ -19,29 +31,6 @@ import type { CustomAssetRecord } from '@/types/reader';
 export const ASSETS_MANIFEST_PATH = 'assets-manifest.json';
 const REMOTE_ASSETS_DIR = 'assets';
 
-export interface SyncedAssetManifestEntry {
-  id: string;
-  kind: 'font' | 'background';
-  name: string;
-  mimeType: string;
-  size: number;
-  sha256: string;
-  updatedAt: number;
-  deleted?: boolean;
-  fileName?: string;
-}
-
-export interface MergedAssetManifestPlan {
-  mergedEntries: SyncedAssetManifestEntry[];
-  toUpload: SyncedAssetManifestEntry[];
-  toDownload: SyncedAssetManifestEntry[];
-  toDeleteLocally: SyncedAssetManifestEntry[];
-  toDeleteRemotely: SyncedAssetManifestEntry[];
-  oversizedLocalIds: string[];
-  oversizedRemoteIds: string[];
-  remoteChanged: boolean;
-}
-
 export interface AssetSyncResult {
   uploaded: number;
   downloaded: number;
@@ -62,206 +51,6 @@ function isNotFoundSyncError(err: unknown): boolean {
     return (err as { status?: number }).status === 404;
   }
   return false;
-}
-
-function entriesMatchSemantically(
-  a: SyncedAssetManifestEntry | undefined,
-  b: SyncedAssetManifestEntry | undefined
-): boolean {
-  if (!a || !b) return false;
-  return (
-    a.id === b.id &&
-    a.kind === b.kind &&
-    a.name === b.name &&
-    a.mimeType === b.mimeType &&
-    a.size === b.size &&
-    a.sha256 === b.sha256 &&
-    a.updatedAt === b.updatedAt &&
-    Boolean(a.deleted) === Boolean(b.deleted)
-  );
-}
-
-function normalizeManifestEntry(raw: unknown): SyncedAssetManifestEntry | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const obj = raw as Partial<SyncedAssetManifestEntry>;
-  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
-  const kind = obj.kind === 'font' || obj.kind === 'background' ? obj.kind : null;
-  if (!id || !kind) return null;
-  return {
-    id,
-    kind,
-    name: typeof obj.name === 'string' && obj.name.trim() ? obj.name : id,
-    mimeType:
-      typeof obj.mimeType === 'string' && obj.mimeType.trim()
-        ? obj.mimeType
-        : 'application/octet-stream',
-    size: typeof obj.size === 'number' && Number.isFinite(obj.size) ? Math.max(0, obj.size) : 0,
-    sha256: typeof obj.sha256 === 'string' ? obj.sha256.trim().toLowerCase() : '',
-    updatedAt:
-      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : 0,
-    deleted: Boolean(obj.deleted),
-    fileName: typeof obj.fileName === 'string' && obj.fileName.trim() ? obj.fileName : undefined,
-  };
-}
-
-function parseRemoteAssetsManifest(raw: Uint8Array | null): SyncedAssetManifestEntry[] {
-  if (!raw || raw.byteLength === 0) return [];
-  const text = new TextDecoder().decode(raw);
-  const parsed = JSON.parse(text) as
-    | SyncedAssetManifestEntry[]
-    | { entries?: SyncedAssetManifestEntry[] };
-  const list = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === 'object' && Array.isArray(parsed.entries)
-      ? parsed.entries
-      : [];
-  const map = new Map<string, SyncedAssetManifestEntry>();
-  for (const item of list) {
-    const norm = normalizeManifestEntry(item);
-    if (!norm) continue;
-    const prev = map.get(norm.id);
-    if (!prev || norm.updatedAt >= prev.updatedAt) {
-      map.set(norm.id, norm);
-    }
-  }
-  return Array.from(map.values());
-}
-
-/**
- * Pure manifest delta reconciliation for custom fonts and background textures.
- * Newer `updatedAt` wins, `deleted: true` tombstones propagate deletions cleanly,
- * assets matching `sha256` avoid redundant binary transfers, and files > 10 MB are excluded.
- */
-export function mergeAssetManifests(
-  localEntries: readonly SyncedAssetManifestEntry[],
-  remoteEntries: readonly SyncedAssetManifestEntry[],
-  options?: { maxBytes?: number }
-): MergedAssetManifestPlan {
-  const maxBytes = options?.maxBytes ?? CUSTOM_ASSET_SYNC_MAX_BYTES;
-  const localMap = new Map<string, SyncedAssetManifestEntry>();
-  const remoteMap = new Map<string, SyncedAssetManifestEntry>();
-  const oversizedLocalIds: string[] = [];
-  const oversizedRemoteIds: string[] = [];
-
-  for (const entry of localEntries) {
-    if (!entry.deleted && entry.size > maxBytes) {
-      oversizedLocalIds.push(entry.id);
-      continue;
-    }
-    const prev = localMap.get(entry.id);
-    if (!prev || entry.updatedAt >= prev.updatedAt) {
-      localMap.set(entry.id, entry);
-    }
-  }
-
-  for (const entry of remoteEntries) {
-    if (!entry.deleted && entry.size > maxBytes) {
-      oversizedRemoteIds.push(entry.id);
-      continue;
-    }
-    const prev = remoteMap.get(entry.id);
-    if (!prev || entry.updatedAt >= prev.updatedAt) {
-      remoteMap.set(entry.id, entry);
-    }
-  }
-
-  const allIds = new Set<string>([...localMap.keys(), ...remoteMap.keys()]);
-  const mergedEntries: SyncedAssetManifestEntry[] = [];
-  const toUpload: SyncedAssetManifestEntry[] = [];
-  const toDownload: SyncedAssetManifestEntry[] = [];
-  const toDeleteLocally: SyncedAssetManifestEntry[] = [];
-  const toDeleteRemotely: SyncedAssetManifestEntry[] = [];
-
-  for (const id of allIds) {
-    const local = localMap.get(id);
-    const remote = remoteMap.get(id);
-
-    if (local && !remote) {
-      if (local.deleted) {
-        // Keep tombstone only if syncing with an existing manifest? Including local tombstone ensures
-        // any third device with stale local copy also deletes cleanly if needed; no binary upload/delete needed.
-        mergedEntries.push({ ...local, deleted: true });
-      } else {
-        mergedEntries.push(local);
-        toUpload.push(local);
-      }
-      continue;
-    }
-
-    if (!local && remote) {
-      if (remote.deleted) {
-        mergedEntries.push({ ...remote, deleted: true });
-      } else {
-        mergedEntries.push(remote);
-        toDownload.push(remote);
-      }
-      continue;
-    }
-
-    if (!local || !remote) continue;
-
-    if (local.deleted && remote.deleted) {
-      mergedEntries.push(
-        local.updatedAt >= remote.updatedAt
-          ? { ...local, deleted: true }
-          : { ...remote, deleted: true }
-      );
-      continue;
-    }
-
-    if (local.deleted && !remote.deleted) {
-      if (local.updatedAt >= remote.updatedAt) {
-        mergedEntries.push({ ...local, deleted: true });
-        toDeleteRemotely.push(local);
-      } else {
-        mergedEntries.push(remote);
-        toDownload.push(remote);
-      }
-      continue;
-    }
-
-    if (!local.deleted && remote.deleted) {
-      if (remote.updatedAt > local.updatedAt) {
-        mergedEntries.push({ ...remote, deleted: true });
-        toDeleteLocally.push(remote);
-      } else {
-        mergedEntries.push(local);
-        toUpload.push(local);
-      }
-      continue;
-    }
-
-    // Both active (non-deleted)
-    if (local.sha256 && remote.sha256 && local.sha256 === remote.sha256) {
-      mergedEntries.push(local.updatedAt >= remote.updatedAt ? local : remote);
-      continue;
-    }
-
-    if (local.updatedAt >= remote.updatedAt) {
-      mergedEntries.push(local);
-      toUpload.push(local);
-    } else {
-      mergedEntries.push(remote);
-      toDownload.push(remote);
-    }
-  }
-
-  mergedEntries.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-
-  const remoteChanged =
-    mergedEntries.length !== remoteMap.size ||
-    mergedEntries.some((entry) => !entriesMatchSemantically(entry, remoteMap.get(entry.id)));
-
-  return {
-    mergedEntries,
-    toUpload,
-    toDownload,
-    toDeleteLocally,
-    toDeleteRemotely,
-    oversizedLocalIds,
-    oversizedRemoteIds,
-    remoteChanged,
-  };
 }
 
 async function buildLocalManifestRecords(): Promise<SyncedAssetManifestEntry[]> {
@@ -322,25 +111,15 @@ function deriveFileNameFromEntry(entry: SyncedAssetManifestEntry): string {
   return `${entry.name}${extByMime[entry.mimeType] ?? ''}`;
 }
 
-/**
- * Performs delta sync of `assets-manifest.json` and `assets/<id>` binary payloads
- * against the active `SyncProvider`. Single-asset failures are isolated and reported
- * as concise warnings without breaking reading progress/settings sync.
- */
-export async function syncCustomAssetsWithProvider(
-  provider: SyncProvider,
-  strategy: 'merge' | 'push-local' | 'pull-cloud' = 'merge'
-): Promise<AssetSyncResult> {
-  const result: AssetSyncResult = {
-    uploaded: 0,
-    downloaded: 0,
-    deletedLocally: 0,
-    deletedRemotely: 0,
-    skippedOversizedIds: [],
-    failedCount: 0,
-    warnings: [],
-  };
+type AssetSyncStrategy = 'merge' | 'push-local' | 'pull-cloud';
+type AssetManifestMap = Map<string, SyncedAssetManifestEntry>;
 
+interface RemoteAssetManifest {
+  before: AssetManifestMap;
+  final: AssetManifestMap;
+}
+
+async function readRemoteManifest(provider: SyncProvider, result: AssetSyncResult) {
   let remoteEntries: SyncedAssetManifestEntry[] = [];
   try {
     const rawManifest = await provider.readSyncFile(ASSETS_MANIFEST_PATH);
@@ -351,13 +130,18 @@ export async function syncCustomAssetsWithProvider(
       console.warn('[AssetSync] Failed to read remote assets-manifest.json:', msg);
       result.failedCount += 1;
       result.warnings.push(`assets-manifest read failed: ${msg}`);
-      return result;
+      return null;
     }
   }
 
-  const localEntries = await buildLocalManifestRecords();
+  return remoteEntries;
+}
 
-  // Shape effective inputs cleanly by strategy while keeping pure merge helper intact
+function prepareAssetPlan(
+  localEntries: SyncedAssetManifestEntry[],
+  remoteEntries: SyncedAssetManifestEntry[],
+  strategy: AssetSyncStrategy
+) {
   const effectiveLocal =
     strategy === 'pull-cloud'
       ? localEntries.filter(
@@ -369,71 +153,80 @@ export async function syncCustomAssetsWithProvider(
       ? remoteEntries.filter((r) => localEntries.some((l) => l.id === r.id))
       : remoteEntries;
 
-  const plan = mergeAssetManifests(effectiveLocal, effectiveRemote);
-  result.skippedOversizedIds = [...plan.oversizedLocalIds];
+  return mergeAssetManifests(effectiveLocal, effectiveRemote);
+}
 
-  // Track which merged entries actually succeeded on remote so a failed upload never poisons manifest.
-  const remoteMapBefore = new Map(remoteEntries.map((e) => [e.id, e]));
-  const finalRemoteMap = new Map(plan.mergedEntries.map((e) => [e.id, e]));
-  let uiAssetsChanged = false;
+function reportAssetFailure(
+  result: AssetSyncResult,
+  entry: SyncedAssetManifestEntry,
+  operation: string,
+  err: unknown
+) {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.warn(`[AssetSync] ${operation} failed for "${entry.id}":`, msg);
+  result.failedCount += 1;
+  result.warnings.push(`${entry.name}: ${msg}`);
+}
 
-  // 1. Uploads
-  if (strategy !== 'pull-cloud') {
-    for (const entry of plan.toUpload) {
-      try {
-        const localRec = await getCustomAssetRaw(entry.id);
-        if (!localRec || localRec.deleted) continue;
-        const buffer =
-          localRec.data ??
-          (typeof localRec.blob?.arrayBuffer === 'function'
-            ? await localRec.blob.arrayBuffer()
-            : null);
-        if (!buffer || buffer.byteLength > CUSTOM_ASSET_SYNC_MAX_BYTES) continue;
+async function uploadAssets(
+  provider: SyncProvider,
+  entries: SyncedAssetManifestEntry[],
+  manifest: RemoteAssetManifest,
+  result: AssetSyncResult
+) {
+  for (const entry of entries) {
+    try {
+      const localRec = await getCustomAssetRaw(entry.id);
+      if (!localRec || localRec.deleted) continue;
+      const buffer =
+        localRec.data ??
+        (typeof localRec.blob?.arrayBuffer === 'function'
+          ? await localRec.blob.arrayBuffer()
+          : null);
+      if (!buffer || buffer.byteLength > CUSTOM_ASSET_SYNC_MAX_BYTES) continue;
 
-        await provider.writeSyncFile(
-          getRemoteAssetBinaryPath(entry.id),
-          new Uint8Array(buffer),
-          entry.mimeType
-        );
-        result.uploaded += 1;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[AssetSync] Upload failed for "${entry.id}":`, msg);
-        result.failedCount += 1;
-        result.warnings.push(`${entry.name}: ${msg}`);
-        const prevRemote = remoteMapBefore.get(entry.id);
-        if (prevRemote) {
-          finalRemoteMap.set(entry.id, prevRemote);
-        } else {
-          finalRemoteMap.delete(entry.id);
-        }
-      }
-    }
-
-    // 2. Remote deletions (for newer local tombstones)
-    for (const delEntry of plan.toDeleteRemotely) {
-      try {
-        await provider.deleteSyncFile(getRemoteAssetBinaryPath(delEntry.id));
-        result.deletedRemotely += 1;
-      } catch (err) {
-        if (isNotFoundSyncError(err)) {
-          result.deletedRemotely += 1;
-        } else {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.warn(`[AssetSync] Remote delete failed for "${delEntry.id}":`, msg);
-          result.failedCount += 1;
-          result.warnings.push(`${delEntry.name}: ${msg}`);
-          const prevRemote = remoteMapBefore.get(delEntry.id);
-          if (prevRemote) {
-            finalRemoteMap.set(delEntry.id, prevRemote);
-          }
-        }
-      }
+      await provider.writeSyncFile(
+        getRemoteAssetBinaryPath(entry.id),
+        new Uint8Array(buffer),
+        entry.mimeType
+      );
+      result.uploaded += 1;
+    } catch (err) {
+      reportAssetFailure(result, entry, 'Upload', err);
+      const previous = manifest.before.get(entry.id);
+      if (previous) manifest.final.set(entry.id, previous);
+      else manifest.final.delete(entry.id);
     }
   }
+}
 
-  // 3. Downloads
-  for (const entry of plan.toDownload) {
+async function deleteRemoteAssets(
+  provider: SyncProvider,
+  entries: SyncedAssetManifestEntry[],
+  manifest: RemoteAssetManifest,
+  result: AssetSyncResult
+) {
+  for (const entry of entries) {
+    try {
+      await provider.deleteSyncFile(getRemoteAssetBinaryPath(entry.id));
+    } catch (err) {
+      if (!isNotFoundSyncError(err)) {
+        reportAssetFailure(result, entry, 'Remote delete', err);
+        const previous = manifest.before.get(entry.id);
+        if (previous) manifest.final.set(entry.id, previous);
+        continue;
+      }
+    }
+    result.deletedRemotely += 1;
+  }
+}
+
+async function downloadAssets(
+  provider: SyncProvider,
+  entries: SyncedAssetManifestEntry[],
+  result: AssetSyncResult
+) {
+  for (const entry of entries) {
     try {
       const bytes = await provider.readSyncFile(getRemoteAssetBinaryPath(entry.id));
       if (!bytes) {
@@ -468,17 +261,14 @@ export async function syncCustomAssetsWithProvider(
         await registerFontAssetInBrowser(record);
       }
       result.downloaded += 1;
-      uiAssetsChanged = true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[AssetSync] Download failed for "${entry.id}":`, msg);
-      result.failedCount += 1;
-      result.warnings.push(`${entry.name}: ${msg}`);
+      reportAssetFailure(result, entry, 'Download', err);
     }
   }
+}
 
-  // 4. Local deletions (from newer remote tombstones)
-  for (const entry of plan.toDeleteLocally) {
+async function deleteLocalAssets(entries: SyncedAssetManifestEntry[], result: AssetSyncResult) {
+  for (const entry of entries) {
     try {
       const existing = await getCustomAssetRaw(entry.id);
       if (existing && !existing.deleted) {
@@ -494,43 +284,71 @@ export async function syncCustomAssetsWithProvider(
           data: new ArrayBuffer(0),
         });
         result.deletedLocally += 1;
-        uiAssetsChanged = true;
       } else if (!existing) {
         await deleteCustomAsset(entry.id).catch(() => {});
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[AssetSync] Local delete failed for "${entry.id}":`, msg);
-      result.failedCount += 1;
-      result.warnings.push(`${entry.name}: ${msg}`);
+      reportAssetFailure(result, entry, 'Local delete', err);
     }
   }
+}
 
-  // 5. Write remote assets-manifest.json ONLY when finalRemoteMap differs from initial remoteEntries
+async function writeRemoteManifest(
+  provider: SyncProvider,
+  manifest: RemoteAssetManifest,
+  result: AssetSyncResult
+) {
+  const entries = sortAssetManifest(Array.from(manifest.final.values()));
+  if (!assetManifestChanged(entries, manifest.before)) return;
+  try {
+    const bytes = new TextEncoder().encode(JSON.stringify({ entries }));
+    await provider.writeSyncFile(ASSETS_MANIFEST_PATH, bytes, 'application/json');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[AssetSync] Failed to write remote assets-manifest.json:', msg);
+    result.failedCount += 1;
+    result.warnings.push(`assets-manifest write failed: ${msg}`);
+  }
+}
+
+/**
+ * Performs delta sync of `assets-manifest.json` and `assets/<id>` binary payloads
+ * against the active `SyncProvider`. Single-asset failures are isolated and reported
+ * as concise warnings without breaking reading progress/settings sync.
+ */
+export async function syncCustomAssetsWithProvider(
+  provider: SyncProvider,
+  strategy: AssetSyncStrategy = 'merge'
+): Promise<AssetSyncResult> {
+  const result: AssetSyncResult = {
+    uploaded: 0,
+    downloaded: 0,
+    deletedLocally: 0,
+    deletedRemotely: 0,
+    skippedOversizedIds: [],
+    failedCount: 0,
+    warnings: [],
+  };
+
+  const remoteEntries = await readRemoteManifest(provider, result);
+  if (!remoteEntries) return result;
+  const localEntries = await buildLocalManifestRecords();
+  const plan = prepareAssetPlan(localEntries, remoteEntries, strategy);
+  result.skippedOversizedIds = [...plan.oversizedLocalIds];
+
+  // Failed remote operations must keep the previous manifest entry.
+  const manifest: RemoteAssetManifest = {
+    before: new Map(remoteEntries.map((entry) => [entry.id, entry])),
+    final: new Map(plan.mergedEntries.map((entry) => [entry.id, entry])),
+  };
   if (strategy !== 'pull-cloud') {
-    const finalRemoteList = Array.from(finalRemoteMap.values()).sort(
-      (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)
-    );
-    const shouldWriteManifest =
-      finalRemoteList.length !== remoteMapBefore.size ||
-      finalRemoteList.some((e) => !entriesMatchSemantically(e, remoteMapBefore.get(e.id)));
-
-    if (shouldWriteManifest) {
-      try {
-        const bytes = new TextEncoder().encode(JSON.stringify({ entries: finalRemoteList }));
-        await provider.writeSyncFile(ASSETS_MANIFEST_PATH, bytes, 'application/json');
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn('[AssetSync] Failed to write remote assets-manifest.json:', msg);
-        result.failedCount += 1;
-        result.warnings.push(`assets-manifest write failed: ${msg}`);
-      }
-    }
+    await uploadAssets(provider, plan.toUpload, manifest, result);
+    await deleteRemoteAssets(provider, plan.toDeleteRemotely, manifest, result);
   }
+  await downloadAssets(provider, plan.toDownload, result);
+  await deleteLocalAssets(plan.toDeleteLocally, result);
+  if (strategy !== 'pull-cloud') await writeRemoteManifest(provider, manifest, result);
 
-  if (uiAssetsChanged) {
-    notifyCustomAssetsChanged();
-  }
-
+  if (result.downloaded || result.deletedLocally) notifyCustomAssetsChanged();
   return result;
 }

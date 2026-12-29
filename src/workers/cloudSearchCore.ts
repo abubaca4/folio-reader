@@ -161,6 +161,54 @@ export function createCloudSearchDataset(
   return { files, catalogItems };
 }
 
+function findFilenameMatches(
+  files: readonly PreparedFileEntry[],
+  remoteEntries: readonly CloudFileEntry[],
+  prefixLower: string,
+  query: string
+): CloudFileEntry[] {
+  const results: CloudFileEntry[] = [];
+  const seen = new Set<string>();
+  for (const remote of remoteEntries) {
+    const normLower = normalizePosixLower(remote.relativePath);
+    if (!normLower || seen.has(normLower)) continue;
+    // The remote entry owns this path even when its filename does not match.
+    seen.add(normLower);
+    if (!isWithinPrefixLower(normLower, prefixLower)) continue;
+    if (remote.name.toLowerCase().includes(query)) {
+      results.push(remote);
+    }
+  }
+  for (const item of files) {
+    if (seen.has(item.normPathLower)) continue;
+    seen.add(item.normPathLower);
+    if (!isWithinPrefixLower(item.normPathLower, prefixLower)) continue;
+    if (item.lowerName.includes(query)) {
+      results.push(item.entry);
+    }
+  }
+  return results;
+}
+
+function findMetadataMatches(
+  catalogItems: readonly PreparedCatalogEntry[],
+  prefixLower: string,
+  query: string
+): CloudFileEntry[] {
+  const results: CloudFileEntry[] = [];
+  for (const item of catalogItems) {
+    if (!isWithinPrefixLower(item.normPathLower, prefixLower)) continue;
+    if (
+      item.lowerTitle.includes(query) ||
+      item.lowerAuthors.includes(query) ||
+      item.lowerSeries.includes(query)
+    ) {
+      results.push(item.entry);
+    }
+  }
+  return results;
+}
+
 export function executeCloudSearch(
   dataset: CloudSearchDataset,
   params: {
@@ -173,45 +221,13 @@ export function executeCloudSearch(
     remoteEntries?: readonly CloudFileEntry[];
   }
 ): CloudFileEntry[] {
-  const q = params.query.trim().toLowerCase();
-  if (!q) return [];
+  const query = params.query.trim().toLowerCase();
+  if (!query) return [];
   const prefixLower = normalizePosixLower(params.currentPath);
-  const results: CloudFileEntry[] = [];
-
-  if (params.mode === 'metadata') {
-    for (const item of dataset.catalogItems) {
-      if (!isWithinPrefixLower(item.normPathLower, prefixLower)) continue;
-      if (
-        item.lowerTitle.includes(q) ||
-        item.lowerAuthors.includes(q) ||
-        item.lowerSeries.includes(q)
-      ) {
-        results.push(item.entry);
-      }
-    }
-  } else {
-    // Filename/folder search mode: strictly match entry.name (never ancestor folder names or metadata)
-    const seen = new Set<string>();
-    if (params.remoteEntries) {
-      for (const remote of params.remoteEntries) {
-        const normLower = normalizePosixLower(remote.relativePath);
-        if (!normLower || seen.has(normLower)) continue;
-        seen.add(normLower);
-        if (!isWithinPrefixLower(normLower, prefixLower)) continue;
-        if (remote.name.toLowerCase().includes(q)) {
-          results.push(remote);
-        }
-      }
-    }
-    for (const item of dataset.files) {
-      if (seen.has(item.normPathLower)) continue;
-      seen.add(item.normPathLower);
-      if (!isWithinPrefixLower(item.normPathLower, prefixLower)) continue;
-      if (item.lowerName.includes(q)) {
-        results.push(item.entry);
-      }
-    }
-  }
+  const results =
+    params.mode === 'metadata'
+      ? findMetadataMatches(dataset.catalogItems, prefixLower, query)
+      : findFilenameMatches(dataset.files, params.remoteEntries ?? [], prefixLower, query);
 
   results.sort((a, b) =>
     compareCloudEntriesNatural(a, b, params.sortField, params.sortDir, params.foldersFirst)

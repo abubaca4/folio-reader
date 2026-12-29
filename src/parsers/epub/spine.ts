@@ -1,4 +1,4 @@
-import type { EpubEntryLookup } from '../packages/epubEntries';
+import type { EpubEntryLookup } from '../archive/epubEntries';
 import type { EpubPackage } from './package';
 
 export function readSpine(book: EpubPackage, findEntry: EpubEntryLookup) {

@@ -184,6 +184,17 @@ function createCanvasSurface(
   return null;
 }
 
+function enableThumbnailSmoothing(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+): void {
+  if ('imageSmoothingEnabled' in ctx) {
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
+  }
+}
+
 /**
  * Downscales an image Blob into a lossy WebP (q=0.78) or JPEG (q=0.80) thumbnail
  * bounded to max 160×240 px. Never outputs PNG thumbnails.
@@ -216,12 +227,7 @@ export async function generateCoverThumbnailBlob(
     if (!surface) return null;
 
     const { canvas, ctx } = surface;
-    if ('imageSmoothingEnabled' in ctx) {
-      ctx.imageSmoothingEnabled = true;
-      if ('imageSmoothingQuality' in ctx) {
-        ctx.imageSmoothingQuality = 'high';
-      }
-    }
+    enableThumbnailSmoothing(ctx);
     decoded.draw(ctx, width, height);
 
     const webpBlob = await canvasToLossyBlob(canvas, 'image/webp', WEBP_THUMB_QUALITY);

@@ -1,6 +1,6 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import type { ParseJob } from '../core/abstractBookParser';
-import { streamZipEntry } from '../packages/zipReader';
+import { streamZipEntry } from '../archive/zipReader';
 import { readDocxNumbering } from './docxNumbering';
 import {
   type DocxPackage,

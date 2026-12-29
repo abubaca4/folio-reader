@@ -21,6 +21,24 @@ export function selectWordAtPoint(
 ): boolean {
   if (typeof document === 'undefined' || typeof window === 'undefined') return false;
 
+  const point = textPointInContainer(clientX, clientY, container);
+  if (!point) return false;
+  const { node, offset } = point;
+  const bounds = wordBounds(node.textContent ?? '', offset);
+  if (!bounds) return false;
+
+  const wordRange = document.createRange();
+  wordRange.setStart(node, bounds.start);
+  wordRange.setEnd(node, bounds.end);
+
+  const selection = window.getSelection();
+  if (!selection) return false;
+  selection.removeAllRanges();
+  selection.addRange(wordRange);
+  return true;
+}
+
+function textPointInContainer(clientX: number, clientY: number, container: HTMLElement) {
   const doc = document as Document & {
     caretPositionFromPoint?: (
       px: number,
@@ -45,21 +63,14 @@ export function selectWordAtPoint(
       offset = range.startOffset;
     }
   }
+  if (!node || !container.contains(node)) return null;
+  if (node.nodeType === Node.TEXT_NODE) return { node, offset };
+  const child = node.childNodes[Math.min(offset, Math.max(0, node.childNodes.length - 1))];
+  return child?.nodeType === Node.TEXT_NODE ? { node: child, offset: 0 } : null;
+}
 
-  if (!node || !container.contains(node)) return false;
-
-  if (node.nodeType !== Node.TEXT_NODE) {
-    const child = node.childNodes[Math.min(offset, Math.max(0, node.childNodes.length - 1))];
-    if (child && child.nodeType === Node.TEXT_NODE) {
-      node = child;
-      offset = 0;
-    } else {
-      return false;
-    }
-  }
-
-  const text = node.textContent ?? '';
-  if (!text.trim()) return false;
+function wordBounds(text: string, offset: number) {
+  if (!text.trim()) return null;
 
   const clamped = Math.max(0, Math.min(offset, text.length));
   let start = clamped;
@@ -71,22 +82,71 @@ export function selectWordAtPoint(
     start -= 1;
   }
   if (!isWordCharacter(text[start] ?? '')) {
-    return false;
+    return null;
   }
 
   let end = start + 1;
   while (start > 0 && isWordCharacter(text[start - 1]!)) start -= 1;
   while (end < text.length && isWordCharacter(text[end]!)) end += 1;
+  return { start, end };
+}
 
-  const wordRange = document.createRange();
-  wordRange.setStart(node, start);
-  wordRange.setEnd(node, end);
+function hasActiveSelection(): boolean {
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+  return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+}
 
-  const selection = window.getSelection();
-  if (!selection) return false;
-  selection.removeAllRanges();
-  selection.addRange(wordRange);
-  return true;
+function useSelectionDismissal(
+  selectionActive: boolean,
+  longPressJustSelectedAtRef: { current: number },
+  deactivateSelection: () => void
+) {
+  useEffect(() => {
+    if (!selectionActive) return;
+    const handleSelectionChange = () => {
+      if (Date.now() - longPressJustSelectedAtRef.current < 120) return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.toString().trim().length === 0) {
+        deactivateSelection();
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, [selectionActive, deactivateSelection, longPressJustSelectedAtRef]);
+}
+
+interface TouchPoint {
+  x: number;
+  y: number;
+  active: boolean;
+}
+
+function useLongPressCancellation(touchPointRef: { current: TouchPoint }, clearTimer: () => void) {
+  const handleTouchMove = useCallback(
+    (e: TouchEvent) => {
+      if (!touchPointRef.current.active) return;
+      if (e.touches.length !== 1) {
+        touchPointRef.current.active = false;
+        clearTimer();
+        return;
+      }
+      const t0 = e.touches[0]!;
+      if (
+        Math.hypot(t0.clientX - touchPointRef.current.x, t0.clientY - touchPointRef.current.y) >
+        LONG_PRESS_MOVE_THRESHOLD_PX
+      ) {
+        touchPointRef.current.active = false;
+        clearTimer();
+      }
+    },
+    [clearTimer, touchPointRef]
+  );
+
+  const handleTouchEnd = useCallback(() => {
+    touchPointRef.current.active = false;
+    clearTimer();
+  }, [clearTimer, touchPointRef]);
+  return { handleTouchMove, handleTouchEnd };
 }
 
 /**
@@ -99,7 +159,7 @@ export function useTouchLongPressSelection(
 ) {
   const [selectionActive, setSelectionActive] = useState(false);
   const timerRef = useRef<number | null>(null);
-  const touchPointRef = useRef<{ x: number; y: number; active: boolean }>({
+  const touchPointRef = useRef<TouchPoint>({
     x: 0,
     y: 0,
     active: false,
@@ -119,18 +179,7 @@ export function useTouchLongPressSelection(
     containerRef.current?.classList.remove('touch-selection-active');
   }, [containerRef]);
 
-  useEffect(() => {
-    if (!selectionActive) return;
-    const handleSelectionChange = () => {
-      if (Date.now() - longPressJustSelectedAtRef.current < 120) return;
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || sel.toString().trim().length === 0) {
-        deactivateSelection();
-      }
-    };
-    document.addEventListener('selectionchange', handleSelectionChange);
-    return () => document.removeEventListener('selectionchange', handleSelectionChange);
-  }, [selectionActive, deactivateSelection]);
+  useSelectionDismissal(selectionActive, longPressJustSelectedAtRef, deactivateSelection);
 
   useEffect(() => clearTimer, [clearTimer]);
 
@@ -148,11 +197,7 @@ export function useTouchLongPressSelection(
         return;
       }
 
-      const sel = typeof window !== 'undefined' ? window.getSelection() : null;
-      const hasExistingSelection = Boolean(
-        sel && !sel.isCollapsed && sel.toString().trim().length > 0
-      );
-      if (hasExistingSelection) {
+      if (hasActiveSelection()) {
         // Keep tap click suppressed briefly so tapping to dismiss selection does not turn a page.
         suppressTapUntilRef.current = Date.now() + 450;
         touchPointRef.current.active = false;
@@ -180,30 +225,7 @@ export function useTouchLongPressSelection(
     [enabled, containerRef, selectionActive, clearTimer, deactivateSelection]
   );
 
-  const handleTouchMove = useCallback(
-    (e: TouchEvent) => {
-      if (!touchPointRef.current.active) return;
-      if (e.touches.length !== 1) {
-        touchPointRef.current.active = false;
-        clearTimer();
-        return;
-      }
-      const t0 = e.touches[0]!;
-      if (
-        Math.hypot(t0.clientX - touchPointRef.current.x, t0.clientY - touchPointRef.current.y) >
-        LONG_PRESS_MOVE_THRESHOLD_PX
-      ) {
-        touchPointRef.current.active = false;
-        clearTimer();
-      }
-    },
-    [clearTimer]
-  );
-
-  const handleTouchEnd = useCallback(() => {
-    touchPointRef.current.active = false;
-    clearTimer();
-  }, [clearTimer]);
+  const { handleTouchMove, handleTouchEnd } = useLongPressCancellation(touchPointRef, clearTimer);
 
   const shouldSuppressTap = useCallback((): boolean => {
     return Date.now() < suppressTapUntilRef.current;

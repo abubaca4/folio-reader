@@ -1,0 +1,100 @@
+@media (min-width: 1024px) {
+  .book-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (max-width: 1220px) {
+  .bottom-bar-label {
+    display: none;
+  }
+
+  .bar-icon-btn,
+  .bar-icon-btn:has(.bottom-bar-label) {
+    width: var(--bottom-bar-btn-size);
+    flex: 0 0 auto;
+    padding: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .cloud-conn-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cloud-conn-add-btn {
+    width: 100%;
+    white-space: normal;
+  }
+}
+
+.cloud-connections-dialog,
+.cloud-connections-dialog .modal-scroll-body {
+  overflow-x: hidden;
+}
+
+.cloud-conn-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.cloud-conn-toolbar-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.cloud-conn-toolbar-field .select-control {
+  width: 100%;
+  max-width: 100%;
+}
+
+.cloud-conn-add-btn {
+  font-size: 0.84rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sync-switch-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sync-switch-option-hint {
+  margin: 2px 0 4px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--color-text-muted);
+}
+
+@keyframes folioSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.icon-spin {
+  animation: folioSpin 0.9s linear infinite;
+}
+
+@media (max-width: 600px) {
+  .topbar-switch-label {
+    display: none;
+  }
+
+  .topbar-switch-btn {
+    padding: 6px 8px;
+  }
+}

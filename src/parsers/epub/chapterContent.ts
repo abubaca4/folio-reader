@@ -1,6 +1,6 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import type { ChapterRecord } from '@/types/book';
-import { readEntryText } from '../packages/epubEntries';
+import { readEntryText } from '../archive/epubEntries';
 import { sanitizeEpubXhtml } from './sanitizeXhtml';
 
 export async function readChapterContent(

@@ -3,7 +3,7 @@ import type { BookFormatParser } from './core/contracts';
 export type * from './core/contracts';
 
 import { bookExtensions, inferBookFormatFromFileName } from './core/formats';
-import { loaders } from './registry/loaders';
+import { loaders } from './core/loaders';
 export { inferBookFormatFromFileName };
 
 class ParserRegistry {

@@ -122,18 +122,9 @@ function searchChapterRecord(
       const contextBefore = block.text.slice(Math.max(0, idx - 20), idx);
       const matchText = text.slice(idx, end);
       const contextAfter = block.text.slice(idx, Math.min(block.text.length, idx + 20));
-      const snippetStart = Math.max(0, idx - 36);
-      const snippetEnd = Math.min(text.length, end + 48);
-      const prefix = snippetStart > 0 ? '…' : '';
-      const suffix = snippetEnd < text.length ? '…' : '';
-      const snippet = `${prefix}${text.slice(snippetStart, snippetEnd).trim()}${suffix}`;
+      const snippet = matchSnippet(text, idx, end);
 
-      const chFrac =
-        followingText !== undefined
-          ? idx / Math.max(1, chapter.charCount)
-          : blocks.length <= 1
-            ? 0
-            : b / (blocks.length - 1);
+      const chFrac = chapterMatchFraction(chapter, b, blocks.length, idx, followingText);
       const globalPercent = computeGlobalPercent(metrics, chapter.chapterIndex, chFrac);
 
       matches.push({
@@ -152,12 +143,35 @@ function searchChapterRecord(
       if (matches.length >= remainingLimit) {
         return matches;
       }
-      searchFrom = foldedEnd;
-      while (offsets?.[searchFrom] === idx) searchFrom++;
+      searchFrom = nextSearchOffset(foldedEnd, idx, offsets);
     }
   }
 
   return matches;
+}
+
+function nextSearchOffset(foldedEnd: number, idx: number, offsets: Uint32Array | undefined) {
+  while (offsets?.[foldedEnd] === idx) foldedEnd++;
+  return foldedEnd;
+}
+
+function chapterMatchFraction(
+  chapter: ChapterRecord,
+  blockPosition: number,
+  blockCount: number,
+  offset: number,
+  followingText?: string
+): number {
+  if (followingText !== undefined) return offset / Math.max(1, chapter.charCount);
+  return blockCount <= 1 ? 0 : blockPosition / (blockCount - 1);
+}
+
+function matchSnippet(text: string, idx: number, end: number): string {
+  const snippetStart = Math.max(0, idx - 36);
+  const snippetEnd = Math.min(text.length, end + 48);
+  const prefix = snippetStart > 0 ? '…' : '';
+  const suffix = snippetEnd < text.length ? '…' : '';
+  return `${prefix}${text.slice(snippetStart, snippetEnd).trim()}${suffix}`;
 }
 
 async function readTextOverlap(
@@ -181,16 +195,7 @@ export async function scanBook(
   options: SearchBookOptions,
   fileStore?: LocalFileStore
 ): Promise<SearchMatch[]> {
-  const {
-    book,
-    metrics,
-    query,
-    fromBeginning,
-    currentChapterIndex,
-    maxResults = 120,
-    signal,
-    onProgress,
-  } = options;
+  const { book, query, fromBeginning, currentChapterIndex, maxResults = 120, signal } = options;
 
   const trimmed = query.trim();
   if (!trimmed || book.chapterCount <= 0 || signal?.aborted || maxResults <= 0) return [];
@@ -203,6 +208,16 @@ export async function scanBook(
     return scanEpub(options, lowerQuery, startIdx, maxResults, fileStore);
   }
 
+  return scanCachedBook(options, lowerQuery, total, startIdx, maxResults);
+}
+
+async function scanCachedBook(
+  { book, metrics, signal, onProgress }: SearchBookOptions,
+  lowerQuery: string,
+  total: number,
+  startIdx: number,
+  maxResults: number
+): Promise<SearchMatch[]> {
   const results: SearchMatch[] = [];
   let scanned = 0;
 

@@ -147,6 +147,35 @@ describe('cloudSearchCore & CloudSearchWorkerClient', () => {
     expect(results.map((r) => r.relativePath)).toEqual(['Алексей Глушановский']);
   });
 
+  it('gives the first remote entry precedence over cached names at the same path', () => {
+    const cached = {
+      id: 'cached',
+      name: 'dune.fb2',
+      relativePath: 'Shelf/dune.fb2',
+      isFolder: false,
+      size: 1,
+      mtime: 1,
+    };
+    const remote = {
+      ...cached,
+      id: 'remote',
+      name: 'messiah.fb2',
+      relativePath: '/shelf//DUNE.fb2',
+    };
+    const dataset = createCloudSearchDataset([cached], []);
+    const options = {
+      mode: 'filename',
+      currentPath: 'SHELF',
+      sortField: 'name',
+      sortDir: 'asc',
+      foldersFirst: true,
+      remoteEntries: [remote, cached],
+    } as const;
+
+    expect(executeCloudSearch(dataset, { ...options, query: 'dune' })).toEqual([]);
+    expect(executeCloudSearch(dataset, { ...options, query: 'messiah' })).toEqual([remote]);
+  });
+
   it('ignores stale worker responses using monotonic requestId tracking', async () => {
     const posted: CloudSearchWorkerInboundMessage[] = [];
     const fakeWorker: SearchWorkerLike = {

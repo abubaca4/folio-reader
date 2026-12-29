@@ -65,6 +65,23 @@ export interface CloudConfigFile {
   updatedAt: number;
 }
 
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function parseMetadataCatalog(
+  raw: CloudMetadataCatalogSettings | undefined
+): CloudMetadataCatalogSettings {
+  if (!raw || typeof raw !== 'object') return { enabled: false };
+  const lastIndexedAt = finiteNumber(raw.lastIndexedAt);
+  const indexedCount = finiteNumber(raw.indexedCount);
+  return {
+    enabled: raw.enabled === true,
+    ...(lastIndexedAt !== undefined ? { lastIndexedAt } : {}),
+    ...(indexedCount !== undefined ? { indexedCount } : {}),
+  };
+}
+
 export function parseCloudConfigJson(raw: Uint8Array | null): CloudConfigFile | null {
   if (!raw || raw.byteLength === 0) return null;
   try {
@@ -72,37 +89,11 @@ export function parseCloudConfigJson(raw: Uint8Array | null): CloudConfigFile | 
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     if (parsed.schemaVersion !== undefined && parsed.schemaVersion !== 1) return null;
     const rawSubfolder = typeof parsed.booksSubfolder === 'string' ? parsed.booksSubfolder : '';
-    const rawCatalog = parsed.metadataCatalog;
-    const enabled = Boolean(
-      rawCatalog && typeof rawCatalog === 'object' && rawCatalog.enabled === true
-    );
-    const lastIndexedAt =
-      rawCatalog &&
-      typeof rawCatalog === 'object' &&
-      typeof rawCatalog.lastIndexedAt === 'number' &&
-      Number.isFinite(rawCatalog.lastIndexedAt)
-        ? rawCatalog.lastIndexedAt
-        : undefined;
-    const indexedCount =
-      rawCatalog &&
-      typeof rawCatalog === 'object' &&
-      typeof rawCatalog.indexedCount === 'number' &&
-      Number.isFinite(rawCatalog.indexedCount)
-        ? rawCatalog.indexedCount
-        : undefined;
-
     return {
       schemaVersion: CLOUD_CONFIG_SCHEMA_VERSION,
       booksSubfolder: normalizeRelativePosixPath(rawSubfolder),
-      metadataCatalog: {
-        enabled,
-        ...(lastIndexedAt !== undefined ? { lastIndexedAt } : {}),
-        ...(indexedCount !== undefined ? { indexedCount } : {}),
-      },
-      updatedAt:
-        typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
-          ? parsed.updatedAt
-          : 0,
+      metadataCatalog: parseMetadataCatalog(parsed.metadataCatalog),
+      updatedAt: finiteNumber(parsed.updatedAt) ?? 0,
     };
   } catch {
     return null;

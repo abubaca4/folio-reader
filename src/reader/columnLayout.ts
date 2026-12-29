@@ -93,37 +93,23 @@ function selectColumns(range: Range, node: Text, left: number, right: number): v
   range.setEnd(node, firstOffset(node, right, -Infinity, 0));
 }
 
-export function columnTopAnchor(
-  prose: HTMLElement,
-  viewport: DOMRect,
-  hit: ReadingAnchor
-): ReadingAnchor {
-  let block = prose.querySelector<HTMLElement>(`[data-block="${hit.blockIndex}"]`);
-  if (!block) return hit;
-  // A caret hit can land after a centered heading or a standalone image.
-  const blocks = document.createTreeWalker(prose, NodeFilter.SHOW_ELEMENT, {
+function createBlockWalker(prose: HTMLElement) {
+  return document.createTreeWalker(prose, NodeFilter.SHOW_ELEMENT, {
     acceptNode: (el) =>
       (el as Element).hasAttribute('data-block')
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_SKIP,
   });
-  blocks.currentNode = block;
-  for (
-    let prev = blocks.previousNode() as HTMLElement | null;
-    prev;
-    prev = blocks.previousNode() as HTMLElement | null
-  ) {
-    const boxes = prev.getClientRects();
-    const last = boxes[boxes.length - 1];
-    if (
-      !last ||
-      last.right <= viewport.left ||
-      last.left >= viewport.right ||
-      last.bottom <= viewport.top
-    )
-      break;
-    block = prev;
-  }
+}
+
+export function columnTopAnchor(
+  prose: HTMLElement,
+  viewport: DOMRect,
+  hit: ReadingAnchor
+): ReadingAnchor {
+  const hitBlock = prose.querySelector<HTMLElement>(`[data-block="${hit.blockIndex}"]`);
+  if (!hitBlock) return hit;
+  const block = firstVisibleBlock(prose, hitBlock, viewport);
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   let base = 0;
@@ -147,6 +133,29 @@ export function columnTopAnchor(
   return block.dataset.block === String(hit.blockIndex)
     ? hit
     : buildAnchorFromBlock(hit, block, 0, hit.globalPercent);
+}
+
+function firstVisibleBlock(prose: HTMLElement, block: HTMLElement, viewport: DOMRect) {
+  // A caret hit can land after a centered heading or a standalone image.
+  const blocks = createBlockWalker(prose);
+  blocks.currentNode = block;
+  for (
+    let prev = blocks.previousNode() as HTMLElement | null;
+    prev;
+    prev = blocks.previousNode() as HTMLElement | null
+  ) {
+    const boxes = prev.getClientRects();
+    const last = boxes[boxes.length - 1];
+    if (
+      !last ||
+      last.right <= viewport.left ||
+      last.left >= viewport.right ||
+      last.bottom <= viewport.top
+    )
+      break;
+    block = prev;
+  }
+  return block;
 }
 
 interface Line {
@@ -175,84 +184,134 @@ export function adjacentColumnAnchor(
   const columnOf = (rect: DOMRect) => Math.floor((rect.left - origin.left + 1) / stride);
   const column = columnOf(target);
   const tolerance = Math.max(2, Math.min(10, target.height * 0.4));
-  const walker = document.createTreeWalker(prose, NodeFilter.SHOW_ELEMENT, {
-    acceptNode: (el) =>
-      (el as Element).hasAttribute('data-block')
-        ? NodeFilter.FILTER_ACCEPT
-        : NodeFilter.FILTER_SKIP,
-  });
-  walker.currentNode = block;
-  const backwards = steps < 0;
+  const geometry = {
+    range,
+    originLeft: origin.left,
+    stride,
+    columnOf,
+    column,
+    tolerance,
+    backwards: steps < 0,
+    radius: Math.abs(steps),
+  };
+  const blocks = neighboringBlockLines(prose, block, current, geometry, previousPage);
+  return findAdjacentLine(blocks, geometry, target.top, steps, previousPage);
+}
+
+function findAdjacentLine(
+  blocks: Iterable<Line[]>,
+  geometry: LineGeometry,
+  top: number,
+  steps: number,
+  previousPage: boolean
+): ReadingAnchor | null {
   let previous: Line | undefined;
   let remaining = Math.abs(steps);
-  for (
-    let b: HTMLElement | null = block;
-    b;
-    b = (backwards ? walker.previousNode() : walker.nextNode()) as HTMLElement | null
-  ) {
-    const item = b;
-    if (previousPage && item !== block) {
-      const boxes = item.getClientRects();
-      const last = boxes[boxes.length - 1];
-      if (last && columnOf(last) < column - 1) break;
-    }
-    const lines: Line[] = [];
-    const text = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
-    let base = 0;
-    for (let n = text.nextNode() as Text | null; n; n = text.nextNode() as Text | null) {
-      const node = n;
-      const start = base;
-      const radius = Math.abs(steps);
-      selectColumns(
-        range,
-        node,
-        origin.left + (column - radius) * stride,
-        origin.left + (column + radius + 1) * stride
-      );
-      for (const r of range.getClientRects()) {
-        if (r.width < 0.1 || !r.height) continue;
-        const col = columnOf(r);
-        if (backwards ? col > column : col < column) continue;
-        const last = lines.at(-1);
-        if (last && last.column === col && Math.abs(last.y - r.top) < tolerance) continue;
-        lines.push({
-          column: col,
-          y: r.top,
-          anchor: () =>
-            buildAnchorFromBlock(
-              current,
-              item,
-              start + firstOffset(node, origin.left + col * stride, r.top, stride),
-              current.globalPercent
-            ),
-        });
-      }
-      base += node.length;
-    }
-    if (!lines.length && (item.matches('img') || item.querySelector('img'))) {
-      const r = item.getClientRects()[0];
-      if (r)
-        lines.push({
-          column: columnOf(r),
-          y: r.top,
-          anchor: () => buildAnchorFromBlock(current, item, 0, current.globalPercent),
-        });
-    }
-    for (const line of backwards ? lines.reverse() : lines) {
-      const diff = line.column - column;
-      if (
-        backwards
-          ? diff > 0 || (!diff && line.y >= target.top - tolerance)
-          : diff < 0 || (!diff && line.y <= target.top + tolerance)
-      )
-        continue;
+  for (const lines of blocks) {
+    for (const line of lines) {
+      const diff = line.column - geometry.column;
+      if (!isBeyondCurrentLine(line, diff, top, geometry)) continue;
       if (previousPage) {
-        if (diff < -1 || (diff === -1 && line.y < target.top - tolerance))
+        if (isBeforePreviousPage(line, diff, top, geometry.tolerance))
           return previous?.anchor() ?? null;
       } else if (--remaining === 0) return line.anchor();
       previous = line;
     }
   }
-  if (previousPage && previous?.column !== column - 1) return null;
+  if (previousPage && previous?.column !== geometry.column - 1) return null;
   return previous?.anchor() ?? null;
+}
+
+interface LineGeometry {
+  range: Range;
+  originLeft: number;
+  stride: number;
+  columnOf: (rect: DOMRect) => number;
+  column: number;
+  tolerance: number;
+  backwards: boolean;
+  radius: number;
+}
+
+function* neighboringBlockLines(
+  prose: HTMLElement,
+  block: HTMLElement,
+  current: ReadingAnchor,
+  geometry: LineGeometry,
+  previousPage: boolean
+) {
+  const walker = createBlockWalker(prose);
+  walker.currentNode = block;
+  for (
+    let item: HTMLElement | null = block;
+    item;
+    item = (geometry.backwards ? walker.previousNode() : walker.nextNode()) as HTMLElement | null
+  ) {
+    if (previousPage && item !== block && isBeforePreviousColumn(item, geometry)) break;
+    const lines = collectBlockLines(item, current, geometry);
+    yield geometry.backwards ? lines.reverse() : lines;
+  }
+}
+
+function isBeforePreviousColumn(block: HTMLElement, { column, columnOf }: LineGeometry) {
+  const boxes = block.getClientRects();
+  const last = boxes[boxes.length - 1];
+  return last && columnOf(last) < column - 1;
+}
+
+function isBeforePreviousPage(line: Line, diff: number, top: number, tolerance: number) {
+  return diff < -1 || (diff === -1 && line.y < top - tolerance);
+}
+
+function isBeyondCurrentLine(line: Line, diff: number, top: number, geometry: LineGeometry) {
+  const { backwards, tolerance } = geometry;
+  return backwards
+    ? !(diff > 0 || (!diff && line.y >= top - tolerance))
+    : !(diff < 0 || (!diff && line.y <= top + tolerance));
+}
+
+function collectBlockLines(item: HTMLElement, current: ReadingAnchor, geometry: LineGeometry) {
+  const { range, originLeft, stride, columnOf, column, tolerance, backwards, radius } = geometry;
+  const lines: Line[] = [];
+  const text = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+  let base = 0;
+  for (let n = text.nextNode() as Text | null; n; n = text.nextNode() as Text | null) {
+    const node = n;
+    const start = base;
+    selectColumns(
+      range,
+      node,
+      originLeft + (column - radius) * stride,
+      originLeft + (column + radius + 1) * stride
+    );
+    for (const r of range.getClientRects()) {
+      if (r.width < 0.1 || !r.height) continue;
+      const col = columnOf(r);
+      if (backwards ? col > column : col < column) continue;
+      const last = lines.at(-1);
+      if (last && last.column === col && Math.abs(last.y - r.top) < tolerance) continue;
+      lines.push({
+        column: col,
+        y: r.top,
+        anchor: () =>
+          buildAnchorFromBlock(
+            current,
+            item,
+            start + firstOffset(node, originLeft + col * stride, r.top, stride),
+            current.globalPercent
+          ),
+      });
+    }
+    base += node.length;
+  }
+  if (!lines.length && (item.matches('img') || item.querySelector('img'))) {
+    const r = item.getClientRects()[0];
+    if (r)
+      lines.push({
+        column: columnOf(r),
+        y: r.top,
+        anchor: () => buildAnchorFromBlock(current, item, 0, current.globalPercent),
+      });
+  }
+  return lines;
 }

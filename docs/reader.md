@@ -98,7 +98,7 @@ typography changes and mode switches.
 Use manual history scroll restoration only for reader entries, including
 overlays. Other routes use native restoration. Both scroll modes align on
 navigation and refine the position when the target loads or layout changes.
-Cancel the target on [user scrolling](../src/components/reader/useScrollIntent.ts).
+Cancel the target on [user scrolling](../src/components/reader/scroll/useScrollIntent.ts).
 Use the same whole-pixel text width as the columns. Reuse an already loaded
 chapter of the same edition when switching between page and chapter views.
 Keep the incoming character offset until the user scrolls, even if the end
@@ -125,7 +125,7 @@ intact and the link still opens correctly.
   active selection take priority. Keep optional horizontal swipe and long-press
   selection. Rapid taps and double-click turns must avoid accidental selection.
   Preserve desktop drag selection and browser pinch zoom.
-- Superscript links open the [full note](../src/components/reader/FootnoteOverlay.tsx)
+- Superscript links open the [full note](../src/components/reader/dialogs/FootnoteOverlay.tsx)
   without turning a page. Show a short bottom preview only on paginated pages
   containing markers. Keep the scrollable overlay fullscreen on mobile and
   centered on desktop, with progress and a close control. Test Escape and

@@ -1,5 +1,5 @@
 import { AbstractBookParser, type ParseJob } from '../core/abstractBookParser';
-import { withEpubEntries } from '../packages/epubEntries';
+import { withEpubEntries } from '../archive/epubEntries';
 import { readCover } from './cover';
 import { readNavigation } from './navigation';
 import { readEpubPackage } from './package';

@@ -69,36 +69,45 @@ function chapterTitles(toc: BookMetadata['toc']): string[] {
   return toc.flatMap((item) => [item.title.trim(), ...chapterTitles(item.children)]);
 }
 
+function compareEditionChapterOrder(previous: BookMetadata, candidate: BookMetadata) {
+  if (previous.title !== candidate.title || previous.authors.join() !== candidate.authors.join())
+    return;
+  const oldTitles = chapterTitles(previous.toc);
+  if (!oldTitles.length || oldTitles.some((title) => !title)) return;
+  const titles = chapterTitles(candidate.toc);
+  let matched = 0;
+  for (const title of titles) if (title === oldTitles[matched]) matched++;
+  if (matched !== oldTitles.length) return;
+  return { appended: titles.length > oldTitles.length };
+}
+
 export async function isNewerBookEdition(
   previous: BookMetadata,
   candidate: BookMetadata,
   state?: BookStateRecord
 ) {
   if (candidate.contentHash && candidate.contentHash === previous.contentHash) return false;
-  const later =
-    (candidate.remoteMtime ?? candidate.remoteLastModified ?? 0) >
-    (previous.remoteMtime ?? previous.remoteLastModified ?? 0);
   if (
     candidate.totalChars > previous.totalChars &&
     (await findEditionAnchor(candidate, state?.anchor))
   )
     return true;
-  if (previous.title !== candidate.title || previous.authors.join() !== candidate.authors.join())
-    return false;
-  const oldTitles = chapterTitles(previous.toc);
-  if (!oldTitles.length || oldTitles.some((title) => !title)) return false;
-  const titles = chapterTitles(candidate.toc);
-  let matched = 0;
-  for (const title of titles) if (title === oldTitles[matched]) matched++;
-  if (matched !== oldTitles.length) return false;
-  if (titles.length > oldTitles.length) {
+  const chapterOrder = compareEditionChapterOrder(previous, candidate);
+  if (!chapterOrder) return false;
+  if (chapterOrder.appended) {
     return (
       candidate.chapterCount > previous.chapterCount && candidate.totalChars > previous.totalChars
     );
   }
   return (
-    previous.chapterCount === candidate.chapterCount &&
-    later &&
+    previous.chapterCount === candidate.chapterCount && isLaterRemoteVersion(previous, candidate)
+  );
+}
+
+function isLaterRemoteVersion(previous: BookMetadata, candidate: BookMetadata): boolean {
+  return (
+    (candidate.remoteMtime ?? candidate.remoteLastModified ?? 0) >
+      (previous.remoteMtime ?? previous.remoteLastModified ?? 0) &&
     !!(previous.remoteMtime || previous.remoteLastModified)
   );
 }
@@ -170,6 +179,15 @@ export function sortProgressIndexEntries(
   return entries.map(normalizeProgressIndexEntry).sort((a, b) => (b.t || 0) - (a.t || 0));
 }
 
+function buildTextEncodingFields(meta: BookMetadata, contentHash: string) {
+  if (meta.format !== 'txt' || !contentHash || meta.contentHash !== contentHash) return {};
+  return {
+    textEncoding: meta.textEncodingUpdatedAt ? meta.textEncoding : undefined,
+    textEncodingUpdatedAt: meta.textEncodingUpdatedAt,
+    textEncodingFingerprint: meta.textEncodingFingerprint,
+  };
+}
+
 export function buildLocalProgressIndexEntry(
   meta: BookMetadata,
   state: BookStateRecord | undefined,
@@ -191,16 +209,16 @@ export function buildLocalProgressIndexEntry(
     providerHashes,
     format: meta.format,
     archiveInnerPath: meta.archiveInnerPath,
-    ...(meta.format === 'txt' && contentHash && meta.contentHash === contentHash
-      ? {
-          textEncoding: meta.textEncodingUpdatedAt ? meta.textEncoding : undefined,
-          textEncodingUpdatedAt: meta.textEncodingUpdatedAt,
-          textEncodingFingerprint: meta.textEncodingFingerprint,
-        }
-      : {}),
+    ...buildTextEncodingFields(meta, contentHash),
     fileSize: meta.fileSize > 0 ? meta.fileSize : undefined,
     title: meta.title || undefined,
     author: meta.authors[0] || undefined,
+    ...buildReadingStateFields(meta, state),
+  };
+}
+
+function buildReadingStateFields(meta: BookMetadata, state?: BookStateRecord) {
+  return {
     p: Math.round((state?.percent ?? 0) * 100) / 100,
     t: Math.max(meta.lastOpenedAt || 0, state?.updatedAt || 0, meta.addedAt || 0),
     lastOpenedAt: meta.lastOpenedAt,
@@ -210,6 +228,86 @@ export function buildLocalProgressIndexEntry(
     bookmarkTombstones: state?.bookmarkTombstones,
     perBookOverrides: state?.perBookOverrides,
   };
+}
+
+export async function readLocalContentHash(
+  meta: BookMetadata,
+  fileStore = getPlatform().fileStore
+): Promise<string> {
+  if (meta.contentHash) return meta.contentHash;
+  if (!meta.opfsKey) return '';
+  try {
+    const blob = await fileStore.getFile(meta.opfsKey);
+    if (blob) return await computeSampledContentHash(blob);
+  } catch {
+    // Fall back to pathHash below if OPFS blob is unavailable.
+  }
+  return '';
+}
+
+export function resolveLocalHistoryId(
+  entries: readonly ProgressIndexEntry[],
+  meta: BookMetadata,
+  contentHash: string,
+  sourceUri: string
+) {
+  const match = matchBookIdentity(entries, {
+    contentHash: contentHash || undefined,
+    providerHash: meta.providerHash,
+    providerHashKey: meta.sourceId ?? getProviderTypeFromSourceId(meta.sourceId),
+    pathOrUri: sourceUri,
+    fileName: meta.fileName,
+    archiveInnerPath: meta.archiveInnerPath,
+    title: meta.title,
+    author: meta.authors[0],
+  });
+  const currentId = meta.syncBookId;
+  const generatedId = () => `bk_${(contentHash || meta.pathHash).slice(0, 24)}`;
+  if (match?.tier === 'contentHash' && contentHash && match.entry.bookId !== currentId) {
+    // Adopt the newest same-hash identity over an ID assigned before the hash was known.
+    return {
+      bookId: match.entry.bookId || generatedId(),
+      loserEntry: currentId ? entries.find((entry) => entry.bookId === currentId) : undefined,
+    };
+  }
+  return {
+    bookId: currentId || match?.entry.bookId || generatedId(),
+  };
+}
+
+function preserveLocalHistoryState(next: ProgressIndexEntry, previous: ProgressIndexEntry) {
+  return {
+    ...next,
+    p: previous.p,
+    t: Math.max(next.t, previous.t),
+    anchor: previous.anchor ?? next.anchor,
+    stateUpdatedAt: previous.stateUpdatedAt ?? previous.t,
+    bookmarks: previous.bookmarks,
+    bookmarkTombstones: previous.bookmarkTombstones,
+    perBookOverrides: previous.perBookOverrides ?? next.perBookOverrides,
+  };
+}
+
+export function hasLocalIdentityChanged(
+  meta: BookMetadata,
+  bookId: string,
+  contentHash: string,
+  sourceUri: string
+): boolean {
+  return (
+    meta.syncBookId !== bookId ||
+    (!!contentHash && meta.contentHash !== contentHash) ||
+    meta.sourceUri !== sourceUri
+  );
+}
+
+function mergeLocalHistoryMetadata(
+  next: ProgressIndexEntry,
+  previous: (ProgressIndexEntry | undefined)[]
+) {
+  for (const entry of previous) {
+    if (entry) Object.assign(next, mergeBookmarks(entry, next), mergeProgressMetadata(next, entry));
+  }
 }
 
 /**
@@ -222,23 +320,30 @@ export async function upsertLocalProgressIndexForBook(
   explicitState?: BookStateRecord,
   options?: { skipMetaWrite?: boolean }
 ): Promise<ProgressIndexEntry | null> {
-  let meta = typeof bookOrHash === 'string' ? await getBookMetadata(bookOrHash) : bookOrHash;
+  const meta = typeof bookOrHash === 'string' ? await getBookMetadata(bookOrHash) : bookOrHash;
   if (!meta) return null;
-
   const db = await getFolioDB();
-
-  let contentHash = meta.contentHash ?? '';
-  if (!contentHash && meta.opfsKey) {
-    try {
-      const blob = await getPlatform().fileStore.getFile(meta.opfsKey);
-      if (blob) {
-        contentHash = await computeSampledContentHash(blob);
-      }
-    } catch {
-      // Fall back to pathHash below if OPFS blob is unavailable.
-    }
+  const contentHash = await readLocalContentHash(meta);
+  const entry = await persistLocalProgress(
+    db,
+    meta,
+    contentHash,
+    explicitState,
+    options?.skipMetaWrite
+  );
+  if (entry && !options?.skipMetaWrite && entry.meta.coverAssetId) {
+    await ensureCoverThumbnailForBook(entry.meta, entry.progress.bookId).catch(() => null);
   }
+  return entry?.progress ?? null;
+}
 
+async function persistLocalProgress(
+  db: Awaited<ReturnType<typeof getFolioDB>>,
+  meta: BookMetadata,
+  contentHash: string,
+  explicitState: BookStateRecord | undefined,
+  skipMetaWrite: boolean | undefined
+) {
   const tx = db.transaction(['books', 'states', 'syncCache'], 'readwrite');
   const [latest, storedState, index, deletionRow] = await Promise.all([
     tx.objectStore('books').get(meta.pathHash),
@@ -251,95 +356,25 @@ export async function upsertLocalProgressIndexForBook(
   contentHash = latest.contentHash || contentHash;
   const state = storedState ?? explicitState;
   const existingList = (index?.value ?? []) as ProgressIndexEntry[];
-  const providerType = getProviderTypeFromSourceId(meta.sourceId);
   const sourceUri = buildCleanSourceUri(meta);
+  const { bookId, loserEntry } = resolveLocalHistoryId(existingList, meta, contentHash, sourceUri);
 
-  let bookId = meta.syncBookId;
-  let loserEntry: ProgressIndexEntry | undefined;
-  if (existingList.length > 0) {
-    const matched = matchBookIdentity(existingList, {
-      contentHash: contentHash || undefined,
-      providerHash: meta.providerHash,
-      providerHashKey: meta.sourceId ?? providerType,
-      pathOrUri: sourceUri,
-      fileName: meta.fileName,
-      archiveInnerPath: meta.archiveInnerPath,
-      title: meta.title,
-      author: meta.authors[0],
-    });
-    if (
-      matched &&
-      contentHash &&
-      matched.tier === 'contentHash' &&
-      matched.entry.bookId !== bookId
-    ) {
-      // A pathHash-derived bookId assigned before the hash was known must not
-      // stick: adopt the newest same-hash entry and drop this book's old entry.
-      loserEntry = bookId ? existingList.find((e) => e.bookId === bookId) : undefined;
-      bookId = matched.entry.bookId;
-    } else if (!bookId && matched) {
-      bookId = matched.entry.bookId;
-    }
-  }
-  if (!bookId) {
-    bookId = `bk_${(contentHash || meta.pathHash).slice(0, 24)}`;
-  }
-
-  if (
-    !options?.skipMetaWrite &&
-    (meta.syncBookId !== bookId ||
-      (contentHash && meta.contentHash !== contentHash) ||
-      meta.sourceUri !== sourceUri)
-  ) {
-    await tx.objectStore('books').put({
-      ...latest,
-      syncBookId: bookId,
-      contentHash: contentHash || meta.contentHash,
-      sourceUri,
-    });
+  const updatedMeta = {
+    ...latest,
+    syncBookId: bookId,
+    contentHash: contentHash || meta.contentHash,
+    sourceUri,
+  };
+  if (!skipMetaWrite && hasLocalIdentityChanged(meta, bookId, contentHash, sourceUri)) {
+    await tx.objectStore('books').put(updatedMeta);
   }
 
   const prevEntry = existingList.find((e) => e.bookId === bookId);
-  let nextEntry = buildLocalProgressIndexEntry(
-    {
-      ...meta,
-      syncBookId: bookId,
-      contentHash: contentHash || meta.contentHash,
-      sourceUri,
-    },
-    state,
-    bookId,
-    contentHash || prevEntry?.contentHash || ''
-  );
-
-  // If no state row exists locally (e.g., cache-only or pre-state eviction), preserve richer existing progress.
-  if (!state && prevEntry) {
-    nextEntry = {
-      ...nextEntry,
-      p: prevEntry.p,
-      t: Math.max(nextEntry.t, prevEntry.t),
-      anchor: prevEntry.anchor ?? nextEntry.anchor,
-      stateUpdatedAt: prevEntry.stateUpdatedAt ?? prevEntry.t,
-      bookmarks: prevEntry.bookmarks,
-      bookmarkTombstones: prevEntry.bookmarkTombstones,
-      perBookOverrides: prevEntry.perBookOverrides ?? nextEntry.perBookOverrides,
-    };
-  }
+  const nextEntry = buildNextLocalProgress(updatedMeta, state, bookId, contentHash, prevEntry);
 
   const deletions = (deletionRow?.value ?? {}) as Record<string, number>;
   if (deletions[bookId] !== undefined && nextEntry.t <= deletions[bookId]!) return null;
-  if (prevEntry)
-    Object.assign(
-      nextEntry,
-      mergeBookmarks(prevEntry, nextEntry),
-      mergeProgressMetadata(nextEntry, prevEntry)
-    );
-  if (loserEntry)
-    Object.assign(
-      nextEntry,
-      mergeBookmarks(loserEntry, nextEntry),
-      mergeProgressMetadata(nextEntry, loserEntry)
-    );
+  mergeLocalHistoryMetadata(nextEntry, [prevEntry, loserEntry]);
   const filtered = existingList.filter(
     (e) => e.bookId !== bookId && e.bookId !== loserEntry?.bookId
   );
@@ -349,10 +384,24 @@ export async function upsertLocalProgressIndexForBook(
     .objectStore('syncCache')
     .put({ key: 'progressIndex', value: sorted, updatedAt: Date.now() });
   await tx.done;
-  if (!options?.skipMetaWrite && meta.coverAssetId) {
-    await ensureCoverThumbnailForBook(meta, bookId).catch(() => null);
-  }
-  return nextEntry;
+  return { progress: nextEntry, meta };
+}
+
+function buildNextLocalProgress(
+  meta: BookMetadata,
+  state: BookStateRecord | undefined,
+  bookId: string,
+  contentHash: string,
+  previous: ProgressIndexEntry | undefined
+) {
+  const next = buildLocalProgressIndexEntry(
+    meta,
+    state,
+    bookId,
+    contentHash || previous?.contentHash || ''
+  );
+  // If the local state row was evicted, preserve richer existing progress.
+  return !state && previous ? preserveLocalHistoryState(next, previous) : next;
 }
 
 export async function removeLocalProgressIndexEntries(params: {

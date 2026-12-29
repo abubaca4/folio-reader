@@ -1,6 +1,6 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import { SaxesParser, type SaxesTagNS } from 'saxes';
-import { streamZipEntry } from '../packages/zipReader';
+import { streamZipEntry } from '../archive/zipReader';
 import { detectXmlEncoding, XML_PROLOG_BYTES } from '../xml/encoding';
 
 const XML_CHUNK_BYTES = 32 * 1024;

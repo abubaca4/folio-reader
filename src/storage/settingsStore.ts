@@ -1,30 +1,31 @@
 import { useEffect, useState } from 'preact/hooks';
-import {
-  DEFAULT_BODY_FONT,
-  DEFAULT_HEADING_FONT,
-  DEFAULT_STATUS_FONT,
-  DEFAULT_TYPOGRAPHY,
-  FONT_SIZE_LIMITS,
-  MOBILE_HEADING_DEFAULT_PX,
-  THEME_PRESETS,
-} from '@/styles/themePresets';
 import type {
-  CacheLimitPreset,
   DesktopMaxWidthMode,
   DeviceLocalSettings,
-  FontStyleSettings,
-  MetadataCatalogSourceFlag,
   ReaderSettings,
   SyncedReaderSettings,
-  SyncedTypographySettings,
-  TapZoneGrid,
-  ThemeProfile,
-  TypographySettings,
 } from '@/types/reader';
 
-import { DEFAULT_DEVICE_SETTINGS, sanitizeDeviceWidth } from './settings/devicePreferences';
+import {
+  DEFAULT_DEVICE_SETTINGS,
+  migrateDeviceSettings,
+  sanitizeDeviceSettings,
+} from './settings/devicePreferences';
+import {
+  mergeMetadataCatalogSourceFlags,
+  sanitizeSyncedSettings,
+} from './settings/syncedPreferences';
 
 export { DEFAULT_DEVICE_SETTINGS } from './settings/devicePreferences';
+export {
+  CHARS_PER_PAGE_STEP,
+  clampCharsPerPage,
+  DEFAULT_READER_SETTINGS,
+  DEFAULT_TAP_ZONES,
+  MAX_CHARS_PER_PAGE,
+  mergeMetadataCatalogSourceFlags,
+  MIN_CHARS_PER_PAGE,
+} from './settings/syncedPreferences';
 
 const SETTINGS_STORAGE_KEY = 'folio-reader-settings-v1';
 const SETTINGS_TS_STORAGE_KEY = 'folio-reader-settings-ts-v1';
@@ -117,368 +118,6 @@ export function resetSettingsMemoryFallbackForTests(): void {
   syncedMemoryFallbackJson = null;
   syncedTsMemoryFallback = 0;
   deviceMemoryFallbackJson = null;
-}
-
-export const DEFAULT_TAP_ZONES: TapZoneGrid = {
-  topLeft: 'prevPage',
-  topCenter: 'navBack',
-  topRight: 'nextPage',
-  middleLeft: 'prevPage',
-  middleCenter: 'toggleChrome',
-  middleRight: 'nextPage',
-  bottomLeft: 'prevPage',
-  bottomCenter: 'toggleChrome',
-  bottomRight: 'nextPage',
-};
-
-function syncedFont({
-  sizePx: _sizePx,
-  ...font
-}: FontStyleSettings): Omit<FontStyleSettings, 'sizePx'> {
-  return font;
-}
-
-const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
-  readingMode: 'paginated',
-  pageTurnAnimation: 'slide',
-  showProgressBarInFullscreen: true,
-  showHeaderInFullscreen: false,
-  showCloudAppKeys: false,
-  charsPerPage: 1024,
-  tapZones: { ...DEFAULT_TAP_ZONES },
-  themeMode: 'auto',
-  lightProfile: { ...THEME_PRESETS.day },
-  darkProfile: { ...THEME_PRESETS.night },
-  typography: {
-    body: syncedFont(DEFAULT_BODY_FONT),
-    heading: syncedFont(DEFAULT_HEADING_FONT),
-    statusAndNotes: syncedFont(DEFAULT_STATUS_FONT),
-    paragraphIndentEm: DEFAULT_TYPOGRAPHY.paragraphIndentEm,
-    paragraphSpacing: DEFAULT_TYPOGRAPHY.paragraphSpacing,
-    textAlign: DEFAULT_TYPOGRAPHY.textAlign,
-    hyphenation: DEFAULT_TYPOGRAPHY.hyphenation,
-  },
-  metadataCatalogSources: {},
-};
-
-export const DEFAULT_READER_SETTINGS: ReaderSettings = {
-  ...DEFAULT_SYNCED_SETTINGS,
-  ...DEFAULT_DEVICE_SETTINGS,
-  fontSize: DEFAULT_BODY_FONT.sizePx,
-  typography: {
-    ...DEFAULT_TYPOGRAPHY,
-    body: { ...DEFAULT_BODY_FONT },
-    heading: { ...DEFAULT_HEADING_FONT },
-    statusAndNotes: { ...DEFAULT_STATUS_FONT },
-  },
-};
-
-export const MIN_CHARS_PER_PAGE = 256;
-export const MAX_CHARS_PER_PAGE = 8192;
-export const CHARS_PER_PAGE_STEP = 64;
-
-export function clampCharsPerPage(
-  value: number,
-  fallback = DEFAULT_SYNCED_SETTINGS.charsPerPage
-): number {
-  if (!Number.isFinite(value)) return fallback;
-  return Math.max(MIN_CHARS_PER_PAGE, Math.min(MAX_CHARS_PER_PAGE, Math.round(value)));
-}
-
-function sanitizeProfile(
-  raw: Partial<ThemeProfile> | undefined,
-  fallback: ThemeProfile
-): ThemeProfile {
-  if (!raw) return { ...fallback };
-  return {
-    presetId:
-      raw.presetId === 'day' ||
-      raw.presetId === 'sepia' ||
-      raw.presetId === 'night' ||
-      raw.presetId === 'amoled' ||
-      raw.presetId === 'custom'
-        ? raw.presetId
-        : fallback.presetId,
-    appBgColor:
-      typeof raw.appBgColor === 'string' && raw.appBgColor ? raw.appBgColor : fallback.appBgColor,
-    bgColor: typeof raw.bgColor === 'string' && raw.bgColor ? raw.bgColor : fallback.bgColor,
-    surfaceElevated:
-      typeof raw.surfaceElevated === 'string' && raw.surfaceElevated
-        ? raw.surfaceElevated
-        : fallback.surfaceElevated,
-    borderColor:
-      typeof raw.borderColor === 'string' && raw.borderColor
-        ? raw.borderColor
-        : fallback.borderColor,
-    textColor:
-      typeof raw.textColor === 'string' && raw.textColor ? raw.textColor : fallback.textColor,
-    mutedColor:
-      typeof raw.mutedColor === 'string' && raw.mutedColor ? raw.mutedColor : fallback.mutedColor,
-    linkColor:
-      typeof raw.linkColor === 'string' && raw.linkColor ? raw.linkColor : fallback.linkColor,
-    statusBgColor:
-      typeof raw.statusBgColor === 'string' && raw.statusBgColor
-        ? raw.statusBgColor
-        : fallback.statusBgColor,
-    statusTextColor:
-      typeof raw.statusTextColor === 'string' && raw.statusTextColor
-        ? raw.statusTextColor
-        : fallback.statusTextColor,
-    backgroundAssetId:
-      typeof raw.backgroundAssetId === 'string' ? raw.backgroundAssetId : undefined,
-    backgroundOpacity:
-      typeof raw.backgroundOpacity === 'number' && Number.isFinite(raw.backgroundOpacity)
-        ? Math.max(0.05, Math.min(0.75, raw.backgroundOpacity))
-        : fallback.backgroundOpacity,
-  };
-}
-
-function sanitizeFontStyle(
-  raw: Partial<FontStyleSettings> | undefined,
-  fallback: FontStyleSettings
-): Omit<FontStyleSettings, 'sizePx'> {
-  if (!raw) return syncedFont(fallback);
-  return {
-    fontFamily:
-      typeof raw.fontFamily === 'string' && raw.fontFamily ? raw.fontFamily : fallback.fontFamily,
-
-    bold: typeof raw.bold === 'boolean' ? raw.bold : fallback.bold,
-    italic: typeof raw.italic === 'boolean' ? raw.italic : fallback.italic,
-    letterSpacingEm:
-      typeof raw.letterSpacingEm === 'number' && Number.isFinite(raw.letterSpacingEm)
-        ? Math.max(-0.05, Math.min(0.25, Math.round(raw.letterSpacingEm * 100) / 100))
-        : fallback.letterSpacingEm,
-    lineHeight:
-      typeof raw.lineHeight === 'number' && Number.isFinite(raw.lineHeight)
-        ? Math.max(1.0, Math.min(2.2, Math.round(raw.lineHeight * 100) / 100))
-        : fallback.lineHeight,
-  };
-}
-
-function sanitizeSyncedTypography(
-  raw: Partial<SyncedTypographySettings> | undefined
-): SyncedTypographySettings {
-  return {
-    body: sanitizeFontStyle(raw?.body, DEFAULT_BODY_FONT),
-    heading: sanitizeFontStyle(raw?.heading, DEFAULT_HEADING_FONT),
-    statusAndNotes: sanitizeFontStyle(raw?.statusAndNotes, DEFAULT_STATUS_FONT),
-    paragraphIndentEm:
-      typeof raw?.paragraphIndentEm === 'number' && Number.isFinite(raw.paragraphIndentEm)
-        ? Math.max(0, Math.min(3.5, Math.round(raw.paragraphIndentEm * 10) / 10))
-        : DEFAULT_TYPOGRAPHY.paragraphIndentEm,
-    paragraphSpacing:
-      typeof raw?.paragraphSpacing === 'number' && Number.isFinite(raw.paragraphSpacing)
-        ? Math.max(0, Math.min(1.2, Math.round(raw.paragraphSpacing * 100) / 100))
-        : DEFAULT_TYPOGRAPHY.paragraphSpacing,
-    textAlign:
-      raw?.textAlign === 'justify' || raw?.textAlign === 'left'
-        ? raw.textAlign
-        : DEFAULT_TYPOGRAPHY.textAlign,
-    hyphenation:
-      typeof raw?.hyphenation === 'boolean' ? raw.hyphenation : DEFAULT_TYPOGRAPHY.hyphenation,
-  };
-}
-
-function sanitizeMetadataCatalogSources(
-  raw: Record<string, MetadataCatalogSourceFlag> | undefined
-): Record<string, MetadataCatalogSourceFlag> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const out: Record<string, MetadataCatalogSourceFlag> = Object.create(null);
-  for (const [key, entry] of Object.entries(raw)) {
-    if (!key.trim()) continue;
-    const e = entry as Partial<MetadataCatalogSourceFlag> | undefined;
-    if (!e || typeof e.enabled !== 'boolean') continue;
-    const updatedAt =
-      typeof e.updatedAt === 'number' && Number.isFinite(e.updatedAt) && e.updatedAt > 0
-        ? Math.floor(e.updatedAt)
-        : 0;
-    out[key] = { enabled: e.enabled, updatedAt };
-  }
-  return out;
-}
-
-/** Per-source newest-wins merge (remote wins ties) for catalog enable flags. */
-export function mergeMetadataCatalogSourceFlags(
-  local: Record<string, MetadataCatalogSourceFlag> | undefined,
-  remote: Record<string, MetadataCatalogSourceFlag> | undefined
-): Record<string, MetadataCatalogSourceFlag> {
-  const merged = sanitizeMetadataCatalogSources(local);
-  for (const [key, entry] of Object.entries(sanitizeMetadataCatalogSources(remote))) {
-    const existing = merged[key];
-    if (!existing || entry.updatedAt >= existing.updatedAt) {
-      merged[key] = entry;
-    }
-  }
-  return merged;
-}
-
-function sanitizeSyncedSettings(
-  raw: Partial<SyncedReaderSettings> | undefined
-): SyncedReaderSettings {
-  if (!raw) {
-    return {
-      ...DEFAULT_SYNCED_SETTINGS,
-      tapZones: { ...DEFAULT_TAP_ZONES },
-      lightProfile: { ...THEME_PRESETS.day },
-      darkProfile: { ...THEME_PRESETS.night },
-      typography: sanitizeSyncedTypography(undefined),
-      metadataCatalogSources: {},
-    };
-  }
-  const typography = sanitizeSyncedTypography(raw.typography);
-  return {
-    readingMode:
-      raw.readingMode === 'paginated' ||
-      raw.readingMode === 'chapter-scroll' ||
-      raw.readingMode === 'continuous-scroll'
-        ? raw.readingMode
-        : DEFAULT_SYNCED_SETTINGS.readingMode,
-    pageTurnAnimation:
-      raw.pageTurnAnimation === 'slide' ||
-      raw.pageTurnAnimation === 'fade' ||
-      raw.pageTurnAnimation === 'cover' ||
-      raw.pageTurnAnimation === 'none'
-        ? raw.pageTurnAnimation
-        : DEFAULT_SYNCED_SETTINGS.pageTurnAnimation,
-    showProgressBarInFullscreen:
-      typeof raw.showProgressBarInFullscreen === 'boolean'
-        ? raw.showProgressBarInFullscreen
-        : DEFAULT_SYNCED_SETTINGS.showProgressBarInFullscreen,
-    showHeaderInFullscreen:
-      typeof raw.showHeaderInFullscreen === 'boolean'
-        ? raw.showHeaderInFullscreen
-        : DEFAULT_SYNCED_SETTINGS.showHeaderInFullscreen,
-    showCloudAppKeys:
-      typeof raw.showCloudAppKeys === 'boolean'
-        ? raw.showCloudAppKeys
-        : DEFAULT_SYNCED_SETTINGS.showCloudAppKeys,
-    charsPerPage:
-      typeof raw.charsPerPage === 'number'
-        ? clampCharsPerPage(raw.charsPerPage, DEFAULT_SYNCED_SETTINGS.charsPerPage)
-        : DEFAULT_SYNCED_SETTINGS.charsPerPage,
-
-    tapZones: {
-      ...DEFAULT_TAP_ZONES,
-      ...raw.tapZones,
-    },
-    themeMode:
-      raw.themeMode === 'light' || raw.themeMode === 'dark' || raw.themeMode === 'auto'
-        ? raw.themeMode
-        : DEFAULT_SYNCED_SETTINGS.themeMode,
-    lightProfile: sanitizeProfile(raw.lightProfile, THEME_PRESETS.day),
-    darkProfile: sanitizeProfile(raw.darkProfile, THEME_PRESETS.night),
-    typography,
-    metadataCatalogSources: sanitizeMetadataCatalogSources(raw.metadataCatalogSources),
-  };
-}
-
-function sanitizeCacheLimitPreset(val: unknown): CacheLimitPreset {
-  if (val === 'auto' || val === '500mb' || val === '1gb' || val === '2gb') {
-    return val;
-  }
-  return DEFAULT_DEVICE_SETTINGS.cacheLimitPreset;
-}
-
-function sanitizeFontSize(value: unknown, fallback: number, min: number, max: number): number {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? Math.max(min, Math.min(max, Math.round(value)))
-    : fallback;
-}
-
-function storedBoolean(value: unknown, legacyValue: unknown, fallback: boolean): boolean {
-  if (typeof value === 'boolean') return value;
-  return typeof legacyValue === 'boolean' ? legacyValue : fallback;
-}
-
-function sanitizeDeviceSettings(
-  raw: Partial<DeviceLocalSettings> | undefined,
-  legacyCombined?: Partial<ReaderSettings>
-): DeviceLocalSettings {
-  const legacyTypo = legacyCombined?.typography as Partial<TypographySettings> | undefined;
-
-  return {
-    askDocumentLayout: raw?.askDocumentLayout === true,
-    loadMarkdownImages: raw?.loadMarkdownImages === true,
-    brokenImages: raw?.brokenImages === 'skip' ? 'skip' : DEFAULT_DEVICE_SETTINGS.brokenImages,
-    mobileBodySizePx: sanitizeFontSize(
-      raw?.mobileBodySizePx,
-      DEFAULT_BODY_FONT.sizePx,
-      FONT_SIZE_LIMITS.body.min,
-      FONT_SIZE_LIMITS.body.mobileMax
-    ),
-    desktopBodySizePx: sanitizeFontSize(
-      raw?.desktopBodySizePx,
-      DEFAULT_BODY_FONT.sizePx,
-      FONT_SIZE_LIMITS.body.min,
-      FONT_SIZE_LIMITS.body.desktopMax
-    ),
-    mobileHeadingSizePx: sanitizeFontSize(
-      raw?.mobileHeadingSizePx,
-      MOBILE_HEADING_DEFAULT_PX,
-      FONT_SIZE_LIMITS.heading.min,
-      FONT_SIZE_LIMITS.heading.mobileMax
-    ),
-    desktopHeadingSizePx: sanitizeFontSize(
-      raw?.desktopHeadingSizePx,
-      DEFAULT_HEADING_FONT.sizePx,
-      FONT_SIZE_LIMITS.heading.min,
-      FONT_SIZE_LIMITS.heading.desktopMax
-    ),
-    mobileStatusSizePx: sanitizeFontSize(
-      raw?.mobileStatusSizePx,
-      DEFAULT_STATUS_FONT.sizePx,
-      FONT_SIZE_LIMITS.status.min,
-      FONT_SIZE_LIMITS.status.mobileMax
-    ),
-    desktopStatusSizePx: sanitizeFontSize(
-      raw?.desktopStatusSizePx,
-      DEFAULT_STATUS_FONT.sizePx,
-      FONT_SIZE_LIMITS.status.min,
-      FONT_SIZE_LIMITS.status.desktopMax
-    ),
-    ...sanitizeDeviceWidth(raw, legacyTypo),
-    cacheLimitPreset: sanitizeCacheLimitPreset(raw?.cacheLimitPreset),
-    marginHorizontalPx:
-      typeof raw?.marginHorizontalPx === 'number' && Number.isFinite(raw.marginHorizontalPx)
-        ? Math.max(4, Math.min(72, Math.round(raw.marginHorizontalPx)))
-        : typeof legacyTypo?.marginHorizontalPx === 'number' &&
-            Number.isFinite(legacyTypo.marginHorizontalPx)
-          ? Math.max(4, Math.min(72, Math.round(legacyTypo.marginHorizontalPx)))
-          : DEFAULT_DEVICE_SETTINGS.marginHorizontalPx,
-    marginVerticalPx:
-      typeof raw?.marginVerticalPx === 'number' && Number.isFinite(raw.marginVerticalPx)
-        ? Math.max(0, Math.min(48, Math.round(raw.marginVerticalPx)))
-        : typeof legacyTypo?.marginVerticalPx === 'number' &&
-            Number.isFinite(legacyTypo.marginVerticalPx)
-          ? Math.max(0, Math.min(48, Math.round(legacyTypo.marginVerticalPx)))
-          : DEFAULT_DEVICE_SETTINGS.marginVerticalPx,
-    wakeLock:
-      typeof raw?.wakeLock === 'boolean'
-        ? raw.wakeLock
-        : typeof legacyTypo?.wakeLock === 'boolean'
-          ? legacyTypo.wakeLock
-          : DEFAULT_DEVICE_SETTINGS.wakeLock,
-    enableTapZones: storedBoolean(
-      raw?.enableTapZones,
-      legacyCombined?.enableTapZones,
-      DEFAULT_DEVICE_SETTINGS.enableTapZones
-    ),
-    enableSwipe: storedBoolean(
-      raw?.enableSwipe,
-      legacyCombined?.enableSwipe,
-      DEFAULT_DEVICE_SETTINGS.enableSwipe
-    ),
-    enablePinchZoom: storedBoolean(
-      raw?.enablePinchZoom,
-      legacyCombined?.enablePinchZoom,
-      DEFAULT_DEVICE_SETTINGS.enablePinchZoom
-    ),
-    extendedReadingArea: storedBoolean(
-      raw?.extendedReadingArea,
-      legacyCombined?.extendedReadingArea,
-      DEFAULT_DEVICE_SETTINGS.extendedReadingArea
-    ),
-  };
 }
 
 function composeReaderSettings(
@@ -628,25 +267,8 @@ export function loadDeviceSettings(): DeviceLocalSettings {
 
     const rawLegacy = readRawFromStorage(SETTINGS_STORAGE_KEY, syncedMemoryFallbackJson);
     const legacy = rawLegacy ? (JSON.parse(rawLegacy) as Partial<ReaderSettings>) : undefined;
-    const previousBody = legacy?.typography?.body?.sizePx ?? legacy?.fontSize;
-    const previousHeading = legacy?.typography?.heading?.sizePx;
-    const previousStatus = legacy?.typography?.statusAndNotes?.sizePx;
-    const device = sanitizeDeviceSettings(
-      {
-        ...raw,
-        mobileBodySizePx: raw?.mobileBodySizePx ?? previousBody,
-        desktopBodySizePx: raw?.desktopBodySizePx ?? previousBody,
-        desktopHeadingSizePx: raw?.desktopHeadingSizePx ?? previousHeading,
-        mobileStatusSizePx: raw?.mobileStatusSizePx ?? previousStatus,
-        desktopStatusSizePx: raw?.desktopStatusSizePx ?? previousStatus,
-      },
-      raw ? undefined : legacy
-    );
-    if (
-      previousBody !== undefined ||
-      previousHeading !== undefined ||
-      previousStatus !== undefined
-    ) {
+    const { device, migratedSizes } = migrateDeviceSettings(raw, legacy);
+    if (migratedSizes) {
       // Migrate only the pre-existing local copy, before a remote settings pull can replace it.
       writeRawToStorage(DEVICE_SETTINGS_STORAGE_KEY, JSON.stringify(device), (v) => {
         deviceMemoryFallbackJson = v;

@@ -1,5 +1,3 @@
-import { readResponseStream } from '@/utils/streams/readResponseStream';
-import { type CloudErrorCode, CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
   type CatalogSourceIdentity,
@@ -8,7 +6,6 @@ import {
   formatSourceUri,
   joinRelativePosixPath,
   normalizeRelativePosixPath,
-  parseContentRangeHeader,
   type RangeDownloadOptions,
   type RangeDownloadResponse,
   type SyncFileMeta,
@@ -16,301 +13,24 @@ import {
   validateCloudEntryName,
   webDavAccountLabel,
 } from '@/storage/providers';
+import { buildHttpError, WebDavApiError } from './apiErrors';
+import { WebDavClient } from './client';
+import { downloadRangeResponse } from './downloadRange';
 import {
-  isBlockedMixedContentWebDavUrl,
-  type WebDavAuthConfig,
-  type WebDavProviderOptions,
-} from './types';
+  decodePathname,
+  encodeRelativeSegments,
+  normalizeEtag,
+  parseSizeBytes,
+  parseTimestampMs,
+} from './metadata';
+import { parsePropfindXmlResponses } from './propfind';
+import { WebDavSyncFiles } from './syncFiles';
+import type { WebDavAuthConfig, WebDavProviderOptions } from './types';
 
-export type { WebDavAuthConfig, WebDavProviderOptions };
+export { WebDavApiError } from './apiErrors';
+export type { WebDavAuthConfig, WebDavProviderOptions } from './types';
 
 const DEFAULT_SYNC_DIR = '.cloudreader';
-// RFC 9110 entity-tag grammar, excluding weak validators, lists and the wildcard.
-const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
-const PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8" ?>
-<d:propfind xmlns:d="DAV:">
-  <d:prop>
-    <d:resourcetype/>
-    <d:getcontentlength/>
-    <d:getlastmodified/>
-    <d:getetag/>
-  </d:prop>
-</d:propfind>`;
-
-export class WebDavApiError extends CloudStorageError {
-  constructor(
-    message: string,
-    status: number,
-    code: CloudErrorCode = 'UNKNOWN',
-    rawDetail?: string
-  ) {
-    super({
-      code,
-      providerType: 'webdav',
-      status,
-      rawDetail,
-      message,
-    });
-    this.name = 'WebDavApiError';
-  }
-}
-
-function mapWebDavErrorCode(status: number): CloudErrorCode {
-  if (status === 401) return 'AUTH_EXPIRED';
-  if (status === 403 || status === 405) return 'MISSING_PERMISSIONS';
-  if (status === 404) return 'NOT_FOUND';
-  if (status === 409 || status === 412) return 'CONFLICT';
-  if (status === 413) return 'PAYLOAD_TOO_LARGE';
-  if (status === 429) return 'RATE_LIMITED';
-  if (status === 507) return 'INSUFFICIENT_SPACE';
-  if (status >= 500 && status <= 599) return 'SERVER_ERROR';
-  if (status === 0) return 'NETWORK_ERROR';
-  return 'UNKNOWN';
-}
-
-function encodeUtf8Base64(value: string): string {
-  const bytes = new TextEncoder().encode(value);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary);
-}
-
-function decodeUriSegmentSafe(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
-function decodePathname(rawPathname: string): string {
-  const trimmed = rawPathname.replace(/\/+$/, '');
-  if (!trimmed) return '';
-  return trimmed
-    .split('/')
-    .map((seg) => decodeUriSegmentSafe(seg))
-    .join('/');
-}
-
-function encodeRelativeSegments(relPosixPath: string): string {
-  const norm = normalizeRelativePosixPath(relPosixPath);
-  if (!norm) return '';
-  return norm
-    .split('/')
-    .filter(Boolean)
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
-}
-
-function xmlLocalName(el: Element): string {
-  const raw = el.localName || el.tagName || '';
-  const colonIdx = raw.indexOf(':');
-  return (colonIdx >= 0 ? raw.slice(colonIdx + 1) : raw).toLowerCase();
-}
-
-function findDirectChildByLocalName(parent: Element, targetLocalName: string): Element | null {
-  for (let i = 0; i < parent.childNodes.length; i++) {
-    const node = parent.childNodes[i];
-    if (node && node.nodeType === 1 && xmlLocalName(node as Element) === targetLocalName) {
-      return node as Element;
-    }
-  }
-  return null;
-}
-
-function findDirectChildrenByLocalName(parent: Element, targetLocalName: string): Element[] {
-  const out: Element[] = [];
-  for (let i = 0; i < parent.childNodes.length; i++) {
-    const node = parent.childNodes[i];
-    if (node && node.nodeType === 1 && xmlLocalName(node as Element) === targetLocalName) {
-      out.push(node as Element);
-    }
-  }
-  return out;
-}
-
-function findDescendantByLocalName(root: Element, targetLocalName: string): Element | null {
-  for (let i = 0; i < root.childNodes.length; i++) {
-    const node = root.childNodes[i];
-    if (!node || node.nodeType !== 1) continue;
-    const el = node as Element;
-    if (xmlLocalName(el) === targetLocalName) return el;
-    const nested = findDescendantByLocalName(el, targetLocalName);
-    if (nested) return nested;
-  }
-  return null;
-}
-
-function normalizeEtag(raw: string | null | undefined): string | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.trim().replace(/^W\//i, '').replace(/^"|"$/g, '').trim();
-  return trimmed || undefined;
-}
-
-function parseTimestampMs(raw: string | null | undefined): number {
-  if (!raw) return 0;
-  const ms = Date.parse(raw.trim());
-  return Number.isFinite(ms) ? ms : 0;
-}
-
-function normalizeDecodedCollectionPath(path: string): string {
-  const trimmed = path.replace(/\/+$/, '');
-  return trimmed || '/';
-}
-
-function parseSizeBytes(raw: string | null | undefined): number {
-  if (!raw) return 0;
-  const parsed = Number.parseInt(raw.trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-}
-
-function parsePropfindXmlResponses(params: {
-  xmlText: string;
-  requestUrl: string;
-  booksRootDecodedPath: string;
-  queriedDecodedPath: string;
-  skipQueriedSelf: boolean;
-  requireResourceType?: boolean;
-}): CloudFileEntry[] {
-  if (typeof DOMParser === 'undefined') {
-    throw new WebDavApiError('DOMParser is unavailable for WebDAV PROPFIND parsing', 0, 'UNKNOWN');
-  }
-  const doc = new DOMParser().parseFromString(params.xmlText, 'text/xml');
-  const root = doc.documentElement;
-  if (
-    !root ||
-    xmlLocalName(root) !== 'multistatus' ||
-    findDescendantByLocalName(root, 'parsererror')
-  ) {
-    throw new WebDavApiError('Invalid WebDAV PROPFIND response', 0, 'UNKNOWN');
-  }
-  const responses = findDirectChildrenByLocalName(root, 'response');
-
-  const out: CloudFileEntry[] = [];
-  const rootPrefix = params.booksRootDecodedPath ? `${params.booksRootDecodedPath}/` : '/';
-
-  for (const respEl of responses) {
-    const hrefEl =
-      findDirectChildByLocalName(respEl, 'href') ?? findDescendantByLocalName(respEl, 'href');
-    const rawHref = hrefEl?.textContent?.trim();
-    if (!rawHref) {
-      if (params.requireResourceType) {
-        throw new WebDavApiError(
-          'WebDAV PROPFIND response is missing a resource URL',
-          0,
-          'UNKNOWN'
-        );
-      }
-      continue;
-    }
-
-    let hrefPathname = '';
-    try {
-      const resolved = new URL(rawHref, params.requestUrl);
-      hrefPathname = decodePathname(resolved.pathname);
-    } catch {
-      hrefPathname = decodePathname(rawHref);
-    }
-
-    if (params.skipQueriedSelf && hrefPathname === params.queriedDecodedPath) {
-      continue;
-    }
-
-    let relativePath = '';
-    if (hrefPathname.startsWith(rootPrefix)) {
-      relativePath = hrefPathname.slice(rootPrefix.length);
-    } else if (
-      rootPrefix !== '/' &&
-      hrefPathname.toLowerCase().startsWith(rootPrefix.toLowerCase())
-    ) {
-      relativePath = hrefPathname.slice(rootPrefix.length);
-    } else if (!params.booksRootDecodedPath && hrefPathname.startsWith('/')) {
-      relativePath = hrefPathname.slice(1);
-    } else if (hrefPathname === params.booksRootDecodedPath) {
-      relativePath = '';
-    } else {
-      continue;
-    }
-
-    relativePath = normalizeRelativePosixPath(relativePath);
-    if (!relativePath && params.skipQueriedSelf) {
-      continue;
-    }
-
-    let isFolder = false;
-    let hasResourceType = false;
-    let size = 0;
-    let mtime = 0;
-    let eTag: string | undefined;
-
-    const propstats = findDirectChildrenByLocalName(respEl, 'propstat');
-    const validProps: Element[] = [];
-    if (propstats.length > 0) {
-      for (const ps of propstats) {
-        const statusEl = findDirectChildByLocalName(ps, 'status');
-        const statusText = statusEl?.textContent?.trim() ?? '';
-        if (statusText && !/\s2\d\d\b/.test(statusText)) {
-          continue;
-        }
-        const propEl = findDirectChildByLocalName(ps, 'prop');
-        if (propEl) validProps.push(propEl);
-      }
-    } else {
-      const propEl = findDescendantByLocalName(respEl, 'prop');
-      if (propEl) validProps.push(propEl);
-    }
-
-    for (const propEl of validProps) {
-      const resTypeEl = findDirectChildByLocalName(propEl, 'resourcetype');
-      if (resTypeEl) {
-        hasResourceType = true;
-        if (findDirectChildByLocalName(resTypeEl, 'collection')) {
-          isFolder = true;
-        }
-      }
-      const contentTypeEl = findDirectChildByLocalName(propEl, 'getcontenttype');
-      if (contentTypeEl?.textContent?.toLowerCase().includes('unix-directory')) {
-        isFolder = true;
-        hasResourceType = true;
-      }
-      const lenEl = findDirectChildByLocalName(propEl, 'getcontentlength');
-      if (lenEl?.textContent) {
-        size = parseSizeBytes(lenEl.textContent);
-      }
-      const modEl = findDirectChildByLocalName(propEl, 'getlastmodified');
-      if (modEl?.textContent) {
-        const parsedMs = parseTimestampMs(modEl.textContent);
-        if (parsedMs > 0) mtime = parsedMs;
-      }
-      const etagEl = findDirectChildByLocalName(propEl, 'getetag');
-      if (etagEl?.textContent) {
-        eTag = normalizeEtag(etagEl.textContent);
-      }
-    }
-    const responseStatus = findDirectChildByLocalName(respEl, 'status')?.textContent?.trim();
-    if (
-      params.requireResourceType &&
-      (!hasResourceType || (responseStatus && !/\s2\d\d\b/.test(responseStatus)))
-    ) {
-      throw new WebDavApiError('WebDAV PROPFIND did not verify the resource type', 0, 'UNKNOWN');
-    }
-
-    const name = relativePath.split('/').pop() || relativePath || '/';
-    out.push({
-      id: hrefPathname || relativePath,
-      name,
-      relativePath,
-      isFolder,
-      size: isFolder ? 0 : size,
-      mtime,
-      eTag,
-    });
-  }
-
-  return out;
-}
 
 export class WebDavProvider implements BookSourceProvider, SyncProvider {
   readonly sourceId: string;
@@ -321,10 +41,9 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
   private readonly normalizedBaseUrl: string;
   private readonly basePathnameDecoded: string;
   private readonly booksRootPath: string;
-  private readonly syncFolder: string;
   private readonly auth: WebDavAuthConfig;
-  private readonly fetchFn: typeof fetch;
-  private readonly ensuredFolders = new Set<string>();
+  private readonly client: WebDavClient;
+  private readonly syncFiles: WebDavSyncFiles;
 
   constructor(options: WebDavProviderOptions) {
     const cleanedBase = options.baseUrl.trim().replace(/\/+$/, '');
@@ -334,11 +53,13 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     this.sourceId = options.sourceId?.trim() || 'webdav:default';
     this.displayName = options.displayName?.trim() || parsed.host || 'WebDAV';
     this.booksRootPath = normalizeRelativePosixPath(options.booksRootPath ?? '');
-    this.syncFolder =
+    const syncFolder =
       normalizeRelativePosixPath(options.syncFolder ?? DEFAULT_SYNC_DIR) || DEFAULT_SYNC_DIR;
     this.auth = options.auth ?? { type: 'none' };
     this.canWrite = !options.readOnly;
-    this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
+    const fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
+    this.client = new WebDavClient(cleanedBase, this.auth, fetchFn);
+    this.syncFiles = new WebDavSyncFiles(cleanedBase, syncFolder, this.client);
   }
 
   getAccountLabel(): string | undefined {
@@ -364,34 +85,12 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     });
   }
 
-  private getAuthHeaders(): Record<string, string> {
-    if (this.auth.type === 'basic') {
-      const encoded = encodeUtf8Base64(`${this.auth.username}:${this.auth.password}`);
-      return { Authorization: `Basic ${encoded}` };
-    }
-    if (this.auth.type === 'bearer' && this.auth.token.trim()) {
-      return { Authorization: `Bearer ${this.auth.token.trim()}` };
-    }
-    return {};
-  }
-
   private buildBooksUrl(relativePath: string, asCollection = false): string {
     const combined = [this.booksRootPath, normalizeRelativePosixPath(relativePath)]
       .filter(Boolean)
       .join('/');
     const encoded = encodeRelativeSegments(combined);
     const url = encoded ? `${this.normalizedBaseUrl}/${encoded}` : this.normalizedBaseUrl;
-    return asCollection ? `${url}/` : url;
-  }
-
-  private buildSyncUrl(relativePath: string, asCollection = false): string {
-    const normRel = normalizeRelativePosixPath(relativePath);
-    if (!normRel && !asCollection) {
-      throw new WebDavApiError('Sync relativePath must be non-empty', 400, 'INVALID_PATH');
-    }
-    const combined = normRel ? `${this.syncFolder}/${normRel}` : this.syncFolder;
-    const encoded = encodeRelativeSegments(combined);
-    const url = `${this.normalizedBaseUrl}/${encoded}`;
     return asCollection ? `${url}/` : url;
   }
 
@@ -409,181 +108,6 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     return encoded ? `${this.normalizedBaseUrl}/${encoded}/` : `${this.normalizedBaseUrl}/`;
   }
 
-  private async performFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    if (isBlockedMixedContentWebDavUrl(this.normalizedBaseUrl)) {
-      throw new WebDavApiError(
-        'Blocked insecure HTTP WebDAV URL from HTTPS origin',
-        0,
-        'MIXED_CONTENT',
-        this.normalizedBaseUrl
-      );
-    }
-    try {
-      const method = (init?.method ?? 'GET').toUpperCase();
-      const shouldBypassHttpCache =
-        init?.cache === undefined &&
-        (method === 'PROPFIND' || method === 'HEAD' || method === 'GET');
-      return await this.fetchFn(
-        input,
-        shouldBypassHttpCache ? { ...init, cache: 'no-store' } : init
-      );
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        throw err;
-      }
-      const raw = err instanceof Error ? err.message : String(err);
-      console.warn('[WebDavProvider] Network/CORS request failed:', raw);
-      throw new WebDavApiError('WebDAV network request failed', 0, 'NETWORK_ERROR', raw);
-    }
-  }
-
-  private async buildHttpError(response: Response, context: string): Promise<WebDavApiError> {
-    let rawDetail = `HTTP ${response.status}`;
-    try {
-      const text = await response.text();
-      if (text) {
-        rawDetail = `${response.status}: ${text.slice(0, 300)}`;
-      }
-    } catch {
-      // Ignore body read failures.
-    }
-    const code = mapWebDavErrorCode(response.status);
-    console.error(`[WebDavProvider] ${context}:`, { status: response.status, code, rawDetail });
-    return new WebDavApiError(
-      `WebDAV ${context} failed (${response.status})`,
-      response.status,
-      code,
-      rawDetail
-    );
-  }
-
-  /**
-   * Lists the parent collection (`PROPFIND Depth: 1`) of `collectionUrl`.
-   * Returns `null` when the listing is indeterminate (non-207 response, network
-   * failure, or unparsable body) so callers can fall back to the legacy MKCOL
-   * attempt, which tolerates an already-existing collection via 405.
-   */
-  private async listParentCollectionEntries(
-    collectionUrl: string
-  ): Promise<CloudFileEntry[] | null> {
-    const collUrl = new URL(collectionUrl);
-    const collectionPath = collUrl.pathname.replace(/\/+$/, '');
-    const parentPath = collectionPath.slice(0, collectionPath.lastIndexOf('/') + 1);
-    const parentUrl = `${collUrl.origin}${parentPath}`;
-
-    let response: Response;
-    try {
-      response = await this.performFetch(parentUrl, this.collectionPropfindInit('1'));
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') throw err;
-      return null;
-    }
-    if (!response.ok && response.status !== 207) {
-      return null;
-    }
-    try {
-      const decodedParent = normalizeDecodedCollectionPath(decodePathname(parentPath));
-      const self = (entry: CloudFileEntry) =>
-        normalizeDecodedCollectionPath(entry.id) === decodedParent;
-      const entries = parsePropfindXmlResponses({
-        xmlText: await response.text(),
-        requestUrl: parentUrl,
-        booksRootDecodedPath: decodedParent === '/' ? '' : decodedParent,
-        queriedDecodedPath: decodedParent,
-        skipQueriedSelf: false,
-        requireResourceType: true,
-      });
-      return entries.find(self)?.isFolder ? entries.filter((entry) => !self(entry)) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Whether the parent listing verifies the target as a collection, a file
-   * or absent. Return null when the listing cannot establish the result.
-   * Listing the (existing) parent instead of probing the collection itself
-   * keeps both the exists and absent cases free of error-status requests.
-   */
-  private async collectionExistsInParentListing(
-    collectionUrl: string
-  ): Promise<boolean | 'file' | null> {
-    const entries = await this.listParentCollectionEntries(collectionUrl);
-    if (!entries) return null;
-    const target = normalizeDecodedCollectionPath(decodePathname(new URL(collectionUrl).pathname));
-    const entry = entries.find(
-      (candidate) => normalizeDecodedCollectionPath(candidate.id) === target
-    );
-    if (!entry) return false;
-    return entry.isFolder ? true : 'file';
-  }
-
-  private collectionPropfindInit(depth: '0' | '1'): RequestInit {
-    return {
-      method: 'PROPFIND',
-      headers: {
-        ...this.getAuthHeaders(),
-        Depth: depth,
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      body: PROPFIND_BODY,
-    };
-  }
-
-  private async probeCollection(
-    url: string,
-    kind: 'base' | 'subfolder' = 'subfolder'
-  ): Promise<boolean> {
-    const response = await this.performFetch(url, this.collectionPropfindInit('0'));
-    if (response.status === 404 && kind === 'subfolder') return false;
-    if (!response.ok) throw await this.buildHttpError(response, `testConnection(${kind})`);
-    const decodedPath = decodePathname(new URL(url).pathname);
-    const target = normalizeDecodedCollectionPath(decodedPath);
-    const entries = parsePropfindXmlResponses({
-      xmlText: await response.text(),
-      requestUrl: url,
-      booksRootDecodedPath: target === '/' ? '' : target,
-      queriedDecodedPath: decodedPath,
-      skipQueriedSelf: false,
-      requireResourceType: true,
-    });
-    const entry = entries.find(
-      (candidate) => normalizeDecodedCollectionPath(candidate.id) === target
-    );
-    if (!entry?.isFolder) {
-      throw new WebDavApiError(
-        'The WebDAV path is not a verified collection',
-        response.status,
-        'INVALID_PATH'
-      );
-    }
-    return true;
-  }
-
-  private async booksCollectionExists(url: string): Promise<boolean> {
-    const listed = await this.collectionExistsInParentListing(url);
-    if (listed === 'file') {
-      throw new WebDavApiError('The WebDAV books path refers to a file', 409, 'INVALID_PATH');
-    }
-    return listed ?? this.probeCollection(url);
-  }
-
-  /** Marks every sync subfolder found in a parent listing as already ensured. */
-  private cacheDiscoveredSyncFolders(entries: CloudFileEntry[]): void {
-    const syncRoot = normalizeDecodedCollectionPath(
-      decodePathname(new URL(this.buildSyncUrl('', true)).pathname)
-    );
-    for (const entry of entries) {
-      if (!entry.isFolder) continue;
-      const entryPath = normalizeDecodedCollectionPath(entry.id);
-      if (entryPath === syncRoot) {
-        this.ensuredFolders.add('');
-      } else if (entryPath.startsWith(`${syncRoot}/`)) {
-        this.ensuredFolders.add(entryPath.slice(syncRoot.length + 1));
-      }
-    }
-  }
-
   async isAuthenticated(): Promise<boolean> {
     return Boolean(this.normalizedBaseUrl);
   }
@@ -593,7 +117,7 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
   }
 
   async logout(): Promise<void> {
-    this.ensuredFolders.clear();
+    this.syncFiles.clearEnsuredFolders();
   }
 
   /**
@@ -604,26 +128,26 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
    *    `SUBFOLDER_CREATE_FAILED` error on read-only `403` failures).
    */
   async testConnection(): Promise<void> {
-    await this.probeCollection(this.buildBaseRootCollectionUrl(), 'base');
+    await this.client.probeCollection(this.buildBaseRootCollectionUrl(), 'base');
 
     if (!this.booksRootPath) {
       return;
     }
 
     const subfolderUrl = this.buildSubpathCollectionUrl(this.booksRootPath);
-    if (await this.booksCollectionExists(subfolderUrl)) return;
+    if (await this.client.booksCollectionExists(subfolderUrl)) return;
 
     const segments = this.booksRootPath.split('/').filter(Boolean);
     for (let i = 0; i < segments.length; i++) {
       const prefix = segments.slice(0, i + 1).join('/');
       const mkUrl = this.buildSubpathCollectionUrl(prefix);
-      if (mkUrl !== subfolderUrl && (await this.booksCollectionExists(mkUrl))) continue;
-      const mkResp = await this.performFetch(mkUrl, {
+      if (mkUrl !== subfolderUrl && (await this.client.booksCollectionExists(mkUrl))) continue;
+      const mkResp = await this.client.performFetch(mkUrl, {
         method: 'MKCOL',
-        headers: this.getAuthHeaders(),
+        headers: this.client.getAuthHeaders(),
       });
       if (mkResp.ok) continue;
-      if (mkResp.status === 405 && (await this.probeCollection(mkUrl))) continue;
+      if (mkResp.status === 405 && (await this.client.probeCollection(mkUrl))) continue;
       if (mkResp.status === 403 || mkResp.status === 405 || mkResp.status === 409) {
         throw new WebDavApiError(
           `Unable to create WebDAV subfolder "${this.booksRootPath}" (${mkResp.status})`,
@@ -632,7 +156,7 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
           `MKCOL ${mkResp.status}`
         );
       }
-      throw await this.buildHttpError(mkResp, `testConnection(MKCOL ${prefix})`);
+      throw await buildHttpError(mkResp, `testConnection(MKCOL ${prefix})`);
     }
   }
 
@@ -640,18 +164,10 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
 
   async listDirectory(relativePath: string): Promise<CloudFileEntry[]> {
     const url = this.buildBooksUrl(relativePath, true);
-    const response = await this.performFetch(url, {
-      method: 'PROPFIND',
-      headers: {
-        ...this.getAuthHeaders(),
-        Depth: '1',
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      body: PROPFIND_BODY,
-    });
+    const response = await this.client.performFetch(url, this.client.collectionPropfindInit('1'));
 
     if (!response.ok && response.status !== 207) {
-      throw await this.buildHttpError(response, 'listDirectory');
+      throw await buildHttpError(response, 'listDirectory');
     }
 
     const xmlText = await response.text();
@@ -670,28 +186,20 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     if (!cleanRel) return null;
     const url = this.buildBooksUrl(cleanRel, false);
 
-    const response = await this.performFetch(url, {
-      method: 'PROPFIND',
-      headers: {
-        ...this.getAuthHeaders(),
-        Depth: '0',
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      body: PROPFIND_BODY,
-    });
+    const response = await this.client.performFetch(url, this.client.collectionPropfindInit('0'));
 
     if (response.status === 404) {
       return null;
     }
 
     if (response.status === 405 || response.status === 501) {
-      const headResp = await this.performFetch(url, {
+      const headResp = await this.client.performFetch(url, {
         method: 'HEAD',
-        headers: this.getAuthHeaders(),
+        headers: this.client.getAuthHeaders(),
       });
       if (headResp.status === 404) return null;
       if (!headResp.ok) {
-        throw await this.buildHttpError(headResp, 'getFileMeta(HEAD)');
+        throw await buildHttpError(headResp, 'getFileMeta(HEAD)');
       }
       const len = parseSizeBytes(headResp.headers.get('Content-Length'));
       const mtime = parseTimestampMs(headResp.headers.get('Last-Modified'));
@@ -708,7 +216,7 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     }
 
     if (!response.ok && response.status !== 207) {
-      throw await this.buildHttpError(response, 'getFileMeta');
+      throw await buildHttpError(response, 'getFileMeta');
     }
 
     const xmlText = await response.text();
@@ -744,10 +252,10 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     const url = this.buildBooksUrl(relativePath, false);
     const rangeHeader = formatHttpRangeHeader(options);
     const headers: Record<string, string> = {
-      ...this.getAuthHeaders(),
+      ...this.client.getAuthHeaders(),
       ...(rangeHeader ? { Range: rangeHeader } : {}),
     };
-    const response = await this.performFetch(url, {
+    const response = await this.client.performFetch(url, {
       method: 'GET',
       headers,
       signal: options?.signal,
@@ -756,30 +264,9 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
       throw new WebDavApiError('Range not satisfiable', 416, 'RANGE_NOT_SATISFIABLE');
     }
     if (!response.ok && response.status !== 206) {
-      throw await this.buildHttpError(response, 'downloadFileRange');
+      throw await buildHttpError(response, 'downloadFileRange');
     }
-    const contentRange = parseContentRangeHeader(response.headers.get('Content-Range'));
-    const lenHdr = response.headers.get('Content-Length');
-    const contentLen = lenHdr ? Number(lenHdr) : NaN;
-    const totalSize =
-      contentRange.totalSize ??
-      (response.status === 200 && Number.isFinite(contentLen) && contentLen >= 0
-        ? contentLen
-        : undefined);
-    const eTag = response.headers.get('ETag')?.trim() || undefined;
-    const lmHdr = response.headers.get('Last-Modified');
-    const parsedLm = lmHdr ? Date.parse(lmHdr) : NaN;
-    const lastModified = Number.isFinite(parsedLm) && parsedLm > 0 ? parsedLm : undefined;
-
-    return {
-      stream: readResponseStream(response),
-      status: response.status,
-      contentRangeStart: contentRange.start,
-      contentRangeEnd: contentRange.end,
-      totalSize,
-      eTag,
-      lastModified,
-    };
+    return downloadRangeResponse(response);
   }
 
   private assertWritable(): void {
@@ -800,19 +287,19 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     }
     const targetRel = joinRelativePosixPath(parentPath, validName);
     const url = this.buildBooksUrl(targetRel, true);
-    const existing = await this.collectionExistsInParentListing(url);
+    const existing = await this.client.collectionExistsInParentListing(url);
     if (existing === true || existing === 'file') {
       throw new WebDavApiError(`Folder already exists: ${targetRel}`, 405, 'CONFLICT');
     }
-    const response = await this.performFetch(url, {
+    const response = await this.client.performFetch(url, {
       method: 'MKCOL',
-      headers: this.getAuthHeaders(),
+      headers: this.client.getAuthHeaders(),
     });
     if (response.status === 405) {
       throw new WebDavApiError(`Folder already exists: ${targetRel}`, 405, 'CONFLICT');
     }
     if (!response.ok) {
-      throw await this.buildHttpError(response, 'createFolder');
+      throw await buildHttpError(response, 'createFolder');
     }
   }
 
@@ -840,17 +327,17 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     if (signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
     }
-    const response = await this.performFetch(url, {
+    const response = await this.client.performFetch(url, {
       method: 'PUT',
       headers: {
-        ...this.getAuthHeaders(),
+        ...this.client.getAuthHeaders(),
         'Content-Type': file.type || 'application/octet-stream',
       },
       body,
       signal,
     });
     if (!response.ok) {
-      throw await this.buildHttpError(response, 'uploadFile');
+      throw await buildHttpError(response, 'uploadFile');
     }
     onProgress?.(total, total);
   }
@@ -872,16 +359,16 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
     const destUrl = this.buildBooksUrl(destRel, isFolder);
     if (srcUrl === destUrl) return;
 
-    const response = await this.performFetch(srcUrl, {
+    const response = await this.client.performFetch(srcUrl, {
       method: 'MOVE',
       headers: {
-        ...this.getAuthHeaders(),
+        ...this.client.getAuthHeaders(),
         Destination: destUrl,
         Overwrite: 'F',
       },
     });
     if (!response.ok) {
-      throw await this.buildHttpError(response, 'renameEntry');
+      throw await buildHttpError(response, 'renameEntry');
     }
   }
 
@@ -892,237 +379,54 @@ export class WebDavProvider implements BookSourceProvider, SyncProvider {
       throw new WebDavApiError('Delete path is required', 400, 'INVALID_PATH');
     }
     const url = this.buildBooksUrl(normSrc, isFolder);
-    const response = await this.performFetch(url, {
+    const response = await this.client.performFetch(url, {
       method: 'DELETE',
-      headers: this.getAuthHeaders(),
+      headers: this.client.getAuthHeaders(),
     });
     if (!response.ok) {
-      throw await this.buildHttpError(response, 'deleteEntry');
+      throw await buildHttpError(response, 'deleteEntry');
     }
-  }
-
-  // -------------------- SyncProvider --------------------
-
-  private async ensureFolderCollection(syncSubfolderPath: string): Promise<void> {
-    const normSub = normalizeRelativePosixPath(syncSubfolderPath);
-    if (this.ensuredFolders.has(normSub)) return;
-
-    const url = this.buildSyncUrl(normSub, true);
-    // List the parent collection first: only MKCOL when this folder is absent
-    // from the listing, so an existing sync tree produces no 405 responses.
-    // Folders discovered in the listing are cached for sibling ensures.
-    const entries = await this.listParentCollectionEntries(url);
-    if (entries) {
-      this.cacheDiscoveredSyncFolders(entries);
-      if (this.ensuredFolders.has(normSub)) return;
-    }
-
-    const response = await this.performFetch(url, {
-      method: 'MKCOL',
-      headers: this.getAuthHeaders(),
-    });
-
-    // RFC 4918: 201 Created = created; 405 Method Not Allowed (or 301) = collection
-    // already exists (kept as a race/indeterminate-listing fallback).
-    if (response.ok || response.status === 405 || response.status === 301) {
-      this.ensuredFolders.add(normSub);
-      return;
-    }
-
-    throw await this.buildHttpError(response, `MKCOL ${normSub || this.syncFolder}`);
-  }
-
-  private async ensureSyncParentFolders(relativePath: string): Promise<void> {
-    await this.ensureFolderCollection('');
-    const norm = normalizeRelativePosixPath(relativePath);
-    const parts = norm.split('/').filter(Boolean);
-    for (let i = 0; i < parts.length - 1; i++) {
-      const sub = parts.slice(0, i + 1).join('/');
-      await this.ensureFolderCollection(sub);
-    }
-  }
-
-  private buildBasePathUrl(relativePath: string, asCollection = false): string {
-    const normRel = normalizeRelativePosixPath(relativePath);
-    const encoded = encodeRelativeSegments(normRel);
-    const url = encoded ? `${this.normalizedBaseUrl}/${encoded}` : this.normalizedBaseUrl;
-    return asCollection ? `${url}/` : url;
-  }
-
-  private async readBaseRootLegacyFile(baseRelativePath: string): Promise<Uint8Array | null> {
-    const url = this.buildBasePathUrl(baseRelativePath, false);
-    const response = await this.performFetch(url, {
-      method: 'GET',
-      headers: this.getAuthHeaders(),
-    });
-    if (response.status === 404) {
-      return null;
-    }
-    if (!response.ok) {
-      throw await this.buildHttpError(response, `readLegacy(${baseRelativePath})`);
-    }
-    return new Uint8Array(await response.arrayBuffer());
   }
 
   async readCloudConfigFile(): Promise<Uint8Array | null> {
-    const unified = await this.readSyncFile('cloud-config.json');
-    if (unified) return unified;
-    if (this.syncFolder !== '.folio-reader') {
-      try {
-        return await this.readBaseRootLegacyFile('.folio-reader/cloud-config.json');
-      } catch {
-        return null;
-      }
-    }
-    return null;
+    const config = await this.readSyncFile('cloud-config.json');
+    return config ?? this.syncFiles.readLegacyFile('cloud-config.json');
   }
 
   async writeCloudConfigFile(data: Uint8Array): Promise<void> {
     await this.writeSyncFile('cloud-config.json', data, 'application/json');
   }
 
-  private getSyncResponse(path: string): Promise<Response> {
-    return this.performFetch(this.buildSyncUrl(path, false), {
-      method: 'GET',
-      headers: this.getAuthHeaders(),
-    });
+  readSyncFile(relativePath: string): Promise<Uint8Array | null> {
+    return this.syncFiles.readFile(relativePath);
   }
 
-  async readSyncFile(relativePath: string): Promise<Uint8Array | null> {
-    const response = await this.getSyncResponse(relativePath);
-    if (response.status === 404) {
-      if (
-        normalizeRelativePosixPath(relativePath) === 'metadata-catalog.json.gz' &&
-        this.syncFolder !== '.folio-reader'
-      ) {
-        try {
-          return await this.readBaseRootLegacyFile('.folio-reader/metadata-catalog.json.gz');
-        } catch {
-          return null;
-        }
-      }
-      return null;
-    }
-    if (!response.ok) {
-      throw await this.buildHttpError(response, 'readSyncFile');
-    }
-    return new Uint8Array(await response.arrayBuffer());
+  readVersionedSyncFile(path: string) {
+    return this.syncFiles.readVersionedFile(path);
   }
 
-  async readVersionedSyncFile(path: string) {
-    const response = await this.getSyncResponse(path);
-    if (response.status === 404) return { data: null, version: null };
-    if (!response.ok) throw await this.buildHttpError(response, 'readVersionedSyncFile');
-    const version = response.headers.get('ETag');
-    if (!version || !STRONG_ETAG.test(version)) {
-      throw new WebDavApiError(
-        'Safe sync requires a strong ETag on GET; expose ETag in the WebDAV CORS configuration.',
-        response.status
-      );
-    }
-    return { data: new Uint8Array(await response.arrayBuffer()), version };
+  getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {
+    return this.syncFiles.getFileMeta(relativePath);
   }
 
-  async getSyncFileMeta(relativePath: string): Promise<SyncFileMeta | null> {
-    const url = this.buildSyncUrl(relativePath, false);
-    const response = await this.performFetch(url, {
-      method: 'HEAD',
-      headers: this.getAuthHeaders(),
-    });
-    if (response.status === 404 || response.status === 405 || response.status === 501) {
-      return null;
-    }
-    if (!response.ok) {
-      return null;
-    }
-    const len = parseSizeBytes(response.headers.get('Content-Length'));
-    const mtime = parseTimestampMs(response.headers.get('Last-Modified'));
-    const eTag = normalizeEtag(response.headers.get('ETag'));
-    return {
-      ...(eTag ? { eTag } : {}),
-      ...(mtime > 0 ? { mtime } : {}),
-      ...(len > 0 ? { size: len } : {}),
-    };
-  }
-
-  async writeSyncFile(
+  writeSyncFile(
     relativePath: string,
     data: Uint8Array,
     contentType = 'application/octet-stream'
   ): Promise<void> {
-    await this.putSyncFile(relativePath, data, contentType);
+    return this.syncFiles.putFile(relativePath, data, contentType);
   }
 
-  async writeVersionedSyncFile(
+  writeVersionedSyncFile(
     path: string,
     data: Uint8Array,
     expectedVersion: string | null,
     contentType = 'application/octet-stream'
   ): Promise<void> {
-    if (expectedVersion !== null && !STRONG_ETAG.test(expectedVersion)) {
-      throw new WebDavApiError('If-Match requires a single strong ETag', 0);
-    }
-    await this.putSyncFile(path, data, contentType, expectedVersion);
+    return this.syncFiles.putVersionedFile(path, data, expectedVersion, contentType);
   }
 
-  private async putSyncFile(
-    relativePath: string,
-    data: Uint8Array,
-    contentType: string,
-    expectedVersion?: string | null
-  ): Promise<void> {
-    await this.ensureSyncParentFolders(relativePath);
-    const url = this.buildSyncUrl(relativePath, false);
-    const headers = new Headers(this.getAuthHeaders());
-    headers.set('Content-Type', contentType);
-    if (expectedVersion === null) headers.set('If-None-Match', '*');
-    else if (expectedVersion !== undefined) headers.set('If-Match', expectedVersion);
-    const sendPut = () => {
-      const bodyCopy = new Uint8Array(data.byteLength);
-      bodyCopy.set(data);
-      return this.performFetch(url, {
-        method: 'PUT',
-        headers,
-        body: bodyCopy,
-      });
-    };
-
-    let response = await sendPut();
-    if (response.status === 409) {
-      this.ensuredFolders.clear();
-      if (expectedVersion === undefined) {
-        await this.ensureSyncParentFolders(relativePath);
-        response = await sendPut();
-      }
-    }
-    if (
-      expectedVersion !== undefined &&
-      (response.status === 409 ||
-        response.status === 412 ||
-        (expectedVersion !== null && response.status === 404))
-    ) {
-      throw new WebDavApiError(
-        'Conditional PUT failed: re-read the sync file before retrying',
-        response.status,
-        'CONFLICT'
-      );
-    }
-    if (!response.ok) {
-      throw await this.buildHttpError(response, 'writeSyncFile');
-    }
-  }
-
-  async deleteSyncFile(relativePath: string): Promise<void> {
-    const url = this.buildSyncUrl(relativePath, false);
-    const response = await this.performFetch(url, {
-      method: 'DELETE',
-      headers: this.getAuthHeaders(),
-    });
-    if (response.status === 404) {
-      return;
-    }
-    if (!response.ok) {
-      throw await this.buildHttpError(response, 'deleteSyncFile');
-    }
+  deleteSyncFile(relativePath: string): Promise<void> {
+    return this.syncFiles.deleteFile(relativePath);
   }
 }

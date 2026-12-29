@@ -1,4 +1,4 @@
-import { loaders } from '../registry/loaders';
+import { loaders } from '../core/loaders';
 import {
   archiveMemberFormat,
   bookAccept,

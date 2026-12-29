@@ -43,7 +43,7 @@ IndexedDB mirror offline without extra cloud requests.
 
 ## 2. Extended Book, Document & Archive Formats (Phase 5)
 
-Every format parser MUST live in its own **lazy-loaded ES chunk** (registered in [the lazy loader map](../src/parsers/registry/loaders.ts)) so unused formats add **0 KB** to initial startup.
+Every format parser MUST live in its own **lazy-loaded ES chunk** (registered in [the lazy loader map](../src/parsers/core/loaders.ts)) so unused formats add **0 KB** to initial startup.
 
 ### 2.1 Reflowable Text Formats (Use Existing 3 Reading Modes: Paginated / Chapter Scroll / Continuous Scroll)
 

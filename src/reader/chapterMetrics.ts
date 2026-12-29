@@ -51,6 +51,34 @@ export function buildChapterMetrics(
       charsPerPage: 1,
     };
   }
+  const weights = resolveChapterWeights(book, cachedChapters, count, pageChars);
+
+  const cumulativeStarts: number[] = [];
+  let running = 0;
+  for (let i = 0; i < count; i++) {
+    cumulativeStarts[i] = running;
+    running += weights[i] ?? 1;
+  }
+
+  const totalWeight = Math.max(1, running);
+  const totalVirtualPages = Math.max(1, Math.ceil(totalWeight / pageChars));
+
+  return {
+    chapterCount: count,
+    weights,
+    cumulativeStarts,
+    totalWeight,
+    totalVirtualPages,
+    charsPerPage: pageChars,
+  };
+}
+
+function resolveChapterWeights(
+  book: BookMetadata,
+  cachedChapters: ChapterRecord[] | undefined,
+  count: number,
+  pageChars: number
+): number[] {
   const weights: number[] = [];
 
   if (book.chapterWeights && book.chapterWeights.length === count) {
@@ -72,25 +100,7 @@ export function buildChapterMetrics(
       weights[i] = cachedMap.get(i) ?? pageChars;
     }
   }
-
-  const cumulativeStarts: number[] = [];
-  let running = 0;
-  for (let i = 0; i < count; i++) {
-    cumulativeStarts[i] = running;
-    running += weights[i] ?? 1;
-  }
-
-  const totalWeight = Math.max(1, running);
-  const totalVirtualPages = Math.max(1, Math.ceil(totalWeight / pageChars));
-
-  return {
-    chapterCount: count,
-    weights,
-    cumulativeStarts,
-    totalWeight,
-    totalVirtualPages,
-    charsPerPage: pageChars,
-  };
+  return weights;
 }
 
 export function computeGlobalPercent(

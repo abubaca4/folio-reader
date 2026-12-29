@@ -9,15 +9,15 @@ import {
 import { BlobReader, BlobWriter, TextReader, ZipReader, ZipWriter } from '@zip.js/zip.js';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { parserVersion } from '../core/parserVersion';
-import { readEntryText } from '../packages/epubEntries';
-import { readZipEntryBlob } from '../packages/zipReader';
+import { readEntryText } from '../archive/epubEntries';
+import { readZipEntryBlob } from '../archive/zipReader';
 import { importBookStream } from '../import/client';
 import { loadEpubChapter } from './chapter';
 import { EpubParser } from './epubParser';
 import { scanEpubChaptersForSearch } from './search';
 
-vi.mock('../packages/epubEntries', { spy: true });
-vi.mock('../packages/zipReader', { spy: true });
+vi.mock('../archive/epubEntries', { spy: true });
+vi.mock('../archive/zipReader', { spy: true });
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -165,7 +165,7 @@ it('publishes the first image before inflating the next and then caches the chap
   const book = await new EpubParser().ingest({ ...ctx, opfsKey: ctx.pathHash });
   vi.clearAllMocks();
   const { readZipEntryBlob: readImage } =
-    await vi.importActual<typeof import('../packages/zipReader')>('../packages/zipReader');
+    await vi.importActual<typeof import('../archive/zipReader')>('../archive/zipReader');
   vi.mocked(readZipEntryBlob)
     .mockImplementationOnce(readImage)
     .mockImplementationOnce(async (entry, mime) => {
@@ -221,7 +221,7 @@ it('cancels extraction of a ZIP-wrapped EPUB and closes the outer readers', asyn
   const onChapter = vi.fn();
   const onExtract = vi.fn();
   const { readZipEntryBlob: readBlob } =
-    await vi.importActual<typeof import('../packages/zipReader')>('../packages/zipReader');
+    await vi.importActual<typeof import('../archive/zipReader')>('../archive/zipReader');
   vi.mocked(readZipEntryBlob).mockImplementationOnce((entry, mime, signal) => {
     const getData = entry.getData.bind(entry);
     vi.spyOn(entry, 'getData').mockImplementationOnce((writer, options) => {

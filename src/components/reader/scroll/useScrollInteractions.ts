@@ -7,7 +7,7 @@ import {
   resolveScrollViewportTapZone,
 } from '@/reader/tapZones';
 import { useTouchLongPressSelection } from '@/reader/useTouchLongPressSelection';
-import type { ScrollViewProps } from '../useScrollIntent';
+import type { ScrollViewProps } from './useScrollIntent';
 
 type TapOptions = Pick<
   ScrollViewProps,

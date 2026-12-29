@@ -1,6 +1,6 @@
 import type { TocItem } from '@/types/book';
-import { readEntryText, type EpubEntryLookup } from '../packages/epubEntries';
-import { decodeArchivePath, resolvePosixPath } from '../packages/paths';
+import { readEntryText, type EpubEntryLookup } from '../archive/epubEntries';
+import { decodeArchivePath, resolvePosixPath } from '../archive/paths';
 import { xmlLocalName, type XmlAttributes } from '../xml/attributes';
 import type { EpubPackage } from './package';
 import { SimpleXmlWalker } from './xml';

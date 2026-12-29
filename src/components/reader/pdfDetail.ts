@@ -26,9 +26,7 @@ export function sharpenPdf(
   viewport: HTMLElement,
   wrapper: HTMLElement,
   page: PDFPageProxy,
-  scale: number,
-  width: number,
-  height: number,
+  { scale, width, height }: { scale: number; width: number; height: number },
   previewDensity: number
 ) {
   let frame = 0;

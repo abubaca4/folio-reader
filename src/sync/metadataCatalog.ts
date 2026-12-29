@@ -5,21 +5,33 @@ import {
   getMetadataCatalogSyncPath,
   parseCloudConfigJson,
 } from '@/storage/cloudConfig';
-import { getFolioDB } from '@/storage/db';
 import { CloudStorageError } from '@/storage/errors';
 import {
   type BookSourceProvider,
   type CatalogSourceIdentity,
   type CloudFileEntry,
   isSupportedCloudBookFileName,
-  joinRelativePosixPath,
   normalizeRelativePosixPath,
   type SyncProvider,
 } from '@/storage/providers';
 
+import { notifyMetadataCatalogUpdated, saveLocalMetadataCatalog } from './catalog/localCatalog';
+import {
+  METADATA_CATALOG_SCHEMA_VERSION,
+  type MetadataCatalogEntry,
+  type MetadataCatalogFile,
+} from './catalog/schema';
+
+export {
+  getLocalMetadataCatalog,
+  notifyMetadataCatalogUpdated,
+  saveLocalMetadataCatalog,
+  subscribeMetadataCatalogUpdated,
+  updateLocalMetadataCatalogOnDeleteOrRename,
+} from './catalog/localCatalog';
+export type { MetadataCatalogEntry, MetadataCatalogFile } from './catalog/schema';
+
 export const METADATA_CATALOG_PATH = 'metadata-catalog.json.gz';
-const METADATA_CATALOG_SCHEMA_VERSION = 1 as const;
-const LOCAL_CATALOG_CACHE_PREFIX = '__metadata_catalog_v1_';
 const TREE_SCAN_CONCURRENCY = 5;
 
 function resolveMetadataCatalogSourceIdentity(
@@ -44,28 +56,6 @@ export function getMetadataCatalogPathForSource(
       ? sourceProvider
       : computeCatalogSourceKey(resolveMetadataCatalogSourceIdentity(sourceProvider));
   return getMetadataCatalogSyncPath(sourceKey);
-}
-
-export interface MetadataCatalogEntry {
-  path: string;
-  size: number;
-  lastModified: number;
-  etagOrRev?: string;
-  format: string;
-  title: string;
-  authors: string[];
-  series?: string;
-  seriesIndex?: number;
-  language?: string;
-  indexedAt: number;
-}
-
-export interface MetadataCatalogFile {
-  schemaVersion: 1;
-  updatedAt: number;
-  remoteEtag?: string;
-  sourceKey?: string;
-  entries: MetadataCatalogEntry[];
 }
 
 export interface MetadataCatalogDiffPlan {
@@ -101,124 +91,6 @@ export interface MetadataCatalogScanResult {
   prunedCount: number;
   cancelled: boolean;
   persistedTo: CatalogPersistenceTarget;
-}
-
-const catalogListeners = new Set<(sourceId: string) => void>();
-
-export function subscribeMetadataCatalogUpdated(listener: (sourceId: string) => void): () => void {
-  catalogListeners.add(listener);
-  return () => {
-    catalogListeners.delete(listener);
-  };
-}
-
-export function notifyMetadataCatalogUpdated(sourceId: string): void {
-  for (const listener of catalogListeners) {
-    listener(sourceId);
-  }
-}
-
-function makeLocalCatalogKey(sourceId: string): string {
-  return `${LOCAL_CATALOG_CACHE_PREFIX}${sourceId.trim()}`;
-}
-
-export async function getLocalMetadataCatalog(
-  sourceId: string
-): Promise<MetadataCatalogFile | null> {
-  if (!sourceId.trim()) return null;
-  try {
-    const db = await getFolioDB();
-    const row = await db.get('syncCache', makeLocalCatalogKey(sourceId));
-    const val = row?.value as Partial<MetadataCatalogFile> | undefined;
-    if (!val || !Array.isArray(val.entries)) return null;
-    return {
-      schemaVersion: METADATA_CATALOG_SCHEMA_VERSION,
-      updatedAt: typeof val.updatedAt === 'number' ? val.updatedAt : 0,
-      ...(typeof val.remoteEtag === 'string' && val.remoteEtag
-        ? { remoteEtag: val.remoteEtag }
-        : {}),
-      ...(typeof val.sourceKey === 'string' && val.sourceKey ? { sourceKey: val.sourceKey } : {}),
-      entries: val.entries,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export async function saveLocalMetadataCatalog(
-  sourceId: string,
-  catalog: MetadataCatalogFile
-): Promise<void> {
-  if (!sourceId.trim()) return;
-  const db = await getFolioDB();
-  await db.put('syncCache', {
-    key: makeLocalCatalogKey(sourceId),
-    value: catalog,
-    updatedAt: catalog.updatedAt || Date.now(),
-  });
-}
-
-/**
- * Updates or prunes local IndexedDB metadata catalog entries when a cloud file/folder is
- * renamed (`newName` provided) or deleted (`newName` omitted).
- */
-export async function updateLocalMetadataCatalogOnDeleteOrRename(params: {
-  sourceId: string;
-  entryPath: string;
-  isFolder: boolean;
-  newName?: string;
-}): Promise<void> {
-  const { sourceId, entryPath, isFolder, newName } = params;
-  const existing = await getLocalMetadataCatalog(sourceId);
-  if (!existing) return;
-
-  const normOld = normalizeRelativePosixPath(entryPath);
-  if (!normOld) return;
-  const oldLower = normOld.toLowerCase();
-  const oldPrefixLower = `${oldLower}/`;
-
-  let normNew = '';
-  if (newName) {
-    const lastSlash = normOld.lastIndexOf('/');
-    const parent = lastSlash > 0 ? normOld.slice(0, lastSlash) : '';
-    normNew = joinRelativePosixPath(parent, newName);
-  }
-
-  let changed = false;
-  const nextEntries: MetadataCatalogEntry[] = [];
-  for (const item of existing.entries) {
-    const normItem = normalizeRelativePosixPath(item.path);
-    const itemLower = normItem.toLowerCase();
-    const isDirect = !isFolder && itemLower === oldLower;
-    const isInsideFolder =
-      isFolder && (itemLower === oldLower || itemLower.startsWith(oldPrefixLower));
-
-    if (!isDirect && !isInsideFolder) {
-      nextEntries.push(item);
-      continue;
-    }
-
-    changed = true;
-    if (!normNew) {
-      // Delete: drop matching item or folder descendants
-      continue;
-    }
-
-    if (isDirect) {
-      nextEntries.push({ ...item, path: normNew });
-    } else {
-      const rest = normItem.slice(normOld.length);
-      nextEntries.push({ ...item, path: `${normNew}${rest}` });
-    }
-  }
-
-  if (!changed) return;
-  await saveLocalMetadataCatalog(sourceId, {
-    ...existing,
-    entries: nextEntries,
-    updatedAt: Date.now(),
-  });
-  notifyMetadataCatalogUpdated(sourceId);
 }
 
 function isCatalogEntryUnchanged(existing: MetadataCatalogEntry, remote: CloudFileEntry): boolean {
@@ -442,43 +314,17 @@ export async function syncRemoteMetadataCatalogIfNeeded(params: {
   const authed = await targetSyncProvider.isAuthenticated().catch(() => false);
   if (!authed) return localCatalog;
 
-  const scopedPath = getMetadataCatalogPathForSource(sourceProvider);
-  let shouldDownload = !localCatalog;
-
-  if (localCatalog) {
-    // Prefer lightweight metadata checks (`getSyncFileMeta` eTag + optional `cloud-config.json` lastIndexedAt)
-    if (typeof targetSyncProvider.getSyncFileMeta === 'function') {
-      const remoteMeta = await targetSyncProvider.getSyncFileMeta(scopedPath).catch(() => null);
-      if (remoteMeta?.eTag && localCatalog.remoteEtag) {
-        shouldDownload = remoteMeta.eTag !== localCatalog.remoteEtag;
-      } else if (
-        remoteMeta?.mtime &&
-        localCatalog.updatedAt > 0 &&
-        remoteMeta.mtime > localCatalog.updatedAt
-      ) {
-        shouldDownload = true;
-      }
-    }
-    if (!shouldDownload) {
-      let remoteIndexedAt = remoteConfigLastIndexedAt ?? undefined;
-      if (
-        remoteIndexedAt === undefined &&
-        !skipCloudConfigCheck &&
-        typeof sourceProvider.readCloudConfigFile === 'function'
-      ) {
-        const rawCfg = await sourceProvider.readCloudConfigFile().catch(() => null);
-        const parsedCfg = parseCloudConfigJson(rawCfg);
-        remoteIndexedAt = parsedCfg?.metadataCatalog.lastIndexedAt;
-      }
-      if (remoteIndexedAt && remoteIndexedAt > (localCatalog.updatedAt || 0)) {
-        shouldDownload = true;
-      }
-    }
-  }
-
-  if (!shouldDownload) {
+  if (
+    localCatalog &&
+    !(await hasNewerRemoteCatalog(
+      targetSyncProvider,
+      sourceProvider,
+      localCatalog,
+      remoteConfigLastIndexedAt,
+      skipCloudConfigCheck
+    ))
+  )
     return localCatalog;
-  }
 
   const remoteCatalog = await readRemoteMetadataCatalog(targetSyncProvider, sourceProvider).catch(
     () => null
@@ -490,6 +336,39 @@ export async function syncRemoteMetadataCatalogIfNeeded(params: {
   await saveLocalMetadataCatalog(sourceProvider.sourceId, remoteCatalog).catch(() => {});
   notifyMetadataCatalogUpdated(sourceProvider.sourceId);
   return remoteCatalog;
+}
+
+async function hasNewerRemoteCatalog(
+  provider: SyncProvider,
+  sourceProvider: BookSourceProvider,
+  local: MetadataCatalogFile,
+  indexedAt?: number | null,
+  skipCloudConfigCheck?: boolean
+): Promise<boolean> {
+  const scopedPath = getMetadataCatalogPathForSource(sourceProvider);
+  if (await hasNewerCatalogFile(provider, local, scopedPath)) return true;
+
+  let remoteIndexedAt = indexedAt ?? undefined;
+  if (
+    remoteIndexedAt === undefined &&
+    !skipCloudConfigCheck &&
+    typeof sourceProvider.readCloudConfigFile === 'function'
+  ) {
+    const rawConfig = await sourceProvider.readCloudConfigFile().catch(() => null);
+    remoteIndexedAt = parseCloudConfigJson(rawConfig)?.metadataCatalog.lastIndexedAt;
+  }
+  return Boolean(remoteIndexedAt && remoteIndexedAt > (local.updatedAt || 0));
+}
+
+async function hasNewerCatalogFile(
+  provider: SyncProvider,
+  local: MetadataCatalogFile,
+  scopedPath: string
+): Promise<boolean> {
+  if (typeof provider.getSyncFileMeta !== 'function') return false;
+  const remote = await provider.getSyncFileMeta(scopedPath).catch(() => null);
+  if (remote?.eTag && local.remoteEtag) return remote.eTag !== local.remoteEtag;
+  return Boolean(remote?.mtime && local.updatedAt > 0 && remote.mtime > local.updatedAt);
 }
 
 /**
@@ -521,23 +400,29 @@ export async function listCloudTreeBookFiles(
         }
       })
     );
-    for (const items of listings) {
-      for (const item of items) {
-        const normPath = normalizeRelativePosixPath(item.relativePath);
-        if (item.isFolder) {
-          const k = normPath.toLowerCase();
-          if (!visitedFolders.has(k)) {
-            visitedFolders.add(k);
-            folderQueue.push(normPath);
-          }
-        } else if (isSupportedCloudBookFileName(item.name)) {
-          books.push({ ...item, relativePath: normPath });
-        }
-      }
-    }
+    for (const items of listings) collectCloudBookFiles(items, books, folderQueue, visitedFolders);
   }
 
   return books;
+}
+
+function collectCloudBookFiles(
+  items: CloudFileEntry[],
+  books: CloudFileEntry[],
+  folderQueue: string[],
+  visitedFolders: Set<string>
+) {
+  for (const item of items) {
+    const path = normalizeRelativePosixPath(item.relativePath);
+    if (!item.isFolder) {
+      if (isSupportedCloudBookFileName(item.name)) books.push({ ...item, relativePath: path });
+      continue;
+    }
+    const key = path.toLowerCase();
+    if (visitedFolders.has(key)) continue;
+    visitedFolders.add(key);
+    folderQueue.push(path);
+  }
 }
 
 /**

@@ -2,6 +2,14 @@ import type { BookStateRecord, BookmarkItem } from '@/types/book';
 
 type Marks = Pick<BookStateRecord, 'bookmarks' | 'bookmarkTombstones'>;
 
+function prefersBookmark(mark: BookmarkItem, prev: BookmarkItem): boolean {
+  if (mark.createdAt !== prev.createdAt) return mark.createdAt > prev.createdAt;
+  if (mark.anchor.updatedAt !== prev.anchor.updatedAt) {
+    return mark.anchor.updatedAt > prev.anchor.updatedAt;
+  }
+  return JSON.stringify(mark) > JSON.stringify(prev);
+}
+
 // Bookmark IDs are never reused. Keep deletion evidence even after every known copy is gone.
 export function mergeBookmarks(a: Marks, b: Marks): Marks {
   const deleted = new Map<string, number>();
@@ -13,15 +21,7 @@ export function mergeBookmarks(a: Marks, b: Marks): Marks {
   const live = new Map<string, BookmarkItem>();
   for (const mark of [...(a.bookmarks ?? []), ...(b.bookmarks ?? [])]) {
     const prev = live.get(mark.id);
-    if (
-      !deleted.has(mark.id) &&
-      (!prev ||
-        mark.createdAt > prev.createdAt ||
-        (mark.createdAt === prev.createdAt &&
-          (mark.anchor.updatedAt > prev.anchor.updatedAt ||
-            (mark.anchor.updatedAt === prev.anchor.updatedAt &&
-              JSON.stringify(mark) > JSON.stringify(prev)))))
-    ) {
+    if (!deleted.has(mark.id) && (!prev || prefersBookmark(mark, prev))) {
       live.set(mark.id, mark);
     }
   }

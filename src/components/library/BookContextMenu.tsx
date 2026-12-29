@@ -15,18 +15,7 @@ export interface BookContextMenuProps {
   onClose: () => void;
 }
 
-export function BookContextMenu({
-  title,
-  author,
-  isCached,
-  isPinned,
-  onTogglePin,
-  onDownloadCache,
-  onBookProperties,
-  onRemoveFromCache,
-  onRemoveFromHistory,
-  onClose,
-}: BookContextMenuProps) {
+export function BookContextMenu({ title, author, onClose, ...actions }: BookContextMenuProps) {
   const { t } = useI18n();
 
   useOverlayBackHandler(true, onClose);
@@ -65,73 +54,78 @@ export function BookContextMenu({
           </button>
         </div>
 
-        <div class="book-context-actions">
-          <button
-            type="button"
-            class="nav-btn drawer-action-btn"
-            data-testid="ctx-book-properties"
-            onClick={() => {
-              onClose();
-              onBookProperties();
-            }}
-          >
-            {t('library.bookProperties')}
-          </button>
-
-          {isCached && (
-            <button
-              type="button"
-              class="nav-btn drawer-action-btn"
-              data-testid="ctx-remove-cache"
-              onClick={() => {
-                onClose();
-                onRemoveFromCache();
-              }}
-            >
-              {t('library.removeFromCache')}
-            </button>
-          )}
-
-          <button
-            type="button"
-            class="nav-btn drawer-action-btn"
-            data-testid="ctx-toggle-pin"
-            onClick={() => {
-              onClose();
-              onTogglePin();
-            }}
-          >
-            {isPinned ? t('library.unpin') : t('library.pin')}
-          </button>
-
-          {onDownloadCache && (
-            <button
-              type="button"
-              class="nav-btn drawer-action-btn"
-              onClick={() => {
-                onClose();
-                onDownloadCache();
-              }}
-            >
-              {t('library.cacheOffline')}
-            </button>
-          )}
-
-          {onRemoveFromHistory && (
-            <button
-              type="button"
-              class="nav-btn drawer-action-btn book-context-danger"
-              data-testid="ctx-remove-history"
-              onClick={() => {
-                onClose();
-                onRemoveFromHistory();
-              }}
-            >
-              {t('library.removeFromHistory')}
-            </button>
-          )}
-        </div>
+        <BookContextActions {...actions} onClose={onClose} />
       </div>
+    </div>
+  );
+}
+
+function BookContextActions({
+  isCached,
+  isPinned,
+  onTogglePin,
+  onDownloadCache,
+  onBookProperties,
+  onRemoveFromCache,
+  onRemoveFromHistory,
+  onClose,
+}: Omit<BookContextMenuProps, 'title' | 'author'>) {
+  const { t } = useI18n();
+  const closeThen = (action: () => void) => () => {
+    onClose();
+    action();
+  };
+  return (
+    <div class="book-context-actions">
+      <button
+        type="button"
+        class="nav-btn drawer-action-btn"
+        data-testid="ctx-book-properties"
+        onClick={closeThen(onBookProperties)}
+      >
+        {t('library.bookProperties')}
+      </button>
+
+      {isCached && (
+        <button
+          type="button"
+          class="nav-btn drawer-action-btn"
+          data-testid="ctx-remove-cache"
+          onClick={closeThen(onRemoveFromCache)}
+        >
+          {t('library.removeFromCache')}
+        </button>
+      )}
+
+      <button
+        type="button"
+        class="nav-btn drawer-action-btn"
+        data-testid="ctx-toggle-pin"
+        onClick={closeThen(onTogglePin)}
+      >
+        {isPinned ? t('library.unpin') : t('library.pin')}
+      </button>
+
+      {onDownloadCache && (
+        <button
+          type="button"
+          class="nav-btn drawer-action-btn"
+          onClick={closeThen(onDownloadCache)}
+        >
+          {t('library.cacheOffline')}
+        </button>
+      )}
+
+      {onRemoveFromHistory && (
+        <button
+          type="button"
+          class="nav-btn drawer-action-btn book-context-danger"
+          data-testid="ctx-remove-history"
+          onClick={closeThen(onRemoveFromHistory)}
+        >
+          {t('library.removeFromHistory')}
+        </button>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
-import { readEntryText, type EpubEntryLookup } from '../packages/epubEntries';
-import { decodeArchivePath, resolvePosixPath, stripArchiveRoot } from '../packages/paths';
+import { readEntryText, type EpubEntryLookup } from '../archive/epubEntries';
+import { decodeArchivePath, resolvePosixPath, stripArchiveRoot } from '../archive/paths';
 import { xmlLocalName, type XmlAttributes } from '../xml/attributes';
 import { SimpleXmlWalker } from './xml';
 

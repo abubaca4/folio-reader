@@ -4,8 +4,8 @@ import {
   normalizeArchiveSlashes,
   normalizeRelativeSegments,
   stripArchiveRoot,
-} from '../packages/paths';
-import { readZipEntryBlob, withZipReader } from '../packages/zipReader';
+} from '../archive/paths';
+import { readZipEntryBlob, withZipReader } from '../archive/zipReader';
 import type { ZipCodepage } from '@/types/book';
 import { xmlAttribute, xmlLocalName } from '../xml/attributes';
 import { createXmlDecoder, XML_PROLOG_BYTES } from '../xml/encoding';

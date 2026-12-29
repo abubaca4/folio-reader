@@ -88,20 +88,11 @@ export class OPFSFileStore implements LocalFileStore {
 
     const writable = await handle.createWritable();
     const reader = stream.getReader();
-    let totalBytes = 0;
 
     try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength > 0) {
-          const copy = new Uint8Array(value.byteLength);
-          copy.set(value);
-          await writable.write(copy.buffer);
-          totalBytes += value.byteLength;
-          onProgress?.(totalBytes);
-        }
-      }
+      const totalBytes = await writeStreamChunks(writable, reader, (_delta, total) => {
+        onProgress?.(total);
+      });
       await writable.close();
       return totalBytes;
     } catch (err) {
@@ -142,37 +133,13 @@ export class OPFSFileStore implements LocalFileStore {
     const writable = await handle.createWritable(
       safeOffset > 0 ? { keepExistingData: true } : undefined
     );
-    let written = 0;
     try {
       if (safeOffset > 0) {
         await writable.seek(safeOffset);
       }
-      if (data instanceof Uint8Array) {
-        if (data.byteLength > 0) {
-          const copy = new Uint8Array(data.byteLength);
-          copy.set(data);
-          await writable.write(copy.buffer);
-          written += data.byteLength;
-          options?.onChunkBytes?.(data.byteLength);
-        }
-      } else {
-        const reader = data.getReader();
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value && value.byteLength > 0) {
-              const copy = new Uint8Array(value.byteLength);
-              copy.set(value);
-              await writable.write(copy.buffer);
-              written += value.byteLength;
-              options?.onChunkBytes?.(value.byteLength);
-            }
-          }
-        } finally {
-          reader.releaseLock();
-        }
-      }
+      const written = await writeChunkData(writable, data, (bytes) =>
+        options?.onChunkBytes?.(bytes)
+      );
       await writable.close();
       return written;
     } catch (err) {
@@ -247,21 +214,11 @@ export class OPFSFileStore implements LocalFileStore {
     }
     const dir = await this.getDirectory();
     const keys: string[] = [];
-    const iterable = dir as unknown as AsyncIterable<[string, FileSystemHandle]>;
-    if (typeof iterable[Symbol.asyncIterator] === 'function') {
-      for await (const [name, handle] of iterable) {
-        if (handle.kind === 'file') {
-          keys.push(name);
-        } else if (handle.kind === 'directory' && name === 'downloads') {
-          const subDir = handle as unknown as AsyncIterable<[string, FileSystemHandle]>;
-          if (typeof subDir[Symbol.asyncIterator] === 'function') {
-            for await (const [subName, subHandle] of subDir) {
-              if (subHandle.kind === 'file') {
-                keys.push(`downloads/${subName}`);
-              }
-            }
-          }
-        }
+    for await (const [name, handle] of directoryEntries(dir)) {
+      if (handle.kind === 'file') {
+        keys.push(name);
+      } else if (handle.kind === 'directory' && name === 'downloads') {
+        await appendDownloadKeys(keys, handle);
       }
     }
     return keys;
@@ -270,4 +227,62 @@ export class OPFSFileStore implements LocalFileStore {
 
 function isNotFoundError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'NotFoundError';
+}
+
+async function writeBytes(writable: FileSystemWritableFileStream, data: Uint8Array): Promise<void> {
+  const copy = new Uint8Array(data.byteLength);
+  copy.set(data);
+  await writable.write(copy.buffer);
+}
+
+async function writeStreamChunks(
+  writable: FileSystemWritableFileStream,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  onWrite?: (delta: number, total: number) => void
+): Promise<number> {
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return total;
+    if (value && value.byteLength > 0) {
+      await writeBytes(writable, value);
+      total += value.byteLength;
+      onWrite?.(value.byteLength, total);
+    }
+  }
+}
+
+async function writeChunkData(
+  writable: FileSystemWritableFileStream,
+  data: Uint8Array | ReadableStream<Uint8Array>,
+  onWrite?: (bytes: number) => void
+): Promise<number> {
+  if (data instanceof Uint8Array) {
+    if (data.byteLength > 0) {
+      await writeBytes(writable, data);
+      const bytes = data.byteLength;
+      onWrite?.(bytes);
+      return bytes;
+    }
+    return 0;
+  }
+  const reader = data.getReader();
+  try {
+    return await writeStreamChunks(writable, reader, (delta) => onWrite?.(delta));
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function directoryEntries(
+  handle: FileSystemHandle
+): AsyncIterable<[string, FileSystemHandle]> | [] {
+  const iterable = handle as unknown as AsyncIterable<[string, FileSystemHandle]>;
+  return typeof iterable[Symbol.asyncIterator] === 'function' ? iterable : [];
+}
+
+async function appendDownloadKeys(keys: string[], directory: FileSystemHandle): Promise<void> {
+  for await (const [name, handle] of directoryEntries(directory)) {
+    if (handle.kind === 'file') keys.push(`downloads/${name}`);
+  }
 }
