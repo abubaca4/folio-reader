@@ -258,6 +258,129 @@ describe('Sync progress and scheduling', () => {
     }
   });
 
+  it('polls only for visible online readers and prioritizes queued work', async () => {
+    const provider = createMemorySyncProvider();
+    let activeProvider: typeof provider | null = provider;
+    let online = true;
+    const interval = 60_000;
+    const updated = vi.fn();
+    const compress = vi.fn(nodeCompute.gzipCompress);
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => activeProvider,
+      isOnline: () => online,
+      compute: { ...nodeCompute, gzipCompress: compress },
+      fileStore: createMemoryFileStore(),
+      syncIntervalMs: interval,
+      onSyncUpdated: updated,
+    });
+    const book = makeBook({ syncBookId: 'book', contentHash: 'edition' });
+    await putBookMetadata(book);
+    await putBookState({ pathHash: book.pathHash, updatedAt: 100, percent: 10 });
+    expect((await engine.syncNow({ forcePull: true })).outcome).toBe('synced');
+    updated.mockClear();
+    compress.mockClear();
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const read = vi.spyOn(provider, 'readSyncFile');
+    const auth = vi.spyOn(provider, 'isAuthenticated');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    const stop = engine.startLifecycleListeners();
+    const tick = async () => {
+      const schedules = () => timer.mock.calls.filter(([, delay]) => delay === interval).length;
+      const previous = schedules();
+      await vi.advanceTimersByTimeAsync(interval);
+      await vi.waitFor(() => expect(schedules()).toBeGreaterThan(previous));
+    };
+    try {
+      await tick();
+      const unwatch = engine.watchReaderProgress();
+      visibility.mockReturnValue('hidden');
+      await tick();
+      visibility.mockReturnValue('visible');
+      online = false;
+      await tick();
+      online = true;
+      activeProvider = null;
+      await tick();
+      expect(auth).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+
+      activeProvider = provider;
+      await tick();
+      await tick();
+      expect(read.mock.calls).toEqual([[PROGRESS_INDEX_PATH], [PROGRESS_INDEX_PATH]]);
+      expect(updated).not.toHaveBeenCalled();
+      expect(compress).not.toHaveBeenCalled();
+      expect(put).not.toHaveBeenCalled();
+      expect(await listSyncQueue()).toEqual([]);
+
+      read.mockImplementationOnce(async (path) => {
+        await engine.markSettingsDirty();
+        return provider.files.get(path) ?? null;
+      });
+      await tick();
+      expect(await listSyncQueue()).toMatchObject([{ type: 'settings' }]);
+
+      read.mockClear();
+      await tick();
+      expect(engine.getStatus()).toMatchObject({ lastOutcome: 'synced', pendingCount: 0 });
+      expect(read).toHaveBeenCalledWith(SYNC_SETTINGS_PATH);
+      expect(read).toHaveBeenCalledWith(ASSETS_MANIFEST_PATH);
+      expect(await listSyncQueue()).toEqual([]);
+
+      unwatch();
+      read.mockClear();
+      await tick();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      timer.mockRestore();
+      vi.useRealTimers();
+      visibility.mockRestore();
+      put.mockRestore();
+    }
+  });
+
+  it('runs a full manual sync after an active reader poll', async () => {
+    const provider = createMemorySyncProvider();
+    const interval = 60_000;
+    const engine = new CloudSyncEngine({
+      getSyncProvider: () => provider,
+      compute: nodeCompute,
+      syncIntervalMs: interval,
+    });
+    let releasePoll!: () => void;
+    const heldPoll = new Promise<void>((resolve) => {
+      releasePoll = resolve;
+    });
+    const read = vi.spyOn(provider, 'readSyncFile').mockImplementationOnce(async () => {
+      await heldPoll;
+      return null;
+    });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const unwatch = engine.watchReaderProgress();
+    const stop = engine.startLifecycleListeners();
+    try {
+      await vi.advanceTimersByTimeAsync(interval);
+      await vi.waitFor(() => expect(read.mock.calls).toEqual([[PROGRESS_INDEX_PATH]]));
+      await engine.markSettingsDirty();
+      const manual = engine.syncNow({ forcePull: true, fullPush: true });
+      releasePoll();
+      expect((await manual).outcome).toBe('synced');
+      expect(read).toHaveBeenCalledWith(SYNC_SETTINGS_PATH);
+      expect(read).toHaveBeenCalledWith(ASSETS_MANIFEST_PATH);
+      expect(await listSyncQueue()).toEqual([]);
+    } finally {
+      releasePoll();
+      unwatch();
+      stop();
+      vi.useRealTimers();
+      visibility.mockRestore();
+    }
+  });
+
   it('throttles chapter-triggered flushes via flushIfDirtyThrottled', async () => {
     const provider = createMemorySyncProvider();
     const book = makeBook();

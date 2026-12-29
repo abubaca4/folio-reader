@@ -35,7 +35,7 @@ import {
   removeBookFromHistory,
   type HistoryRemovalTarget,
 } from './engine/historyMaintenance';
-import { mergeHistory } from './engine/historyMerge';
+import { mergeHistory, type HistoryMergeOptions } from './engine/historyMerge';
 import { SyncHistoryRepository } from './engine/historyRepository';
 import { resolveBookSyncIdentity } from './engine/identity';
 import {
@@ -47,6 +47,7 @@ import { RemoteEditionUpdates } from './engine/remoteEditions';
 import { countPendingSyncItems, SyncScheduler } from './engine/scheduler';
 import { syncSettingsWithProvider } from './engine/settings';
 import { runSyncCycle, type SyncCycleOptions } from './engine/syncCycle';
+import type { HistorySnapshot } from './localHistory';
 
 export { PROGRESS_INDEX_PATH, SYNC_SETTINGS_PATH };
 export type {
@@ -300,9 +301,8 @@ export class CloudSyncEngine {
 
   private mergeHistory(
     provider: SyncProvider,
-    baseline: ProgressIndexEntry[],
-    useSession: boolean,
-    openedBook?: { pathHash: string; baseUpdatedAt: number }
+    baseline: HistorySnapshot | null,
+    options: HistoryMergeOptions
   ) {
     return mergeHistory(
       {
@@ -318,8 +318,7 @@ export class CloudSyncEngine {
       },
       provider,
       baseline,
-      useSession,
-      openedBook
+      options
     );
   }
 
@@ -339,6 +338,10 @@ export class CloudSyncEngine {
 
   pullOpenedBookState(meta: BookMetadata, sessionBaseUpdatedAt: number) {
     return this.scheduler.pullOpenedBookState(meta, sessionBaseUpdatedAt);
+  }
+
+  watchReaderProgress(): () => void {
+    return this.scheduler.watchReaderProgress();
   }
 
   syncNow(options?: { forcePull?: boolean; fullPush?: boolean }): Promise<SyncCycleResult> {
@@ -463,8 +466,8 @@ export class CloudSyncEngine {
         ...this.backendActions,
         resolveBackendKey: (provider, id) => this.resolveBackendKey(provider, id),
         getSyncProvider: () => this.getSyncProvider(),
-        mergeHistory: (provider, baseline, useSession, openedBook) =>
-          this.mergeHistory(provider, baseline, useSession, openedBook),
+        mergeHistory: (provider, baseline, options) =>
+          this.mergeHistory(provider, baseline, options),
         sweepCachedEditions: (entries, backendId, previousStates) =>
           this.sweepCachedEditions(entries, backendId, previousStates),
       },

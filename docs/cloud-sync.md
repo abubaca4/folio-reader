@@ -131,11 +131,15 @@ page hide and reader close. Reader integration tests flush Preact's deferred
 unmount cleanup before releasing a held dirty write or resetting the engine.
 Flush after uploads that recalculate progress and after debounced chapter changes
 (30-second throttle). Pull on return to visibility with throttling. Schedule
-the next dirty sync 60 seconds after any completed cycle, including manual
-status-bar sync. An offline tick or one without a selected provider just
-schedules the next tick. A configured online tick counts queue rows before
-loading any entries. Preserve pending edits offline or on network failure
-and retry when connectivity returns.
+the next tick 60 seconds after a completed background or manual sync. A tick
+skips offline or when there is no selected provider. An online tick counts
+queue rows before loading any entries and flushes dirty work first. With an
+empty queue and a mounted reader in a visible tab, it reconciles the history
+index so the reader can adopt progress from another device. A revision matching
+the saved baseline skips the local merge and backup write. This poll skips
+settings, custom assets and cached edition checks. A clean tick in the library
+or a hidden tab makes no cloud requests. Preserve pending edits offline or on
+network failure and retry when connectivity returns.
 
 ## Downloads and replacement
 

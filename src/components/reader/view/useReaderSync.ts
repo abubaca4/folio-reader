@@ -6,7 +6,12 @@ import { type BookChapterMetrics, globalPercentToLocation } from '@/reader/chapt
 import { saveReaderState } from '@/reader/session/saveReaderState';
 import { getAnchorSignature, reconcileReaderEdition } from '@/reader/session/readReaderEdition';
 import { formatCloudError, getConnectionStore } from '@/storage';
-import { getCloudSyncEngine, resolveStateConflict } from '@/sync';
+import {
+  type CloudSyncEngine,
+  getCloudSyncEngine,
+  resolveStateConflict,
+  subscribeSyncEngineConfigured,
+} from '@/sync';
 import { mergeBookmarks, samePosition } from '@/sync/conflictResolution';
 import type { BookMetadata, BookStateRecord } from '@/types/book';
 import type { ReaderBookState, ReaderProgressState } from './readerViewState';
@@ -39,8 +44,21 @@ export function useReaderSyncStatus() {
 
 export type ReaderSyncStatus = ReturnType<typeof useReaderSyncStatus>;
 
+function useReaderCloudConnection({ setHasCloudSync }: ReaderSyncStatus) {
+  useEffect(() => {
+    const connStore = getConnectionStore();
+    const update = () => setHasCloudSync(Boolean(connStore.getActiveSyncProvider()));
+    update();
+    return connStore.subscribe(update);
+  }, [setHasCloudSync]);
+}
+
+function chapterNavigationPending(jump: number | null, chapter: number, settled: number | null) {
+  return jump !== null || (settled !== null && chapter !== settled);
+}
+
 export function useAdoptedReaderState(
-  { book, bookRef }: ReaderBookState,
+  { book, bookRef, chapterIndexRef }: ReaderBookState,
   {
     setBookmarks,
     saveTimerRef,
@@ -51,6 +69,8 @@ export function useAdoptedReaderState(
     localUpdatedAtRef,
     initialAnchorSigRef,
     chapterFlushPendingRef,
+    pendingJumpChapter,
+    settledChapterRef,
   }: ReaderProgressState,
   { navigateToTarget }: ReaderNavigation,
   { setLastSyncAt }: ReaderSyncStatus,
@@ -60,7 +80,12 @@ export function useAdoptedReaderState(
     (remote: BookStateRecord, previous?: BookStateRecord) => {
       if (!book) return;
       const movedDuringSync =
-        unsavedPosition.current && (!previous || localUpdatedAtRef.current > previous.updatedAt);
+        chapterNavigationPending(
+          pendingJumpChapter.current,
+          chapterIndexRef.current,
+          settledChapterRef.current
+        ) ||
+        (unsavedPosition.current && (!previous || localUpdatedAtRef.current > previous.updatedAt));
       const marks = movedDuringSync
         ? mergeBookmarks(
             { bookmarks: bookmarksRef.current, bookmarkTombstones: bookmarkTombstonesRef.current },
@@ -72,7 +97,7 @@ export function useAdoptedReaderState(
       setBookmarks(bookmarksRef.current);
       sessionBaseUpdatedAtRef.current =
         getCloudSyncEngine()?.getSessionBaseUpdatedAt(book.pathHash) ?? remote.updatedAt;
-      // A turn made during upload may still be waiting for the local save debounce.
+      // A local turn may still be rendering or waiting for the save debounce.
       if (movedDuringSync) return;
       localUpdatedAtRef.current = remote.updatedAt;
       initialAnchorSigRef.current = getAnchorSignature(remote.anchor);
@@ -107,6 +132,9 @@ export function useAdoptedReaderState(
       initialAnchorSigRef,
       localUpdatedAtRef,
       setLastSyncAt,
+      pendingJumpChapter,
+      settledChapterRef,
+      chapterIndexRef,
     ]
   );
 
@@ -197,21 +225,9 @@ export function useReaderSyncEvents(
   applyAdoptedRemoteState: ReturnType<typeof useAdoptedReaderState>,
   t: ReaderTranslator
 ) {
-  const { setHasCloudSync } = syncStatus;
+  useReaderCloudConnection(syncStatus);
   const publishStatus = usePublishSyncStatus(syncStatus, t);
   useEffect(() => {
-    const connStore = getConnectionStore();
-    setHasCloudSync(Boolean(connStore.getActiveSyncProvider()));
-    const unsubConn = connStore.subscribe(() => {
-      setHasCloudSync(Boolean(connStore.getActiveSyncProvider()));
-    });
-
-    const engine = getCloudSyncEngine();
-    if (!engine) {
-      return () => unsubConn();
-    }
-    publishStatus(engine.getStatus());
-
     let active = true;
     const adoptEdition = (updatedMeta: BookMetadata, updatedState?: BookStateRecord) => {
       if (!active || !book || bookRef.current !== book || updatedMeta.pathHash !== book.pathHash)
@@ -240,20 +256,33 @@ export function useReaderSyncEvents(
         navigateToTarget(chapterIndexRef.current, { kind: 'start' }, false, updatedMeta);
       }
     };
-    const unsubEngine = engine.subscribeEvents({
-      onStatusChange: publishStatus,
-      onRemoteStateAdopted: (remote, previous) => {
-        if (book && remote.pathHash === book.pathHash) {
-          applyAdoptedRemoteState(remote, previous);
-        }
-      },
-      onRemoteBookUpdated: adoptEdition,
-    });
-    if (book) void reconcileReaderEdition(book, adoptEdition).catch(() => {});
+    let detachEngine: (() => void) | undefined;
+    const attachEngine = (engine: CloudSyncEngine) => {
+      detachEngine?.();
+      publishStatus(engine.getStatus());
+      const unsubscribe = engine.subscribeEvents({
+        onStatusChange: publishStatus,
+        onRemoteStateAdopted: (remote, previous) => {
+          if (book && remote.pathHash === book.pathHash) {
+            applyAdoptedRemoteState(remote, previous);
+          }
+        },
+        onRemoteBookUpdated: adoptEdition,
+      });
+      const unwatch = book && engine.watchReaderProgress();
+      detachEngine = () => {
+        unsubscribe();
+        unwatch?.();
+      };
+      if (book) void reconcileReaderEdition(book, adoptEdition).catch(() => {});
+    };
+    const engine = getCloudSyncEngine();
+    if (engine) attachEngine(engine);
+    const unsubEngineConfigured = subscribeSyncEngineConfigured(attachEngine);
     return () => {
       active = false;
-      unsubConn();
-      unsubEngine();
+      unsubEngineConfigured();
+      detachEngine?.();
     };
   }, [
     book,
@@ -264,7 +293,6 @@ export function useReaderSyncEvents(
     pendingJumpChapter,
     unsavedPosition,
     bookmarksRef,
-    setHasCloudSync,
     bookRef,
     bookmarkTombstonesRef,
     setBookmarks,

@@ -9,6 +9,7 @@ import { UnsupportedFormatError } from '@/parsers/import/unsupportedFormatError'
 import * as cachedBook from '@/parsers/refresh/cachedBook';
 import * as parserClient from '@/parsers/refresh/translateTextState';
 import { parserVersion } from '@/parsers/core/parserVersion';
+import { nodeCompute } from '@/platform/tests/nodePlatform';
 import {
   getBookState,
   getBookMetadata,
@@ -21,7 +22,12 @@ import {
   saveReaderSettings,
 } from '@/storage';
 import { CacheManager } from '@/storage/cacheManager';
-import { configureCloudSyncEngine, resetCloudSyncEngineForTests } from '@/sync';
+import {
+  configureCloudSyncEngine,
+  PROGRESS_INDEX_PATH,
+  resetCloudSyncEngineForTests,
+} from '@/sync';
+import { createMemorySyncProvider } from '@/sync/tests/engine/fixtures';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 import * as chapterLoader from './chapterLoader';
 
@@ -158,6 +164,104 @@ const readerEdition: BookMetadata = {
 };
 const wordError = new UnsupportedFormatError('Microsoft Word 6/95');
 const wordDiagnostic = 'Microsoft Word 6/95 is not yet supported.';
+
+it('adopts a cloud chapter on a periodic tick and stops polling after closing', async () => {
+  const book: BookMetadata = {
+    ...readerEdition,
+    pathHash: 'reader-cloud-poll',
+    syncBookId: 'reader-cloud-book',
+    contentHash: 'reader-cloud-edition',
+    chapterCount: 2,
+    chapterWeights: [100, 100],
+    chapterIds: ['local', 'remote'],
+    totalChars: 200,
+  };
+  await putBookMetadata(book);
+  await putChaptersBatch(
+    book.chapterIds!.map((chapterId, chapterIndex) => ({
+      pathHash: book.pathHash,
+      chapterId,
+      chapterIndex,
+      title: chapterId,
+      html: `<p data-block="0">Read ${chapterId} chapter</p>`,
+      charCount: 100,
+      cumulativeCharOffset: chapterIndex * 100,
+      blockCount: 1,
+    }))
+  );
+  await putBookState({ pathHash: book.pathHash, updatedAt: 1, percent: 0 });
+  const provider = createMemorySyncProvider();
+  const interval = 60_000;
+  const options = {
+    getSyncProvider: () => provider,
+    compute: nodeCompute,
+    syncIntervalMs: interval,
+  };
+  const startingEngine = configureCloudSyncEngine(options);
+  const open = vi.spyOn(startingEngine, 'pullOpenedBookState');
+  const host = document.body.appendChild(document.createElement('div'));
+  let releaseRead!: () => void;
+  const heldRead = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  try {
+    mountReader(book, host);
+    await vi.waitFor(() => {
+      expect(host.querySelector('.reader-prose')?.textContent).toContain('Read local chapter');
+      expect(open).toHaveBeenCalledOnce();
+    });
+    await open.mock.results[0]!.value;
+    const [base] = await startingEngine.readRemoteProgressIndex(provider);
+    const anchor = {
+      chapterId: 'remote',
+      chapterIndex: 1,
+      blockIndex: 0,
+      charOffset: 0,
+      contextBefore: '',
+      contextAfter: 'Read remote chapter',
+      globalPercent: 50,
+      updatedAt: Date.now() + 1,
+    };
+    await startingEngine.writeRemoteProgressIndex(provider, [
+      { ...base!, p: 50, anchor, stateUpdatedAt: anchor.updatedAt },
+    ]);
+    const readFile = provider.readSyncFile.bind(provider);
+    const read = vi.spyOn(provider, 'readSyncFile').mockImplementationOnce(async (path) => {
+      await heldRead;
+      return readFile(path);
+    });
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    startingEngine.startLifecycleListeners();
+    await vi.advanceTimersByTimeAsync(interval);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+
+    // The superseded engine must leave the cloud advance for the mounted reader's new engine.
+    const engine = configureCloudSyncEngine(options);
+    engine.startLifecycleListeners();
+    releaseRead();
+    await vi.waitFor(() => expect(startingEngine.getStatus().isSyncing).toBe(false));
+    expect(await getBookState(book.pathHash)).toMatchObject({ updatedAt: 1, percent: 0 });
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(interval);
+    await vi.waitFor(() =>
+      expect(host.querySelector('.reader-prose')?.textContent).toContain('Read remote chapter')
+    );
+    expect(await getBookState(book.pathHash)).toMatchObject({ anchor });
+    expect(read.mock.calls).toEqual([[PROGRESS_INDEX_PATH]]);
+
+    await act(() => render(null, host));
+    await vi.advanceTimersByTimeAsync(interval);
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    releaseRead();
+    await act(() => render(null, host));
+    host.remove();
+    resetCloudSyncEngineForTests();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});
 
 it.each([
   [new BookParseError(readerEdition.fileName, 'Malformed edition'), 'new edition'],
@@ -309,7 +413,7 @@ it('opens the winning edition if a timed-out update publishes while translation 
 });
 
 it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
-  'flushes after the destination is persisted and flushes once on close (%s)',
+  'keeps a pending chapter turn during sync and flushes the settled destination (%s)',
   async (readingMode) => {
     const book: BookMetadata = {
       pathHash: `chapter-sync-${readingMode}`,
@@ -368,6 +472,7 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
       index === 0 ? chapters[0] : delayedChapter
     );
     const engine = configureCloudSyncEngine({ getSyncProvider: () => null });
+    const subscription = vi.spyOn(engine, 'subscribeEvents');
     const cleanResult = {
       outcome: 'noop-clean' as const,
       lastSyncAt: null,
@@ -400,7 +505,16 @@ it.each(['paginated', 'chapter-scroll', 'continuous-scroll'] as const)(
         expect(host.querySelector('[data-testid="reader-drawer"]')).toBeNull()
       );
       expect(chapterFlush).not.toHaveBeenCalled();
-      expect((await getBookState(book.pathHash))?.anchor?.chapterIndex).toBe(0);
+      const previous = (await getBookState(book.pathHash))!;
+      expect(previous.anchor?.chapterIndex).toBe(0);
+
+      const remote = {
+        ...previous,
+        updatedAt: 2,
+        percent: 5,
+        anchor: { ...previous.anchor!, charOffset: 4, globalPercent: 5, updatedAt: 2 },
+      };
+      await act(() => subscription.mock.lastCall![0].onRemoteStateAdopted!(remote, previous));
 
       releaseChapter(chapters[1]!);
       await vi.waitFor(() => expect(persistedChapters).toEqual([1]));

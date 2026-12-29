@@ -10,13 +10,15 @@ import type { SyncQueueItem } from '@/types/book';
 import type { SyncProvider } from '@/storage/providers';
 import { type AssetSyncResult, syncCustomAssetsWithProvider } from '../assetSync';
 import type { ProgressIndexEntry } from '../bookIdentity';
+import type { HistorySnapshot } from '../localHistory';
 import type { SyncCycleResult, SyncEngineStatus, SyncUpdatedEvent } from './contracts';
-import type { mergeHistory } from './historyMerge';
+import type { HistoryMergeOptions, mergeHistory } from './historyMerge';
 
 export interface SyncCycleOptions {
   forcePull?: boolean;
   fullPush?: boolean;
   openedBook?: { pathHash: string; baseUpdatedAt: number };
+  pollReaderProgress?: () => boolean;
 }
 
 interface SyncCycleActions {
@@ -36,9 +38,8 @@ interface SyncCycleActions {
   ) => Promise<number>;
   mergeHistory: (
     provider: SyncProvider,
-    baseline: ProgressIndexEntry[],
-    useSession: boolean,
-    openedBook?: SyncCycleOptions['openedBook']
+    baseline: HistorySnapshot | null,
+    options: HistoryMergeOptions
   ) => ReturnType<typeof mergeHistory>;
   sweepCachedEditions: (
     entries: ProgressIndexEntry[],
@@ -58,15 +59,17 @@ export async function runSyncCycle(
 ): Promise<SyncCycleResult> {
   const prepared = await prepareCycle(actions, options, targetProvider, targetId);
   if (prepared.early) return prepared.early;
-  const { queue, provider, backendId, baseline, forcePull, shouldFullPush } = prepared;
+  const { queue, provider, backendId, baseline, forcePull, shouldFullPush, pollReaderProgress } =
+    prepared;
+  const { openedBook } = options ?? {};
   try {
-    const history = await actions.mergeHistory(
-      provider,
-      baseline?.entries ?? [],
-      !targetProvider,
-      options?.openedBook
-    );
-    const { sortedIndex, mergedTombstones, syncedBooks, pulledBookIds } = history;
+    const history = await actions.mergeHistory(provider, baseline, {
+      useSession: !targetProvider,
+      openedBook,
+      pollReaderProgress,
+    });
+    if (!history) return await finishHistoryCycle(actions, queue);
+    const { sortedIndex, mergedTombstones } = history;
     // Record the acknowledged common ancestor even if a subsequent settings or asset request fails.
     await putSyncBackendBaseline({
       backendId,
@@ -77,15 +80,15 @@ export async function runSyncCycle(
     });
     // Only a regular pull checks cached editions. Reader open and backend migration handle their own files.
     const sweep =
-      forcePull && !options?.openedBook && !targetProvider
+      forcePull && !openedBook && !targetProvider
         ? await actions.sweepCachedEditions(
             history.remoteEntries,
             backendId,
             history.previousStates
           )
         : { updated: 0, failed: 0 };
-    if (options?.openedBook) {
-      return await finishOpenedBookCycle(actions, queue, syncedBooks, pulledBookIds.size);
+    if (openedBook || pollReaderProgress) {
+      return await finishHistoryCycle(actions, queue, history, Boolean(openedBook || baseline));
     }
     const settings = await syncSettingsAndAssets(actions, provider, queue, shouldFullPush);
     return await finishSyncCycle(actions, { backendId, history, forcePull, sweep, settings });
@@ -118,14 +121,16 @@ async function prepareCycle(
   }
 
   const baseline = await getSyncBackendBaseline(backendId).catch(() => null);
-  const isInitialBackendSync = baseline === null;
-  const forcePull = Boolean(options?.forcePull || options?.fullPush);
-  const shouldFullPush = Boolean(options?.fullPush || (options?.forcePull && isInitialBackendSync));
+  const { forcePull: requestedPull, fullPush, pollReaderProgress: requestedPoll } = options ?? {};
+  const forcePull = Boolean(requestedPull || fullPush);
+  const shouldFullPush = Boolean(fullPush || (requestedPull && baseline === null));
 
   const pendingCount = queue.length;
+  // Work queued after the scheduler's count still gets a regular flush.
+  const pollReaderProgress = pendingCount === 0 ? requestedPoll : undefined;
   const early = await checkCycleAvailability(actions, provider, {
     pendingCount,
-    shouldSync: forcePull || shouldFullPush,
+    shouldSync: forcePull || Boolean(pollReaderProgress),
     lastSyncAt: baseline?.lastSyncAt,
   });
   if (early) return { early };
@@ -137,7 +142,7 @@ async function prepareCycle(
     lastErrorProvider: undefined,
   });
 
-  return { queue, provider, backendId, baseline, forcePull, shouldFullPush };
+  return { queue, provider, backendId, baseline, forcePull, shouldFullPush, pollReaderProgress };
 }
 
 async function checkCycleAvailability(
@@ -173,11 +178,11 @@ async function checkCycleAvailability(
   }
 }
 
-async function finishOpenedBookCycle(
+async function finishHistoryCycle(
   actions: SyncCycleActions,
   queue: SyncQueueItem[],
-  syncedBooks: number,
-  pulledBooks: number
+  history?: FinishedCycle['history'],
+  notifyEvenIfEmpty = false
 ): Promise<SyncCycleResult> {
   const progressItems = queue.filter(
     (q) => q.type === 'book-state' || q.type === 'progress-index' || q.type === 'recent'
@@ -188,11 +193,16 @@ async function finishOpenedBookCycle(
     lastOutcome: 'synced',
     pendingCount: (await listSyncQueue()).length,
   });
-  actions.emitSyncUpdated({
-    reason: 'remote-state',
-    syncedBooks,
-    pulledBooks,
-  });
+  const syncedBooks = history?.syncedBooks ?? 0;
+  const pulledBooks = history?.pulledBookIds.size ?? 0;
+  if (
+    history &&
+    (notifyEvenIfEmpty ||
+      history.sortedIndex.length ||
+      Object.keys(history.mergedTombstones).length)
+  ) {
+    actions.emitSyncUpdated({ reason: 'remote-state', syncedBooks, pulledBooks });
+  }
   return {
     outcome: 'synced',
     lastSyncAt: actions.lastSyncAt(),
@@ -242,7 +252,7 @@ async function syncSettingsAndAssets(
 
 interface FinishedCycle {
   backendId: string;
-  history: Awaited<ReturnType<typeof mergeHistory>>;
+  history: NonNullable<Awaited<ReturnType<typeof mergeHistory>>>;
   forcePull: boolean;
   sweep: { updated: number; failed: number };
   settings: Awaited<ReturnType<typeof syncSettingsAndAssets>>;

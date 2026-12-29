@@ -57,17 +57,31 @@ interface OpenedBook {
   baseUpdatedAt: number;
 }
 
+export interface HistoryMergeOptions {
+  useSession: boolean;
+  openedBook?: OpenedBook;
+  pollReaderProgress?: () => boolean;
+}
+
 export async function mergeHistory(
   engine: HistoryMergeActions,
   provider: SyncProvider,
-  baseline: ProgressIndexEntry[],
-  useSession: boolean,
-  openedBook?: OpenedBook
+  baseline: HistorySnapshot | null,
+  options: HistoryMergeOptions
 ) {
-  const local = await collectLocalHistory(engine, provider, useSession, openedBook);
-  const ancestors = new Map(baseline.map((entry) => [entry.bookId, entry]));
+  const { pollReaderProgress } = options;
+  let revision =
+    pollReaderProgress &&
+    (await readReaderPollRevision(engine, provider, baseline, pollReaderProgress));
+  if (revision === null) return null;
+
+  const local = await collectLocalHistory(engine, provider, options, revision?.remote.entries);
+  const ancestors = new Map(baseline?.entries.map((entry) => [entry.bookId, entry]));
   for (let attempt = 1; ; attempt++) {
-    const { remote, version, versioned } = await readHistoryRevision(provider, engine);
+    const { remote, version, versioned } =
+      revision ?? (await readHistoryRevision(provider, engine));
+    revision = undefined;
+    if (pollReaderProgress?.() === false) return null;
     const plan = reconcileHistory(local, remote, ancestors);
     if (
       plan.indexChanged &&
@@ -93,11 +107,30 @@ export async function mergeHistory(
   }
 }
 
+async function readReaderPollRevision(
+  engine: HistoryMergeActions,
+  provider: SyncProvider,
+  baseline: HistorySnapshot | null,
+  canPoll: () => boolean
+) {
+  if (!canPoll()) return null;
+  const revision = await readHistoryRevision(provider, engine);
+  if (!canPoll() || (baseline && sameHistory(revision.remote, baseline))) return null;
+  return revision;
+}
+
+function sameHistory(a: HistorySnapshot, b: HistorySnapshot): boolean {
+  return (
+    JSON.stringify(a.entries) === JSON.stringify(b.entries) &&
+    areTombstonesEqual(a.tombstones, b.tombstones)
+  );
+}
+
 async function collectLocalHistory(
   engine: HistoryMergeActions,
   provider: SyncProvider,
-  useSession: boolean,
-  openedBook?: OpenedBook
+  { useSession, openedBook }: HistoryMergeOptions,
+  remoteEntries?: ProgressIndexEntry[]
 ) {
   const [entries, tombstones, books, states] = await Promise.all([
     getPersistedProgressIndex(),
@@ -110,9 +143,9 @@ async function collectLocalHistory(
   const paths = new Map<string, { id: string; meta: BookMetadata }>();
   const sessionBases = new Map<string, number>();
   const placeholders = new Set<string>();
-  // Identity lookup may involve file I/O. Do it before acquiring the revision for the upload.
+  // Reuse a reader poll's revision for identity lookup. Regular sync looks up identities before acquiring its revision.
   const lookup = books.some((b) => !b.syncBookId)
-    ? await engine.readRemoteProgressIndex(provider)
+    ? (remoteEntries ?? (await engine.readRemoteProgressIndex(provider)))
     : [];
   for (const book of books) {
     const state = stateByPath.get(book.pathHash);
@@ -208,9 +241,7 @@ function reconcileHistory(
   }
   applyHistoryTombstones(merged, mergedTombstones);
   const sortedIndex = sortProgressIndexEntries([...merged.values()]);
-  const indexChanged =
-    JSON.stringify(sortedIndex) !== JSON.stringify(remote.entries) ||
-    !areTombstonesEqual(remote.tombstones, mergedTombstones);
+  const indexChanged = !sameHistory(remote, { entries: sortedIndex, tombstones: mergedTombstones });
   return { merged, mergedTombstones, sortedIndex, pushed, indexChanged };
 }
 

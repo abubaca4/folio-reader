@@ -26,7 +26,8 @@ export async function countPendingSyncItems() {
 
 export class SyncScheduler {
   private activeSyncPromise: Promise<SyncCycleResult> | null = null;
-  private openedBookPull: Promise<SyncCycleResult> | null = null;
+  private historySync: Promise<SyncCycleResult> | null = null;
+  private readonly readerSessions = new Set<symbol>();
   lastBackgroundPullAt = 0;
   private timerId: ReturnType<typeof setTimeout> | null = null;
   private periodicSyncActive = false;
@@ -66,23 +67,32 @@ export class SyncScheduler {
     // Opening a book reconciles progress, not settings, fonts or textures. Serialize it
     // with regular cycles so an older pull cannot apply after a successful upload.
     while (this.activeSyncPromise) await this.activeSyncPromise;
-    const run = this.options.runSyncCycle({
+    const result = await this.runHistorySync({
       forcePull: true,
       openedBook: {
         pathHash: meta.pathHash,
         baseUpdatedAt: sessionBaseUpdatedAt,
       },
     });
-    this.activeSyncPromise = this.openedBookPull = run;
-    let result: SyncCycleResult;
-    try {
-      result = await run;
-    } finally {
-      this.activeSyncPromise = this.openedBookPull = null;
-    }
     if (result.outcome !== 'synced') return { outcome: 'skipped' };
     const state = await getBookState(meta.pathHash);
     return state ? { outcome: 'remote-adopted', state } : { outcome: 'up-to-date' };
+  }
+
+  watchReaderProgress(): () => void {
+    const session = Symbol();
+    this.readerSessions.add(session);
+    return () => this.readerSessions.delete(session);
+  }
+
+  private async runHistorySync(options: SyncCycleOptions): Promise<SyncCycleResult> {
+    const run = this.options.runSyncCycle(options);
+    this.activeSyncPromise = this.historySync = run;
+    try {
+      return await run;
+    } finally {
+      this.activeSyncPromise = this.historySync = null;
+    }
   }
 
   /**
@@ -90,7 +100,8 @@ export class SyncScheduler {
    * Silently no-ops while offline or unauthenticated without losing dirty queue items.
    */
   async syncNow(options?: { forcePull?: boolean; fullPush?: boolean }): Promise<SyncCycleResult> {
-    while (this.openedBookPull) await this.openedBookPull;
+    // A history-only reconciliation cannot satisfy a queued full sync.
+    while (this.historySync) await this.historySync;
     if (this.activeSyncPromise) {
       return this.activeSyncPromise;
     }
@@ -104,6 +115,20 @@ export class SyncScheduler {
       // fixed schedule fire right after it.
       this.lastThrottledFlushAt = this.options.now();
       this.schedulePeriodicSync();
+    }
+  }
+
+  private async runPeriodicSync(): Promise<void> {
+    if (!this.options.isOnline() || !this.options.getSyncProvider()) return;
+    const lifecycle = this.cleanupListeners;
+    const result = await this.options.flushIfDirty();
+    if (result.outcome !== 'noop-clean' || this.activeSyncPromise) return;
+    const canPoll = () =>
+      this.cleanupListeners === lifecycle &&
+      this.readerSessions.size > 0 &&
+      globalThis.document?.visibilityState === 'visible';
+    if (canPoll()) {
+      await this.runHistorySync({ pollReaderProgress: canPoll });
     }
   }
 
@@ -157,12 +182,7 @@ export class SyncScheduler {
     }
     this.timerId = setTimeout(() => {
       this.timerId = null;
-      const flush =
-        this.options.isOnline() && this.options.getSyncProvider()
-          ? this.options.flushIfDirty()
-          : undefined;
-      if (flush) void flush.finally(() => this.schedulePeriodicSync());
-      else this.schedulePeriodicSync();
+      void this.runPeriodicSync().finally(() => this.schedulePeriodicSync());
     }, this.options.intervalMs());
   }
 
@@ -174,7 +194,7 @@ export class SyncScheduler {
     if (!this.options.getSyncProvider() || !this.options.isOnline()) {
       return null;
     }
-    if (this.openedBookPull) return this.options.syncNow({ forcePull: true });
+    if (this.historySync) return this.options.syncNow({ forcePull: true });
     if (this.activeSyncPromise) return this.activeSyncPromise;
     const elapsed = this.options.now() - this.lastBackgroundPullAt;
     if (this.lastBackgroundPullAt > 0 && elapsed >= 0 && elapsed < minIntervalMs) {
@@ -185,7 +205,7 @@ export class SyncScheduler {
   }
 
   /**
-   * Start periodic background sync (`60s` when dirty) and browser lifecycle flush hooks
+   * Start periodic sync for dirty work and visible readers, and browser lifecycle hooks
    * (`visibilitychange`, `pagehide`, `online`, and synced settings changes).
    */
   startLifecycleListeners(): () => void {
