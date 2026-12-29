@@ -3,3 +3,4 @@ scripts/** text=auto eol=lf
 .githooks/** text eol=lf
 quality-baseline.json text eol=lf
 *.config.ts text eol=lf
+vendor/metafile-rs/metafile_wasm* -text

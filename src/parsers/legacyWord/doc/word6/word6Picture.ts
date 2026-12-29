@@ -1,3 +1,4 @@
+import { MAX_METAFILE_BYTES } from '../../../metafile/metafileLimits';
 import type { WordImage } from '../../wordBlocks';
 import { wordView } from '../binary';
 
@@ -36,9 +37,19 @@ export function word6Picture(doc: Uint8Array, offset: number): WordImage | undef
     return undefined;
   }
   const stretchDib = findStretchDib(view, start, end);
-  if (stretchDib === undefined) return undefined;
-  const dib = readBitmap(view, stretchDib, end - WMF_RECORD_HEADER_BYTES);
-  if (!dib) return undefined;
+  const dib =
+    stretchDib === undefined
+      ? undefined
+      : readBitmap(view, stretchDib, end - WMF_RECORD_HEADER_BYTES);
+  const assetId = `doc-picture-${offset}`;
+  if (!dib) {
+    if (end - start > MAX_METAFILE_BYTES || !hasWmfHeader(view, start, end)) return undefined;
+    return {
+      kind: 'image',
+      assetId,
+      blob: new Blob([new Uint8Array(doc.subarray(start, end))], { type: 'image/wmf' }),
+    };
+  }
   const header = new Uint8Array(BMP_HEADER_BYTES);
   const bmp = wordView(header);
   bmp.setUint16(0, 0x4d42, true); // BM
@@ -46,9 +57,23 @@ export function word6Picture(doc: Uint8Array, offset: number): WordImage | undef
   bmp.setUint32(10, BMP_HEADER_BYTES + dib.pixelOffset - dib.start, true);
   return {
     kind: 'image',
-    assetId: `doc-picture-${offset}`,
+    assetId,
     blob: new Blob([header, doc.slice(dib.start, dib.end)], { type: 'image/bmp' }),
   };
+}
+
+function hasWmfHeader(view: DataView, start: number, end: number): boolean {
+  // The standard WMF header follows the 22-byte placeable header when present.
+  if (view.getUint32(start, true) === 0x9ac6cdd7) start += 22;
+  if (start + WMF_HEADER_BYTES + WMF_RECORD_HEADER_BYTES > end) return false;
+  const type = view.getUint16(start, true);
+  const version = view.getUint16(start + 4, true);
+  return (
+    (type === 1 || type === 2) &&
+    view.getUint16(start + 2, true) === WMF_HEADER_BYTES / 2 &&
+    (version === 0x0100 || version === 0x0300) &&
+    view.getUint32(start + 6, true) * 2 === end - start
+  );
 }
 
 function findStretchDib(view: DataView, start: number, end: number): number | undefined {

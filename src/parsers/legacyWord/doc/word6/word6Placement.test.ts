@@ -3,11 +3,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { getPlatform } from '@/platform';
 import { getAsset, getBookChapters, putBookMetadata } from '@/storage/db';
 import type { ParseContext } from '../../../registry';
+import { renderMetafile } from '../../../metafile/renderMetafile';
 import { ensureLatestParserVersion } from '../../../refresh/cachedBook';
 import { syntheticWord6 } from '../docFixture';
 import { DocParser } from '../docParser';
 import * as bitmap from './word6Picture';
 import { syntheticWord6Picture } from './word6PictureFixture';
+
+vi.mock('../../../metafile/renderMetafile', { spy: true });
 
 const TEXT_START = 768;
 const BIN_TABLE = 3584;
@@ -38,8 +41,8 @@ function writePicturePage(
   bytes[start + PAGE_BYTES - 1] = runs.length;
 }
 
-async function illustratedDoc(edit?: (doc: DataView) => void): Promise<Blob> {
-  const source = await syntheticWord6({ main, flags: 0x0008 });
+async function illustratedDoc(edit?: (doc: DataView) => void, version = 0x65): Promise<Blob> {
+  const source = await syntheticWord6({ main, flags: 0x0008, version });
   const bytes = new Uint8Array(await source.arrayBuffer());
   const word = bytes.subarray(5 * PAGE_BYTES);
   const view = new DataView(word.buffer, word.byteOffset, word.byteLength);
@@ -172,9 +175,42 @@ it('restores pictures when a version 5 DOC is reopened from retained source byte
   expect((await getBookChapters(cached.pathHash))[0]?.html).not.toContain('data-asset');
 
   const updated = await ensureLatestParserVersion(cached);
-  expect(updated).toMatchObject({ parserVersion: 6, pathHash: cached.pathHash, opfsKey });
+  expect(updated).toMatchObject({ parserVersion: 7, pathHash: cached.pathHash, opfsKey });
   expect((await getBookChapters(updated.pathHash))[0]?.html).toContain(image(1, FIRST_PICTURE));
   expect(await getAsset(updated.pathHash, `doc-picture-${FIRST_PICTURE}`)).toMatchObject({
+    mimeType: 'image/bmp',
+  });
+});
+
+it('reparses retained Word 95 WMF pictures while keeping the BMP shortcut', async () => {
+  const source = await illustratedDoc((doc) => doc.setUint16(FIRST_PICTURE + 58, 2, true), 0x68);
+  const opfsKey = 'word95-retained-metafile';
+  await getPlatform().fileStore.writeBytes(opfsKey, new Uint8Array(await source.arrayBuffer()));
+  const render = vi.mocked(renderMetafile).mockResolvedValue(undefined);
+  const old = await new DocParser().ingest({
+    ...context(source, 'Word95-vector-upgrade.doc'),
+    opfsKey,
+  });
+  const cached = { ...old, parserVersion: 6 };
+  await putBookMetadata(cached);
+  expect((await getBookChapters(cached.pathHash))[0]?.html).not.toContain(
+    `doc-picture-${FIRST_PICTURE}`
+  );
+  render.mockClear().mockImplementation(async (_job, metafile) => {
+    expect(metafile).toBeInstanceOf(Blob);
+    expect(metafile.type).toBe('image/wmf');
+    expect(new DataView(await (metafile as Blob).arrayBuffer()).getUint16(0, true)).toBe(2);
+    return new Blob(['<svg/>'], { type: 'image/svg+xml' });
+  });
+
+  const updated = await ensureLatestParserVersion(cached);
+  expect(updated).toMatchObject({ parserVersion: 7, pathHash: cached.pathHash, opfsKey });
+  expect((await getBookChapters(updated.pathHash))[0]?.html).toContain(image(1, FIRST_PICTURE));
+  expect(render).toHaveBeenCalledOnce();
+  expect(await getAsset(updated.pathHash, `doc-picture-${FIRST_PICTURE}`)).toMatchObject({
+    mimeType: 'image/svg+xml',
+  });
+  expect(await getAsset(updated.pathHash, `doc-picture-${LAST_PICTURE}`)).toMatchObject({
     mimeType: 'image/bmp',
   });
 });

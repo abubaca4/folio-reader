@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
-const sourcePaths = ['src', 'index.html', 'public'];
+const sourcePaths = ['src', 'index.html', 'public', 'vendor/metafile-rs'];
 const appEdits = [
   ...sourcePaths,
   ':(exclude,glob)src/**/*.test.*',
@@ -34,7 +34,10 @@ export function selectSources(cwd, requestedBase) {
 
 function copyCommit(cwd, scratch, target, commit) {
   const archive = path.join(scratch, path.basename(target) + '.tar');
-  git(cwd, ['archive', '--format=tar', `--output=${archive}`, commit, '--', ...sourcePaths]);
+  const paths = git(cwd, ['ls-tree', '--name-only', '-z', commit, '--', ...sourcePaths])
+    .split('\0')
+    .filter(Boolean);
+  git(cwd, ['archive', '--format=tar', `--output=${archive}`, commit, '--', ...paths]);
   execFileSync('tar', ['-xf', archive, '-C', target], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 

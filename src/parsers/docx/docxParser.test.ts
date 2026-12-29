@@ -13,9 +13,11 @@ import {
   putChaptersBatch,
 } from '@/storage/db';
 import { ingestFromOpfs } from '../import/ingest';
+import { renderMetafile } from '../metafile/renderMetafile';
 import { DocxParser, readDocxMetadata } from './docxParser';
 
 vi.mock('@/storage/db', { spy: true });
+vi.mock('../metafile/renderMetafile', { spy: true });
 
 const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -59,6 +61,66 @@ function importDocx(blob: Blob, fileName: string) {
 }
 
 describe('DOCX ingestion', () => {
+  it('stages referenced metafiles once and removes failed picture markup on upgrade', async () => {
+    const render = vi.mocked(renderMetafile).mockResolvedValue(undefined);
+    const drawing = (id: string) => `<w:r><w:drawing><a:blip r:embed="${id}"/></w:drawing></w:r>`;
+    const relationships = [
+      ['wmf', 'media/valid.WMF'],
+      ['emf', 'media/failed.emf'],
+      ['unused', 'media/unused.emf'],
+    ]
+      .map(([id, path]) => `<Relationship Id="${id}" Type="${REL_NS}/image" Target="${path}"/>`)
+      .join('');
+    try {
+      const source = await docx(
+        paragraph(run('Before') + drawing('wmf') + drawing('emf') + drawing('wmf') + run('After')),
+        {
+          'word/_rels/document.xml.rels': `<Relationships xmlns="${PACKAGE_REL_NS}">${relationships}</Relationships>`,
+          'word/media/valid.WMF': Uint8Array.of(1, 2, 3),
+          'word/media/failed.emf': Uint8Array.of(4, 5, 6),
+          'word/media/unused.emf': Uint8Array.of(7, 8, 9),
+        }
+      );
+      const store = new IndexedDBFallbackFileStore();
+      const fileName = 'metafile-upgrade.docx';
+      const request = { fileName, opfsKey: fileName, relativePath: fileName };
+      await store.writeFromStream(request.opfsKey, source.stream());
+      const previous = await ingestFromOpfs(request, store);
+      if (previous.kind !== 'book') throw new Error('Expected book');
+      const cached = { ...previous.metadata, parserVersion: 7 };
+      await putBookMetadata(cached);
+      expect((await getBookChapters(cached.pathHash))[0]?.html).not.toContain('data-asset');
+
+      render.mockClear().mockImplementation(async (_job, source) => {
+        expect(source).not.toBeInstanceOf(Blob);
+        const image = source instanceof Blob ? source : await source.read();
+        if (image?.type === 'image/wmf') {
+          expect(new Uint8Array(await image.arrayBuffer())).toEqual(Uint8Array.of(1, 2, 3));
+          return new Blob(['<svg/>'], { type: 'image/svg+xml' });
+        }
+      });
+      const upgraded = await ingestFromOpfs({ ...request, expectedEdition: cached }, store);
+      expect(upgraded).toMatchObject({ kind: 'book', metadata: { parserVersion: 8 } });
+      const [chapter] = await getBookChapters(cached.pathHash);
+      const rendered = readHtml(chapter!.html);
+      expect(rendered.textContent).toBe('BeforeAfter');
+      expect([...rendered.querySelectorAll('img')].map((image) => image.dataset.asset)).toEqual([
+        'word/media/valid.WMF',
+        'word/media/valid.WMF',
+      ]);
+      expect(render.mock.calls.map(([, source]) => source.type)).toEqual([
+        'image/wmf',
+        'image/emf',
+      ]);
+      expect(await getAsset(cached.pathHash, 'word/media/valid.WMF')).toMatchObject({
+        mimeType: 'image/svg+xml',
+      });
+      expect(await getAsset(cached.pathHash, 'word/media/failed.emf')).toBeUndefined();
+    } finally {
+      render.mockRestore();
+    }
+  });
+
   it('saves the first complete, bounded section geometry in twips', async () => {
     const section = (size: string, margins: string) =>
       `<w:sectPr><w:pgSz ${size}/><w:pgMar ${margins}/></w:sectPr>`;

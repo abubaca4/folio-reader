@@ -64,8 +64,17 @@ describe('word6Picture', () => {
   it.each([
     ['unsupported PICF header', 4, 60],
     ['unsupported mapping mode', 6, 0x66],
-    ['unsupported metafile type', WMF, 2],
-    ['unsupported metafile version', WMF + 4, 0x0100],
+    ['unknown metafile type', WMF, 3],
+    ['unknown metafile version', WMF + 4, 0x0200],
+  ])('skips %s', (_case, offset, value) => {
+    const doc = syntheticWord6Picture();
+    wordView(doc).setUint16(offset, value, true);
+    expect(word6Picture(doc, 0)).toBeUndefined();
+  });
+
+  it.each([
+    ['metafile type outside the BMP shortcut', WMF, 2],
+    ['metafile version outside the BMP shortcut', WMF + 4, 0x0100],
     ['unhandled WMF command', SETUP + 4, 0x0214],
     ['a vector instead of StretchDIB', STRETCH + 4, 0x041b],
     ['palette indices instead of colors', STRETCH + 10, 1],
@@ -75,16 +84,23 @@ describe('word6Picture', () => {
     ['incorrect plane count', DIB + 12, 2],
     ['unsupported color depth', DIB + 14, 4],
     ['missing EOF code', EOF + 4, 1],
-  ])('skips %s', (_case, offset, value) => {
+  ])('hands off the WMF to the renderer for %s', (_case, offset, value) => {
     const doc = syntheticWord6Picture();
     wordView(doc).setUint16(offset, value, true);
-    expect(word6Picture(doc, 0)).toBeUndefined();
+    expect(word6Picture(doc, 0)?.blob.type).toBe('image/wmf');
   });
 
   it.each([
     ['PICF too long', 0, 0xffffffff],
     ['PICF too short', 0, 8],
     ['wrong WMF extent', WMF + 6, 10],
+  ])('rejects %s', (_case, offset, value) => {
+    const doc = syntheticWord6Picture();
+    wordView(doc).setUint32(offset, value, true);
+    expect(word6Picture(doc, 0)).toBeUndefined();
+  });
+
+  it.each([
     ['zero-size setup record', SETUP, 0],
     ['overlong setup record', SETUP, 0x7fffffff],
     ['short StretchDIB record', STRETCH, 3],
@@ -97,16 +113,16 @@ describe('word6Picture', () => {
     ['insufficient palette data', DIB + 32, 3],
     ['palette beyond 256 colors', DIB + 32, 257],
     ['missing EOF size', EOF, 0],
-  ])('rejects %s', (_case, offset, value) => {
+  ])('hands off the WMF to the renderer for %s', (_case, offset, value) => {
     const doc = syntheticWord6Picture();
     wordView(doc).setUint32(offset, value, true);
-    expect(word6Picture(doc, 0)).toBeUndefined();
+    expect(word6Picture(doc, 0)?.blob.type).toBe('image/wmf');
   });
 
-  it('rejects a pixel beyond the palette', () => {
+  it('skips the BMP shortcut for a pixel beyond the palette', () => {
     const doc = syntheticWord6Picture();
     doc[PIXELS] = 2;
-    expect(word6Picture(doc, 0)).toBeUndefined();
+    expect(word6Picture(doc, 0)?.blob.type).toBe('image/wmf');
   });
 
   it('bounds the number of setup records it walks', () => {
@@ -119,6 +135,6 @@ describe('word6Picture', () => {
     const view = wordView(doc);
     view.setUint32(0, doc.length, true);
     view.setUint32(WMF + 6, (doc.length - WMF) / 2, true);
-    expect(word6Picture(doc, 0)).toBeUndefined();
+    expect(word6Picture(doc, 0)?.blob.type).toBe('image/wmf');
   });
 });

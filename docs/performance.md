@@ -15,7 +15,8 @@ phases can report zero CPU time when the clock resolution is too coarse.
 ## Local paired comparison
 
 Run `npm run --silent perf:compare` after regular checks on an idle machine.
-With uncommitted application files under `src/`, `public/` or `index.html`,
+With uncommitted application files under `src/`, `public/`, `vendor/metafile-rs/`
+or in `index.html`,
 the baseline is HEAD and the candidate is the working tree. Test and
 benchmark harness edits do not affect that selection. Otherwise the command
 compares HEAD's first parent with HEAD. Use `-- --base <rev>` to choose a

@@ -1,10 +1,10 @@
 import type { ChapterRecord } from '@/types/book';
-import { escapeHtml } from '@/utils/xmlSanitize';
+import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
 import { AbstractBookParser, type ParseJob } from '../core/abstractBookParser';
 import { DocxDocument } from './document';
 import type { DocumentResources } from './documentParagraphs';
 import { type DocxPackage, readDocxCoreMetadata, withDocxPackage } from './docxPackage';
-import { readDocumentResources, storeDocumentImages } from './docxResources';
+import { readDocumentResources, storeDocumentImage } from './docxResources';
 import { readDocxXml } from './docxXml';
 
 const MAX_DOCUMENT_XML_BYTES = 256 * 1024 * 1024;
@@ -20,10 +20,16 @@ async function readDocument(job: ParseJob, parts: DocxPackage, resources: Docume
   const { documentEntry } = parts;
   const chapters: Omit<ChapterRecord, 'pathHash'>[] = [];
   const document = new DocxDocument(resources, (chapter) => chapters.push(chapter));
+  const imageChapters = new Set<number>();
+  const hasMetafiles = [...resources.imagePaths.values()].some((path) =>
+    /\.(?:wmf|emf)$/i.test(path)
+  );
 
   async function writeChapters() {
     for (const chapter of chapters.splice(0)) {
       job.throwIfAborted();
+      if (hasMetafiles && chapter.html.includes('<img data-asset='))
+        imageChapters.add(chapter.chapterIndex);
       const write = job.writer.chapter(chapter);
       if (write) await write;
     }
@@ -49,16 +55,29 @@ async function readDocument(job: ParseJob, parts: DocxPackage, resources: Docume
   const toc = document.finish();
   await writeChapters();
 
-  for (const index of document.chapters.deferredChapters) {
+  const failedAssets = new Set<string>();
+  for (const assetId of document.referencedAssets) {
+    if (!(await storeDocumentImage(job, parts.entries, assetId)))
+      failedAssets.add(escapeAttr(assetId));
+  }
+  const deferred = new Set(document.chapters.deferredChapters);
+  const pending = failedAssets.size ? new Set([...deferred, ...imageChapters]) : deferred;
+  for (const index of pending) {
     const chapter = await job.writer.readChapter(index);
     job.throwIfAborted();
     if (!chapter) continue;
-    chapters.push({ ...chapter, html: document.resolveChapterMarkup(chapter.html) });
+    let html = deferred.has(index) ? document.resolveChapterMarkup(chapter.html) : chapter.html;
+    if (failedAssets.size && imageChapters.has(index)) {
+      html = html.replace(
+        /<img data-asset="([^"]*)" alt="[^"]*" class="folio-book-image" \/>/g,
+        (markup, assetId: string) => (failedAssets.has(assetId) ? '' : markup)
+      );
+    }
+    if (html !== chapter.html) chapters.push({ ...chapter, html });
     if (chapters.length === LINK_BATCH_SIZE) await writeChapters();
   }
   await writeChapters();
 
-  await storeDocumentImages(job, parts.entries, document.referencedAssets);
   const { chapterIds, chapterWeights, totalChars, docxSheetStarts } = document.chapters;
   return {
     toc,

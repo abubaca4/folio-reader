@@ -1,6 +1,8 @@
 import type { FileEntry } from '@zip.js/zip.js';
 import type { ParseJob } from '../core/abstractBookParser';
 import { streamZipEntry } from '../archive/zipReader';
+import { MAX_METAFILE_BYTES } from '../metafile/metafileLimits';
+import { renderMetafile } from '../metafile/renderMetafile';
 import { readDocxNumbering } from './docxNumbering';
 import {
   type DocxPackage,
@@ -18,10 +20,16 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   gif: 'image/gif',
   bmp: 'image/bmp',
   webp: 'image/webp',
+  wmf: 'image/wmf',
+  emf: 'image/emf',
 };
 
 function imageMimeType(path: string): string | undefined {
   return IMAGE_MIME_TYPES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()];
+}
+
+function isMetafile(mimeType: string): boolean {
+  return mimeType === 'image/wmf' || mimeType === 'image/emf';
 }
 
 function approvedExternalUrl(target: string): string | undefined {
@@ -37,7 +45,7 @@ function approvedExternalUrl(target: string): string | undefined {
 async function readImage(entry: FileEntry, mimeType: string, signal?: AbortSignal): Promise<Blob> {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   await streamZipEntry(entry, {
-    maxBytes: MAX_IMAGE_BYTES,
+    maxBytes: isMetafile(mimeType) ? MAX_METAFILE_BYTES : MAX_IMAGE_BYTES,
     tooLarge: `DOCX image part is too large: ${entry.filename}`,
     signal,
     write(bytes) {
@@ -47,17 +55,25 @@ async function readImage(entry: FileEntry, mimeType: string, signal?: AbortSigna
   return new Blob(parts, { type: mimeType });
 }
 
-export async function storeDocumentImages(
+export async function storeDocumentImage(
   job: ParseJob,
   entries: DocxPackage['entries'],
-  referencedAssets: ReadonlySet<string>
-) {
-  for (const assetId of referencedAssets) {
-    const mimeType = imageMimeType(assetId)!;
-    const blob = await readImage(entries.get(assetId)!, mimeType, job.signal);
-    job.throwIfAborted();
-    await job.writer.asset({ assetId, mimeType, blob });
-  }
+  assetId: string
+): Promise<boolean> {
+  const mimeType = imageMimeType(assetId)!;
+  const entry = entries.get(assetId)!;
+  const read = () => readImage(entry, mimeType, job.signal);
+  const blob = isMetafile(mimeType)
+    ? await renderMetafile(job, {
+        type: mimeType,
+        size: entry.uncompressedSize,
+        read,
+      })
+    : await read();
+  job.throwIfAborted();
+  if (!blob) return false;
+  await job.writer.asset({ assetId, mimeType: blob.type, blob });
+  return true;
 }
 
 export async function readDocumentResources(
@@ -88,7 +104,13 @@ export async function readDocumentResources(
     } else if (!relationship.external && relationship.type === 'image') {
       const path = resolveDocxPart(documentPath, relationship.target);
       const entry = path && entries.get(path);
-      if (path && entry && entry.uncompressedSize <= MAX_IMAGE_BYTES && imageMimeType(path))
+      const mimeType = path && imageMimeType(path);
+      if (
+        path &&
+        entry &&
+        mimeType &&
+        entry.uncompressedSize <= (isMetafile(mimeType) ? MAX_METAFILE_BYTES : MAX_IMAGE_BYTES)
+      )
         imagePaths.set(id, path);
     }
   }

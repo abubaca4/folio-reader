@@ -206,15 +206,23 @@ const chunkGroups = [
   { name: 'cloud-webdav', test: /\/src\/storage\/webdav\// },
 ];
 
-function djvuNoticesPlugin(): Plugin {
+function engineNoticesPlugin(): Plugin {
   return {
-    name: 'djvu-notices',
+    name: 'folio-engine-notices',
     apply: 'build',
     generateBundle() {
       const source = ['LICENSE', 'THIRD_PARTY_NOTICES']
         .map((name) => readFileSync(path.resolve(__dirname, 'node_modules/djvu-rs', name), 'utf8'))
         .join('\n');
       this.emitFile({ type: 'asset', fileName: 'licenses/djvu-rs.txt', source });
+      const metafileNotices = ['README.md', 'LICENSE-APACHE']
+        .map((name) => readFileSync(path.resolve(__dirname, 'vendor/metafile-rs', name), 'utf8'))
+        .join('\n');
+      this.emitFile({
+        type: 'asset',
+        fileName: 'licenses/metafile-rs.txt',
+        source: metafileNotices,
+      });
     },
   };
 }
@@ -226,7 +234,7 @@ export default defineConfig(({ mode }) => {
   const plugins: PluginOption[] = [
     preact(),
     pdfjsAssetsPlugin(),
-    djvuNoticesPlugin(),
+    engineNoticesPlugin(),
     ...(devTestBooksEnabled ? [devTestBooksPlugin()] : []),
     VitePWA({
       strategies: 'injectManifest',

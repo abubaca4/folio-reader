@@ -1,0 +1,25 @@
+{
+  "engine": "metafile-rs",
+  "engineVersion": "1.0.1",
+  "sourceCommit": "668ec6204b706d7913b17962b8899a8e986c8482",
+  "sourceTag": "v1.0.1",
+  "wasmBindgenVersion": "0.2.128",
+  "generationTarget": "web",
+  "rustTarget": "wasm32-unknown-unknown",
+  "rustToolchain": "1.88.0-x86_64-pc-windows-gnu",
+  "artifacts": {
+    "metafile_wasm.js": {
+      "sha256": "059a94d87d0ce3e3520ae0fd6255d0a36c5007367447e3ed471715a6bc29f159",
+      "bytes": 17271
+    },
+    "metafile_wasm_bg.wasm": {
+      "sha256": "e9a128a0a9d350554da646d9d39b245e03dcd12f6fc6aed2132dbbd09629b09f",
+      "bytes": 1023097
+    },
+    "metafile_wasm.d.ts": {
+      "sha256": "1816824729365f0aa11446f5088f8ba248b94e10f0142d4be35d4cddafc34a6f",
+      "bytes": 2088
+    }
+  },
+  "deterministicMetadata": "Wall-clock generation timestamps are intentionally omitted."
+}

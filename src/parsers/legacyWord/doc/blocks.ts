@@ -85,7 +85,7 @@ export function* docBlocks(
   job: ParseJob
 ): Generator<WordBlock> {
   const reader = new DocBlockReader(paragraphs, (_position, picture) =>
-    picture === undefined ? undefined : inlinePicture(data, picture)
+    picture === undefined ? undefined : inlinePicture(data, picture, job.signal)
   );
   for (const [index, piece] of pieces.entries()) {
     for (const run of readRuns(doc, piece, characters)) yield* reader.consumeRun(run);

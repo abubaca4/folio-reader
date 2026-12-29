@@ -1,6 +1,7 @@
 import type { TocItem } from '@/types/book';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import type { BoundedBookWriter } from '../core/boundedBookWriter';
+import type { ParseJob } from '../core/abstractBookParser';
+import { renderMetafile } from '../metafile/renderMetafile';
 import {
   boundedBlocks,
   WORD_CHAPTER_CHARS,
@@ -30,6 +31,7 @@ export class WordBookBuilder {
   private readonly toc: TocItem[] = [];
   private readonly ancestors: { level: number; item: TocItem }[] = [];
   private readonly images = new Set<string>();
+  private readonly failedImages = new Set<string>();
   private html: string[] = [];
   private title = '';
   private charCount = 0;
@@ -39,30 +41,29 @@ export class WordBookBuilder {
   private embeddedTitleMatched = false;
 
   constructor(
-    private readonly writer: BoundedBookWriter,
+    private readonly job: ParseJob,
     private readonly format: 'doc' | 'rtf',
     private readonly details: WordDetails
   ) {}
 
   async build(blocks: Iterable<WordBlock>, fileName: string) {
     for (const block of boundedBlocks(blocks)) {
-      const text = block.kind === 'paragraph' ? block.runs.map((run) => run.text).join('') : '';
+      if (block.kind === 'image') {
+        if (!(await this.storeImage(block))) continue;
+        if (this.shouldSplit(0, '')) await this.finishChapter();
+        this.appendImage(block.assetId);
+        continue;
+      }
+      const text = block.runs.map((run) => run.text).join('');
       const sceneSeparator = isSceneSeparator(text);
       const headingTitle =
-        block.kind === 'paragraph' && block.heading && !sceneSeparator
-          ? text.trim().replace(/\s+/g, ' ').slice(0, 512)
-          : '';
+        block.heading && !sceneSeparator ? text.trim().replace(/\s+/g, ' ').slice(0, 512) : '';
       this.matchEmbeddedTitle(text);
       if (this.shouldSplit(text.length, headingTitle)) {
         const write = this.finishChapter();
         if (write) await write;
       }
-      if (block.kind === 'image') {
-        const write = this.appendImage(block);
-        if (write) await write;
-      } else {
-        this.appendParagraph(block, text, headingTitle, sceneSeparator);
-      }
+      this.appendParagraph(block, text, headingTitle, sceneSeparator);
     }
     if (this.html.length || !this.chapterIds.length) await this.finishChapter();
     const fileStem = fileName.replace(/\.[^.]+$/, '') || fileName;
@@ -100,7 +101,7 @@ export class WordBookBuilder {
   private finishChapter() {
     const chapterIndex = this.chapterIds.length;
     const chapterId = `${this.format}-${chapterIndex}`;
-    const write = this.writer.chapter({
+    const write = this.job.writer.chapter({
       chapterIndex,
       chapterId,
       title: this.title,
@@ -119,16 +120,31 @@ export class WordBookBuilder {
     return write;
   }
 
-  private appendImage({ assetId, blob }: WordImageBlock) {
-    const written = this.images.has(assetId);
-    if (!blob && !written) return;
+  private async storeImage({ assetId, blob: source }: WordImageBlock): Promise<boolean> {
+    if (this.images.has(assetId)) return true;
+    if (!source || this.failedImages.has(assetId)) return false;
+    this.job.throwIfAborted();
+    const blob =
+      source.type === 'image/wmf' || source.type === 'image/emf'
+        ? await renderMetafile(this.job, source)
+        : source instanceof Blob
+          ? source
+          : undefined;
+    this.job.throwIfAborted();
+    if (!blob) {
+      this.failedImages.add(assetId);
+      return false;
+    }
+    await this.job.writer.asset({ assetId, blob, mimeType: blob.type });
+    this.images.add(assetId);
+    return true;
+  }
+
+  private appendImage(assetId: string) {
     const dataBlock = `data-block="${this.html.length}"`;
     this.html.push(
       `<div ${dataBlock}><img class="folio-book-image" data-asset="${escapeAttr(assetId)}" alt=""></div>`
     );
-    if (!blob || written) return;
-    this.images.add(assetId);
-    return this.writer.asset({ assetId, blob, mimeType: blob.type });
   }
 
   private appendParagraph(

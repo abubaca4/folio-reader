@@ -1,3 +1,4 @@
+import { MAX_METAFILE_BYTES } from '../../metafile/metafileLimits';
 import { rasterType, type WordImage } from '../wordBlocks';
 import { hexDigit } from './controls';
 
@@ -16,6 +17,8 @@ export class RtfPicture {
   applyControl(word: string): void {
     if (word === 'pngblip') this.type = 'image/png';
     if (word === 'jpegblip') this.type = 'image/jpeg';
+    if (word === 'wmetafile' || word === 'wmfblip') this.type = 'image/wmf';
+    if (word === 'emfblip') this.type = 'image/emf';
   }
 
   readHexByte(byte: number): void {
@@ -36,7 +39,9 @@ export class RtfPicture {
   }
 
   private pushByte(byte: number): void {
-    if (++this.length > PICTURE_LIMIT) {
+    const limit =
+      this.type === 'image/wmf' || this.type === 'image/emf' ? MAX_METAFILE_BYTES : PICTURE_LIMIT;
+    if (++this.length > limit) {
       this.invalid = true;
       this.parts.length = 0;
       this.bytes.length = 0;
@@ -53,9 +58,13 @@ export class RtfPicture {
   }
 
   finish(): WordImage | undefined {
-    if (this.invalid || this.halfByte !== undefined || !this.type) return undefined;
+    if (this.invalid || this.halfByte !== undefined || !this.type || !this.length) return undefined;
     this.flushBytes();
-    if (rasterType(this.parts[0] ?? new Uint8Array()) !== this.type) return undefined;
+    if (
+      (this.type === 'image/png' || this.type === 'image/jpeg') &&
+      rasterType(this.parts[0]!) !== this.type
+    )
+      return undefined;
     return {
       kind: 'image',
       assetId: `rtf-picture-${this.offset}`,

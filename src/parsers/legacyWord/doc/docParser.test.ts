@@ -1,10 +1,46 @@
 import 'fake-indexeddb/auto';
+import { deflateSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { getAsset, getBookChapters, getBookMetadata } from '@/storage/db';
+import { renderMetafile } from '../../metafile/renderMetafile';
 import type { ParseContext } from '../../registry';
 import { persistedOutput } from '../../tests/output';
 import { syntheticDoc, syntheticWord6 } from './docFixture';
 import { DocParser } from './docParser';
+
+vi.mock('../../metafile/renderMetafile', { spy: true });
+
+function officeArtPicture({
+  emf = false,
+  compressed = false,
+  expectedSize = 8,
+  payload,
+}: {
+  emf?: boolean;
+  compressed?: boolean;
+  expectedSize?: number;
+  payload: Uint8Array;
+}): Uint8Array<ArrayBuffer> {
+  const bytes = compressed ? deflateSync(payload) : payload;
+  const record = emf ? 68 + 36 + 8 : 68;
+  const header = record + 8 + (emf ? 32 : 16);
+  const picture = new Uint8Array(header + 34 + bytes.length);
+  const view = new DataView(picture.buffer);
+  view.setUint32(0, picture.length, true);
+  view.setUint16(4, 68, true);
+  if (emf) {
+    view.setUint16(70, 0xf007, true);
+    view.setUint32(72, picture.length - 76, true);
+  }
+  view.setUint16(record, (emf ? 0x3d5 : 0x216) << 4, true);
+  view.setUint16(record + 2, emf ? 0xf01a : 0xf01b, true);
+  view.setUint32(record + 4, picture.length - record - 8, true);
+  view.setUint32(header, expectedSize, true);
+  view.setUint32(header + 28, bytes.length, true);
+  picture.set([compressed ? 0 : 0xfe, 0xfe], header + 32);
+  picture.set(bytes, header + 34);
+  return picture;
+}
 
 function context(blob: Blob, fileName: string): ParseContext {
   return { blob, pathHash: fileName, relativePath: fileName, fileName, fileSize: blob.size };
@@ -59,6 +95,40 @@ describe('Word 97–2003', () => {
     const image = await getAsset(book.pathHash, 'doc-picture-0');
     expect(image?.mimeType).toBe('image/png');
     expect(image?.blob.size).toBe(8);
+  });
+
+  it.each([
+    { emf: false, compressed: false, expectedSize: 8, rendered: true },
+    { emf: true, compressed: true, expectedSize: 8, rendered: true },
+    { emf: true, compressed: true, expectedSize: 7, rendered: false },
+    { emf: true, compressed: true, expectedSize: 9, rendered: false },
+    { emf: true, compressed: true, expectedSize: 4 * 1024 * 1024 + 1, rendered: false },
+  ])('stages an OfficeArt picture with options %o', async ({ rendered, ...options }) => {
+    const payload = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
+    const render = vi.mocked(renderMetafile).mockImplementation(async (_job, source) => {
+      const blob = source instanceof Blob ? source : await source.read();
+      if (!blob) return undefined;
+      expect(blob.type).toBe(options.emf ? 'image/emf' : 'image/wmf');
+      expect(new Uint8Array(await blob.arrayBuffer())).toEqual(payload);
+      return new Blob(['<svg/>'], { type: 'image/svg+xml' });
+    });
+    try {
+      const picture = officeArtPicture({ ...options, payload });
+      const source = syntheticDoc({ formatted: true, picture });
+      const fileName = `OfficeArt-${options.emf}-${options.expectedSize}.doc`;
+      const book = await new DocParser().parse(context(source, fileName));
+      const [chapter] = await getBookChapters(book.pathHash);
+      expect(chapter?.html).toContain('Title');
+      expect(chapter?.html).toContain('&lt;&amp;&gt;');
+      expect(chapter?.html.includes('data-asset="doc-picture-0"')).toBe(rendered);
+      expect(await getBookMetadata(book.pathHash)).toBeUndefined();
+      const asset = await getAsset(book.pathHash, 'doc-picture-0');
+      if (rendered) expect(asset).toMatchObject({ mimeType: 'image/svg+xml' });
+      else expect(asset).toBeUndefined();
+      expect(render).toHaveBeenCalledTimes(options.expectedSize > 4 * 1024 * 1024 ? 0 : 1);
+    } finally {
+      render.mockRestore();
+    }
   });
 
   it('rejects truncated regular and mini stream chains', async () => {

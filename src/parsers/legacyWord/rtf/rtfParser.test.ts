@@ -8,10 +8,13 @@ import {
   IndexedDBFallbackFileStore,
 } from '@/storage/db';
 import { ingestFromOpfs } from '../../import/ingest';
+import { renderMetafile } from '../../metafile/renderMetafile';
 import type { ParseContext } from '../../registry';
 import { persistedOutput } from '../../tests/output';
 import { WORD_CHAPTER_CHARS } from '../wordBlocks';
 import { RtfParser } from './rtfParser';
+
+vi.mock('../../metafile/renderMetafile', { spy: true });
 
 function context(blob: Blob, fileName: string): ParseContext {
   return { blob, pathHash: fileName, relativePath: fileName, fileName, fileSize: blob.size };
@@ -151,6 +154,38 @@ it('stores an inline RTF image without losing subsequent text', async () => {
   expect(id).toBeTruthy();
   expect((await getAsset(book.pathHash, id!))?.blob.type).toBe('image/png');
   expect(renderText(chapter!.html)).toBe('BeforeAfter');
+});
+
+it.each([
+  ['wmetafile8', 'image/wmf', true],
+  ['wmfblip', 'image/wmf', true],
+  ['emfblip', 'image/emf', true],
+  ['emfblip', 'image/emf', false],
+])('handles inline %s pictures and keeps surrounding text', async (control, mimeType, valid) => {
+  const picture = Uint8Array.of(0x7b, 0x5c, 0x7d, 0x01);
+  const render = vi.mocked(renderMetafile).mockImplementation(async (_job, source) => {
+    expect(source.type).toBe(mimeType);
+    expect(source).toBeInstanceOf(Blob);
+    expect(new Uint8Array(await (source as Blob).arrayBuffer())).toEqual(picture);
+    if (valid) return new Blob(['<svg/>'], { type: 'image/svg+xml' });
+  });
+  try {
+    const rtf = new Blob(
+      control === 'emfblip'
+        ? [`{\\rtf1 Before{\\pict\\${control}\\bin4 `, picture, '}After}']
+        : [`{\\rtf1 Before{\\pict\\${control} 7b5c7d01}After}`]
+    );
+    const book = await new RtfParser().parse(context(rtf, `${control}-${valid}.rtf`));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(renderText(chapter!.html)).toBe('BeforeAfter');
+    expect(render).toHaveBeenCalledOnce();
+    const id = chapter!.html.match(/data-asset="([^"]+)"/)?.[1];
+    if (valid)
+      expect(await getAsset(book.pathHash, id!)).toMatchObject({ mimeType: 'image/svg+xml' });
+    else expect(id).toBeUndefined();
+  } finally {
+    render.mockRestore();
+  }
 });
 
 it('restores nested formatting and decodes escaped bytes across the text buffer', async () => {

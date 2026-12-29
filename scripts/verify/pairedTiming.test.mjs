@@ -200,6 +200,28 @@ describe('source snapshots', () => {
     expect(existsSync(path.join(candidate, 'src/ignored.js'))).toBe(false);
     expect(git('status', '--short')).toBe(status);
   });
+
+  it('snapshots vendored assets when introduced in the working tree or a commit', () => {
+    const { head } = fixture();
+    const asset = 'vendor/metafile-rs/metafile_wasm_bg.wasm';
+    mkdirSync(path.join(repo, 'vendor/metafile-rs'), { recursive: true });
+    write(asset, 'fixture');
+    const localScratch = path.join(repo, 'local');
+    const commitScratch = path.join(repo, 'committed');
+    mkdirSync(localScratch);
+    mkdirSync(commitScratch);
+    const working = selectSources(repo);
+    expect(working).toEqual({ base: head, head, workingTree: true });
+    const local = prepareSources(repo, localScratch, working);
+    expect(existsSync(path.join(local.base, asset))).toBe(false);
+    expect(readFileSync(path.join(local.candidate, asset), 'utf8')).toBe('fixture');
+
+    git('add', asset);
+    git('commit', '-m', 'Vendor engine');
+    const committed = prepareSources(repo, commitScratch, selectSources(repo));
+    expect(existsSync(path.join(committed.base, asset))).toBe(false);
+    expect(readFileSync(path.join(committed.candidate, asset), 'utf8')).toBe('fixture');
+  });
 });
 
 it.each(['CI', 'GITHUB_ACTIONS'])(

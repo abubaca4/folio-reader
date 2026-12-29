@@ -9,10 +9,7 @@ export abstract class AbstractLegacyWordParser extends AbstractBookParser {
     const bytes = new Uint8Array(await job.context.blob.arrayBuffer());
     job.throwIfAborted();
     const { blocks, details = {} } = this.readBlocks(bytes, job);
-    return new WordBookBuilder(job.writer, this.format, details).build(
-      blocks,
-      job.context.fileName
-    );
+    return new WordBookBuilder(job, this.format, details).build(blocks, job.context.fileName);
   }
 
   protected abstract readBlocks(

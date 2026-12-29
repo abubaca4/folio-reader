@@ -73,7 +73,7 @@ lacks a recognizable signature yields no format name.
 - [DOCX](../src/parsers/docx/docxParser.ts) reads the OOXML package directly. Resolve
   TOC hyperlinks to Word bookmarks and use heading styles and outline levels
   for structure. Keep generated internal links local to the reader. Preserve
-  list numbering, tables and supported embedded raster images. The namespace-aware
+  list numbering, tables and supported embedded raster, WMF and EMF images. The namespace-aware
   [document reader](../src/parsers/docx/document.ts) streams word-processing events
   into paragraph and table renderers. The chapter writer checks the HTML size
   before adding each block and records bookmark locations so forward links can
@@ -85,7 +85,8 @@ lacks a recognizable signature yields no format name.
 - [Word 97–2003](../src/parsers/legacyWord/doc/docParser.ts) follows the compound
   file allocation chains to read Word streams. It uses the text piece table
   to decode the main story, applies paragraph and character properties, and
-  emits visible field results and inline raster pictures.
+  emits visible field results and inline raster pictures. It also reads embedded
+  OfficeArt WMF and EMF pictures, with bounded decompression for DEFLATE records.
 - [Word 6.0 and Word 95](../src/parsers/legacyWord/doc/word6/word6Header.ts) use the
   same compound file reader and a separate fixed header for Windows FIB
   versions `0x65`, `0x66`, `0x68` and `0x69`. The reader uses
@@ -96,16 +97,18 @@ lacks a recognizable signature yields no format name.
   [picture lookup](../src/parsers/legacyWord/doc/word6/pictureLookup.ts) uses
   character bin tables and formatting pages to match visible picture markers
   with embedded records. It stores a BMP asset for each supported WMF picture
-  containing a single uncompressed 8-bit indexed StretchDIB bitmap. Picture
-  loading uses the embedded data only and skips external links. Other
+  containing a single uncompressed 8-bit indexed StretchDIB bitmap and passes
+  other embedded WMF pictures to the metafile renderer. Picture loading uses
+  the embedded data only and skips external links. Other
   stories, styles and picture formats remain outside this coverage. Fast
   saves, encrypted documents, Macintosh files and multibyte variants are
   unsupported.
 - [RTF](../src/parsers/legacyWord/rtf/rtfParser.ts) reads controls from the source
   bytes and restores the parent group when each group closes. It decodes byte
   runs using font and document code pages, applies Unicode fallback skips and
-  collects metadata from title and author destinations. It accepts inline PNG
-  and JPEG pictures from hex or binary data and caps each picture at 32 MiB.
+  collects metadata from title and author destinations. It accepts inline PNG,
+  JPEG, WMF and EMF pictures from hex or binary data. Raster pictures are capped
+  at 32 MiB each.
   DOC and RTF use [AbstractLegacyWordParser](../src/parsers/legacyWord/abstractLegacyWordParser.ts)
   to read the source into a single byte buffer and feed blocks lazily to the
   [chapter builder](../src/parsers/legacyWord/wordBookBuilder.ts). The builder
@@ -113,6 +116,10 @@ lacks a recognizable signature yields no format name.
   within a chapter and stores each image ID once. It omits punctuation-only
   scene breaks from navigation and reads RTF metadata as the blocks arrive.
   Very large inputs and floating objects remain limitations.
+- The [metafile renderer](../src/parsers/metafile/renderMetafile.ts) starts an
+  offline worker on demand. It converts supported WMF and EMF records to SVG
+  image assets, caps each input at 4 MiB and bounds the total work for each book.
+  Unrenderable pictures are skipped and the surrounding text is preserved.
 - The reader can display a placeholder for a missing or undecodable image
   when the parsed chapter retains its reference. Parsers can omit unsupported,
   external or otherwise discarded images before the chapter reaches the reader.
@@ -340,11 +347,10 @@ output versions independently of the class hierarchy. The
 [resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
 format, even when multiple shared mechanisms use the same ancestor. For
 example, EPUB uses XML through both language handling and XML package
-processing. The base is 5. FB2, DOC and DjVu each add 1, and DOCX adds 2.
-The other formats remain at 5. Retained version 5 DOC sources are reparsed on
-reopen to recover supported embedded Word 6/95 pictures. Retained DOCX sources
-below version 7 are reparsed to recover sheet breaks, bounded chapter groups,
-paper geometry and formatting.
+processing. The base is 5. FB2, Markdown, RTF and DjVu each add 1. DOC adds 2
+and DOCX adds 3. On reopen, retained DOC, DOCX and RTF sources with older
+parser versions are reparsed to recover supported embedded pictures and prior
+parser improvements.
 
 For an unchanged v5 DjVu with cached bytes and a valid physical page count,
 the [outline migration](../src/parsers/fixedPage/djvuMigration.ts) promotes a populated,

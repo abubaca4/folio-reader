@@ -1,6 +1,10 @@
 import iconv from 'iconv-lite';
 
-export function syntheticDoc({ formatted = false, truncatedTable = false } = {}): Blob {
+export function syntheticDoc({
+  formatted = false,
+  truncatedTable = false,
+  picture = defaultPicture(),
+} = {}): Blob {
   const sectorSize = 512;
   const file = new ArrayBuffer(13 * sectorSize);
   const binary = new Uint8Array(file);
@@ -42,7 +46,8 @@ export function syntheticDoc({ formatted = false, truncatedTable = false } = {})
     u32(offset + 116, start);
     u32(offset + 120, size);
   };
-  directory(0, 'Root Entry', 5, 3, formatted ? 192 : 64, { child: 1 });
+  const pictureSectors = formatted ? Math.ceil(picture.length / 64) : 0;
+  directory(0, 'Root Entry', 5, 3, (pictureSectors + 1) * 64, { child: 1 });
   directory(1, 'WordDocument', 2, 4, 4096, { right: 2 });
   directory(2, '0Table', 2, 0, formatted ? 57 : 33, { right: formatted ? 3 : free });
   binary.fill(255, sector(1), sector(3));
@@ -75,13 +80,17 @@ export function syntheticDoc({ formatted = false, truncatedTable = false } = {})
     u16(doc + 640 + unit * 2, unicode.charCodeAt(unit));
   if (truncatedTable) u32(sector(0) + 2 * 128 + 120, 65);
   if (formatted) {
-    directory(3, 'Data', 2, 1, 101);
-    u32(sector(2) + 4, 2);
-    u32(sector(2) + 8, end);
+    directory(3, 'Data', 2, 1, picture.length);
+    writePictureChain(view, sector(2), pictureSectors);
     writeFormatting(view, doc, table, compressed.length, body.length);
-    writePicture(view, table + 64);
+    binary.set(picture, table + 64);
   }
   return new Blob([file]);
+}
+
+function writePictureChain(view: DataView, table: number, sectors: number) {
+  for (let index = 1; index < sectors; index++) view.setUint32(table + index * 4, index + 1, true);
+  view.setUint32(table + sectors * 4, 0xfffffffe, true);
 }
 
 function writeFormatting(
@@ -119,12 +128,15 @@ function writeFormatting(
   bytes[paragraph + 511] = 1;
 }
 
-function writePicture(view: DataView, data: number): void {
-  view.setUint32(data, 101, true);
-  view.setUint16(data + 4, 68, true);
-  view.setUint16(data + 70, 0xf01e, true);
-  view.setUint32(data + 72, 25, true);
-  new Uint8Array(view.buffer).set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], data + 93);
+function defaultPicture(): Uint8Array<ArrayBuffer> {
+  const picture = new Uint8Array(101);
+  const view = new DataView(picture.buffer);
+  view.setUint32(0, picture.length, true);
+  view.setUint16(4, 68, true);
+  view.setUint16(70, 0xf01e, true);
+  view.setUint32(72, 25, true);
+  picture.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 93);
+  return picture;
 }
 
 export async function syntheticWord6({

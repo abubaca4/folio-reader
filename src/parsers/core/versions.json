@@ -61,7 +61,7 @@
   },
   {
     "id": "docx",
-    "counter": 2,
+    "counter": 3,
     "uses": ["xmlPackage", "xmlProlog"],
     "format": true
   },
@@ -79,13 +79,13 @@
   },
   {
     "id": "doc",
-    "counter": 1,
+    "counter": 2,
     "uses": ["legacyWord"],
     "format": true
   },
   {
     "id": "rtf",
-    "counter": 0,
+    "counter": 1,
     "uses": ["legacyWord"],
     "format": true
   },

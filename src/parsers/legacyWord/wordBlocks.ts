@@ -1,3 +1,5 @@
+import type { MetafileSource } from '../metafile/renderMetafile';
+
 export const WORD_CHAPTER_CHARS = 40 * 1024;
 
 export const enum WordStyle {
@@ -21,7 +23,7 @@ export interface WordParagraph {
 export interface WordImageBlock {
   kind: 'image';
   assetId: string;
-  blob?: Blob;
+  blob?: Blob | MetafileSource;
 }
 
 export interface WordImage extends WordImageBlock {

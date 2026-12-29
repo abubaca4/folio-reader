@@ -18,6 +18,7 @@ based on the imported content. Change the layout later in Book properties.
 On phones, use the plus and minus buttons to adjust sheet magnification.
 Windows Word 6.0 and Word 95 DOC files saved in full retain paragraph breaks,
 visible field results and supported embedded bitmap pictures.
+Supported embedded WMF and EMF pictures in Word and RTF files render offline.
 
 Set **Broken images** in **Settings → Parser** to show a placeholder or skip silently when
 an imported image is missing or cannot be decoded. This applies when the

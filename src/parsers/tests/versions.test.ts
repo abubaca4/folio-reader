@@ -7,11 +7,11 @@ import nodes from '../core/versions.json';
 const installed = {
   fb2: 6,
   epub: 5,
-  docx: 7,
+  docx: 8,
   txt: 5,
   md: 6,
-  doc: 6,
-  rtf: 5,
+  doc: 7,
+  rtf: 6,
   pdf: 5,
   djvu: 6,
 } satisfies Record<BookFormat, number>;
