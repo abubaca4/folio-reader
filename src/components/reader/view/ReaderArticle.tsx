@@ -108,6 +108,7 @@ function ReaderPaginatedSurface({ model, props }: ReaderPresentationProps) {
   const { settings, fontSizes, changeBodySize } = model.preferences;
   const { book, errorMsg, turnRequest, navTarget } = model.bookState;
   const { anchorCaptureRef } = model.progress;
+  const { readerShellRef } = model.chrome;
   const { fixedPages, sheet, reflowControls, readingMode } = model.modes;
   const { chapter, flow } = model.chapterLifecycle;
   const { handleRequestChapter } = model.navigation;
@@ -158,6 +159,7 @@ function ReaderPaginatedSurface({ model, props }: ReaderPresentationProps) {
           onTapZone={handleTapZone}
           onFontSizeChange={(nextSize) => changeBodySize(() => nextSize)}
           anchorCaptureRef={anchorCaptureRef}
+          readerShellRef={readerShellRef}
         />
       )}
     </>

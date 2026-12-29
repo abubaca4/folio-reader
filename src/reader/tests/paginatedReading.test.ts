@@ -109,7 +109,7 @@ async function checkDesktopClickZones(
 describe('paginated reading', () => {
   beforeEach(resetReaderTestState);
 
-  it('supports desktop Paginated wheel paging (with cooldown + threshold) and left/right 30% click zones', async () => {
+  it('supports desktop wheel paging over the page and its margins, and left/right 30% click zones', async () => {
     const meta = makeMeta({
       pathHash: 'desktop-ux-book',
       chapterCount: 1,
@@ -173,6 +173,7 @@ describe('paginated reading', () => {
           onOpenFootnote,
           onTapZone: () => {},
           onFontSizeChange: () => {},
+          readerShellRef: { current: host },
         }),
         host
       );
@@ -189,32 +190,32 @@ describe('paginated reading', () => {
       await new Promise((r) => setTimeout(r, 10));
       expect(getTx()).toContain('translate3d(-0px');
 
-      // Wheel down turns 1 page forward; immediate second notch within 280ms cooldown is ignored.
+      // The stage and outer shell share the same 280ms cooldown.
       stage.dispatchEvent(
         new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })
       );
       nowMs += 80;
-      stage.dispatchEvent(
-        new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })
-      );
+      host.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 15));
       expect(getTx()).toContain('translate3d(-792px');
 
-      // After cooldown (>= 280ms), wheel down turns to page 3 (-1584px).
+      // Both blank side margins target the outer reader shell directly.
       nowMs += 300;
-      stage.dispatchEvent(
-        new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })
-      );
-      await new Promise((r) => setTimeout(r, 15));
-      expect(getTx()).toContain('translate3d(-1584px');
+      const marginWheel = (deltaY: number) =>
+        new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
+      const zoom = marginWheel(100);
+      // Happy DOM's WheelEvent constructor does not initialize mouse modifiers.
+      Object.defineProperty(zoom, 'ctrlKey', { value: true });
+      expect(host.dispatchEvent(zoom)).toBe(true);
 
-      // Wheel up turns back 1 page (-792px).
+      const innerShell = host.querySelector('[data-testid="paginated-reader"]')!;
+      expect(innerShell.dispatchEvent(marginWheel(100))).toBe(true);
+      expect(host.dispatchEvent(marginWheel(100))).toBe(false);
+      await vi.waitFor(() => expect(getTx()).toContain('translate3d(-1584px'));
+
       nowMs += 300;
-      stage.dispatchEvent(
-        new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })
-      );
-      await new Promise((r) => setTimeout(r, 15));
-      expect(getTx()).toContain('translate3d(-792px');
+      expect(host.dispatchEvent(marginWheel(-100))).toBe(false);
+      await vi.waitFor(() => expect(getTx()).toContain('translate3d(-792px'));
 
       await checkDesktopClickZones(host, stage, getTx, onOpenFootnote);
 

@@ -10,6 +10,7 @@ import {
   usePaginatedInputState,
   paginatedPointerHandlers,
   paginatedTouchHandlers,
+  usePaginatedMarginWheel,
 } from './paginated/paginatedInput';
 import {
   type ColumnState,
@@ -46,6 +47,7 @@ export interface PaginatedViewProps {
   onTapZone: (zone: TapZoneKey) => void;
   onFontSizeChange: (nextFontSize: number) => void;
   anchorCaptureRef?: { current: (() => ReadingAnchor | null) | null };
+  readerShellRef?: { current: HTMLDivElement | null };
 }
 
 export function PaginatedView(props: PaginatedViewProps) {
@@ -84,6 +86,7 @@ export function PaginatedView(props: PaginatedViewProps) {
     location.captureCurrentAnchor
   );
   const pointerHandlers = paginatedPointerHandlers(props, state, input, turnPage, stepLine);
+  usePaginatedMarginWheel(props.readerShellRef, pointerHandlers.onWheel);
   const touchHandlers = paginatedTouchHandlers(
     props,
     state,

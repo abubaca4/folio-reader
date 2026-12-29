@@ -1,4 +1,4 @@
-import { useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { isTauri } from '@/platform/env';
 import {
   handleFootnoteClick,
@@ -37,6 +37,22 @@ export function usePaginatedInputState(
 type InputState = ReturnType<typeof usePaginatedInputState>;
 type TurnPage = (direction: 'prev' | 'next') => void;
 type StepLine = (steps: number) => void;
+
+export function usePaginatedMarginWheel(
+  readerShellRef: PaginatedViewProps['readerShellRef'],
+  onWheel: ((event: WheelEvent) => void) | undefined
+) {
+  useLayoutEffect(() => {
+    const shell = readerShellRef?.current;
+    if (!shell || !onWheel) return;
+
+    const wheel = (event: WheelEvent) => {
+      if (event.target === shell) onWheel(event);
+    };
+    shell.addEventListener('wheel', wheel, { passive: false });
+    return () => shell.removeEventListener('wheel', wheel);
+  }, [readerShellRef, onWheel]);
+}
 
 export function paginatedPointerHandlers(
   { sheet = false, enableTapZones, onOpenFootnote, onTapZone }: PaginatedViewProps,

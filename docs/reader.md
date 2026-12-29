@@ -69,6 +69,8 @@ typography changes and mode switches.
   fullscreen settles. Allow for lagging Firefox screen measurements. Clamp
   extreme full-page screenshot dimensions only beyond twice the screen size.
   Preserve slide, fade, cover and instant turns, plus line stepping.
+  The mouse wheel turns pages over the text and both empty side margins.
+  Alt + wheel steps through reflowable text one line at a time.
   Capture the first visible character before reflow. The [column layout
   helpers](../src/reader/columnLayout.ts) temporarily hide the preceding
   content without changing chapter-relative text offsets. Reflow the rest
