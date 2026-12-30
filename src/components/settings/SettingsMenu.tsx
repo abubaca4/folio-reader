@@ -214,7 +214,7 @@ function SettingsSectionList({
       summary={
         'inline' in section
           ? summaries[section.inline]
-          : section.groups
+          : section.id !== 'appearance' && section.groups
             ? summaries[section.groups[0][0]]
             : undefined
       }

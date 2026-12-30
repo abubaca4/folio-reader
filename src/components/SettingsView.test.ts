@@ -89,6 +89,34 @@ it.each([
   }
 });
 
+it.each([
+  { viewport: 1280, locale: 'en', title: 'Appearance', themeMode: 'auto', value: 'Auto' },
+  { viewport: 390, locale: 'ru', title: 'Оформление', themeMode: 'dark', value: 'Тёмная' },
+  { viewport: 390, locale: 'en', title: 'Appearance', themeMode: 'light', value: 'Light' },
+] as const)('shows a title-only Appearance row with $themeMode at $viewport', async (entry) => {
+  const width = window.innerWidth;
+  const language = getLanguagePreference();
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  updateReaderSettings((settings) => ({ ...settings, themeMode: entry.themeMode }));
+  try {
+    resizeSettingsViewport(entry.viewport);
+    await setLanguagePreference(entry.locale);
+    await act(() => render(h(SettingsView, {}), host));
+    const appearance = host.querySelector<HTMLButtonElement>('#settings-section-appearance')!;
+    expect(appearance.firstElementChild?.textContent).toBe(entry.title);
+    await act(() => appearance.click());
+    expect(host.querySelector('#settings-group-themeMode small')?.textContent).toBe(entry.value);
+  } finally {
+    render(null, host);
+    resizeSettingsViewport(width);
+    host.remove();
+    await setLanguagePreference(language);
+    resetAllSettingsToDefaults();
+  }
+});
+
 it('opens Parser directly and applies its preferences only to this device', async () => {
   const width = window.innerWidth;
   const host = document.createElement('div');
