@@ -269,8 +269,9 @@ intact and the link still opens correctly.
   restores focus and scroll.
 - Editors preview typography, page layout and appearance changes. Apply
   saves the edited fields and preserves unrelated updates received during
-  editing. Cancel, Escape and Back discard the draft. On phones, type exact
-  numbers or use the step buttons. For background opacity, a horizontal drag
+  editing. Cancel, Escape and Back discard the draft. Check the desktop column
+  width in the reader after applying it. On phones, type exact numbers or use
+  the step buttons. For background opacity, a horizontal drag
   adjusts the preview after a short movement threshold. A stationary touch or
   a vertical swipe scrolls without changing it.
 - Open **Settings → Parser** to choose whether to prompt for Word and RTF

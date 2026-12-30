@@ -282,12 +282,7 @@ function usePreviewBackground(backgroundId: string | null | undefined) {
   return background;
 }
 
-const PAGE_PREVIEWS = new Set<SettingsGroup>([
-  'margins',
-  'paragraphs',
-  'alignment',
-  'desktopWidth',
-]);
+const PAGE_PREVIEWS = new Set<SettingsGroup>(['margins', 'paragraphs', 'alignment']);
 const FONT_PREVIEWS = new Set<SettingsGroup>(['body', 'heading', 'status']);
 const THEME_PREVIEWS = new Set<SettingsGroup>(['light', 'dark', 'themeMode']);
 
@@ -322,7 +317,6 @@ export function SettingsPreview({
         padding: pageLayout
           ? `${Math.min(settings.marginVerticalPx, 24)}px ${Math.min(settings.marginHorizontalPx, 48)}px`
           : undefined,
-        maxWidth: group === 'desktopWidth' ? `${settings.desktopMaxWidthPx / 2}px` : undefined,
       }}
     >
       {background && (

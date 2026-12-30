@@ -176,6 +176,7 @@ describe('reader settings', () => {
       expect(autoCb.checked).toBe(true);
       expect(slider.disabled).toBe(true);
       expect(slider.max).toBe('2560');
+      expect(host.querySelector('[data-testid="settings-live-preview"]')).toBeNull();
 
       await act(() => autoCb.click());
       expect(slider.disabled).toBe(false);
@@ -184,6 +185,7 @@ describe('reader settings', () => {
         slider.value = '1900';
         slider.dispatchEvent(new Event('input', { bubbles: true }));
       });
+      expect(host.querySelector('[data-testid="settings-live-preview"]')).toBeNull();
       await clickSettings(host, '[data-testid="settings-draft-apply"]');
       expect(loadReaderSettings().desktopMaxWidthPx).toBe(1900);
 
