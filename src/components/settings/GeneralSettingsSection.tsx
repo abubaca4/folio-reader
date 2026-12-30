@@ -1,3 +1,4 @@
+import type { Ref } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { type LanguagePreference, t } from '@/i18n';
 import {
@@ -39,46 +40,19 @@ export function usePageCountDraft(settings: ReaderSettings, updateSettings: Sett
 
 export function GeneralSettingsSection({
   group,
-  language,
-  onLanguageChange,
   settings,
   updateSettings,
   pageCountDraft,
 }: {
   group: SettingsGroup | null;
-  language: LanguagePreference;
-  onLanguageChange: (language: LanguagePreference) => void;
   settings: ReaderSettings;
   updateSettings: SettingsUpdater;
   pageCountDraft: ReturnType<typeof usePageCountDraft>;
 }) {
-  if (
-    group !== 'language' &&
-    group !== 'themeMode' &&
-    group !== 'pageCount' &&
-    group !== 'advanced'
-  )
-    return null;
+  if (group !== 'themeMode' && group !== 'pageCount' && group !== 'advanced') return null;
   return (
     <section class="card" data-testid="general-section">
       <div class="settings-section-grid">
-        {group === 'language' && (
-          <label class="settings-field">
-            <span>{t('language.label')}</span>
-            <select
-              class="select-control"
-              data-testid="settings-lang-select"
-              value={language}
-              onChange={(event) =>
-                onLanguageChange(event.currentTarget.value as LanguagePreference)
-              }
-            >
-              <option value="auto">{t('language.auto')}</option>
-              <option value="en">{t('language.en')}</option>
-              <option value="ru">{t('language.ru')}</option>
-            </select>
-          </label>
-        )}
         {group === 'themeMode' && (
           <div class="settings-field">
             <span>{t('theme.label')}</span>
@@ -122,6 +96,33 @@ export function GeneralSettingsSection({
         </label>
       )}
     </section>
+  );
+}
+
+export function LanguageField({
+  language,
+  onLanguageChange,
+  selectRef,
+}: {
+  language: LanguagePreference;
+  onLanguageChange: (language: LanguagePreference) => void;
+  selectRef: Ref<HTMLSelectElement>;
+}) {
+  return (
+    <label class="settings-field">
+      <span>{t('language.label')}</span>
+      <select
+        ref={selectRef}
+        class="select-control"
+        data-testid="settings-lang-select"
+        value={language}
+        onChange={(event) => onLanguageChange(event.currentTarget.value as LanguagePreference)}
+      >
+        <option value="auto">{t('language.auto')}</option>
+        <option value="en">{t('language.en')}</option>
+        <option value="ru">{t('language.ru')}</option>
+      </select>
+    </label>
   );
 }
 

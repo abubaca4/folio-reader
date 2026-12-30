@@ -1,3 +1,4 @@
+import type { Ref } from 'preact';
 import { useState } from 'preact/hooks';
 import { t, type TranslationKey } from '@/i18n';
 import { isTauri } from '@/platform/env';
@@ -35,7 +36,6 @@ export function DeviceSettingsSection({
   const [pruneHistoryMsg, setPruneHistoryMsg] = useState<string | null>(null);
   if (
     group !== 'desktopWidth' &&
-    group !== 'cache' &&
     group !== 'margins' &&
     group !== 'controls' &&
     group !== 'service'
@@ -48,7 +48,6 @@ export function DeviceSettingsSection({
         {group === 'desktopWidth' && (
           <DesktopWidthField {...{ mobile, viewportWidth, deviceSettings, updateDeviceSettings }} />
         )}
-        {group === 'cache' && <CacheLimitField {...{ deviceSettings, updateDeviceSettings }} />}
         {group === 'margins' && (
           <MarginFields {...{ mobile, deviceSettings, updateDeviceSettings }} />
         )}
@@ -134,11 +133,16 @@ function DesktopWidthField({
   );
 }
 
-function CacheLimitField({ deviceSettings, updateDeviceSettings }: DeviceFieldsProps) {
+export function CacheLimitField({
+  deviceSettings,
+  updateDeviceSettings,
+  selectRef,
+}: DeviceFieldsProps & { selectRef: Ref<HTMLSelectElement> }) {
   return (
     <label class="settings-field">
       <span>{t('settings.cacheQuotaLimit')}</span>
       <select
+        ref={selectRef}
         class="select-control"
         data-testid="device-cache-limit"
         value={deviceSettings.cacheLimitPreset}

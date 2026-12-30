@@ -1,4 +1,4 @@
-import type { Ref } from 'preact';
+import type { ComponentChildren, Ref } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
@@ -53,26 +53,23 @@ const SECTIONS = [
   {
     id: 'device',
     title: 'settings.mobileDevice',
-    groups: [
-      ['cache', 'settings.cacheQuotaLimit'],
-      ['service', 'settings.serviceDataTitle'],
-    ],
+    inline: 'cache',
+    groups: [['service', 'settings.serviceDataTitle']],
   },
   {
     id: 'general',
     title: 'settings.mobileGeneral',
-    groups: [
-      ['language', 'language.label'],
-      ['advanced', 'settings.mobileAdvanced'],
-    ],
+    inline: 'language',
+    groups: [['advanced', 'settings.mobileAdvanced']],
   },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]['id'];
 type GroupList = NonNullable<(typeof SECTIONS)[number]['groups']>;
 export type SettingsGroup = GroupList[number][0] | 'parser';
+export type SettingsInlineGroup = Extract<(typeof SECTIONS)[number], { inline: string }>['inline'];
 
-type SettingsSummaries = Partial<Record<SettingsGroup, string>>;
+type SettingsSummaries = Partial<Record<SettingsGroup | SettingsInlineGroup, string>>;
 type SettingsSection = (typeof SECTIONS)[number];
 
 function useSettingsFocus(
@@ -126,6 +123,7 @@ export function useSettingsMenu(isMobile: boolean, summaries: SettingsSummaries,
   const section = selectedSection ?? (isMobile ? null : 'text');
   const group = section === 'parser' ? 'parser' : selectedGroup;
   const sectionInfo = SECTIONS.find((entry) => entry.id === section);
+  const inlineGroup = !group && sectionInfo && 'inline' in sectionInfo ? sectionInfo.inline : null;
   const { heading, restore } = useSettingsFocus(isMobile, selectedSection, group);
   const sectionScroll = useRef(0);
   const groupScroll = useRef(0);
@@ -178,7 +176,7 @@ export function useSettingsMenu(isMobile: boolean, summaries: SettingsSummaries,
       <SettingsVersion version={version} />
     </nav>
   );
-  const menu = (
+  const menu = (fields: ComponentChildren) => (
     <section class="card settings-menu" data-testid="settings-menu">
       <SettingsPanelHeader
         heading={heading}
@@ -189,12 +187,13 @@ export function useSettingsMenu(isMobile: boolean, summaries: SettingsSummaries,
         version={sectionInfo ? undefined : version}
       />
       {!sectionInfo && sectionList}
+      {fields}
       {!group && sectionInfo && (
         <SettingsGroupList section={sectionInfo} onSelect={selectGroup} summaries={summaries} />
       )}
     </section>
   );
-  return { group, menu, sidebar, closeGroup };
+  return { group, inlineGroup, menu, sidebar, closeGroup };
 }
 
 function SettingsSectionList({
@@ -207,14 +206,20 @@ function SettingsSectionList({
   summaries: SettingsSummaries;
 }) {
   const { t } = useI18n();
-  return SECTIONS.map(({ id, title, groups }) => (
+  return SECTIONS.map((section) => (
     <SettingsMenuRow
-      key={id}
-      id={`settings-section-${id}`}
-      title={t(title)}
-      summary={groups ? summaries[groups[0][0]] : undefined}
-      active={activeSection === id}
-      onClick={() => onSelect(id)}
+      key={section.id}
+      id={`settings-section-${section.id}`}
+      title={t(section.title)}
+      summary={
+        'inline' in section
+          ? summaries[section.inline]
+          : section.groups
+            ? summaries[section.groups[0][0]]
+            : undefined
+      }
+      active={activeSection === section.id}
+      onClick={() => onSelect(section.id)}
     />
   ));
 }

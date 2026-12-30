@@ -4,9 +4,11 @@ import { loadSavedZipCodepage, saveZipCodepage } from '@/parsers/import/zipCodep
 import type { ZipCodepage } from '@/types/book';
 import type { DeviceLocalSettings, ReaderSettings } from '@/types/reader';
 import { mergeSettingsDraft } from './SettingsEditor';
-import type { SettingsGroup } from './SettingsMenu';
+import type { SettingsGroup, SettingsInlineGroup } from './SettingsMenu';
 
-const GROUPS_WITHOUT_DRAFTS = new Set<SettingsGroup | null>([
+type SettingsDraftGroup = SettingsGroup | SettingsInlineGroup;
+
+const GROUPS_WITHOUT_DRAFTS = new Set<SettingsDraftGroup | null>([
   null,
   'typographyReset',
   'assets',
@@ -26,7 +28,7 @@ export interface SettingsConfirmation {
   apply: () => void;
 }
 
-function useZipCodepageDraft(group: SettingsGroup | null) {
+function useZipCodepageDraft(group: SettingsDraftGroup | null) {
   const [draft, setDraft] = useState<ZipCodepage | null>(null);
   const saved = group === 'parser' ? loadSavedZipCodepage() : 'auto';
   const hasChanges = group === 'parser' && draft !== null && draft !== saved;
@@ -42,7 +44,7 @@ function useZipCodepageDraft(group: SettingsGroup | null) {
 }
 
 export function useSettingsDraft(
-  group: SettingsGroup | null,
+  group: SettingsDraftGroup | null,
   closeGroup: () => void,
   [savedSettings, persistSettings]: [ReaderSettings, SettingsUpdater],
   [savedDeviceSettings, persistDeviceSettings]: [DeviceLocalSettings, DeviceSettingsUpdater],
@@ -50,7 +52,7 @@ export function useSettingsDraft(
 ) {
   const draftGroup = GROUPS_WITHOUT_DRAFTS.has(group) ? null : group;
   const [draft, setDraft] = useState<{
-    group: SettingsGroup;
+    group: SettingsDraftGroup;
     baseline: ReaderSettings;
     current: ReaderSettings;
   } | null>(null);
@@ -66,10 +68,11 @@ export function useSettingsDraft(
   );
   const hasLanguageChanges =
     draftGroup === 'language' && draftLanguage !== null && draftLanguage !== preference;
-  useLayoutEffect(() => {
+  const resetDraft = () => {
     setDraft(null);
     setDraftLanguage(null);
-  }, [draftGroup]);
+  };
+  useLayoutEffect(resetDraft, [draftGroup]);
   const updateSettings = (updater: (previous: ReaderSettings) => ReaderSettings) => {
     if (!draftGroup) {
       persistSettings(updater);
@@ -93,6 +96,10 @@ export function useSettingsDraft(
     if (!draftGroup) persistDeviceSettings(updater);
     else updateSettings((previous) => ({ ...previous, ...updater(previous) }));
   };
+  const cancelDraft = () => {
+    if (draftGroup === 'cache' || draftGroup === 'language') resetDraft();
+    else closeGroup();
+  };
   const applyDraft = () => {
     if (activeDraft && hasSettingChanges) {
       persistSettings((latest) =>
@@ -101,7 +108,7 @@ export function useSettingsDraft(
     }
     if (hasLanguageChanges) setPreference(draftLanguage);
     zipCodepage.apply();
-    closeGroup();
+    cancelDraft();
   };
   return {
     draftGroup,
@@ -115,5 +122,6 @@ export function useSettingsDraft(
     setDraftZipCodepage: zipCodepage.setDraft,
     hasChanges: hasSettingChanges || hasLanguageChanges || zipCodepage.hasChanges,
     applyDraft,
+    cancelDraft,
   };
 }

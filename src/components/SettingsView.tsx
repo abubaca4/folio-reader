@@ -1,20 +1,28 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
   CustomAssetsSection,
   useCustomAssetList,
   useCustomAssetUpdates,
 } from '@/components/settings/CustomAssetsSection';
-import { DeviceSettingsSection } from '@/components/settings/DeviceSettingsSection';
+import {
+  CacheLimitField,
+  DeviceSettingsSection,
+} from '@/components/settings/DeviceSettingsSection';
 import {
   GeneralSettingsSection,
+  LanguageField,
   usePageCountDraft,
 } from '@/components/settings/GeneralSettingsSection';
 import { ParserSettingsFields } from '@/components/settings/ParserSettingsFields';
 import { ReaderInteractionsSection } from '@/components/settings/ReaderInteractionsSection';
 import { readingModeLabels } from '@/components/settings/ReaderSettingsFields';
 import { SettingsPreview } from '@/components/settings/SettingsEditor';
-import { type SettingsGroup, useSettingsMenu } from '@/components/settings/SettingsMenu';
+import {
+  type SettingsGroup,
+  type SettingsInlineGroup,
+  useSettingsMenu,
+} from '@/components/settings/SettingsMenu';
 import { ShortcutsSection } from '@/components/settings/ShortcutsSection';
 import { ThemeProfilesSection } from '@/components/settings/ThemeProfilesSection';
 import { TypographySettingsSection } from '@/components/settings/TypographySettingsSection';
@@ -59,7 +67,7 @@ export function SettingsView() {
   const [viewportWidth, setViewportWidth] = useState(getReaderViewportWidth);
   const isMobileSettings = viewportWidth < DESKTOP_READER_MIN_WIDTH_PX;
   const savedSizes = resolveReaderFontSizes(savedDeviceSettings, viewportWidth);
-  const { group, menu, sidebar, closeGroup } = useSettingsMenu(
+  const { group, inlineGroup, menu, sidebar, closeGroup } = useSettingsMenu(
     isMobileSettings,
     {
       body: fontSummary(savedSettings.typography.body, savedSizes.body.size),
@@ -73,7 +81,7 @@ export function SettingsView() {
     },
     APP_VERSION
   );
-  const draft = useSettingsDraft(group, closeGroup, reader, device, language);
+  const draft = useSettingsDraft(group ?? inlineGroup, closeGroup, reader, device, language);
   const pageCountDraft = usePageCountDraft(draft.settings, draft.updateSettings);
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -92,13 +100,17 @@ export function SettingsView() {
     >
       {sidebar}
       <div class="settings-panel">
-        {menu}
-        {draft.draftGroup && (
+        {menu(
+          inlineGroup && (
+            <InlineSettings group={inlineGroup} mobile={isMobileSettings} draft={draft} />
+          )
+        )}
+        {group && draft.draftGroup && (
           <SettingsPreview
-            key={draft.draftGroup}
-            group={draft.draftGroup}
+            key={group}
+            group={group}
             settings={draft.settings}
-            theme={previewTheme(draft.draftGroup, draft.settings)}
+            theme={previewTheme(group, draft.settings)}
             viewportWidth={viewportWidth}
           />
         )}
@@ -106,11 +118,11 @@ export function SettingsView() {
           mobile={isMobileSettings}
           {...{ group, viewportWidth, draft, assets, pageCountDraft, setPendingDestructiveChange }}
         />
-        {draft.draftGroup && (
+        {group && draft.draftGroup && (
           <DraftActions
             hasChanges={draft.hasChanges}
             onApply={draft.applyDraft}
-            onCancel={closeGroup}
+            onCancel={draft.cancelDraft}
           />
         )}
       </div>
@@ -132,6 +144,59 @@ export function SettingsView() {
   );
 }
 
+function InlineSettings({
+  group,
+  mobile,
+  draft,
+}: {
+  group: SettingsInlineGroup;
+  mobile: boolean;
+  draft: ReturnType<typeof useSettingsDraft>;
+}) {
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const { hasChanges, applyDraft, cancelDraft, deviceSettings, updateDeviceSettings } = draft;
+
+  useEffect(() => {
+    if (mobile || !hasChanges) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      cancelDraft();
+      selectRef.current?.focus();
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [mobile, hasChanges, cancelDraft]);
+
+  return (
+    <>
+      <div class="settings-section-grid">
+        {group === 'language' ? (
+          <LanguageField
+            language={draft.language}
+            onLanguageChange={draft.setDraftLanguage}
+            selectRef={selectRef}
+          />
+        ) : (
+          <CacheLimitField {...{ deviceSettings, updateDeviceSettings, selectRef }} />
+        )}
+      </div>
+      {hasChanges && (
+        <DraftActions
+          hasChanges={hasChanges}
+          onApply={() => {
+            applyDraft();
+            selectRef.current?.focus();
+          }}
+          onCancel={() => {
+            cancelDraft();
+            selectRef.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function SettingsSections({
   group,
   mobile,
@@ -149,21 +214,11 @@ function SettingsSections({
   pageCountDraft: ReturnType<typeof usePageCountDraft>;
   setPendingDestructiveChange: (confirmation: SettingsConfirmation) => void;
 }) {
-  const {
-    settings,
-    updateSettings,
-    deviceSettings,
-    updateDeviceSettings,
-    language,
-    setDraftLanguage,
-  } = draft;
+  const { settings, updateSettings, deviceSettings, updateDeviceSettings } = draft;
   const { storageBreakdown, refreshCustomAssets, customFonts, customBgs } = assets;
   return (
     <>
-      <GeneralSettingsSection
-        onLanguageChange={setDraftLanguage}
-        {...{ group, language, settings, updateSettings, pageCountDraft }}
-      />
+      <GeneralSettingsSection {...{ group, settings, updateSettings, pageCountDraft }} />
       <TypographySettingsSection
         {...{
           group,

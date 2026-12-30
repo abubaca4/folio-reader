@@ -161,6 +161,131 @@ it('opens Parser directly and applies its preferences only to this device', asyn
 });
 
 it.each([
+  {
+    viewport: 1280,
+    locale: 'en',
+    nextLocale: 'ru',
+    cache: 'Cache Quota Limit',
+    language: 'Language',
+    nextGeneral: 'Общие',
+    nextLanguage: 'Русский',
+    storage: '0 B',
+  },
+  {
+    viewport: 390,
+    locale: 'ru',
+    nextLocale: 'en',
+    cache: 'Лимит локального кэша',
+    language: 'Язык',
+    nextGeneral: 'General',
+    nextLanguage: 'English',
+    storage: '0 Б',
+  },
+] as const)('edits cache and language in their parent sections at $viewport', async (entry) => {
+  const width = window.innerWidth;
+  const originalLanguage = getLanguagePreference();
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    host.querySelector<T>(selector);
+  const click = (selector: string) => act(() => find(selector)!.click());
+  const apply = '[data-testid="settings-draft-apply"]';
+  const cancel = '[data-testid="settings-draft-cancel"]';
+  const back = '[data-testid="settings-menu-back"]';
+  const cache = '[data-testid="device-cache-limit"]';
+  const language = '[data-testid="settings-lang-select"]';
+  const select = (selector: string) => find<HTMLSelectElement>(selector)!;
+  const change = (selector: string, value: string) =>
+    act(() => {
+      select(selector).value = value;
+      select(selector).dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  try {
+    resizeSettingsViewport(entry.viewport);
+    await setLanguagePreference(entry.locale);
+    await act(() => render(h(SettingsView, {}), host));
+    expect(find('#settings-section-device small')!.textContent).toBe(entry.storage);
+    await click('#settings-section-device');
+    expect(select(cache).labels[0]?.querySelector('span')?.textContent).toBe(entry.cache);
+    expect(Array.from(select(cache).options, ({ value }) => value)).toEqual([
+      'auto',
+      '500mb',
+      '1gb',
+      '2gb',
+    ]);
+    expect(find('#settings-group-service')?.previousElementSibling?.contains(select(cache))).toBe(
+      true
+    );
+    expect(find(apply)).toBeNull();
+    const synced = loadSyncedSettings();
+    await change(cache, '1gb');
+    expect(loadDeviceSettings().cacheLimitPreset).toBe('auto');
+    await click(cancel);
+    expect(document.activeElement).toBe(select(cache));
+    expect(select(cache).value).toBe('auto');
+    expect(find(apply)).toBeNull();
+
+    await change(cache, '2gb');
+    await click(apply);
+    expect(document.activeElement).toBe(select(cache));
+    expect(select(cache).value).toBe('2gb');
+    expect(loadDeviceSettings().cacheLimitPreset).toBe('2gb');
+    expect(loadSyncedSettings()).toEqual(synced);
+    expect(find(apply)).toBeNull();
+    await click('#settings-group-service');
+    expect(find(cache)).toBeNull();
+    await click(back);
+    expect(document.activeElement?.id).toBe('settings-group-service');
+
+    await change(cache, '500mb');
+    await act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    if (entry.viewport === 390) {
+      expect(document.activeElement?.id).toBe('settings-section-device');
+    } else {
+      expect(document.activeElement).toBe(select(cache));
+      expect(select(cache).value).toBe('2gb');
+    }
+    expect(loadDeviceSettings().cacheLimitPreset).toBe('2gb');
+    await click('#settings-section-general');
+    expect(select(language).labels[0]?.querySelector('span')?.textContent).toBe(entry.language);
+    expect(
+      find('#settings-group-advanced')?.previousElementSibling?.contains(select(language))
+    ).toBe(true);
+    expect(find(cancel)).toBeNull();
+    await change(language, entry.nextLocale);
+    expect(getLanguagePreference()).toBe(entry.locale);
+    await click(cancel);
+    expect(document.activeElement).toBe(select(language));
+    expect(select(language).value).toBe(entry.locale);
+
+    await change(language, entry.nextLocale);
+    await click(apply);
+    expect(getLanguagePreference()).toBe(entry.nextLocale);
+    await vi.waitFor(() => {
+      expect(find('#settings-panel-heading')?.textContent).toBe(entry.nextGeneral);
+    });
+    expect(document.activeElement).toBe(select(language));
+    expect(find(apply)).toBeNull();
+    await click('#settings-group-advanced');
+    expect(find(language)).toBeNull();
+    expect(find('[data-testid="settings-show-cloud-app-keys"]')).not.toBeNull();
+    await click(back);
+    expect(document.activeElement?.id).toBe('settings-group-advanced');
+    if (entry.viewport === 390) await click(back);
+    expect(find('#settings-section-general small')?.textContent).toBe(entry.nextLanguage);
+  } finally {
+    render(null, host);
+    resizeSettingsViewport(width);
+    host.remove();
+    resetAllSettingsToDefaults();
+    await setLanguagePreference(originalLanguage);
+  }
+});
+
+it.each([
   { width: 1280, locale: 'en', label: 'ZIP filename encoding', auto: 'Auto' },
   { width: 390, locale: 'ru', label: 'Кодировка имён в ZIP', auto: 'Авто' },
 ] as const)('drafts the local ZIP filename encoding in $locale', async (entry) => {
