@@ -85,7 +85,7 @@ export interface SyncedReaderSettings {
 
 export interface DeviceLocalSettings {
   askDocumentLayout: boolean;
-  loadMarkdownImages: boolean;
+  loadExternalImages: boolean;
   brokenImages: 'show' | 'skip';
   mobileBodySizePx: number;
   desktopBodySizePx: number;

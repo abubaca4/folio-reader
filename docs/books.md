@@ -81,9 +81,10 @@ chapters, and referenced notes open in the reader overlay. Embedded images
 use body relationships, and the package thumbnail supplies the cover.
 The package allows up to 16,384 ZIP entries, a 16 MiB ZIP directory,
 256 MiB of body XML and 2 MiB per auxiliary XML part. Raster images are limited to 16 MiB each and
-passive SVGs to 2 MiB each. External resources and unsupported markup
-are skipped. Cloud catalog scans on range-capable providers read the package
-directory and description without inflating the body.
+passive SVGs to 2 MiB each. Body image relationships can also retain supported
+HTTPS links for later display in the reader. Cloud catalog scans on
+range-capable providers read the package directory and description without
+inflating the body.
 
 ## Word, RTF, PDF and DjVu
 
@@ -125,8 +126,9 @@ directory and description without inflating the body.
   [embedded object previews](../src/parsers/legacyWord/doc/word6/objectPreview.ts)
   from referenced `ObjectPool` storages. They import supported indexed bitmaps
   as BMP assets. Preview lookup allows up to 48 stream attempts and 16 MiB of
-  preview stream data per document. Picture loading uses embedded data and
-  skips external links. Other stories, styles, encrypted documents,
+  preview stream data per document. Object previews come from embedded data.
+  Simple `INCLUDEPICTURE` fields can retain supported HTTPS links for optional
+  reader loading. Other stories, styles, encrypted documents,
   Macintosh files and multibyte variants remain outside this coverage.
 - [RTF](../src/parsers/legacyWord/rtf/rtfParser.ts) reads controls from the source
   bytes and restores the parent group when each group closes. It decodes byte
@@ -147,8 +149,17 @@ directory and description without inflating the body.
   Unrenderable pictures are skipped and the surrounding text is preserved.
 - The reader can display a placeholder for a missing or undecodable image
   when the parsed chapter retains its reference. Parsers can omit unsupported,
-  external or otherwise discarded images before the chapter reaches the reader.
+  invalid or otherwise discarded images before the chapter reaches the reader.
   See the [broken image preference](reader.md#preferences).
+- Parsers retain supported external image references as inert
+  `span[data-external-image]` markup with escaped alternative text. Supported
+  sources include Markdown image syntax, EPUB HTML and SVG images, FB2 image
+  links, FB3 image relationships, DOCX DrawingML and VML images, and simple
+  DOC and RTF `INCLUDEPICTURE` fields. Embedded images take priority when
+  supplied alongside a link. Absolute HTTPS URLs without credentials are
+  eligible for [optional reader loading](reader.md#preferences). These URLs
+  never become asset IDs, and imports, metadata extraction and search do
+  not request them.
 - PDF and DjVu share a [fixed-page parser](../src/parsers/fixedPage/abstractFixedPageParser.ts)
   that reports progress, records the physical page count and releases the
   session when parsing completes or fails. Import stores outline metadata
@@ -286,9 +297,7 @@ code pages and filters common sidecar files.
   blocks larger than 48 Ki UTF-16 units are retained as bounded literal text,
   and tables with more than 4,096 estimated cells fall back to ordinary text.
   Raw HTML is displayed as text, external links are limited to HTTP, HTTPS
-  and email links. Markdown images keep their alternative text. The parser
-  stores absolute HTTPS image URLs without credentials in inert spans for
-  optional loading in the reader.
+  and email links. Markdown images keep their alternative text.
 - The [Mermaid renderer](../src/parsers/markdown/mermaidSvg.ts) loads only for
   eligible code fences and runs in a dedicated worker with a five-second
   deadline per diagram. It attempts up to 32 diagrams per file, each at most
@@ -384,10 +393,10 @@ output versions independently of the class hierarchy. The
 [resolver](../src/parsers/core/parserVersion.ts) sums reachable IDs once per
 format, even when multiple shared mechanisms use the same ancestor. For
 example, EPUB uses XML through both language handling and XML package
-processing. The base is 5. FB2, Markdown, RTF and DjVu each add 1. DOC adds 2
-and DOCX adds 3. On reopen, retained DOC, DOCX and RTF sources with older
-parser versions are reparsed to recover supported embedded pictures and prior
-parser improvements.
+processing. The base is 5. FB3, EPUB, RTF and DjVu each add 1. FB2, Markdown
+and DOC each add 2. DOCX adds 4. The shared legacy Word counter adds 1 to
+DOC and RTF. On reopen, retained sources with older parser versions are
+reparsed, including EPUB packages whose chapters will be rebuilt on demand.
 
 For an unchanged v5 DjVu with cached bytes and a valid physical page count,
 the [outline migration](../src/parsers/fixedPage/djvuMigration.ts) promotes a populated,
@@ -404,8 +413,8 @@ Raise the narrowest counter whose saved output changes. Use the base for
 all formats, a shared counter for a family or composed mechanism, and the
 format counter for an individual change. A change to EPUB-only stored chapter
 output raises `epub`. Changed package output shared by EPUB and DOCX raises
-`xmlPackage`. Raising it from 0 to 1 brings EPUB and DOCX from 5 to 6.
-Changed HTML escaping shared by all six text formats raises `html`.
+`xmlPackage`. Raising it from 0 to 1 would also affect FB3.
+Changed HTML escaping shared by reflowable formats raises `html`.
 Catalog-only changes and output-preserving refactors keep their counters.
 Keep IDs stable and counters monotonic. Add new shared nodes at zero and
 link their consumers. Update the independent expected totals and affected

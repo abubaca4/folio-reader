@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
-import type { createMarkdownImageLoader } from '@/reader/markdown/chapterImages';
+import type { createExternalImageLoader } from '@/reader/externalImages/chapterImages';
 import type { BookMetadata, ChapterRecord } from '@/types/book';
 
 // Border-box height is the spacer unit: measuring to the next sibling
@@ -67,14 +67,14 @@ export function MountedChapterSection({
   chapter,
   onHeightMeasured,
   registerRef,
-  loadMarkdownImages,
+  loadExternalImages,
   getTopChromeInset,
 }: {
   book: BookMetadata;
   chapter: ChapterRecord | undefined;
   onHeightMeasured: HeightMeasurement;
   registerRef: (el: HTMLElement | null) => void;
-  loadMarkdownImages?: ReturnType<typeof createMarkdownImageLoader>;
+  loadExternalImages?: ReturnType<typeof createExternalImageLoader>;
   getTopChromeInset?: () => number;
 }) {
   const { t } = useI18n();
@@ -112,13 +112,13 @@ export function MountedChapterSection({
 
   useEffect(() => {
     const section = sectionRef.current;
-    if (!loadMarkdownImages || !section || !chapter || book.format !== 'md') return;
-    return loadMarkdownImages(section, (marker, reveal) => {
+    if (!loadExternalImages || !section || !chapter) return;
+    return loadExternalImages(section, (marker, reveal) => {
       const aboveViewport = marker.getBoundingClientRect().bottom <= (getTopChromeInset?.() ?? 0);
       reveal();
       onHeightMeasuredRef.current(chapter.chapterIndex, section.offsetHeight, true, aboveViewport);
     });
-  }, [book.format, chapter, loadMarkdownImages, getTopChromeInset]);
+  }, [chapter, loadExternalImages, getTopChromeInset]);
 
   if (!chapter) {
     return (

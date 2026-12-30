@@ -12,6 +12,7 @@ export const enum WordStyle {
 export interface WordRun {
   text: string;
   style: number;
+  imageMarkup?: string;
 }
 
 export interface WordParagraph {
@@ -58,6 +59,17 @@ function* splitParagraph(block: WordParagraph): Generator<WordParagraph> {
   let length = 0;
   let heading = block.heading;
   for (const run of block.runs) {
+    if (run.imageMarkup) {
+      if (length + run.imageMarkup.length > WORD_CHAPTER_CHARS) {
+        yield { kind: 'paragraph', runs, heading };
+        heading = undefined;
+        runs = [];
+        length = 0;
+      }
+      runs.push(run);
+      length += run.imageMarkup.length;
+      continue;
+    }
     let start = 0;
     while (run.text.length - start > WORD_CHAPTER_CHARS - length) {
       const limit = start + WORD_CHAPTER_CHARS - length;
@@ -83,7 +95,7 @@ function* splitParagraph(block: WordParagraph): Generator<WordParagraph> {
 
 export function* boundedBlocks(blocks: Iterable<WordBlock>): Generator<WordBlock> {
   for (const block of blocks) {
-    if (block.kind === 'image') yield block;
-    else yield* splitParagraph(block);
+    if (block.kind === 'paragraph') yield* splitParagraph(block);
+    else yield block;
   }
 }

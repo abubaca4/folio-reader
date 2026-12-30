@@ -20,6 +20,14 @@
   display: none;
 }
 
+.reader-prose
+  .fb2-front-cover:has(> span[data-external-image]):not(:has(img[data-external-image-loaded])) {
+  height: auto;
+  margin: 0;
+  break-after: auto;
+  overflow-wrap: anywhere;
+}
+
 .reader-prose .fb2-front-cover:has(> img[data-broken-image='skip']:only-child) {
   height: 0;
   margin: 0;
@@ -40,8 +48,16 @@
   content: attr(aria-label);
 }
 
-.markdown-body img[data-md-loaded-image] {
+.reader-prose img[data-external-image-loaded],
+.footnote-modal-body img[data-external-image-loaded] {
   max-width: 100%;
   height: auto;
   vertical-align: middle;
+}
+
+.paginated-prose img[data-external-image-loaded] {
+  max-height: calc(var(--paginated-col-height, 500px) - 24px);
+  width: auto;
+  object-fit: contain;
+  break-inside: avoid;
 }

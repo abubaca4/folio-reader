@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
+import { createExternalImageLoader } from '@/reader/externalImages/chapterImages';
 import type { FootnoteRecord } from '@/types/book';
 
 export interface FootnoteOverlayProps {
@@ -15,7 +16,7 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
 
   useFootnoteKeys(bodyRef, onClose);
 
-  const measureScroll = () => {
+  const measureScroll = useCallback(() => {
     const el = bodyRef.current;
     if (!el) return;
     const ch = Math.max(1, el.clientHeight);
@@ -30,25 +31,9 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
     const page = Math.min(totalPages, Math.floor(ratio * (totalPages - 1)) + 1);
     const percent = Math.round(ratio * 100);
     setScrollStats({ page, totalPages, percent });
-  };
+  }, []);
 
-  useEffect(() => {
-    const el = bodyRef.current;
-    if (!el) return;
-    measureScroll();
-    const id = requestAnimationFrame(measureScroll);
-    const ro =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measureScroll()) : null;
-    ro?.observe(el);
-    const disposeImages = footnote.record
-      ? hydrateChapterImages(el, footnote.record.pathHash, measureScroll)
-      : undefined;
-    return () => {
-      disposeImages?.();
-      cancelAnimationFrame(id);
-      ro?.disconnect();
-    };
-  }, [footnote]);
+  useFootnoteMeasurement(bodyRef, footnote, measureScroll);
 
   return (
     <div
@@ -98,6 +83,43 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
       </div>
     </div>
   );
+}
+
+function useFootnoteMeasurement(
+  bodyRef: { current: HTMLDivElement | null },
+  footnote: FootnoteOverlayProps['footnote'],
+  measureScroll: () => void
+) {
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    measureScroll();
+    const id = requestAnimationFrame(measureScroll);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureScroll) : null;
+    ro?.observe(el);
+    const disposeImages = footnote.record
+      ? hydrateChapterImages(el, footnote.record.pathHash, measureScroll)
+      : undefined;
+    const disposeExternal = footnote.record
+      ? createExternalImageLoader()?.(el, (marker, reveal) => {
+          if (marker.getBoundingClientRect().bottom <= el.getBoundingClientRect().top) {
+            const height = el.scrollHeight;
+            const scroll = el.scrollTop;
+            reveal();
+            el.scrollTop = scroll + el.scrollHeight - height;
+          } else {
+            reveal();
+          }
+          measureScroll();
+        })
+      : undefined;
+    return () => {
+      disposeExternal?.();
+      disposeImages?.();
+      cancelAnimationFrame(id);
+      ro?.disconnect();
+    };
+  }, [bodyRef, footnote, measureScroll]);
 }
 
 function useFootnoteKeys(bodyRef: { current: HTMLDivElement | null }, onClose: () => void) {

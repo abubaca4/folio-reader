@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { hydrateChapterImages } from '@/reader/chapterLoader';
+import { createExternalImageLoader } from '@/reader/externalImages/chapterImages';
 import type { ReadingAnchor } from '@/types/book';
 import type { PaginatedViewProps } from '../PaginatedView';
 import { COLUMN_GAP } from '../documentLayout/ColumnViewport';
@@ -7,6 +8,7 @@ import { resolveSheetGeometry, type SheetFit } from '../documentLayout/sheetGeom
 import { readSheetAnchor, reflowFromTarget } from './columnOrigin';
 import { measureColumnStage } from './measureColumnStage';
 import { resolveColumnTarget, type PaginatedTarget } from './readerTarget';
+import { getPannedSheetStage } from './sheetNavigation';
 
 export function useColumnState({
   sheet = false,
@@ -297,7 +299,7 @@ export function useColumnStage(
 }
 
 export function usePaginatedTargets(
-  { book, chapter, layoutSignature, fontSize, initialTarget }: PaginatedViewProps,
+  { chapter, layoutSignature, fontSize, initialTarget }: PaginatedViewProps,
   {
     chapterEnd,
     layout,
@@ -308,10 +310,8 @@ export function usePaginatedTargets(
     layoutTarget,
     pageIndexRef,
     totalPagesRef,
-    proseRef,
     setPageIndex,
     setTotalPages,
-    setGeometryRevision,
   }: ColumnState,
   { position, computePageCount }: ColumnPosition
 ) {
@@ -362,26 +362,80 @@ export function usePaginatedTargets(
     geometryRevision,
     computePageCount,
   ]);
+}
 
-  // Coalesce late image/font measurements without polling or moving the page
-  // after ordinary turns. Keep the same prose DOM for the lifetime of a chapter.
+export function usePaginatedImages(
+  {
+    book,
+    chapter,
+  }: { book: Pick<PaginatedViewProps['book'], 'pathHash'>; chapter: PaginatedViewProps['chapter'] },
+  {
+    proseRef,
+    stageRef,
+    alignedSheet,
+    layoutTarget,
+    appliedRevisionRef,
+    setGeometryRevision,
+  }: Pick<
+    ColumnState,
+    | 'proseRef'
+    | 'stageRef'
+    | 'alignedSheet'
+    | 'layoutTarget'
+    | 'appliedRevisionRef'
+    | 'setGeometryRevision'
+  >,
+  captureAnchor: () => ReadingAnchor
+) {
+  const captureAnchorRef = useRef(captureAnchor);
+  captureAnchorRef.current = captureAnchor;
+  // Coalesce late image/font measurements and keep the same prose DOM for the chapter.
   useEffect(() => {
     const prose = proseRef.current;
     if (!prose) return;
     let frame = 0;
+    let capturedAnchor = false;
     const invalidate = () => {
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0;
+          capturedAnchor = false;
           setGeometryRevision((v) => v + 1);
         });
     };
     document.fonts?.addEventListener?.('loadingdone', invalidate);
     const dispose = hydrateChapterImages(prose, book.pathHash, invalidate);
+    const disposeExternal = createExternalImageLoader()?.(prose, (_marker, reveal) => {
+      if (
+        !layoutTarget.current ||
+        (!capturedAnchor && getPannedSheetStage(stageRef.current, alignedSheet.current))
+      ) {
+        const anchor = captureAnchorRef.current();
+        capturedAnchor = true;
+        layoutTarget.current = {
+          kind: 'anchor',
+          chapterIndex: anchor.chapterIndex,
+          anchor,
+          revision: appliedRevisionRef.current,
+        };
+      }
+      reveal();
+      invalidate();
+    });
     return () => {
+      disposeExternal?.();
       dispose();
       document.fonts?.removeEventListener?.('loadingdone', invalidate);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [book.pathHash, chapter, proseRef, setGeometryRevision]);
+  }, [
+    book.pathHash,
+    chapter,
+    proseRef,
+    stageRef,
+    alignedSheet,
+    layoutTarget,
+    appliedRevisionRef,
+    setGeometryRevision,
+  ]);
 }

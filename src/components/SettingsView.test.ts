@@ -96,7 +96,7 @@ it('opens Parser directly and applies its preferences only to this device', asyn
   resetAllSettingsToDefaults();
   const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
   const prompt = '[data-testid="settings-ask-document-layout"]';
-  const markdownImages = '[data-testid="settings-load-markdown-images"]';
+  const externalImages = '[data-testid="settings-load-external-images"]';
   const brokenImages = () =>
     host.querySelector<HTMLSelectElement>('[data-testid="settings-broken-images"]')!;
   try {
@@ -105,16 +105,16 @@ it('opens Parser directly and applies its preferences only to this device', asyn
     await click('#settings-section-reader');
     await click('#settings-group-reading');
     expect(host.querySelector(prompt)).toBeNull();
-    expect(host.querySelector(markdownImages)).toBeNull();
+    expect(host.querySelector(externalImages)).toBeNull();
     expect(brokenImages()).toBeNull();
     await click('[data-testid="settings-menu-back"]');
     await click('[data-testid="settings-menu-back"]');
     await click('#settings-section-parser');
     expect(host.querySelector<HTMLInputElement>(prompt)?.checked).toBe(false);
-    expect(host.querySelector<HTMLInputElement>(markdownImages)?.checked).toBe(false);
+    expect(host.querySelector<HTMLInputElement>(externalImages)?.checked).toBe(false);
     expect(brokenImages().value).toBe('show');
     await click(prompt);
-    await click(markdownImages);
+    await click(externalImages);
     await act(() => {
       brokenImages().value = 'skip';
       brokenImages().dispatchEvent(new Event('change', { bubbles: true }));
@@ -123,13 +123,13 @@ it('opens Parser directly and applies its preferences only to this device', asyn
     expect(loadDeviceSettings()).toMatchObject({
       askDocumentLayout: false,
       brokenImages: 'show',
-      loadMarkdownImages: false,
+      loadExternalImages: false,
     });
     await click('[data-testid="settings-draft-apply"]');
     expect(loadDeviceSettings()).toMatchObject({
       askDocumentLayout: true,
       brokenImages: 'skip',
-      loadMarkdownImages: true,
+      loadExternalImages: true,
     });
     expect(loadSyncedSettings()).toEqual(synced);
 
@@ -143,14 +143,14 @@ it('opens Parser directly and applies its preferences only to this device', asyn
     await act(() => resizeSettingsViewport(1280));
     await click('#settings-section-parser');
     expect(host.querySelector<HTMLInputElement>(prompt)?.checked).toBe(true);
-    expect(host.querySelector<HTMLInputElement>(markdownImages)?.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>(externalImages)?.checked).toBe(true);
     expect(brokenImages().value).toBe('skip');
     await click(prompt);
-    await click(markdownImages);
+    await click(externalImages);
     expect(loadDeviceSettings().askDocumentLayout).toBe(true);
     await click('[data-testid="settings-draft-apply"]');
     expect(loadDeviceSettings().askDocumentLayout).toBe(false);
-    expect(loadDeviceSettings().loadMarkdownImages).toBe(false);
+    expect(loadDeviceSettings().loadExternalImages).toBe(false);
     expect(loadSyncedSettings()).toEqual(synced);
   } finally {
     render(null, host);

@@ -1,18 +1,8 @@
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
 import { Renderer, type Tokens } from 'marked';
+import { externalImageMarkup } from '../core/externalImages';
 import { decodeEntities } from '../xml/entities';
 import type { MarkdownOutline } from './outline';
-
-function httpsImageUrl(href: string) {
-  const destination = decodeEntities(href);
-  if (!/^https:\/\/[^\s/?#@\\]+(?:[/?#]|$)/i.test(destination)) return;
-  try {
-    const url = new URL(destination);
-    if (!url.username && !url.password) return url.href;
-  } catch {
-    return;
-  }
-}
 
 function fragmentSlug(href: string) {
   try {
@@ -47,11 +37,8 @@ export class MarkdownRenderer extends Renderer {
   }
 
   override image(token: Tokens.Image): string {
-    const alt = escapeHtml(
-      decodeEntities(this.parser.parseInline(token.tokens, this.parser.textRenderer))
-    );
-    const url = httpsImageUrl(token.href);
-    return url ? `<span data-md-image="${escapeAttr(url)}">${alt}</span>` : alt;
+    const alt = decodeEntities(this.parser.parseInline(token.tokens, this.parser.textRenderer));
+    return externalImageMarkup(decodeEntities(token.href), alt) ?? escapeHtml(alt);
   }
 
   override link(token: Tokens.Link): string {

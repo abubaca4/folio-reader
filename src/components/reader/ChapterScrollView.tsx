@@ -7,6 +7,7 @@ import {
   computeGlobalPercent,
   getChapterVirtualPage,
 } from '@/reader/chapterMetrics';
+import { createExternalImageLoader } from '@/reader/externalImages/chapterImages';
 import {
   getDocumentMaxScroll,
   getDocumentScrollY,
@@ -259,12 +260,41 @@ function useChapterAlignment(
 
   useEffect(() => {
     const prose = proseRef.current;
-    if (!prose) return;
-    return hydrateChapterImages(prose, book.pathHash, () => {
+    const scroller = scrollerRef.current;
+    if (!prose || !scroller) return;
+    const imageSettled = () => {
       if (scrollTargetRef.current) scheduleAlignment();
       else emitLocationRef.current();
+    };
+    const disposeAssets = hydrateChapterImages(prose, book.pathHash, imageSettled);
+    const disposeExternal = createExternalImageLoader()?.(prose, (marker, reveal) => {
+      const top = Math.max(getTopChromeInset?.() ?? 0, scroller.getBoundingClientRect().top);
+      if (!scrollTargetRef.current && marker.getBoundingClientRect().bottom <= top) {
+        const height = prose.offsetHeight;
+        const scroll = getDocumentScrollY();
+        reveal();
+        if (prose.offsetHeight !== height) setDocumentScrollY(scroll + prose.offsetHeight - height);
+        lastScrollTopRef.current = getDocumentScrollY();
+      } else {
+        reveal();
+      }
+      imageSettled();
     });
-  }, [book.pathHash, chapter, scheduleAlignment, proseRef, scrollTargetRef, emitLocationRef]);
+    return () => {
+      disposeExternal?.();
+      disposeAssets();
+    };
+  }, [
+    book.pathHash,
+    chapter,
+    scheduleAlignment,
+    getTopChromeInset,
+    proseRef,
+    scrollerRef,
+    scrollTargetRef,
+    lastScrollTopRef,
+    emitLocationRef,
+  ]);
   return alignmentFrameRef;
 }
 

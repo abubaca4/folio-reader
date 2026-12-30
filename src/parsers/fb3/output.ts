@@ -33,7 +33,7 @@ export class Fb3Output {
 
   constructor(
     private readonly job: ParseJob,
-    private readonly findImage: (src: string) => FileEntry | undefined
+    private readonly findImage: (src: string) => FileEntry | string | undefined
   ) {}
 
   private anchor(key: string) {
@@ -60,16 +60,17 @@ export class Fb3Output {
     return anchor.id;
   }
 
-  image(src: string): string | undefined {
+  image(src: string): { asset: string } | { external: string } | undefined {
     const entry = this.findImage(src);
     if (!entry) return undefined;
+    if (typeof entry === 'string') return { external: entry };
     let image = this.images.get(entry.filename);
     if (!image) {
       image = { id: `fb3-image-${this.images.size}`, entry };
       this.images.set(entry.filename, image);
       this.imageLookup.push(image);
     }
-    return image.id;
+    return { asset: image.id };
   }
 
   chapter(chapter: Omit<ChapterRecord, 'pathHash' | 'chapterIndex' | 'cumulativeCharOffset'>) {

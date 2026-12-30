@@ -102,6 +102,31 @@ describe('Word 97–2003', () => {
     expect(image?.blob.size).toBe(8);
   });
 
+  it('prefers a cached embedded picture inside an INCLUDEPICTURE result', async () => {
+    const blob = syntheticDoc({
+      formatted: true,
+      pictureMarker: '\x13INCLUDEPICTURE "https://example.test/embedded.png"\x14\x01\x15',
+    });
+    const book = await new DocParser().ingest(context(blob, 'EmbeddedField.doc'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toContain('data-asset="doc-picture-0"');
+    expect(chapter?.html).not.toMatch(/data-external-image|INCLUDEPICTURE|embedded\.png/);
+  });
+
+  it('keeps linked pictures inside formatted headings and preserves the full TOC title', async () => {
+    const blob = syntheticDoc({
+      formatted: true,
+      formattedHeading: 'Before \x13INCLUDEPICTURE "https://example.test/a.png"\x14\x15After',
+    });
+    const book = await new DocParser().ingest(context(blob, 'HeadingField.doc'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(book.toc).toMatchObject([{ title: 'Before After', anchorId: 'doc-heading-0' }]);
+    expect(chapter?.html).toContain(
+      '<h1 data-block="0" id="doc-heading-0"><strong>Before </strong>' +
+        '<span data-external-image="https://example.test/a.png"></span><strong>After</strong></h1>'
+    );
+  });
+
   it.each([
     { emf: false, compressed: false, expectedSize: 8, rendered: true },
     { emf: true, compressed: true, expectedSize: 8, rendered: true },
@@ -164,6 +189,29 @@ describe('Word 97–2003', () => {
 });
 
 describe('Flat Word for Windows 1/2', () => {
+  it('keeps safe external picture fields with empty or absent results and rejects ambiguous fields', async () => {
+    const main =
+      'Before' +
+      '\x13 INCLUDEPICTURE "https://example.test/a.png?x=1&y=2" \\d \\* MERGEFORMAT \x14\x15' +
+      '\x13includepicture https://example.test/b.png\x15' +
+      '\x13INCLUDEPICTURE "C:\\private.png"\x14Local result\x15' +
+      '\x13HYPERLINK "https://example.test/other.png"\x14Link result\x15' +
+      '\x13INCLUDEPICTURE "https://example.test/nested.png"\x14\x13inner\x14Nested result\x15\x15' +
+      '\x13INCLUDEPICTURE "https://example.test/' +
+      'a'.repeat(8192) +
+      '.png"\x15After';
+    const book = await new DocParser().ingest(
+      context(syntheticFlatWord({ main }), 'LinkedFields.doc')
+    );
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toBe(
+      '<p data-block="0">Before' +
+        '<span data-external-image="https://example.test/a.png?x=1&amp;y=2"></span>' +
+        '<span data-external-image="https://example.test/b.png"></span>' +
+        'Local resultLink resultNested resultAfter</p>'
+    );
+  });
+
   it.each([1, 2])('reads the main story from Word %i', async (version) => {
     const blob = syntheticFlatWord({
       version,
@@ -208,6 +256,15 @@ describe('Flat Word for Windows 1/2', () => {
 });
 
 describe('Word 6/95', () => {
+  it('discards a linked picture whose encoded marker exceeds the chapter size limit', async () => {
+    const blob = await syntheticWord6({
+      main: `Before\x13INCLUDEPICTURE "https://example.test/${'Ж'.repeat(7000)}.png"\x15After\r`,
+    });
+    const book = await new DocParser().ingest(context(blob, 'OversizedField.doc'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toBe('<p data-block="0">BeforeAfter</p>');
+  });
+
   it('decodes the Cyrillic main story and retains visible field results and controls', async () => {
     const blob = await syntheticWord6({
       main:
@@ -277,6 +334,19 @@ describe('Word 6/95', () => {
 });
 
 describe('Fast-saved Word 6/95', () => {
+  it('captures an INCLUDEPICTURE instruction across physically out-of-order pieces', async () => {
+    const blob = await syntheticFastSavedWord6({
+      first: 'Before\x13 INCLUDEPICTURE "https://example.',
+      second: 'test/picture.png" \x14\x15After',
+    });
+    const book = await new DocParser().ingest(context(blob, 'SplitField.doc'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toBe(
+      '<p data-block="0">Before' +
+        '<span data-external-image="https://example.test/picture.png"></span>After</p>'
+    );
+  });
+
   it('reads physical pieces in logical order and retains the field result across pieces', async () => {
     const blob = await syntheticFastSavedWord6();
     const book = await new DocParser().ingest(context(blob, 'Fast.doc'));

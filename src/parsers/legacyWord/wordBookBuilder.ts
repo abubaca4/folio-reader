@@ -16,7 +16,8 @@ import {
 const CHAPTER_BLOCK_LIMIT = 512;
 const MIN_BODY_BEFORE_HEADING_SPLIT = 1024;
 
-function renderRun({ text, style }: WordRun): string {
+function renderRun({ text, style, imageMarkup }: WordRun): string {
+  if (imageMarkup) return imageMarkup;
   let html = escapeHtml(text).replace(/\n/g, '<br>');
   if (style & WordStyle.Bold) html = `<strong>${html}</strong>`;
   if (style & WordStyle.Italic) html = `<em>${html}</em>`;
@@ -35,6 +36,7 @@ export class WordBookBuilder {
   private html: string[] = [];
   private title = '';
   private charCount = 0;
+  private inlineImageChars = 0;
   private bodyChars = 0;
   private totalChars = 0;
   private headingCount = 0;
@@ -55,15 +57,20 @@ export class WordBookBuilder {
         continue;
       }
       const text = block.runs.map((run) => run.text).join('');
+      const imageChars = block.runs.reduce(
+        (length, run) => length + (run.imageMarkup?.length ?? 0),
+        0
+      );
       const sceneSeparator = isSceneSeparator(text);
       const headingTitle =
         block.heading && !sceneSeparator ? text.trim().replace(/\s+/g, ' ').slice(0, 512) : '';
       this.matchEmbeddedTitle(text);
-      if (this.shouldSplit(text.length, headingTitle)) {
+      if (this.shouldSplit(text.length + imageChars, headingTitle)) {
         const write = this.finishChapter();
         if (write) await write;
       }
       this.appendParagraph(block, text, headingTitle, sceneSeparator);
+      this.inlineImageChars += imageChars;
     }
     if (this.html.length || !this.chapterIds.length) await this.finishChapter();
     const fileStem = fileName.replace(/\.[^.]+$/, '') || fileName;
@@ -89,11 +96,11 @@ export class WordBookBuilder {
     }
   }
 
-  private shouldSplit(textLength: number, headingTitle: string): boolean {
+  private shouldSplit(length: number, headingTitle: string): boolean {
     return (
       this.html.length > 0 &&
       ((Boolean(headingTitle) && this.bodyChars >= MIN_BODY_BEFORE_HEADING_SPLIT) ||
-        this.charCount + textLength > WORD_CHAPTER_CHARS ||
+        this.charCount + this.inlineImageChars + length > WORD_CHAPTER_CHARS ||
         this.html.length >= CHAPTER_BLOCK_LIMIT)
     );
   }
@@ -114,6 +121,7 @@ export class WordBookBuilder {
     this.chapterWeights.push(Math.max(1, this.charCount));
     this.totalChars += this.charCount;
     this.charCount = 0;
+    this.inlineImageChars = 0;
     this.bodyChars = 0;
     this.title = '';
     this.html = [];

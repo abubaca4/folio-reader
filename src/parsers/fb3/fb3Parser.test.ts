@@ -67,7 +67,8 @@ it('imports nested FB3 sections, anchors, formatted text, notes and embedded ill
         <b:ol><b:li>One</b:li><b:ul><b:li>Nested</b:li></b:ul><b:li>Two</b:li></b:ol>
         <b:table><b:title><b:p>Caption</b:p></b:title><b:tr><b:th colspan="2"><b:p>Head</b:p></b:th><b:td rowspan="-1"><b:p>Cell</b:p></b:td></b:tr></b:table>
         <b:pre><b:p>  code</b:p><b:p>second line</b:p></b:pre>
-        <b:p><b:img src="alias"/><b:img src="missing" alt="External image"/><b:img src="broken" alt="Broken image"/></b:p>
+        <b:p><b:img src="alias"/><b:img src="external" alt="&lt;External image&gt;"/>
+          <b:img src="broken" alt="Broken image"/><b:img src="unsafe" alt="Unavailable"/></b:p>
         <f:script>Secret script contents</f:script>
       </b:section>
       <b:section id="last"><b:p id="end">End. <b:a x:href="#start">Back</b:a></b:p></b:section>
@@ -79,7 +80,8 @@ it('imports nested FB3 sections, anchors, formatted text, notes and embedded ill
       'fb3/_rels/body.xml.rels': `${rels}
       <Relationship Id="first" Type="${imageType}" Target="images/photo.png"/>
       <Relationship Id="alias" Type="${imageType}" Target="images/photo.png"/>
-      <Relationship Id="missing" Type="${imageType}" Target="https://example.test/photo.png" TargetMode="External"/>
+      <Relationship Id="external" Type="${imageType}" Target="https://example.test/cover.png" TargetMode="External"/>
+      <Relationship Id="unsafe" Type="${imageType}" Target="https://user@example.test/photo.png" TargetMode="External"/>
       <Relationship Id="broken" Type="${imageType}" Target="images/invalid.png"/>
       </Relationships>`,
       'fb3/images/photo.png': SAMPLE_PNG,
@@ -113,7 +115,12 @@ it('imports nested FB3 sections, anchors, formatted text, notes and embedded ill
   expect(chapter!.html).toContain('<span>  code</span>\n<span>second line</span>');
   expect(chapter!.html).toContain('data-footnote="n1" class="folio-footnote-ref">[1]</a>');
   expect(chapter!.html).toContain('<img data-asset="fb3-image-0"');
-  expect(chapter!.html).toContain('<span>External image</span><span>Broken image</span>');
+  expect(chapter!.html).toContain(
+    '<span data-external-image="https://example.test/cover.png">&lt;External image&gt;</span>'
+  );
+  expect(chapter!.html).toContain('<span>Broken image</span><span>Unavailable</span>');
+  expect(chapter!.html).not.toContain('user@example.test');
+  expect(book.coverAssetId).toBeUndefined();
   expect((await getAsset(pathHash, 'fb3-image-0'))?.mimeType).toBe('image/png');
   expect(await getAsset(pathHash, 'fb3-image-1')).toBeUndefined();
   expect((await getFootnote(pathHash, 'n1'))?.html).toBe('<p>Note <em>text</em>.</p>');

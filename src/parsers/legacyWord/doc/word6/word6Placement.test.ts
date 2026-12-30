@@ -175,7 +175,7 @@ it('restores pictures when a version 5 DOC is reopened from retained source byte
   expect((await getBookChapters(cached.pathHash))[0]?.html).not.toContain('data-asset');
 
   const updated = await ensureLatestParserVersion(cached);
-  expect(updated).toMatchObject({ parserVersion: 7, pathHash: cached.pathHash, opfsKey });
+  expect(updated).toMatchObject({ parserVersion: 8, pathHash: cached.pathHash, opfsKey });
   expect((await getBookChapters(updated.pathHash))[0]?.html).toContain(image(1, FIRST_PICTURE));
   expect(await getAsset(updated.pathHash, `doc-picture-${FIRST_PICTURE}`)).toMatchObject({
     mimeType: 'image/bmp',
@@ -204,7 +204,7 @@ it('reparses retained Word 95 WMF pictures while keeping the BMP shortcut', asyn
   });
 
   const updated = await ensureLatestParserVersion(cached);
-  expect(updated).toMatchObject({ parserVersion: 7, pathHash: cached.pathHash, opfsKey });
+  expect(updated).toMatchObject({ parserVersion: 8, pathHash: cached.pathHash, opfsKey });
   expect((await getBookChapters(updated.pathHash))[0]?.html).toContain(image(1, FIRST_PICTURE));
   expect(render).toHaveBeenCalledOnce();
   expect(await getAsset(updated.pathHash, `doc-picture-${FIRST_PICTURE}`)).toMatchObject({

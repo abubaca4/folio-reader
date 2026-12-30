@@ -25,8 +25,9 @@ Set **Broken images** in **Settings → Parser** to show a placeholder or skip s
 an imported image is missing or cannot be decoded. This applies when the
 importer retained a reference to the image.
 
-Enable **Load external images in Markdown** in **Settings → Parser** to request supported
-HTTPS images when opening a Markdown file on this device. Image hosts must
+Enable **Load external book images** in **Settings → Parser** to load linked
+HTTPS images in Markdown, EPUB, FB2, FB3, DOCX, DOC and RTF on this device.
+This option is off by default. Image hosts must
 allow cross-origin requests and can see your IP address. See the [reader
 preferences](docs/reader.md#preferences) for supported formats and limits.
 

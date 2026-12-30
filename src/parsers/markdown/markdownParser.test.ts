@@ -107,16 +107,16 @@ it('retains only absolute credential-free HTTPS images as inert image references
   const [chapter] = await getBookChapters(book.pathHash);
   const { html } = chapter!;
   expect(html).toContain(
-    '<span data-md-image="https://example.test/image.png?a=1&amp;b=2">Figure &amp; &lt;img src=x&gt;</span>'
+    '<span data-external-image="https://example.test/image.png?a=1&amp;b=2">Figure &amp; &lt;img src=x&gt;</span>'
   );
   expect(html).toContain(
-    '<span data-md-image="https://example.test/reference.png">Reference</span>'
+    '<span data-external-image="https://example.test/reference.png">Reference</span>'
   );
   expect(html).toContain('Relative Protocol relative');
   expect(html).toContain('HTTP Data');
   expect(html).toContain('Script File');
   expect(html).toContain('Credentials Malformed');
-  expect(html.match(/data-md-image=/g)).toHaveLength(2);
+  expect(html.match(/data-external-image=/g)).toHaveLength(2);
   expect(html).not.toMatch(/<img|src="/i);
 });
 

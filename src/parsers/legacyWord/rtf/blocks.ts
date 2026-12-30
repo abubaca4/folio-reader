@@ -89,11 +89,16 @@ class RtfBlocks {
   private *closeGroup(): Generator<WordBlock> {
     const group = this.groups.current;
     this.text.endGroupText(group);
-    const image = this.groups.close()?.finish();
-    if (!image) return;
+    const picture = this.groups.close()?.finish();
+    if (!picture) {
+      const image = group.fieldRoot ? group.field?.instruction.image() : undefined;
+      if (image) this.text.appendImage(image);
+      return;
+    }
+    group.field?.instruction.invalidate();
     if (this.text.hasRuns) yield this.text.paragraph(group.heading);
     this.imageInParagraph = true;
-    yield image;
+    yield picture;
   }
 
   private readText(byte: number): void {
@@ -114,6 +119,7 @@ class RtfBlocks {
     if (symbol === 39) {
       const byte = input.readHexEscape();
       if (byte >= 0) text.byte(group, byte);
+      else if (group.destination === 'instruction') group.field?.instruction.invalidate();
       return;
     }
     if (symbol === 92 || symbol === 123 || symbol === 125) {
@@ -125,6 +131,10 @@ class RtfBlocks {
   }
 
   private applySymbol(symbol: number, group: Group): WordParagraph | undefined {
+    if (group.destination === 'instruction') {
+      if (!this.text.skipFallback()) group.field?.instruction.invalidate();
+      return;
+    }
     if (symbol === 42) {
       group.ignorable = true;
       return;
@@ -167,7 +177,9 @@ class RtfBlocks {
 
   private readBinary(group: Group, length: number | undefined): void {
     const bytes = this.input.readBinary(length);
-    if (!this.text.skipFallback() && group.destination === 'picture' && group.picture?.type) {
+    if (this.text.skipFallback()) return;
+    if (group.destination === 'instruction') group.field?.instruction.invalidate();
+    else if (group.destination === 'picture' && group.picture?.type) {
       group.picture.readBinary(bytes);
     }
   }

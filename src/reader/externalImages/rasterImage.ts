@@ -68,7 +68,7 @@ function rasterType(headers: Headers) {
   if (type === 'image/png' || type === 'image/jpeg') return type;
 }
 
-export async function fetchMarkdownRaster(url: string, signal: AbortSignal) {
+export async function fetchExternalRaster(url: string, signal: AbortSignal) {
   const response = await fetch(url, {
     mode: 'cors',
     credentials: 'omit',

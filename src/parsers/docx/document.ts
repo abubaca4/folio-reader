@@ -4,7 +4,8 @@ import { createDocxXmlParser, isWordName } from './docxXml';
 import { DocxPageLayout } from './docxLayout';
 import { DocumentChapters } from './documentChapters';
 import { DocumentNavigation } from './documentNavigation';
-import { DocumentParagraphs, type DocumentResources } from './documentParagraphs';
+import { DocumentParagraphs } from './documentParagraphs';
+import type { DocumentResources } from './docxResources';
 import { DocumentTable } from './documentTable';
 
 const SKIPPED_WORD_ELEMENTS = new Set(['del', 'moveFrom', 'txbxContent']);
@@ -35,7 +36,7 @@ export class DocxDocument {
   }
 
   get referencedAssets(): ReadonlySet<string> {
-    return this.paragraphs.referencedAssets;
+    return this.paragraphs.images.referencedAssets;
   }
 
   resolveChapterMarkup(html: string): string {

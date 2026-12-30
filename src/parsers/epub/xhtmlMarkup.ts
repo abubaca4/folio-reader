@@ -88,9 +88,3 @@ export function anchorMarkup(attrs: XmlAttributes, chapterPath: string) {
   }
   return `${alias}<a${fragment}>`;
 }
-
-export function imagePath(attrs: XmlAttributes, chapterPath: string) {
-  const src = attrs.src ?? attrs['xlink:href'] ?? attrs.href ?? '';
-  if (!src || src.startsWith('data:') || isWebUrl(src)) return '';
-  return resolvePosixPath(chapterPath, src);
-}

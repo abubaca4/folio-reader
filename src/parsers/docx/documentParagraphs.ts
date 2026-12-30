@@ -1,6 +1,7 @@
 import type { SaxesTagNS } from 'saxes';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import { isDrawingName, relationshipAttribute, wordAttribute } from './docxXml';
+import { relationshipAttribute, wordAttribute } from './docxXml';
+import { DocxImageMarkup, type DocumentResources } from './docxResources';
 import type { DocumentChapters } from './documentChapters';
 import { bookmarkId, type DocumentNavigation } from './documentNavigation';
 import type { DocumentTable } from './documentTable';
@@ -12,9 +13,7 @@ import {
   PARAGRAPH_CHARS,
   TITLE_CHARS,
 } from './documentTypes';
-import type { DocxNumbering } from './docxNumbering';
 import {
-  type DocxStyles,
   type DocxStyle,
   type ParagraphFormat,
   type RunFormat,
@@ -31,22 +30,13 @@ import {
 } from './docxLayout';
 
 const WORD_2010_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
-const DRAWING_NS = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
-const STRICT_DRAWING_NS = 'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing';
 const PAGE_BREAK_LINE = '<br data-docx-sheet-line />';
 const PAGE_BREAK_INLINE = '<span data-docx-sheet-inline></span>';
 const INLINE_BLANK_GAP = 144;
 const MAX_BLANK_GAP = 15840;
 
-export interface DocumentResources {
-  styles: DocxStyles;
-  numbering: DocxNumbering;
-  imagePaths: Map<string, string>;
-  urls: Map<string, string>;
-}
-
 export class DocumentParagraphs {
-  readonly referencedAssets = new Set<string>();
+  readonly images: DocxImageMarkup;
   private readonly styles = new Map<string, DocxStyle>();
   private readonly fields: { instruction: string; result: boolean }[] = [];
   private readonly pendingBookmarks: Bookmark[] = [];
@@ -54,7 +44,6 @@ export class DocumentParagraphs {
   private run: RunFormat = {};
   private runFormatting: { format: RunFormat; sheetMarkup: string } | undefined;
   private link: { bookmark?: Bookmark; url?: string } | undefined;
-  private imageAlt = '';
   private breakBeforeNext = false;
   private blankGap = 0;
   private sectionIndex = 0;
@@ -66,7 +55,9 @@ export class DocumentParagraphs {
     private readonly navigation: DocumentNavigation,
     private readonly chapters: DocumentChapters,
     private readonly table: DocumentTable
-  ) {}
+  ) {
+    this.images = new DocxImageMarkup(resources);
+  }
 
   private style(id: string | undefined): DocxStyle | undefined {
     if (!id) return undefined;
@@ -202,8 +193,10 @@ export class DocumentParagraphs {
       case 'fldChar':
         this.updateField(tag);
         break;
-      default:
-        this.openImage(name, tag);
+      default: {
+        const image = this.images.open(name, tag);
+        if (image) this.addInline(image.html, image.text);
+      }
     }
   }
 
@@ -225,29 +218,6 @@ export class DocumentParagraphs {
     if (type === 'begin') this.fields.push({ instruction: '', result: false });
     else if (type === 'end') this.fields.pop();
     else if (type === 'separate' && this.fields.length) this.fields.at(-1)!.result = true;
-  }
-
-  private openImage(name: string, tag: SaxesTagNS): void {
-    if (name === 'drawing' || name === 'pict') {
-      this.imageAlt = '';
-    } else if (tag.local === 'docPr' && (tag.uri === DRAWING_NS || tag.uri === STRICT_DRAWING_NS)) {
-      this.imageAlt = tag.attributes.descr?.value || tag.attributes.title?.value || '';
-    } else if (
-      (tag.local === 'blip' && isDrawingName(tag.uri)) ||
-      (tag.local === 'imagedata' && tag.uri === 'urn:schemas-microsoft-com:vml')
-    ) {
-      this.addImage(relationshipAttribute(tag, tag.local === 'blip' ? 'embed' : 'id'));
-    }
-  }
-
-  private addImage(id: string | undefined): void {
-    const asset = id && this.resources.imagePaths.get(id);
-    if (!asset) return;
-    this.referencedAssets.add(asset);
-    this.addInline(
-      `<img data-asset="${escapeAttr(asset)}" alt="${escapeAttr(this.imageAlt)}" class="folio-book-image" />`,
-      ''
-    );
   }
 
   text(name: string | undefined, text: string): void {
@@ -304,7 +274,7 @@ export class DocumentParagraphs {
       this.endParagraph(true);
     if (html !== PAGE_BREAK_LINE) this.placePageBreak(paragraph);
     paragraph.sheetVisible ||= sheetVisible;
-    if (html.startsWith('<br') || html.startsWith('<img')) paragraph.sheetSimple = false;
+    if (/^<(?:br|img|span data-external-image=)/.test(html)) paragraph.sheetSimple = false;
     if (linkMarkup !== paragraph.linkMarkup) {
       this.closeInlineLink(paragraph);
       if (linkMarkup) {

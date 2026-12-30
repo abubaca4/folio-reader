@@ -1,4 +1,9 @@
-import { escapeAttr } from '@/utils/xmlSanitize';
+import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
+import {
+  externalImageMarkup,
+  isExternalImageReference,
+  normalizeExternalImageUrl,
+} from '../core/externalImages';
 import { getAttr, stripHashPrefix } from './attributes';
 
 const blocks = new Map<string, readonly [string, string]>([
@@ -42,6 +47,7 @@ function link(attrs: Record<string, string>) {
 interface BodyBlock {
   hasBodyContent: boolean;
   blockCount: number;
+  charCount: number;
 }
 
 export class Fb2Markup {
@@ -83,11 +89,26 @@ export class Fb2Markup {
   }
 
   private image(attrs: Record<string, string>, body?: BodyBlock): string {
-    const assetId = stripHashPrefix(getAttr(attrs, 'l:href', 'xlink:href', 'href'));
+    const source = getAttr(attrs, 'l:href', 'xlink:href', 'href') ?? '';
+    const alt = getAttr(attrs, 'alt') ?? '';
+    const id = getAttr(attrs, 'id');
+    const fragment = id ? ` id="${escapeAttr(id)}"` : '';
+    if (isExternalImageReference(source)) {
+      const url = normalizeExternalImageUrl(source);
+      if (!url && !alt && !id) return '';
+      if (body && (url || alt)) {
+        this.hasBodyImage = true;
+        body.charCount += alt.length;
+      }
+      const attributes = fragment + this.marker(body);
+      return (
+        externalImageMarkup(url, alt, attributes) ?? `<span${attributes}>${escapeHtml(alt)}</span>`
+      );
+    }
+    const assetId = stripHashPrefix(source);
     if (!assetId) return '';
     if (body) this.hasBodyImage = true;
-    const alt = getAttr(attrs, 'alt') ?? '';
-    return `<img data-asset="${escapeAttr(assetId)}" alt="${escapeAttr(alt)}" class="folio-book-image"${this.marker(body)} />`;
+    return `<img data-asset="${escapeAttr(assetId)}" alt="${escapeAttr(alt)}" class="folio-book-image"${fragment}${this.marker(body)} />`;
   }
 
   private marker(body?: BodyBlock): string {

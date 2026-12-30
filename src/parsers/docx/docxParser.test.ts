@@ -61,6 +61,49 @@ function importDocx(blob: Blob, fileName: string) {
 }
 
 describe('DOCX ingestion', () => {
+  it('preserves linked DrawingML and VML images as inert fallbacks with embedded priority', async () => {
+    const drawing = (link: string, name: string, embed = '') =>
+      `<w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
+        <wp:docPr descr="${name}"/><a:blip r:link="${link}" ${embed}/>
+      </w:drawing></w:r>`;
+    const vml =
+      '<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">' +
+      '<v:shape alt="VML fallback"><v:imagedata o:relid="vml"/></v:shape></w:pict></w:r>';
+    const source = await docx(
+      paragraph(
+        drawing('safe', 'An &lt;image&gt;') +
+          drawing('safe', 'Embedded', 'r:embed="local"') +
+          drawing('unsafe', 'Unavailable') +
+          vml
+      ),
+      {
+        'word/_rels/document.xml.rels': `<Relationships xmlns="${PACKAGE_REL_NS}">
+          <Relationship Id="safe" Type="${REL_NS}/image" TargetMode="External" Target="https://example.test/fig?a=1&amp;b=2"/>
+          <Relationship Id="unsafe" Type="${REL_NS}/image" TargetMode="External" Target="http://example.test/private"/>
+          <Relationship Id="vml" Type="${REL_NS}/image" TargetMode="External" Target="https://example.test/vml"/>
+          <Relationship Id="local" Type="${REL_NS}/image" Target="media/local.png"/>
+          </Relationships>`,
+        'word/media/local.png': Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+      }
+    );
+    const book = await importDocx(source, 'external-images.docx');
+    const [chapter] = await getBookChapters(book.pathHash);
+    const rendered = readHtml(chapter!.html);
+    expect(
+      [...rendered.querySelectorAll('span[data-external-image]')].map((image) => [
+        image.getAttribute('data-external-image'),
+        image.textContent,
+      ])
+    ).toEqual([
+      ['https://example.test/fig?a=1&b=2', 'An <image>'],
+      ['https://example.test/vml', 'VML fallback'],
+    ]);
+    expect(rendered.querySelector('[src]')).toBeNull();
+    expect(rendered.querySelector('img')?.dataset.asset).toBe('word/media/local.png');
+    expect(rendered.textContent).toContain('Unavailable');
+    expect(await getAsset(book.pathHash, 'https://example.test/vml')).toBeUndefined();
+  });
+
   it('stages referenced metafiles once and removes failed picture markup on upgrade', async () => {
     const render = vi.mocked(renderMetafile).mockResolvedValue(undefined);
     const drawing = (id: string) => `<w:r><w:drawing><a:blip r:embed="${id}"/></w:drawing></w:r>`;
@@ -100,7 +143,7 @@ describe('DOCX ingestion', () => {
         }
       });
       const upgraded = await ingestFromOpfs({ ...request, expectedEdition: cached }, store);
-      expect(upgraded).toMatchObject({ kind: 'book', metadata: { parserVersion: 8 } });
+      expect(upgraded).toMatchObject({ kind: 'book', metadata: { parserVersion: 9 } });
       const [chapter] = await getBookChapters(cached.pathHash);
       const rendered = readHtml(chapter!.html);
       expect(rendered.textContent).toBe('BeforeAfter');

@@ -37,7 +37,7 @@
   },
   {
     "id": "legacyWord",
-    "counter": 0,
+    "counter": 1,
     "uses": ["html"],
     "format": false
   },
@@ -49,25 +49,25 @@
   },
   {
     "id": "fb2",
-    "counter": 1,
+    "counter": 2,
     "uses": ["xmlProlog", "language"],
     "format": true
   },
   {
     "id": "fb3",
-    "counter": 0,
+    "counter": 1,
     "uses": ["xmlPackage", "xmlProlog", "language"],
     "format": true
   },
   {
     "id": "epub",
-    "counter": 0,
+    "counter": 1,
     "uses": ["xmlPackage", "language"],
     "format": true
   },
   {
     "id": "docx",
-    "counter": 3,
+    "counter": 4,
     "uses": ["xmlPackage", "xmlProlog"],
     "format": true
   },
@@ -79,7 +79,7 @@
   },
   {
     "id": "md",
-    "counter": 1,
+    "counter": 2,
     "uses": ["html"],
     "format": true
   },

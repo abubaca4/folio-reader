@@ -14,9 +14,8 @@ import {
   scrollDocumentBy,
   setDocumentScrollY,
 } from '@/reader/scrollChrome';
-import { createMarkdownImageLoader } from '@/reader/markdown/chapterImages';
-import { loadDeviceSettings } from '@/storage/settingsStore';
-import type { BookFormat, BookMetadata, ChapterRecord } from '@/types/book';
+import { createExternalImageLoader } from '@/reader/externalImages/chapterImages';
+import type { BookMetadata, ChapterRecord } from '@/types/book';
 import type { PageTurnAnimation } from '@/types/reader';
 import { measureReaderTarget, type PaginatedTarget } from './PaginatedView';
 import { useScrollInteractions } from './scroll/useScrollInteractions';
@@ -38,19 +37,10 @@ export interface ContinuousScrollViewProps extends ScrollViewProps {
   turnRequest: { direction: 'prev' | 'next'; seq: number } | null;
 }
 
-function useMarkdownImages(format: BookFormat) {
-  const [load] = useState(() =>
-    format === 'md' && loadDeviceSettings().loadMarkdownImages
-      ? createMarkdownImageLoader()
-      : undefined
-  );
-  return load;
-}
-
 export function ContinuousScrollView(props: ContinuousScrollViewProps) {
   const { book, fontSize, metrics, enableTapZones = true, getTopChromeInset } = props;
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const loadMarkdownImages = useMarkdownImages(book.format);
+  const [loadExternalImages] = useState(createExternalImageLoader);
   const { selectionActive, ...interactions } = useScrollInteractions(scrollerRef, scrollerRef, {
     ...props,
     enableTapZones,
@@ -122,7 +112,7 @@ export function ContinuousScrollView(props: ContinuousScrollViewProps) {
             book={book}
             chapter={loadedChapters.get(idx)}
             onHeightMeasured={handleHeightMeasured}
-            loadMarkdownImages={loadMarkdownImages}
+            loadExternalImages={loadExternalImages}
             getTopChromeInset={getTopChromeInset}
             registerRef={registerRefFor(idx)}
           />

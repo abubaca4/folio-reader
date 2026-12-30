@@ -6,6 +6,7 @@ import {
   stripArchiveRoot,
 } from '../archive/paths';
 import { readZipEntryBlob, withZipReader } from '../archive/zipReader';
+import { isExternalImageReference } from '../core/externalImages';
 import type { ZipCodepage } from '@/types/book';
 import { xmlAttribute, xmlLocalName } from '../xml/attributes';
 import { createXmlDecoder, XML_PROLOG_BYTES } from '../xml/encoding';
@@ -42,6 +43,7 @@ async function extractCoverBlobFromFb2(blob: Blob): Promise<Blob | null> {
   const fallbackBinaries = new Map<string, Blob>();
 
   function selectCover(href: string) {
+    if (isExternalImageReference(href)) return;
     const id = href.trim().replace(/^#/, '');
     if (!id || coverId) return;
     coverId = id;
@@ -128,7 +130,7 @@ function selectEpubCover(xml: string, opfDir: string) {
       }
       if (name !== 'item') return;
       const href = xmlAttribute(attrs, 'href');
-      if (!href) return;
+      if (!href || isExternalImageReference(href)) return;
       const item = {
         href: resolveRelativePath(opfDir, href),
         mediaType: xmlAttribute(attrs, 'media-type') ?? '',

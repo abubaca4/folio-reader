@@ -17,6 +17,7 @@ import {
   useColumnState,
   useColumnPosition,
   useColumnStage,
+  usePaginatedImages,
   usePaginatedTargets,
 } from './paginated/usePaginatedColumns';
 import {
@@ -78,6 +79,7 @@ export function PaginatedView(props: PaginatedViewProps) {
   usePaginatedTargets(props, state, column);
   const previewFootnotes = useVisibleFootnotePreview(props, state);
   const location = usePaginatedLocation(props, state);
+  usePaginatedImages(props, state, location.captureCurrentAnchor);
   useVisiblePaginatedLocation(props, state, location.emitCurrentLocation);
   const { stepLine, turnPage } = usePaginatedTurns(
     props,

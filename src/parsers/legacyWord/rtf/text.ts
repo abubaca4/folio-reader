@@ -51,12 +51,17 @@ export class RtfText {
     return { kind: 'paragraph', runs, heading };
   }
 
+  appendImage(image: WordRun): void {
+    this.runs.push(image);
+  }
+
   append(group: Group, value: string): void {
     if (!value) return;
     if (group.metadata) group.metadata.push(value);
+    else if (group.destination === 'instruction') group.field?.instruction.append(value);
     else if (group.destination === 'body') {
       const previous = this.runs.at(-1);
-      if (previous?.style === group.style) previous.text += value;
+      if (previous?.style === group.style && !previous.imageMarkup) previous.text += value;
       else this.runs.push({ text: value, style: group.style });
     }
   }
@@ -94,7 +99,7 @@ export class RtfText {
 
   byte(group: Group, byte: number): void {
     if (this.skipFallback()) return;
-    if (group.destination === 'body' || group.metadata) {
+    if (group.destination === 'body' || group.destination === 'instruction' || group.metadata) {
       this.pending[this.pendingLength++] = byte;
       if (this.pendingLength === this.pending.length) this.flush(group, true);
     }

@@ -1,13 +1,15 @@
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { lazyView } from '@/components/lazyView';
 import { resolveChapterIndexForAnchor } from '@/reader/anchor';
 import { globalPercentToLocation, virtualPageToLocation } from '@/reader/chapterMetrics';
 import type { ReadingAnchor } from '@/types/book';
 import { BookPropertiesModal } from './BookPropertiesModal';
-import { FootnoteOverlay } from './FootnoteOverlay';
 import { JumpToModal } from './JumpToModal';
 import { SearchModal } from './SearchModal';
 import { TocModal } from './TocModal';
 import type { ReaderPresentationProps } from '../view/useReaderController';
+
+const FootnoteOverlay = lazyView(() => import('./FootnoteOverlay').then((m) => m.FootnoteOverlay));
 
 export function ReaderDialogs({ model }: Pick<ReaderPresentationProps, 'model'>) {
   return (

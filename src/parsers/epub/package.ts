@@ -1,6 +1,7 @@
 import { normalizeBookLanguage } from '@/utils/bookLanguage';
 import { readEntryText, type EpubEntryLookup } from '../archive/epubEntries';
 import { decodeArchivePath, resolvePosixPath, stripArchiveRoot } from '../archive/paths';
+import { isExternalImageReference } from '../core/externalImages';
 import { xmlLocalName, type XmlAttributes } from '../xml/attributes';
 import { SimpleXmlWalker } from './xml';
 
@@ -76,7 +77,7 @@ class PackageDocument {
 
   private addManifestItem(attrs: XmlAttributes) {
     const { id, href } = attrs;
-    if (!id || !href) return;
+    if (!id || !href || isExternalImageReference(href)) return;
     this.manifest.set(id, {
       id,
       path: resolvePosixPath(this.opfPath, decodeArchivePath(href)),

@@ -16,7 +16,7 @@ import type {
 
 export const DEFAULT_DEVICE_SETTINGS: DeviceLocalSettings = {
   askDocumentLayout: false,
-  loadMarkdownImages: false,
+  loadExternalImages: false,
   brokenImages: 'show',
   mobileBodySizePx: DEFAULT_BODY_FONT.sizePx,
   desktopBodySizePx: DEFAULT_BODY_FONT.sizePx,
@@ -135,7 +135,7 @@ export function sanitizeDeviceSettings(
 
   return {
     askDocumentLayout: device.askDocumentLayout === true,
-    loadMarkdownImages: device.loadMarkdownImages === true,
+    loadExternalImages: device.loadExternalImages === true,
     brokenImages: device.brokenImages === 'skip' ? 'skip' : DEFAULT_DEVICE_SETTINGS.brokenImages,
     ...sanitizeDeviceFontSizes(raw),
     ...sanitizeDeviceWidth(raw, legacyTypo),

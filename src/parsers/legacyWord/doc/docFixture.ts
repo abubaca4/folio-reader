@@ -2,7 +2,9 @@ import iconv from 'iconv-lite';
 
 export function syntheticDoc({
   formatted = false,
+  formattedHeading = '\x13outer\x13inner\x14hidden result\x15\x14Title\x15',
   truncatedTable = false,
+  pictureMarker = '\x01',
   picture = defaultPicture(),
 } = {}): Blob {
   const sectorSize = 512;
@@ -57,11 +59,7 @@ export function syntheticDoc({
 
   const doc = sector(4);
   const table = sector(3);
-  const compressed = formatted
-    ? '\x13outer\x13inner\x14hidden result\x15\x14Title\x15\r\x13continued'
-    : 'Title\r';
-  const main = 'Кириллица <&>\r';
-  const body = formatted ? 'hidden\x14\x15\x01' + main : main;
+  const { compressed, body } = wordStories(formatted, formattedHeading, pictureMarker);
   const unicode = body + 'Excluded header\r';
   binary[table] = 2;
   u32(table + 1, 28);
@@ -86,6 +84,13 @@ export function syntheticDoc({
     binary.set(picture, table + 64);
   }
   return new Blob([file]);
+}
+
+function wordStories(formatted: boolean, heading: string, marker: string) {
+  const main = 'Кириллица <&>\r';
+  return formatted
+    ? { compressed: heading + '\r\x13continued', body: 'hidden\x14\x15' + marker + main }
+    : { compressed: 'Title\r', body: main };
 }
 
 function writePictureChain(view: DataView, table: number, sectors: number) {

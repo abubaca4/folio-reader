@@ -35,18 +35,18 @@ export function ParserSettingsFields({
         <label class="checkbox-row">
           <input
             type="checkbox"
-            data-testid="settings-load-markdown-images"
+            data-testid="settings-load-external-images"
             aria-describedby={help}
-            checked={deviceSettings.loadMarkdownImages}
+            checked={deviceSettings.loadExternalImages}
             onChange={(event) => {
-              const loadMarkdownImages = event.currentTarget.checked;
-              updateDeviceSettings((prev) => ({ ...prev, loadMarkdownImages }));
+              const loadExternalImages = event.currentTarget.checked;
+              updateDeviceSettings((prev) => ({ ...prev, loadExternalImages }));
             }}
           />
-          <span>{t('settings.loadMarkdownImages')}</span>
+          <span>{t('settings.loadExternalImages')}</span>
         </label>
         <small class="muted" id={help}>
-          {t('settings.loadMarkdownImagesHelp')}
+          {t('settings.loadExternalImagesHelp')}
         </small>
       </div>
       <label class="settings-field">

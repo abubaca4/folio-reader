@@ -197,7 +197,7 @@ it.each(['upgrade', 'repair', 'eviction'])(
       else
         await putBookMetadata(
           change === 'upgrade'
-            ? { ...book, parserVersion: 6 }
+            ? { ...book, parserVersion: (book.parserVersion ?? 0) + 1 }
             : { ...book, cacheGeneration: 'repair' }
         );
       return blob;

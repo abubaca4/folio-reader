@@ -133,6 +133,34 @@ it.each(['show', 'skip'] as const)(
   }
 );
 
+it('reserves a cover page only after the external FB2 cover is revealed', () => {
+  const prose = document.createElement('div');
+  prose.className = 'reader-prose paginated-prose';
+  prose.innerHTML =
+    '<div class="fb2-front-cover"><span data-external-image="https://example.test/cover.png"></span></div>' +
+    '<div class="fb2-front-cover"><span data-external-image="https://example.test/cover.png">Trees</span></div>' +
+    '<div class="fb2-front-cover"><span data-external-image="https://example.test/cover.png"><img data-external-image-loaded></span></div>';
+  const style = document.createElement('style');
+  style.textContent =
+    readFileSync(resolve(__dirname, '../../styles/app/reader-prose.css'), 'utf8') +
+    readFileSync(resolve(__dirname, '../../styles/readerImages.css'), 'utf8');
+  document.head.append(style);
+  document.body.append(prose);
+  const [unavailable, fallback, loaded] = Array.from(prose.children);
+  try {
+    expect(getComputedStyle(unavailable!).height).toBe('auto');
+    expect(getComputedStyle(unavailable!).margin).toBe('0px');
+    expect(getComputedStyle(unavailable!).getPropertyValue('break-after')).toBe('auto');
+    expect(getComputedStyle(fallback!).height).toBe('auto');
+    expect(getComputedStyle(fallback!).getPropertyValue('break-after')).toBe('auto');
+    expect(getComputedStyle(loaded!).height).toBe('500px');
+    expect(getComputedStyle(loaded!).getPropertyValue('break-after')).toBe('column');
+  } finally {
+    prose.remove();
+    style.remove();
+  }
+});
+
 it('keeps a successful image until cleanup and ignores results from a disposed hydration', async () => {
   vi.spyOn(db, 'getAsset').mockResolvedValue(asset);
   const first = imageChapter();

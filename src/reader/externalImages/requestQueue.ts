@@ -1,20 +1,11 @@
-import { fetchMarkdownRaster } from './rasterImage';
+import { normalizeExternalImageUrl } from '@/parsers/core/externalImages';
+import { fetchExternalRaster } from './rasterImage';
 
 const MAX_ACTIVE = 2;
 const MAX_MOUNTED = 8;
 const MAX_MOUNTED_BYTES = 8 * 1024 * 1024;
 const MAX_MOUNTED_PIXELS = 8_000_000;
 const DEADLINE_MS = 8000;
-
-function externalImageUrl(value: string | undefined) {
-  if (!value) return;
-  try {
-    const url = new URL(value);
-    if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
-  } catch {
-    // Leave the alternative text for unusable URLs.
-  }
-}
 
 function waitForImage(img: HTMLImageElement, url: string, signal: AbortSignal) {
   return new Promise<boolean>((resolve) => {
@@ -39,8 +30,8 @@ interface ImageRequest {
   release?: () => void;
 }
 
-/** Share one request queue and resource budget across the mounted sections of a Markdown reader. */
-export function createMarkdownImageLoader() {
+/** Share one request queue and resource budget across the sections of a reader surface. */
+export function createExternalImageQueue(selector: string) {
   const pending = new Set<ImageRequest>();
   let active = 0;
   let mounted = 0;
@@ -51,8 +42,9 @@ export function createMarkdownImageLoader() {
     const { controller, marker } = request;
     const { signal } = controller;
     const timeout = setTimeout(() => controller.abort(), DEADLINE_MS);
+    let revealed = false;
     try {
-      const raster = await fetchMarkdownRaster(request.url, signal);
+      const raster = await fetchExternalRaster(request.url, signal);
       if (!raster || signal.aborted) return;
       if (
         mountedBytes + raster.blob.size > MAX_MOUNTED_BYTES ||
@@ -62,12 +54,14 @@ export function createMarkdownImageLoader() {
 
       const img = marker.ownerDocument.createElement('img');
       const url = URL.createObjectURL(raster.blob);
+      const fallback = marker.ownerDocument.createElement('span');
+      fallback.hidden = true;
       mountedBytes += raster.blob.size;
       mountedPixels += raster.pixels;
       request.release = () => {
         img.remove();
         img.removeAttribute('src');
-        marker.hidden = false;
+        fallback.replaceWith(...fallback.childNodes);
         URL.revokeObjectURL(url);
         mountedBytes -= raster.blob.size;
         mountedPixels -= raster.pixels;
@@ -76,18 +70,19 @@ export function createMarkdownImageLoader() {
 
       if (!(await waitForImage(img, url, signal)) || signal.aborted || !marker.isConnected) return;
       img.alt = marker.textContent ?? '';
-      img.dataset.mdLoadedImage = '';
+      img.dataset.externalImageLoaded = '';
       img.width = img.naturalWidth;
       img.height = img.naturalHeight;
       request.present(marker, () => {
-        marker.after(img);
-        // Keep the text node in place for stored character offsets and heading context.
-        marker.hidden = true;
+        // Keep the marker and its text inside the block for fragments and character offsets.
+        fallback.append(...marker.childNodes);
+        marker.append(fallback, img);
+        revealed = true;
       });
     } finally {
       clearTimeout(timeout);
       controller.abort();
-      if (!marker.hidden) request.release?.();
+      if (!revealed) request.release?.();
     }
   };
 
@@ -107,9 +102,9 @@ export function createMarkdownImageLoader() {
 
   return (section: HTMLElement, present: PresentImage) => {
     const requests: ImageRequest[] = [];
-    for (const marker of section.querySelectorAll<HTMLSpanElement>('span[data-md-image]')) {
+    for (const marker of section.querySelectorAll<HTMLSpanElement>(selector)) {
       if (mounted >= MAX_MOUNTED) break;
-      const url = externalImageUrl(marker.dataset.mdImage);
+      const url = normalizeExternalImageUrl(marker.dataset.externalImage ?? marker.dataset.mdImage);
       if (!url) continue;
       const request = { marker, url, controller: new AbortController(), present };
       requests.push(request);
@@ -124,6 +119,7 @@ export function createMarkdownImageLoader() {
         request.release?.();
         mounted--;
       }
+      requests.length = 0;
     };
   };
 }

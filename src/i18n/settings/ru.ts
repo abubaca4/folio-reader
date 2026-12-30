@@ -187,9 +187,9 @@ export const settings = {
   'settings.zipCodepage': 'Кодировка имён в ZIP',
   'settings.zipCodepageAuto': 'Авто',
   'settings.brokenImages': 'Повреждённые изображения',
-  'settings.loadMarkdownImages': 'Загружать внешние изображения в Markdown',
-  'settings.loadMarkdownImagesHelp':
-    'Применяется при открытии файла Markdown. Серверы изображений могут видеть ваш IP-адрес.',
+  'settings.loadExternalImages': 'Загружать внешние изображения в книгах',
+  'settings.loadExternalImagesHelp':
+    'Действует для книг, открытых на этом устройстве. Серверы изображений могут видеть ваш IP-адрес.',
   'settings.brokenImagesShow': 'Показывать заглушку',
   'settings.brokenImagesSkip': 'Пропускать без уведомления',
   'settings.languageLoadFailed':

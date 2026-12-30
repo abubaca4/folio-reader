@@ -1,5 +1,11 @@
 import 'fake-indexeddb/auto';
-import { getBookFootnotes, getBookMetadata, getChapter, putChaptersBatch } from '@/storage/db';
+import {
+  getAsset,
+  getBookFootnotes,
+  getBookMetadata,
+  getChapter,
+  putChaptersBatch,
+} from '@/storage/db';
 import { expect, it, vi } from 'vitest';
 import { TolerantXmlStreamParser } from '../tolerantXmlStream';
 import { Fb2Parser } from './fb2Parser';
@@ -9,6 +15,60 @@ vi.mock('@/storage/db', { spy: true });
 function context(blob: Blob, fileName: string) {
   return { blob, fileName, fileSize: blob.size, pathHash: fileName, relativePath: fileName };
 }
+
+it('keeps external body and note images inert and prefers a package cover', async () => {
+  const fileName = 'external-images.fb2';
+  const blob = new Blob([
+    '<FictionBook><description><title-info><book-title>Example</book-title><coverpage>',
+    '<image href="https://example.test/remote-cover.png"/><image href="#cover.png"/>',
+    '</coverpage></title-info></description><body><section>',
+    '<image id="first&amp;fig" href="https://example.test/body.png?a=1&amp;b=2" alt="&lt;Fig&gt;"/>',
+    '<image href="#cover.png"/><image href="//example.test/unsafe.png" alt="Fallback"/>',
+    '</section></body><body name="notes"><section id="n1">',
+    '<image href="https://example.test/note.png" alt="A &amp; B"/>',
+    '</section></body><binary id="cover.png" content-type="image/png">YWJj</binary></FictionBook>',
+  ]);
+  const book = await new Fb2Parser().parse(context(blob, fileName));
+  expect(book.coverAssetId).toBe('cover.png');
+  const cover = await getChapter(fileName, 0);
+  expect(cover?.html).toContain('data-asset="cover.png"');
+  expect(cover?.html).not.toContain('remote-cover.png');
+  expect((await getChapter(fileName, 1))?.html).toBe(
+    '<span data-external-image="https://example.test/body.png?a=1&amp;b=2" id="first&amp;fig" data-block="0">&lt;Fig&gt;</span>' +
+      '<img data-asset="cover.png" alt="" class="folio-book-image" data-block="1" />' +
+      '<span data-block="2">Fallback</span>'
+  );
+  expect(await getAsset(fileName, 'https://example.test/body.png?a=1&b=2')).toBeUndefined();
+  expect(await getBookFootnotes(fileName)).toMatchObject([
+    {
+      noteId: 'n1',
+      html: '<span data-external-image="https://example.test/note.png">A &amp; B</span>',
+    },
+  ]);
+});
+
+it.each([
+  ['', '', ''],
+  [' alt="&lt;Cover&gt; &amp; trees"', '&lt;Cover&gt; &amp; trees', '<Cover> & trees'],
+])('keeps a linked cover and supplied alternative text (%s)', async (alt, escaped, decoded) => {
+  const fileName = `external-cover-${decoded.length}.fb2`;
+  const url = 'https://example.test/cover.png';
+  const blob = new Blob([
+    '<FictionBook><description><title-info><book-title>Example</book-title>',
+    `<coverpage><image href="${url}"${alt}/></coverpage></title-info></description>`,
+    '<body><section><p>Text</p></section></body></FictionBook>',
+  ]);
+  const book = await new Fb2Parser().parse(context(blob, fileName));
+  expect(book.coverAssetId).toBeUndefined();
+  expect(await getAsset(fileName, url)).toBeUndefined();
+  expect(await getChapter(fileName, 0)).toMatchObject({
+    blockCount: 2,
+    charCount: 'Example'.length + decoded.length,
+    html:
+      `<div class="fb2-front-cover" data-block="0"><span data-external-image="${url}">${escaped}</span></div>` +
+      '<div class="fb2-front-details"><h1 class="fb2-front-title" data-block="1">Example</h1></div>',
+  });
+});
 
 it('preserves chapter order, nested titles and top-level block markers', async () => {
   const blob = new Blob([

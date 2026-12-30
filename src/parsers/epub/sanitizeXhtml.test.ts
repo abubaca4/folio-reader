@@ -20,7 +20,7 @@ it('retains safe markup, fragment targets and local image references while colle
   );
   expect(parsed).toMatchObject({
     title: 'Safe & sound',
-    blockCount: 4,
+    blockCount: 5,
     charCount: 'Safe & soundVisitLink1'.length,
     referencedAssets: ['OPS/art/fig.png'],
     footnotes: [{ pathHash: 'book', noteId: 'fn1', html: '<p>Notes &lt;here&gt;</p>' }],
@@ -31,7 +31,28 @@ it('retains safe markup, fragment targets and local image references while colle
       '<a>Link</a><span id="alias"></span><a id="new"></a>' +
       '<a href="#fn-fn1" data-footnote="fn1" class="folio-footnote-ref" id="ref">1</a></p>' +
       '<img data-asset="OPS/art/fig.png" alt="" class="folio-book-image" id="svgFig" data-block="2" />' +
-      '<img data-asset="OPS/art/fig.png" alt="A &quot;figure&quot;" class="folio-book-image" id="fig&amp;1" data-block="3" />'
+      '<img data-asset="OPS/art/fig.png" alt="A &quot;figure&quot;" class="folio-book-image" id="fig&amp;1" data-block="3" />' +
+      '<span data-external-image="https://example.com/remote.png" data-block="4"></span>'
+  );
+});
+
+it('keeps safe external SVG images and note images inert, with escaped fallback and no asset paths', () => {
+  const { html, referencedAssets, footnotes } = sanitizeEpubXhtml(
+    '<body><svg><image id="svg&amp;1" href="https://example.test/fig?a=1&amp;b=2" aria-label="&lt;Fig&gt;"/></svg>' +
+      '<img id="http" src="http://example.test/fig" alt="HTTP fallback"/>' +
+      '<img src="//example.test/private"/><img src="https://:@example.test/private"/>' +
+      '<img src="javascript:alert(1)"/><img src="file:///tmp/fig"/>' +
+      '<aside role="doc-footnote" id="note"><img src="https://example.test/note" alt="A &amp; B"/></aside></body>',
+    'part.xhtml',
+    'book'
+  );
+  expect(html).toBe(
+    '<span data-external-image="https://example.test/fig?a=1&amp;b=2" id="svg&amp;1" data-block="0">&lt;Fig&gt;</span>' +
+      '<span id="http" data-block="1">HTTP fallback</span>'
+  );
+  expect(referencedAssets).toEqual([]);
+  expect(footnotes[0]?.html).toBe(
+    '<span data-external-image="https://example.test/note">A &amp; B</span>'
   );
 });
 

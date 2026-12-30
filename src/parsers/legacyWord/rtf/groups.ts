@@ -1,7 +1,22 @@
+import { PictureFieldInstruction } from '../pictureField';
 import type { WordDetails } from '../wordBlocks';
 import type { RtfPicture } from './pictures';
 
-type Destination = 'body' | 'ignore' | 'font' | 'styles' | 'info' | 'title' | 'author' | 'picture';
+type Destination =
+  | 'body'
+  | 'ignore'
+  | 'font'
+  | 'styles'
+  | 'info'
+  | 'title'
+  | 'author'
+  | 'picture'
+  | 'instruction';
+
+interface RtfField {
+  instruction: PictureFieldInstruction;
+  hasInstruction?: boolean;
+}
 
 export interface Group {
   destination: Destination;
@@ -12,6 +27,8 @@ export interface Group {
   heading?: number;
   styleDefinition?: number;
   picture?: RtfPicture;
+  field?: RtfField;
+  fieldRoot?: boolean;
   metadata?: string[];
   ignorable: boolean;
   alternateGroups?: number;
@@ -27,7 +44,6 @@ const IGNORED = new Set([
   'datastore',
   'doccomm',
   'filetbl',
-  'fldinst',
   'footer',
   'footerf',
   'footerl',
@@ -57,6 +73,7 @@ const IGNORED = new Set([
 ]);
 
 function ignore(group: Group): void {
+  if (group.destination === 'instruction') group.field?.instruction.invalidate();
   group.destination = 'ignore';
   group.metadata = undefined;
 }
@@ -84,8 +101,13 @@ export class RtfGroups {
     const alternate = parent.alternateGroups;
     if (alternate) parent.alternateGroups = alternate - 1;
     this.stack.push(parent);
-    this.current = { ...parent, ignorable: false, alternateGroups: undefined };
-    if (alternate === 2) ignore(this.current);
+    this.current = {
+      ...parent,
+      ignorable: false,
+      alternateGroups: undefined,
+      fieldRoot: undefined,
+    };
+    if (alternate === 2 || parent.destination === 'instruction') ignore(this.current);
   }
 
   close(): RtfPicture | undefined {
@@ -114,15 +136,45 @@ export class RtfGroups {
   acceptsControl(word: string): boolean {
     const group = this.current;
     if (group.destination === 'ignore') return false;
-    const unknownDestination = group.ignorable && word !== 'shppict' && word !== 'ud';
+    const unknownDestination =
+      group.ignorable && word !== 'shppict' && word !== 'ud' && word !== 'fldinst';
     group.ignorable = false;
     if (!unknownDestination && !IGNORED.has(word)) return true;
     ignore(group);
     return false;
   }
 
+  private visitField(word: string): boolean {
+    const group = this.current;
+    if (word === 'field' && group.destination === 'body') {
+      if (group.field) group.field.instruction.invalidate();
+      else {
+        group.field = { instruction: new PictureFieldInstruction() };
+        group.fieldRoot = true;
+      }
+      return true;
+    }
+    if (word !== 'fldinst') return false;
+    const parent = this.stack.at(-1);
+    const field = group.field;
+    if (group.destination === 'body' && parent?.fieldRoot && field && !group.fieldRoot) {
+      if (field.hasInstruction) field.instruction.invalidate();
+      field.hasInstruction = true;
+      group.destination = 'instruction';
+    } else {
+      field?.instruction.invalidate();
+      ignore(group);
+    }
+    return true;
+  }
+
   visitDestination(word: string): boolean {
     const group = this.current;
+    if (group.destination === 'instruction') {
+      group.field?.instruction.invalidate();
+      return true;
+    }
+    if (this.visitField(word)) return true;
     switch (word) {
       case 'fonttbl':
         group.destination = 'font';

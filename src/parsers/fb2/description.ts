@@ -1,4 +1,5 @@
 ﻿import { normalizeBookLanguage } from '@/utils/bookLanguage';
+import { isExternalImageReference, normalizeExternalImageUrl } from '../core/externalImages';
 import { getAttr, stripHashPrefix } from './attributes';
 
 const AUTHOR_FIELDS = {
@@ -24,6 +25,7 @@ export class Fb2Description {
   readonly metadata: DescriptionMetadata;
   readonly annotationParts: string[] = [];
   inAnnotation = false;
+  externalCover?: { url: string; alt: string };
   private readonly fallbackTitle: string;
   private inTitleInfo = false;
   private inBookTitle = false;
@@ -156,11 +158,21 @@ export class Fb2Description {
         return true;
       case 'image':
         if (!this.inCoverpage) return false;
-        this.metadata.coverAssetId ||=
-          stripHashPrefix(getAttr(attrs, 'l:href', 'xlink:href', 'href')) || undefined;
+        this.readCover(attrs);
         return true;
       default:
         return false;
+    }
+  }
+
+  private readCover(attrs: Record<string, string>) {
+    const source = getAttr(attrs, 'l:href', 'xlink:href', 'href') ?? '';
+    if (isExternalImageReference(source)) {
+      if (this.externalCover) return;
+      const url = normalizeExternalImageUrl(source);
+      if (url) this.externalCover = { url, alt: getAttr(attrs, 'alt') ?? '' };
+    } else {
+      this.metadata.coverAssetId ||= stripHashPrefix(source) || undefined;
     }
   }
 

@@ -2,9 +2,8 @@ import type { ChapterRecord } from '@/types/book';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
 import { AbstractBookParser, type ParseJob } from '../core/abstractBookParser';
 import { DocxDocument } from './document';
-import type { DocumentResources } from './documentParagraphs';
 import { type DocxPackage, readDocxCoreMetadata, withDocxPackage } from './docxPackage';
-import { readDocumentResources, storeDocumentImage } from './docxResources';
+import { type DocumentResources, readDocumentResources, storeDocumentImage } from './docxResources';
 import { readDocxXml } from './docxXml';
 
 const MAX_DOCUMENT_XML_BYTES = 256 * 1024 * 1024;

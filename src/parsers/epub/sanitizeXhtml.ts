@@ -1,6 +1,12 @@
 import type { FootnoteRecord } from '@/types/book';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
-import { xmlLocalName, type XmlAttributes } from '../xml/attributes';
+import { resolvePosixPath } from '../archive/paths';
+import {
+  externalImageMarkup,
+  isExternalImageReference,
+  normalizeExternalImageUrl,
+} from '../core/externalImages';
+import { xmlAttribute, xmlLocalName, type XmlAttributes } from '../xml/attributes';
 import { SimpleXmlWalker } from './xml';
 import {
   ALLOWED_HTML_TAGS,
@@ -9,7 +15,6 @@ import {
   anchorMarkup,
   fragmentAttribute,
   fragmentId,
-  imagePath,
   isFootnoteAside,
 } from './xhtmlMarkup';
 
@@ -80,9 +85,13 @@ class ChapterMarkup {
       return;
     }
     if (!this.inBody || this.skipDepth) return;
+    this.countText(text);
+    this.emit(escapeHtml(text));
+  }
+
+  private countText(text: string) {
     if (this.heading !== undefined) this.heading += text;
     if (!this.note) this.charCount += text.length;
-    this.emit(escapeHtml(text));
   }
 
   close(name: string) {
@@ -128,21 +137,31 @@ class ChapterMarkup {
       return;
     }
     const fragment = fragmentAttribute(fragmentId(name, attrs));
-    if (name === 'img' || (name === 'image' && (attrs['xlink:href'] || attrs.href))) {
-      this.emitImage(attrs, fragment);
+    if (name === 'img' || name === 'image') {
+      const source = attrs.src ?? xmlAttribute(attrs, 'href', 'xlink:href');
+      if (source) this.emitImage(source, attrs.alt ?? attrs['aria-label'] ?? '', fragment);
     } else if (ALLOWED_HTML_TAGS.has(name)) {
       this.emitTag(name, fragment);
     }
   }
 
-  private emitImage(attrs: XmlAttributes, fragment: string) {
-    const path = imagePath(attrs, this.chapterPath);
+  private emitImage(source: string, alt: string, fragment: string) {
+    if (isExternalImageReference(source)) {
+      if (!alt && !fragment && !normalizeExternalImageUrl(source)) return;
+      const block = this.blockAttribute();
+      this.countText(alt);
+      this.emit(
+        externalImageMarkup(source, alt, fragment + block) ??
+          `<span${fragment}${block}>${escapeHtml(alt)}</span>`
+      );
+      return;
+    }
+    const path = resolvePosixPath(this.chapterPath, source);
     if (!path) return;
     this.assets.add(path);
     const block = this.blockAttribute();
-    const alt = escapeAttr(attrs.alt ?? '');
     this.emit(
-      `<img data-asset="${escapeAttr(path)}" alt="${alt}" class="folio-book-image"${fragment}${block} />`
+      `<img data-asset="${escapeAttr(path)}" alt="${escapeAttr(alt)}" class="folio-book-image"${fragment}${block} />`
     );
   }
 

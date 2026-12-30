@@ -1,5 +1,6 @@
 import type { SaxesTagNS } from 'saxes';
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
+import { externalImageMarkup } from '../core/externalImages';
 import type { Fb3Output } from './output';
 
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -107,14 +108,20 @@ function anchorMarkup(tag: SaxesTagNS, output: Fb3Output, ctx: MarkupContext) {
 }
 
 function imageMarkup(tag: SaxesTagNS, output: Fb3Output, attributes: string) {
-  const asset = output.image(attribute(tag, 'src') ?? '');
+  const source = output.image(attribute(tag, 'src') ?? '');
   const alt = attribute(tag, 'alt') ?? '';
-  return asset
-    ? {
-        html: `<img data-asset="${asset}" alt="${escapeAttr(alt)}" class="folio-book-image"${attributes}>`,
-        image: true,
-      }
-    : { html: `<span${attributes}>${escapeHtml(alt)}</span>`, alt };
+  if (source && 'asset' in source) {
+    return {
+      html: `<img data-asset="${source.asset}" alt="${escapeAttr(alt)}" class="folio-book-image"${attributes}>`,
+      image: true,
+    };
+  }
+  const external = externalImageMarkup(source?.external, alt, attributes);
+  return {
+    html: external ?? `<span${attributes}>${escapeHtml(alt)}</span>`,
+    image: Boolean(external),
+    alt,
+  };
 }
 
 function linkMarkup(tag: SaxesTagNS, output: Fb3Output, ctx: MarkupContext) {

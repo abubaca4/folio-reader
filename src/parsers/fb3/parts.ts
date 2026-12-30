@@ -72,6 +72,7 @@ export async function readFb3Types(entry?: FileEntry, signal?: AbortSignal) {
 interface Relationship {
   type: string;
   target: string;
+  external: boolean;
 }
 
 export async function readFb3Relationships(
@@ -85,11 +86,14 @@ export async function readFb3Relationships(
   const xml = createFb3XmlParser();
   xml.on('opentag', ({ uri, local, attributes }) => {
     if (uri !== RELS_NS || local !== 'Relationship') return;
-    if (attributes.TargetMode?.value.trim().toLowerCase() === 'external') return;
     const id = attributes.Id?.value;
     const type = attributes.Type?.value;
-    const target = resolvePartPath(attributes.Target?.value ?? '', sourcePath);
-    if (id && type && target) relationships.set(id, { type, target });
+    const external = attributes.TargetMode?.value.trim().toLowerCase() === 'external';
+    const value = attributes.Target?.value ?? '';
+    const target = external ? value : resolvePartPath(value, sourcePath);
+    if (id && type && target && !(external && relationships.has(id))) {
+      relationships.set(id, { type, target, external });
+    }
   });
   await readFb3Xml(entry, xml, { maxBytes: MAX_FB3_METADATA_BYTES, signal });
   return relationships;

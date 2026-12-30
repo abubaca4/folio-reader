@@ -275,7 +275,7 @@ intact and the link still opens correctly.
   adjusts the preview after a short movement threshold. A stationary touch or
   a vertical swipe scrolls without changing it.
 - Open **Settings → Parser** to choose whether to prompt for Word and RTF
-  layouts, load external Markdown images, or show placeholders for broken
+  layouts, load external book images, or show placeholders for broken
   images. These preferences apply to the current device.
 
 - Confirm typography and tap-grid resets and removal of custom fonts
@@ -298,13 +298,16 @@ intact and the link still opens correctly.
   by default and can be skipped silently. The [chapter loader](../src/reader/chapterLoader.ts)
   treats missing cached assets and browser image errors alike. Keep anchor
   markers and text offsets intact and release object URLs on cleanup.
-- **Load external images in Markdown** is off by default and applies when a
-  Markdown file is opened on this device. Image hosts can see the reader's IP
-  address. The reader requests only absolute HTTPS URLs, without credentials,
-  a referrer or redirects. Hosts must allow the app's origin through CORS.
-  The [image loader](../src/reader/markdown/chapterImages.ts) attempts up to eight
-  images across mounted chapters at a time, with two concurrent requests and
-  an eight-second deadline per attempt. It accepts static PNG and JPEG files
+- **Load external book images** is off by default on each device. Enabling it
+  requires fresh consent, including on devices that allowed external images
+  in Markdown. Image hosts can see the reader's IP address. The reader
+  requests only absolute HTTPS URLs, without credentials, a referrer or
+  redirects. Hosts must allow the app's origin through CORS.
+  The [image loader](../src/reader/externalImages/chapterImages.ts) attempts up
+  to eight images per reader view, with a shared budget across mounted
+  continuous-scroll chapters. A footnote dialog has its own queue. Each queue
+  allows two concurrent requests with an eight-second deadline per attempt.
+  The loader accepts static PNG and JPEG files
   up to 2 MiB and two million pixels each, with no side longer than 4,096 pixels.
   Mounted images share budgets of 8 MiB and eight million pixels. Unavailable
   images retain their alternative text, including when offline. Unmounting

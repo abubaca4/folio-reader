@@ -25,9 +25,13 @@ class DocBlockReader {
   ) {}
 
   private append(text: string, style: number): void {
-    if (!text || this.fields.hidden) return;
+    if (!text) return;
+    if (this.fields.hidden) {
+      this.fields.append(text);
+      return;
+    }
     const previous = this.runs.at(-1);
-    if (previous?.style === style) previous.text += text;
+    if (previous?.style === style && !previous.imageMarkup) previous.text += text;
     else this.runs.push({ text, style });
   }
 
@@ -43,6 +47,12 @@ class DocBlockReader {
     return hasParagraph ? this.takeParagraph(headingAt(this.paragraphs, position)) : undefined;
   }
 
+  private *emitImage(image: WordImageBlock): Generator<WordBlock> {
+    if (this.runs.length) yield this.takeParagraph();
+    yield image;
+    this.imageInParagraph = true;
+  }
+
   *consumeRun({ text, style, position, charBytes, picture }: DocRun): Generator<WordBlock> {
     let start = 0;
     // oxlint-disable-next-line no-control-regex -- DOC control codes delimit text runs.
@@ -51,6 +61,7 @@ class DocBlockReader {
       start = match.index + 1;
       const control = match[0];
       if (PARAGRAPH_ENDS.has(control)) {
+        this.fields.consume(control);
         const paragraph = this.endParagraph(position + match.index * charBytes);
         if (paragraph) yield paragraph;
       } else if (control === '\x01') {
@@ -58,12 +69,14 @@ class DocBlockReader {
           ? undefined
           : this.pictureAt(position + match.index * charBytes, picture);
         if (image) {
-          if (this.runs.length) yield this.takeParagraph();
-          yield image;
-          this.imageInParagraph = true;
+          this.fields.discardPictureField();
+          yield* this.emitImage(image);
+        } else if (this.fields.hidden) {
+          this.fields.discardPictureField();
         }
       } else {
-        this.fields.consume(control);
+        const image = this.fields.consume(control);
+        if (image) this.runs.push(image);
         this.append(TEXT_CONTROLS.get(control) ?? '', style);
       }
     }

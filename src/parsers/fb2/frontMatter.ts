@@ -1,19 +1,23 @@
 import { escapeAttr, escapeHtml } from '@/utils/xmlSanitize';
+import { externalImageMarkup } from '../core/externalImages';
 import type { Fb2Description } from './description';
 
 export function frontMatter(description: Fb2Description) {
   const { title, authors, coverAssetId, series, seriesNumber } = description.metadata;
   const annotationHtml = description.annotationParts.join('').trim();
-  if (!coverAssetId && !annotationHtml && !series) return;
+  const externalCover = coverAssetId ? undefined : description.externalCover;
+  const coverAlt = externalCover?.alt ?? '';
+  const cover = coverAssetId
+    ? `<img data-asset="${escapeAttr(coverAssetId)}" alt="${escapeAttr(title)}" class="folio-book-image fb2-cover-image" />`
+    : externalImageMarkup(externalCover?.url, coverAlt);
+  if (!cover && !annotationHtml && !series) return;
 
   const blocks: string[] = [];
   let blockCount = 0;
-  let charCount = title.length;
+  let charCount = title.length + coverAlt.length;
 
-  if (coverAssetId) {
-    blocks.push(
-      `<div class="fb2-front-cover" data-block="${blockCount++}"><img data-asset="${escapeAttr(coverAssetId)}" alt="${escapeAttr(title)}" class="folio-book-image fb2-cover-image" /></div>`
-    );
+  if (cover) {
+    blocks.push(`<div class="fb2-front-cover" data-block="${blockCount++}">${cover}</div>`);
   }
 
   const details = [

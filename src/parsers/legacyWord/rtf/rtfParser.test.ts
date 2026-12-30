@@ -27,6 +27,37 @@ function renderText(html: string): string {
 }
 
 describe('RTF', () => {
+  it('preserves inert HTTPS picture fields and hides bounded instructions', async () => {
+    const rtf = String.raw`{\rtf1 Before{\field{\*\fldinst INCLUDEPICTURE "https://example.test/a.png?x=1\'26y=2" \\d \\* MERGEFORMAT}{\fldrslt}}{\field{\fldinst includepicture https://example.test/b.png}}{\field{\*\fldinst INCLUDEPICTURE "file:///private.png"}{\fldrslt Local result}}{\field{\*\fldinst INCLUDEPICTURE "https://example.test/nested.png"}{\fldrslt{\field{\*\fldinst INCLUDEPICTURE "https://example.test/inner.png"}{\fldrslt Nested result}}}}{\field{\*\fldinst INCLUDEPICTURE "https://example.test/{nested}.png"}}{\field{\*\fldinst INCLUDEPICTURE "https://example.test/${'a'.repeat(8192)}.png"}}{\header{\field{\*\fldinst INCLUDEPICTURE "https://example.test/header.png"}}}After}`;
+    const book = await new RtfParser().ingest(context(new Blob([rtf]), 'LinkedFields.rtf'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toBe(
+      '<p data-block="0">Before' +
+        '<span data-external-image="https://example.test/a.png?x=1&amp;y=2"></span>' +
+        '<span data-external-image="https://example.test/b.png"></span>' +
+        'Local resultNested resultAfter</p>'
+    );
+  });
+
+  it('prefers the embedded INCLUDEPICTURE result', async () => {
+    const rtf = String.raw`{\rtf1{\field{\*\fldinst INCLUDEPICTURE "https://example.test/embedded.png"}{\fldrslt{\pict\pngblip 89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082}}}}`;
+    const book = await new RtfParser().ingest(context(new Blob([rtf]), 'EmbeddedField.rtf'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toContain('data-asset="rtf-picture-');
+    expect(chapter?.html).not.toMatch(/data-external-image|INCLUDEPICTURE|embedded\.png/);
+  });
+
+  it('keeps linked pictures and both text runs in a styled heading', async () => {
+    const rtf = String.raw`{\rtf1\outlinelevel0\b Before {\field{\*\fldinst INCLUDEPICTURE "https://example.test/a.png"}}After\par}`;
+    const book = await new RtfParser().ingest(context(new Blob([rtf]), 'HeadingField.rtf'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(book.toc).toMatchObject([{ title: 'Before After', anchorId: 'rtf-heading-0' }]);
+    expect(chapter?.html).toBe(
+      '<h1 data-block="0" id="rtf-heading-0"><strong>Before </strong>' +
+        '<span data-external-image="https://example.test/a.png"></span><strong>After</strong></h1>'
+    );
+  });
+
   it('reads RTF codepages and Unicode, supports styled headings and skips non-body destinations', async () => {
     const rtf = String.raw`{\rtf1\ansi\ansicpg1251{\stylesheet{\s1\outlinelevel0\b Heading;}}{\info{\title \'c3\'eb\'e0\'e2\'e0}{\author Author}}{\header Ignored}\pard\s1 \'c3\'eb\'e0\'e2\'e0\par\pard\plain \uc2\u1046?? {\i italic} \{<&>\} {\field{\*\fldinst OMIT}{\fldrslt Visible}} {\upr{alternative}{\*\ud Unicode}}\par}`;
     const book = await new RtfParser().ingest(context(new Blob([rtf]), 'Synthetic.RTF'));

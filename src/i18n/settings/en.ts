@@ -183,9 +183,9 @@ export const settings = {
   'settings.zipCodepage': 'ZIP filename encoding',
   'settings.zipCodepageAuto': 'Auto',
   'settings.brokenImages': 'Broken images',
-  'settings.loadMarkdownImages': 'Load external images in Markdown',
-  'settings.loadMarkdownImagesHelp':
-    'Applies when you open a Markdown file. Image hosts can see your IP address.',
+  'settings.loadExternalImages': 'Load external book images',
+  'settings.loadExternalImagesHelp':
+    'Applies to books opened on this device. Image hosts can see your IP address.',
   'settings.brokenImagesShow': 'Show a placeholder',
   'settings.brokenImagesSkip': 'Skip silently',
   'settings.languageLoadFailed': 'Could not load the selected language. Reload to try again.',

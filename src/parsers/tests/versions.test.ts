@@ -5,14 +5,14 @@ import { versionTotals } from '../core/versionGraph';
 import nodes from '../core/versions.json';
 
 const installed = {
-  fb2: 6,
-  fb3: 5,
-  epub: 5,
-  docx: 8,
+  fb2: 7,
+  fb3: 6,
+  epub: 6,
+  docx: 9,
   txt: 5,
-  md: 6,
-  doc: 7,
-  rtf: 6,
+  md: 7,
+  doc: 8,
+  rtf: 7,
   pdf: 5,
   djvu: 6,
 } satisfies Record<BookFormat, number>;
