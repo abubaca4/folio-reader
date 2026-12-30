@@ -110,9 +110,11 @@ export function BookPropertiesModal({
   const { t } = useI18n();
   const local = 'cached' in book ? undefined : book;
   const path = local?.sourceId ? buildCleanSourceUri(local) : book.relativePath;
-  const displayPath = displaySourcePath(
-    book.archiveInnerPath && !path.includes('::') ? `${path}::${book.archiveInnerPath}` : path
-  );
+  const displayPath = local?.archiveDisplayPath
+    ? `${displaySourcePath(path.split('::', 1)[0]!)}::${local.archiveDisplayPath}`
+    : displaySourcePath(
+        book.archiveInnerPath && !path.includes('::') ? `${path}::${book.archiveInnerPath}` : path
+      );
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [coverExpanded, setCoverExpanded] = useState(false);
   const { pending, editing, failed, changeEncoding } = useEncodingEditor(

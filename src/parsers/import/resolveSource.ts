@@ -61,6 +61,7 @@ export async function resolveSource(req: IngestRequest, rawBlob: Blob) {
       fileName: chosen.fileName,
       fileSize: entries.length === 1 ? rawBlob.size : blob.size,
       archiveInnerPath: chosen.decodedPath,
+      archiveDisplayPath: chosen.displayPath,
       multiple: entries.length > 1,
       blob,
     };

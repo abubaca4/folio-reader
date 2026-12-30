@@ -42,7 +42,12 @@ it.each([0, 123])(
     const first = await ingestFromOpfs(input, store);
     if (first.kind !== 'book') throw Error('Expected book');
     const decoder = { textEncoding: 'windows-1251', textEncodingUpdatedAt };
-    await putBookMetadata({ ...first.metadata, ...decoder, parserVersion: 1 });
+    await putBookMetadata({
+      ...first.metadata,
+      ...decoder,
+      parserVersion: 1,
+      archiveDisplayPath: 'stale.txt',
+    });
     const refreshed = await ingestFromOpfs(
       { ...input, archiveInnerPath: 'a.txt', encodingAction: 'refresh' },
       store
@@ -57,6 +62,7 @@ it.each([0, 123])(
         cacheGeneration: expect.any(String),
       },
     });
+    expect((await getBookMetadata(first.metadata.pathHash))?.archiveDisplayPath).toBeUndefined();
   }
 );
 

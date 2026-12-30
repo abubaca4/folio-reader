@@ -125,6 +125,36 @@ describe('reader overlays', () => {
     }
   });
 
+  it.each([
+    {
+      metadata: { relativePath: 'local/Book.zip::legacy/path.fb2' },
+      expectedPath: 'local/Book.zip::Книги/Роман.fb2',
+    },
+    {
+      metadata: {
+        sourceId: 'webdav:default',
+        sourceUri: 'reader~nas.example@webdav:/Series/Book.zip',
+        relativePath: 'cloud/webdav:default/Series/Book.zip::legacy/path.fb2',
+      },
+      expectedPath: 'WebDAV · reader@nas.example · /Series/Book.zip::Книги/Роман.fb2',
+    },
+  ])('shows the corrected ZIP path from $metadata.relativePath', ({ metadata, expectedPath }) => {
+    const book = makeMeta({
+      ...metadata,
+      archiveInnerPath: 'legacy/path.fb2',
+      archiveDisplayPath: 'Книги/Роман.fb2',
+    });
+    const host = document.createElement('div');
+    try {
+      render(h(BookPropertiesModal, { book, onTogglePin: vi.fn(), onClose: vi.fn() }), host);
+      expect(host.querySelector('[data-testid="properties-file-path"]')?.textContent).toBe(
+        expectedPath
+      );
+    } finally {
+      render(null, host);
+    }
+  });
+
   it('shows the saved PDF password in book properties and forgets it on request', async () => {
     clearPdfPasswords();
     const book = makeMeta({ format: 'pdf', pathHash: 'locked-pdf', fileName: 'locked.pdf' });

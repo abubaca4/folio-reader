@@ -1,3 +1,4 @@
+import type { FileEntry } from '@zip.js/zip.js';
 import type { BookFormat, ZipCodepage } from '@/types/book';
 import { CYRILLIC_PAIRS } from '../core/cyrillicLetterPairs';
 import { archiveMemberFormat } from '../core/formats';
@@ -189,6 +190,23 @@ function archiveBasename(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
 }
 
+function archiveDisplayCandidate(
+  entry: FileEntry,
+  rawFilename: Uint8Array,
+  names: ZipFilenameGuess,
+  codepage: ZipCodepage
+): string | undefined {
+  if (codepage !== 'auto') return undefined;
+  const unicodePath = entry.extraFieldUnicodePath;
+  if (unicodePath?.valid) {
+    // zip.js verifies the version and CRC but decodes the path non-fatally.
+    if (decodeStrictFilename(unicodePath.data.subarray(5), 'utf-8')) return entry.filename;
+    const rawNames = decodeZipPath(rawFilename, false);
+    return guessDisplayPath(rawFilename, rawNames) ?? rawNames.decodedPath;
+  }
+  if (!entry.filenameUTF8) return guessDisplayPath(rawFilename, names);
+}
+
 function applyDisplayPaths(books: ZipBookEntry[]): void {
   if (!books.some((book) => book.displayPath)) return;
   const occupiedPaths = new Set(books.map((book) => book.decodedPath));
@@ -226,10 +244,7 @@ export async function inspectZipArchive(
       if (isIgnoredArchiveEntry(decodedPath)) continue;
       const format = archiveMemberFormat(decodedPath);
       if (!format) continue;
-      const candidate =
-        codepage === 'auto' && !entry.filenameUTF8
-          ? guessDisplayPath(rawFilename, names)
-          : undefined;
+      const candidate = archiveDisplayCandidate(entry, rawFilename, names, codepage);
       const displayPath = candidate && normalizeArchiveSlashes(candidate);
       books.push({
         entryIndex: i,

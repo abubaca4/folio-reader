@@ -15,6 +15,7 @@ export interface ParseContext {
   fileSize: number;
   opfsKey?: string;
   archiveInnerPath?: string;
+  archiveDisplayPath?: string;
   zipCodepage?: ZipCodepage;
   pdfPassword?: string;
   /** Interactive encrypted-PDF prompt; resolves null when the user cancels. */

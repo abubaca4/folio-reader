@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { crc32 } from 'node:zlib';
 import { BlobReader, BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import iconv from 'iconv-lite';
 import { beforeEach, expect, it } from 'vitest';
@@ -65,10 +66,16 @@ it('preserves UTF-8 filenames in Auto with or without the ZIP UTF-8 flag', () =>
   expect(decodeZipFilename(filename, false, 'utf-8')).toBe('мама.fb2');
 });
 
-function addLegacyName(writer: ZipWriter<Blob>, name: string, filename: Uint8Array) {
+function addLegacyName(
+  writer: ZipWriter<Blob>,
+  name: string,
+  filename: Uint8Array,
+  unicodePathExtra?: Uint8Array
+) {
   return writer.add(name, new TextReader(SAMPLE_FB2), {
     useUnicodeFileNames: false,
     encodeText: (_, type) => (type === 'filename' ? filename : undefined),
+    extraField: unicodePathExtra && new Map([[0x7075, unicodePathExtra]]),
   });
 }
 
@@ -80,6 +87,114 @@ async function zipWithLegacyName(filename: Uint8Array, utf8Name?: string) {
   }
   return writer.close();
 }
+
+function unicodePathExtra(
+  rawFilename: Uint8Array,
+  path: string | Uint8Array,
+  { version = 1, validCrc = true } = {}
+) {
+  const pathBytes = typeof path === 'string' ? new TextEncoder().encode(path) : path;
+  const extra = new Uint8Array(5 + pathBytes.length);
+  extra[0] = version;
+  new DataView(extra.buffer).setUint32(1, crc32(rawFilename) + Number(!validCrc), true);
+  extra.set(pathBytes, 5);
+  return extra;
+}
+
+it('uses a verified Unicode Path label while reopening the historically decoded member', async () => {
+  const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
+  const legacyName = 'Книга.fb2';
+  const rawFilename = iconv.encode(legacyName, 'cp866');
+  const archiveInnerPath = '�����.fb2';
+  const fileName = 'Лесная сказка.fb2';
+  const displayPath = `Сборник/${fileName}`;
+  await addLegacyName(
+    writer,
+    'legacy.fb2',
+    rawFilename,
+    unicodePathExtra(rawFilename, displayPath)
+  );
+  const zip = await writer.close();
+  expect(await inspectZipArchive(zip)).toMatchObject([
+    { decodedPath: archiveInnerPath, displayPath, fileName },
+  ]);
+  const [manual] = await inspectZipArchive(zip, 'cp866');
+  expect(manual).toMatchObject({ decodedPath: legacyName, fileName: legacyName });
+  expect(manual?.displayPath).toBeUndefined();
+
+  const store = new IndexedDBFallbackFileStore();
+  await store.writeFromStream('raw_unicode_zip', zip.stream());
+  const relativePath = `local/unicode.zip::${archiveInnerPath}`;
+  const result = await ingestFromOpfs(
+    {
+      opfsKey: 'raw_unicode_zip',
+      relativePath,
+      fileName: 'unicode.zip',
+      archiveInnerPath,
+      requireExactArchiveMember: true,
+    },
+    store
+  );
+  expect(result).toMatchObject({
+    kind: 'book',
+    metadata: {
+      title: 'Starlight Test',
+      fileName,
+      archiveInnerPath,
+      archiveDisplayPath: displayPath,
+      relativePath,
+      pathHash: await computePathHash(relativePath),
+    },
+  });
+});
+
+it.each([
+  ['wrong CRC', { validCrc: false }],
+  ['unsupported version', { version: 2 }],
+] as const)('uses ordinary Auto decoding for a Unicode Path with %s', async (_, validity) => {
+  const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
+  const legacyName = 'Книга.fb2';
+  const rawFilename = iconv.encode(legacyName, 'cp866');
+  await addLegacyName(
+    writer,
+    'legacy.fb2',
+    rawFilename,
+    unicodePathExtra(rawFilename, 'Сказка.fb2', validity)
+  );
+  const [entry] = await inspectZipArchive(await writer.close());
+  expect(entry).toMatchObject({ decodedPath: legacyName, fileName: legacyName });
+  expect(entry?.displayPath).toBeUndefined();
+});
+
+it.each([
+  ['malformed UTF-8', Uint8Array.of(0xff, 0x2e, 0x66, 0x62, 0x32)],
+  ['a control character', 'Сказка\x07.fb2'],
+] as const)(
+  'falls back to the legacy display name if Unicode Path contains %s',
+  async (_, path) => {
+    const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
+    const legacyName = 'Книга.fb2';
+    const rawFilename = iconv.encode(legacyName, 'cp866');
+    await addLegacyName(writer, 'legacy.fb2', rawFilename, unicodePathExtra(rawFilename, path));
+    expect(await inspectZipArchive(await writer.close())).toMatchObject([
+      { decodedPath: '�����.fb2', displayPath: legacyName, fileName: legacyName },
+    ]);
+  }
+);
+
+it('keeps the original paths when Unicode Path labels collide or change formats', async () => {
+  const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
+  const paths = ['legacy.fb2', 'other.fb2', 'third.fb2'];
+  for (const [i, path] of paths.entries()) {
+    const rawFilename = new TextEncoder().encode(path);
+    const displayPath = i === 2 ? 'Сказка.txt' : 'Сказка.fb2';
+    await addLegacyName(writer, path, rawFilename, unicodePathExtra(rawFilename, displayPath));
+  }
+  const entries = await inspectZipArchive(await writer.close());
+  expect(
+    entries.map(({ decodedPath, displayPath, fileName }) => [decodedPath, displayPath, fileName])
+  ).toEqual(paths.map((path) => [path, undefined, path]));
+});
 
 it('displays the improved Auto name while retaining the historical member path', async () => {
   const zip = await zipWithLegacyName(iconv.encode('мама.fb2', 'windows-1251'));

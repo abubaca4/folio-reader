@@ -66,6 +66,8 @@ export interface BookMetadata {
   remoteLastModified?: number;
   opfsKey?: string;
   archiveInnerPath?: string;
+  /** Local display name for a ZIP member whose saved path differs. */
+  archiveDisplayPath?: string;
   zipCodepage?: ZipCodepage;
   textEncoding?: string;
   textEncodingUpdatedAt?: number;

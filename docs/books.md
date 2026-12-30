@@ -257,12 +257,14 @@ code pages and filters common sidecar files.
   Choose Auto or a filename encoding under **Settings → Parser**. The manual
   list offers the browser-supported TXT encodings other than UTF-16 and lists
   IBM866 as CP866. The preference is stored on the current device.
-  Auto honors the ZIP UTF-8 flag and valid UTF-8, then applies the TXT scoring
+  Auto honors a verified Unicode Path extra field for display. Otherwise it
+  honors the ZIP UTF-8 flag and valid UTF-8, then applies the TXT scoring
   profiles to each legacy filename, including in single-book archives. The
-  profiles cover a subset of the manual choices.
-  Short or ambiguous names retain the CP866 or Windows-1251 fallback. Keep the
-  original Auto path for member lookups and hashes, and use it as the label if
-  the improved name matches another member's path.
+  profiles cover a subset of the manual choices. Short or ambiguous names
+  retain the CP866 or Windows-1251 fallback. Keep the original Auto path for
+  member lookups and hashes. Use it as the label if the improved name changes
+  the book format or collides with another member path or label. Local book
+  properties show the display path after import.
   Report an empty or unsupported archive. Open a single supported book directly
   and report the outer file size in metadata and history. For multiple books,
   return a virtual directory, use the selected member's size and keep each

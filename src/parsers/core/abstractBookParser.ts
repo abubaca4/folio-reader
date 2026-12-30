@@ -152,6 +152,7 @@ export abstract class AbstractBookParser implements BookFormatParser {
       fileSize: ctx.fileSize,
       opfsKey: ctx.opfsKey,
       archiveInnerPath: ctx.archiveInnerPath,
+      ...(ctx.archiveDisplayPath && { archiveDisplayPath: ctx.archiveDisplayPath }),
       zipCodepage: ctx.zipCodepage,
       contentHash: ctx.contentHash,
       format: this.format,
