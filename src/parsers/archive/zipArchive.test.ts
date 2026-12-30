@@ -11,7 +11,7 @@ import { computePathHash, normalizeRelativePath } from '@/utils/pathHash';
 import { ingestFromOpfs } from '../import/ingest';
 import { resetTestDatabase } from '@/storage/tests/database';
 import { SAMPLE_FB2 } from '../tests/sampleFb2';
-import { decodeZipFilename } from './zipArchive';
+import { decodeZipFilename, inspectZipArchive } from './zipArchive';
 
 beforeEach(resetTestDatabase);
 
@@ -33,6 +33,92 @@ it('decodes CP866 and Windows-1251 ZIP filenames in Auto and explicit modes', ()
   const win1251Bytes = new Uint8Array([0xca, 0xed, 0xe8, 0xe3, 0xe0, 0x2e, 0x66, 0x62, 0x32]);
   expect(decodeZipFilename(win1251Bytes, false, 'windows-1251')).toBe('Книга.fb2');
   expect(decodeZipFilename(win1251Bytes, false, 'auto')).toBe('Книга.fb2');
+});
+
+it.each([
+  {
+    name: 'мама.fb2',
+    bytes: [0xec, 0xe0, 0xec, 0xe0],
+    wrongCodepage: 'cp866',
+    wrongName: 'ьрьр.fb2',
+  },
+  {
+    name: 'русь.fb2',
+    bytes: [0xe0, 0xe3, 0xe1, 0xec],
+    wrongCodepage: 'windows-1251',
+    wrongName: 'агбм.fb2',
+  },
+] as const)(
+  'uses Cyrillic letter pairs in Auto for $name',
+  ({ name, bytes, wrongCodepage, wrongName }) => {
+    const filename = new Uint8Array([...bytes, 0x2e, 0x66, 0x62, 0x32]);
+    expect(decodeZipFilename(filename, false, 'auto')).toBe(name);
+    expect(decodeZipFilename(filename, false, wrongCodepage)).toBe(wrongName);
+  }
+);
+
+it('preserves UTF-8 filenames in Auto with or without the ZIP UTF-8 flag', () => {
+  const filename = new TextEncoder().encode('мама.fb2');
+  expect(decodeZipFilename(filename, true, 'auto')).toBe('мама.fb2');
+  expect(decodeZipFilename(filename, false, 'auto')).toBe('мама.fb2');
+  expect(decodeZipFilename(filename, false, 'utf-8')).toBe('мама.fb2');
+});
+
+async function zipWithLegacyName(includeUtf8Name: boolean) {
+  const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
+  await writer.add('legacy.fb2', new TextReader(SAMPLE_FB2), {
+    useUnicodeFileNames: false,
+    encodeText: (_, type) =>
+      type === 'filename'
+        ? Uint8Array.of(0xec, 0xe0, 0xec, 0xe0, 0x2e, 0x66, 0x62, 0x32)
+        : undefined,
+  });
+  if (includeUtf8Name) {
+    await writer.add(
+      'мама.fb2',
+      new TextReader(SAMPLE_FB2.replace('Starlight Test', 'UTF-8 Book'))
+    );
+  }
+  return writer.close();
+}
+
+it('displays the improved Auto name while retaining the historical member path', async () => {
+  const zip = await zipWithLegacyName(false);
+  expect(await inspectZipArchive(zip)).toMatchObject([
+    { decodedPath: 'ьрьр.fb2', displayPath: 'мама.fb2', fileName: 'мама.fb2' },
+  ]);
+});
+
+it('keeps distinct labels and extracts both books by their paths when Auto labels collide', async () => {
+  const zip = await zipWithLegacyName(true);
+  const entries = await inspectZipArchive(zip);
+  expect(
+    entries.map(({ decodedPath, displayPath, fileName }) => [decodedPath, displayPath, fileName])
+  ).toEqual([
+    ['ьрьр.fb2', undefined, 'ьрьр.fb2'],
+    ['мама.fb2', undefined, 'мама.fb2'],
+  ]);
+
+  const store = new IndexedDBFallbackFileStore();
+  await store.writeFromStream('raw_mixed_zip', zip.stream());
+  for (const [archiveInnerPath, title] of [
+    ['ьрьр.fb2', 'Starlight Test'],
+    ['мама.fb2', 'UTF-8 Book'],
+  ] as const) {
+    const result = await ingestFromOpfs(
+      {
+        opfsKey: 'raw_mixed_zip',
+        relativePath: 'local/mixed.zip',
+        fileName: 'mixed.zip',
+        archiveInnerPath,
+      },
+      store
+    );
+    expect(result).toMatchObject({
+      kind: 'book',
+      metadata: { title, archiveInnerPath, relativePath: `local/mixed.zip::${archiveInnerPath}` },
+    });
+  }
 });
 
 it('handles single-book and multi-book ZIP archives', async () => {

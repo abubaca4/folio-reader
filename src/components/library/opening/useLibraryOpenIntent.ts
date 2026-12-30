@@ -3,9 +3,7 @@ import { useCallback, useRef, useState } from 'preact/hooks';
 import { type UnifiedHistoryItem } from '@/components/library/recentHistory';
 import { useI18n } from '@/i18n';
 import type { ParseProgress } from '@/parsers';
-import { loadSavedZipCodepage } from '@/parsers/import/zipCodepage';
 import type { BookSourceProvider } from '@/storage/providers';
-import type { ZipCodepage } from '@/types/book';
 
 export type OpenIntent = { signal: AbortSignal; current: () => boolean };
 export type LocalMatch = { item: UnifiedHistoryItem; pinAfterImport?: boolean };
@@ -19,7 +17,6 @@ export function useLibraryOpenIntent() {
     pinAfterImport?: boolean;
   } | null>(null);
   const pickerRef = useRef<{ intent: OpenIntent; match: LocalMatch | null } | null>(null);
-  const [zipCodepage, setZipCodepage] = useState<ZipCodepage>(() => loadSavedZipCodepage());
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [partialRefreshNonce, setPartialRefreshNonce] = useState(0);
   const activeOpen = useRef<{ controller: AbortController; hash: string } | null>(null);
@@ -71,8 +68,6 @@ export function useLibraryOpenIntent() {
     abortOpen,
     fileInputRef,
     pickerRef,
-    zipCodepage,
-    setZipCodepage,
     busyLabel,
     setBusyLabel,
     partialRefreshNonce,

@@ -4,24 +4,20 @@ import { showBookOpenError } from '@/i18n/bookOpenError';
 import type { IngestResult } from '@/parsers';
 import { linkImportedLocalBook } from '@/parsers/import/localFile';
 import { importBookStream } from '@/parsers/import/client';
+import { loadSavedZipCodepage } from '@/parsers/import/zipCodepage';
 import { navigateTo } from '@/router/hashRouter';
+import type { ZipCodepage } from '@/types/book';
 import type { LibraryOpen, LocalMatch, OpenIntent } from './useLibraryOpenIntent';
 
 export function useLocalBookImports(open: LibraryOpen, refreshLibrary: () => Promise<void>) {
   const { t } = useI18n();
-  const {
-    setArchiveChoice,
-    parsingProgress,
-    pickerRef,
-    zipCodepage,
-    setErrorMsg,
-    setBusyLabel,
-    beginOpen,
-  } = open;
+  const { setArchiveChoice, parsingProgress, pickerRef, setErrorMsg, setBusyLabel, beginOpen } =
+    open;
   const handleIngestResult = async (
     intent: OpenIntent,
     result: IngestResult,
     autoOpen: boolean,
+    zipCodepage: ZipCodepage,
     promptMatch: LocalMatch | null = null
   ) => {
     if (!intent.current()) return;
@@ -31,6 +27,7 @@ export function useLocalBookImports(open: LibraryOpen, refreshLibrary: () => Pro
         archivePath: result.archivePath,
         archiveName: result.archiveName,
         entries: result.entries,
+        zipCodepage,
       });
       return;
     }
@@ -48,6 +45,7 @@ export function useLocalBookImports(open: LibraryOpen, refreshLibrary: () => Pro
     if (!picker) return;
     const { intent, match } = picker;
     const files = Array.from(fileList);
+    const zipCodepage = loadSavedZipCodepage();
     for (let i = 0; i < files.length; i++) {
       if (!intent.current()) return;
       const file = files[i]!;
@@ -63,7 +61,13 @@ export function useLocalBookImports(open: LibraryOpen, refreshLibrary: () => Pro
           zipCodepage,
           onProgress,
         });
-        await handleIngestResult(intent, result, files.length === 1, i === 0 ? match : null);
+        await handleIngestResult(
+          intent,
+          result,
+          files.length === 1,
+          zipCodepage,
+          i === 0 ? match : null
+        );
       } catch (err) {
         if (intent.current() && showBookOpenError(err, t, setErrorMsg)) {
           await refreshLibrary();
@@ -77,6 +81,7 @@ export function useLocalBookImports(open: LibraryOpen, refreshLibrary: () => Pro
   const importDevTestBook = __DEV_TEST_BOOKS__
     ? async (entry: DevTestBookItem) => {
         const intent = beginOpen();
+        const zipCodepage = loadSavedZipCodepage();
         try {
           const onProgress = parsingProgress(intent, entry.name);
           onProgress({ stage: 'reading', percent: 0 });
@@ -96,7 +101,7 @@ export function useLocalBookImports(open: LibraryOpen, refreshLibrary: () => Pro
             zipCodepage,
             onProgress,
           });
-          await handleIngestResult(intent, result, true);
+          await handleIngestResult(intent, result, true, zipCodepage);
         } catch (err) {
           if (intent.current()) showBookOpenError(err, t, setErrorMsg);
         } finally {

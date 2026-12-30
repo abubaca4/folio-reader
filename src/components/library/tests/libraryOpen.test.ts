@@ -300,6 +300,58 @@ describe('Library book opening', () => {
       expect(window.location.hash).toBe('#/library');
     });
 
+    it('uses the saved ZIP encoding at import time and keeps it for the archive member', async () => {
+      const key = 'folio-reader-zip-codepage-v1';
+      const previous = localStorage.getItem(key);
+      localStorage.setItem(key, 'auto');
+      try {
+        await setup();
+        const read = vi.spyOn(parserClient, 'importBookStream').mockResolvedValue({
+          kind: 'archive-directory',
+          opfsKey: 'books/archive',
+          archivePath: 'local/archive.zip',
+          archiveName: 'archive.zip',
+          entries: [
+            {
+              entryIndex: 0,
+              decodedPath: 'Книга.fb2',
+              fileName: 'Книга.fb2',
+              format: 'fb2',
+              uncompressedSize: 1,
+              compressedSize: 1,
+            },
+          ],
+        });
+        const member = vi.spyOn(parserClient, 'importArchiveEntryFromOpfs').mockResolvedValue({
+          kind: 'book',
+          metadata: makeBook({ pathHash: 'member' }),
+        });
+        localStorage.setItem(key, 'cp866');
+        host.querySelector<HTMLButtonElement>('[data-testid="quick-source-local"]')!.click();
+        const input = host.querySelector<HTMLInputElement>('[data-testid="file-input"]')!;
+        Object.defineProperty(input, 'files', {
+          configurable: true,
+          value: [new File(['test'], 'archive.zip')],
+        });
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        const entry = await vi.waitFor(() => {
+          const item = host.querySelector<HTMLElement>('[data-testid="archive-picker"] li');
+          expect(item).not.toBeNull();
+          return item!;
+        });
+        expect(read).toHaveBeenCalledWith(expect.objectContaining({ zipCodepage: 'cp866' }));
+        localStorage.setItem(key, 'utf-8');
+        entry.click();
+        expect(member).toHaveBeenCalledWith(expect.objectContaining({ zipCodepage: 'cp866' }));
+        await vi.waitFor(() =>
+          expect(host.querySelector('[data-testid="archive-picker"]')).toBeNull()
+        );
+      } finally {
+        if (previous === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      }
+    });
+
     it.each(['route-away', 'unmount', 'cancel'])(
       'ignores a late download after %s',
       async (action) => {

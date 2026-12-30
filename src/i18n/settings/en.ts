@@ -180,6 +180,8 @@ export const settings = {
   'settings.showProgressFullscreen': 'Show chapter-tick progress bar in fullscreen',
   'settings.showHeaderFullscreen': 'Show chapter header in fullscreen',
   'settings.askDocumentLayout': 'Ask how to display DOCX, DOC and RTF files',
+  'settings.zipCodepage': 'ZIP filename encoding',
+  'settings.zipCodepageAuto': 'Auto',
   'settings.brokenImages': 'Broken images',
   'settings.loadMarkdownImages': 'Load external images in Markdown',
   'settings.loadMarkdownImagesHelp':

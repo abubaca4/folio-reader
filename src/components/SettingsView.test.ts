@@ -159,6 +159,63 @@ it('opens Parser directly and applies its preferences only to this device', asyn
   }
 });
 
+it.each([
+  { width: 1280, locale: 'en', label: 'ZIP filename encoding', auto: 'Auto' },
+  { width: 390, locale: 'ru', label: 'Кодировка имён в ZIP', auto: 'Авто' },
+] as const)('drafts the local ZIP filename encoding in $locale', async (entry) => {
+  const width = window.innerWidth;
+  const language = getLanguagePreference();
+  const key = 'folio-reader-zip-codepage-v1';
+  const previous = localStorage.getItem(key);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
+  const select = () =>
+    host.querySelector<HTMLSelectElement>('[data-testid="settings-zip-codepage"]')!;
+  const apply = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="settings-draft-apply"]')!;
+  const change = (value: string) =>
+    act(() => {
+      select().value = value;
+      select().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  try {
+    resizeSettingsViewport(entry.width);
+    await setLanguagePreference(entry.locale);
+    localStorage.setItem(key, 'cp866');
+    await act(() => render(h(SettingsView, {}), host));
+    await click('#settings-section-parser');
+    expect(select().labels?.[0]?.querySelector('span')?.textContent).toBe(entry.label);
+    expect(Array.from(select().options, (option) => [option.value, option.text])).toEqual([
+      ['auto', entry.auto],
+      ['utf-8', 'UTF-8'],
+      ['cp866', 'CP866'],
+      ['windows-1251', 'Windows-1251'],
+    ]);
+    expect(select().value).toBe('cp866');
+    expect(apply().disabled).toBe(true);
+
+    await change('utf-8');
+    expect(localStorage.getItem(key)).toBe('cp866');
+    await click('[data-testid="settings-draft-cancel"]');
+    await click('#settings-section-parser');
+    expect(select().value).toBe('cp866');
+    await change('windows-1251');
+    expect(apply().disabled).toBe(false);
+    const synced = loadSyncedSettings();
+    await act(() => apply().click());
+    expect(localStorage.getItem(key)).toBe('windows-1251');
+    expect(loadSyncedSettings()).toEqual(synced);
+  } finally {
+    render(null, host);
+    resizeSettingsViewport(width);
+    host.remove();
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+    await setLanguagePreference(language);
+  }
+});
+
 it('keeps typography changes on cancellation and resets only after confirmation', async () => {
   const host = document.createElement('div');
   document.body.appendChild(host);

@@ -253,8 +253,14 @@ code pages and filters common sidecar files.
 - Stream the source to OPFS through `LocalFileStore`. Keep large files as
   random-access blobs. See [cloud sync](cloud-sync.md) for resumable transfers,
   identity matching and replacement.
-- Inspect ZIP and FB2.ZIP with [zip.js](../src/parsers/archive/zipArchive.ts). Preserve
-  automatic filename decoding and the UTF-8, CP866 and Windows-1251 overrides.
+- Inspect ZIP and FB2.ZIP with [zip.js](../src/parsers/archive/zipArchive.ts).
+  Choose Auto, UTF-8, CP866 or Windows-1251 under **Settings → Parser**.
+  The ZIP filename encoding preference is stored on the current device.
+  Auto honors the ZIP UTF-8 flag and valid UTF-8, then scores the two legacy
+  decodings. When the character scores tie, common Cyrillic letter pairs can
+  improve the displayed name. Keep the original Auto path for member lookups
+  and hashes, and use it as the label if the improved name matches another
+  member's path.
   Report an empty or unsupported archive. Open a single supported book directly
   and report the outer file size in metadata and history. For multiple books,
   return a virtual directory, use the selected member's size and keep each
@@ -296,7 +302,9 @@ code pages and filters common sidecar files.
   [saved choice](../src/parsers/txt/textEncodingChoice.ts) before loading the
   detector. Show the [preview](../src/components/TextEncodingDialog.tsx)
   when no confirmed choice matches the bytes.
-  ZIP filename decoding is independent. Run `node scripts/generate-encoding-fixtures.mjs`
+  ZIP filename decoding shares the Cyrillic letter pair table, while TXT
+  content encoding has its own detection and saved choice.
+  Run `node scripts/generate-encoding-fixtures.mjs`
   to recreate the multilingual samples under `test-books/encodings/`.
 - When changing a cached TXT decoder, keep the original bytes and stage new
   segments. [Map anchors](../src/parsers/txt/textEncodingAnchors.ts) by decoding

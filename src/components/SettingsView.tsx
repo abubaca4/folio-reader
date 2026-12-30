@@ -202,6 +202,8 @@ function SettingsSections({
           <ParserSettingsFields
             deviceSettings={deviceSettings}
             updateDeviceSettings={updateDeviceSettings}
+            zipCodepage={draft.zipCodepage}
+            onChangeZipCodepage={draft.setDraftZipCodepage}
           />
         </section>
       )}

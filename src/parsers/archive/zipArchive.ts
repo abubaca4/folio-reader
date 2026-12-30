@@ -1,11 +1,16 @@
 import type { BookFormat, ZipCodepage } from '@/types/book';
+import { CYRILLIC_PAIRS } from '../core/cyrillicLetterPairs';
 import { archiveMemberFormat } from '../core/formats';
 import { normalizeArchiveSlashes } from './paths';
 import { readZipEntryBlob, withZipReader } from './zipReader';
 
-export interface ZipBookEntry {
-  entryIndex: number;
+interface ZipFilename {
   decodedPath: string;
+  displayPath?: string;
+}
+
+export interface ZipBookEntry extends ZipFilename {
+  entryIndex: number;
   fileName: string;
   format: BookFormat;
   uncompressedSize: number;
@@ -78,43 +83,75 @@ function scoreCyrillicFilename(decoded: string): number {
   return score;
 }
 
+function countCyrillicPairs(decoded: string): number {
+  const lowercase = decoded.toLowerCase();
+  let count = 0;
+  for (let i = 1; i < lowercase.length; i++) {
+    if (CYRILLIC_PAIRS.has(lowercase.slice(i - 1, i + 1))) count++;
+  }
+  return count;
+}
+
+function decodeLegacyFilename(bytes: Uint8Array): ZipFilename {
+  const cp866 = decodeWithLabel(bytes, 'ibm866');
+  const win1251 = decodeWithLabel(bytes, 'windows-1251');
+  const difference = scoreCyrillicFilename(win1251) - scoreCyrillicFilename(cp866);
+  if (difference > 0) return { decodedPath: win1251 };
+  // Keep the historical Auto path for persisted member lookups and hashes.
+  if (difference === 0 && countCyrillicPairs(win1251) > countCyrillicPairs(cp866)) {
+    return { decodedPath: cp866, displayPath: win1251 };
+  }
+  return { decodedPath: cp866 };
+}
+
+function decodeZipPaths(
+  rawFilename: Uint8Array,
+  filenameUTF8: boolean,
+  codepage: ZipCodepage = 'auto',
+  fallbackFilename?: string
+): ZipFilename {
+  if (rawFilename.byteLength === 0) {
+    return { decodedPath: fallbackFilename ?? '' };
+  }
+  if (isPureAscii(rawFilename)) {
+    return { decodedPath: new TextDecoder('ascii').decode(rawFilename) };
+  }
+
+  if (codepage === 'utf-8') {
+    return { decodedPath: decodeWithLabel(rawFilename, 'utf-8') };
+  }
+  if (codepage === 'cp866') {
+    return { decodedPath: decodeWithLabel(rawFilename, 'ibm866') };
+  }
+  if (codepage === 'windows-1251') {
+    return { decodedPath: decodeWithLabel(rawFilename, 'windows-1251') };
+  }
+
+  // Auto mode
+  if (filenameUTF8) {
+    return { decodedPath: decodeWithLabel(rawFilename, 'utf-8') };
+  }
+
+  try {
+    return { decodedPath: new TextDecoder('utf-8', { fatal: true }).decode(rawFilename) };
+  } catch {
+    return decodeLegacyFilename(rawFilename);
+  }
+}
+
 export function decodeZipFilename(
   rawFilename: Uint8Array,
   filenameUTF8: boolean,
   codepage: ZipCodepage = 'auto',
   fallbackFilename?: string
 ): string {
-  if (rawFilename.byteLength === 0) {
-    return fallbackFilename ?? '';
-  }
-  if (isPureAscii(rawFilename)) {
-    return new TextDecoder('ascii').decode(rawFilename);
-  }
-
-  if (codepage === 'utf-8') {
-    return decodeWithLabel(rawFilename, 'utf-8');
-  }
-  if (codepage === 'cp866') {
-    return decodeWithLabel(rawFilename, 'ibm866');
-  }
-  if (codepage === 'windows-1251') {
-    return decodeWithLabel(rawFilename, 'windows-1251');
-  }
-
-  // Auto mode
-  if (filenameUTF8) {
-    return decodeWithLabel(rawFilename, 'utf-8');
-  }
-
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(rawFilename);
-  } catch {
-    const cp866Candidate = decodeWithLabel(rawFilename, 'ibm866');
-    const win1251Candidate = decodeWithLabel(rawFilename, 'windows-1251');
-    return scoreCyrillicFilename(cp866Candidate) >= scoreCyrillicFilename(win1251Candidate)
-      ? cp866Candidate
-      : win1251Candidate;
-  }
+  const { decodedPath, displayPath } = decodeZipPaths(
+    rawFilename,
+    filenameUTF8,
+    codepage,
+    fallbackFilename
+  );
+  return displayPath ?? decodedPath;
 }
 
 function isIgnoredArchiveEntry(path: string): boolean {
@@ -124,6 +161,20 @@ function isIgnoredArchiveEntry(path: string): boolean {
     path.endsWith('/.DS_Store') ||
     path === '.DS_Store'
   );
+}
+
+function archiveBasename(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+function applyDisplayPaths(books: ZipBookEntry[]): void {
+  if (!books.some((book) => book.displayPath)) return;
+  const memberPaths = new Set(books.map((book) => book.decodedPath));
+  for (const book of books) {
+    if (!book.displayPath) continue;
+    if (memberPaths.has(book.displayPath)) delete book.displayPath;
+    else book.fileName = archiveBasename(book.displayPath);
+  }
 }
 
 export async function inspectZipArchive(
@@ -136,28 +187,27 @@ export async function inspectZipArchive(
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
       if (!entry || entry.directory) continue;
-      const decodedPath = normalizeArchiveSlashes(
-        decodeZipFilename(
-          entry.rawFilename ?? new Uint8Array(),
-          Boolean(entry.filenameUTF8),
-          codepage,
-          entry.filename
-        )
+      const names = decodeZipPaths(
+        entry.rawFilename ?? new Uint8Array(),
+        Boolean(entry.filenameUTF8),
+        codepage,
+        entry.filename
       );
+      const decodedPath = normalizeArchiveSlashes(names.decodedPath);
       if (isIgnoredArchiveEntry(decodedPath)) continue;
       const format = archiveMemberFormat(decodedPath);
       if (!format) continue;
-      const parts = decodedPath.split('/');
-      const fileName = parts[parts.length - 1] ?? decodedPath;
       books.push({
         entryIndex: i,
         decodedPath,
-        fileName,
+        fileName: archiveBasename(decodedPath),
+        ...(names.displayPath && { displayPath: normalizeArchiveSlashes(names.displayPath) }),
         format,
         uncompressedSize: entry.uncompressedSize,
         compressedSize: entry.compressedSize,
       });
     }
+    applyDisplayPaths(books);
     // Common sidecars should not turn a single packaged ebook into a collection.
     return books.some((book) => book.format !== 'txt')
       ? books.filter(

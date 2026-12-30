@@ -13,7 +13,6 @@ import { useI18n } from '@/i18n';
 import { useOverlayBackHandler } from '@/router/overlayHistory';
 import { useCloudConnections } from '@/storage';
 import { getCloudSyncEngine } from '@/sync';
-import type { ZipCodepage } from '@/types/book';
 import { formatBytes } from '@/utils/formatBytes';
 
 export interface DevTestBookItem {
@@ -24,10 +23,8 @@ export interface DevTestBookItem {
 
 export interface LibrarySideDrawerProps {
   open: boolean;
-  zipCodepage: ZipCodepage;
   devBooks: DevTestBookItem[];
   syncing?: boolean;
-  onChangeZipCodepage: (cp: ZipCodepage) => void;
   onTriggerLocalFilePicker: () => void;
   onOpenCloudSource: (sourceId: string) => void;
   onOpenCloudConnections: () => void;
@@ -38,10 +35,8 @@ export interface LibrarySideDrawerProps {
 
 export function LibrarySideDrawer({
   open,
-  zipCodepage,
   devBooks,
   syncing,
-  onChangeZipCodepage,
   onTriggerLocalFilePicker,
   onOpenCloudSource,
   onOpenCloudConnections,
@@ -111,8 +106,6 @@ export function LibrarySideDrawer({
           onOpenCloudConnections={onOpenCloudConnections}
           onSyncNow={onSyncNow}
         />
-        <hr class="drawer-divider" />
-        <DrawerCodepage zipCodepage={zipCodepage} onChangeZipCodepage={onChangeZipCodepage} />
         {__DEV_TEST_BOOKS__ && devBooks.length > 0 && onImportDevBook && (
           <DrawerDevBooks devBooks={devBooks} onClose={onClose} onImportDevBook={onImportDevBook} />
         )}
@@ -211,32 +204,6 @@ function DrawerActions({
           <span>{syncing ? t('library.syncingDrawerBtn') : t('library.syncNow')}</span>
         </button>
       )}
-    </div>
-  );
-}
-
-function DrawerCodepage({
-  zipCodepage,
-  onChangeZipCodepage,
-}: Pick<LibrarySideDrawerProps, 'zipCodepage' | 'onChangeZipCodepage'>) {
-  const { t } = useI18n();
-  return (
-    <div class="drawer-control-row">
-      <label for="drawer-zip-codepage" class="drawer-control-label">
-        <span>{t('library.codepageLabel')}</span>
-      </label>
-      <select
-        id="drawer-zip-codepage"
-        class="select-control"
-        data-testid="drawer-zip-codepage"
-        value={zipCodepage}
-        onChange={(e) => onChangeZipCodepage((e.target as HTMLSelectElement).value as ZipCodepage)}
-      >
-        <option value="auto">{t('library.codepageAuto')}</option>
-        <option value="utf-8">{t('library.codepageUtf8')}</option>
-        <option value="cp866">{t('library.codepageCp866')}</option>
-        <option value="windows-1251">{t('library.codepageWin1251')}</option>
-      </select>
     </div>
   );
 }

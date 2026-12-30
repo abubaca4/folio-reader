@@ -2,8 +2,10 @@ import { useEffect, useState } from 'preact/hooks';
 import type { ImportedArchiveChoice } from '@/parsers/import/localFile';
 import { releaseUnownedSource } from '@/parsers/import/localSource';
 import type { OpenCloudBookResult } from '@/sync/cloudBookLoader';
+import type { ZipCodepage } from '@/types/book';
 
 interface Choice extends ImportedArchiveChoice {
+  zipCodepage?: ZipCodepage;
   cacheOnly?: boolean;
   selectMember?: Extract<OpenCloudBookResult, { kind: 'archive-directory' }>['selectMember'];
   release?: () => Promise<void>;

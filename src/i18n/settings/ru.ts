@@ -184,6 +184,8 @@ export const settings = {
     'Показывать полосу прогресса с метками глав в полноэкранном режиме',
   'settings.showHeaderFullscreen': 'Показывать заголовок главы в полноэкранном режиме',
   'settings.askDocumentLayout': 'Спрашивать, как отображать файлы DOCX, DOC и RTF',
+  'settings.zipCodepage': 'Кодировка имён в ZIP',
+  'settings.zipCodepageAuto': 'Авто',
   'settings.brokenImages': 'Повреждённые изображения',
   'settings.loadMarkdownImages': 'Загружать внешние изображения в Markdown',
   'settings.loadMarkdownImagesHelp':

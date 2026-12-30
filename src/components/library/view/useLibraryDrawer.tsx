@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { lazyView } from '@/components/lazyView';
 import { LibrarySideDrawer } from '@/components/library/LibrarySideDrawer';
-import { saveZipCodepage } from '@/parsers/import/zipCodepage';
 import type { LibraryOpen } from '../opening/useLibraryOpenIntent';
 import type { useLocalBookImports } from '../opening/useLocalBookImports';
 import type { useLibraryData } from '../recent/useLibraryData';
@@ -30,7 +29,7 @@ export function useLibraryDrawer({
   openDevice: () => void;
   importDevTestBook: ReturnType<typeof useLocalBookImports>['importDevTestBook'];
 }) {
-  const { cancelOpen, zipCodepage, setZipCodepage } = open;
+  const { cancelOpen } = open;
   const { refreshLibrary, devBooks } = data;
   const { isSyncingDrawer, handleManualLibrarySync, showToast } = feedback;
   const [connectionsOpen, setConnectionsOpen] = useState(false);
@@ -52,13 +51,8 @@ export function useLibraryDrawer({
     <>
       <LibrarySideDrawer
         open={drawerOpen}
-        zipCodepage={zipCodepage}
         devBooks={devBooks}
         syncing={isSyncingDrawer}
-        onChangeZipCodepage={(nextCp) => {
-          setZipCodepage(nextCp);
-          saveZipCodepage(nextCp);
-        }}
         onTriggerLocalFilePicker={openDevice}
         onOpenCloudSource={openSource}
         onOpenCloudConnections={() => setConnectionsOpen(true)}

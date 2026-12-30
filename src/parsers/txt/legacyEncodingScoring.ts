@@ -1,17 +1,11 @@
+import { CYRILLIC_PAIRS } from '../core/cyrillicLetterPairs.ts';
+
 // Reuse the browser's decoding tables. These profiles only rank the decoded
 // text, using script runs and familiar letter pairs to reject plausible mojibake.
 function letterPairs(profile: string): Set<string> {
   return new Set(profile.trim().split(/\s+/));
 }
 
-const CYRILLIC_PAIRS = letterPairs(`
-  ст но то на ен ов ни ра во ко ро по пр ос ал от ли ре ер те ол ил не ел
-  ан та ор ет де ин ве ти го ле ка ва од ла ес ль ый им вы ит ьн тр ск со
-  об ие ог бы се ак ме ас за пе ис ек сл чт ну ят же ру ди ся до ом мо ьс
-  ри он ем ат ні ві ів ки чн ум лу ай ми кл са ща ду уд че мк др йн жа ад
-  ма аб рт ар гр гу юд ик зд ид дн ир ую уе ця ку ук ча ац св ещ щё пт аш
-  шл іт тя зб бі їв ць зь єт пш ті іш їн аж гл яч ху ді ок ой
-`);
 const ARABIC_PAIRS = letterPairs(`
   ال لل له في من عا لي عل نا ان لا لم ما وا ون ين ها ير يل را با ات تا دا
   وط قا تر كر بر سا مر سر يا ني يد ام اب كو ست اس شا اد تو وق قد عم مح سي

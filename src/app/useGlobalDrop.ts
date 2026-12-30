@@ -36,7 +36,7 @@ export function useGlobalDrop(
             },
           });
           if (res.kind === 'archive-directory') {
-            setGlobalArchiveChoice(res.archive);
+            setGlobalArchiveChoice({ ...res.archive, zipCodepage });
           } else {
             lastOpenedPathHash = res.metadata.pathHash;
           }
@@ -56,13 +56,12 @@ export function useGlobalDrop(
   const handlePickGlobalArchiveBook = async (entry: ZipBookEntry) => {
     if (!globalArchiveChoice) return;
     setGlobalDropError(null);
-    const zipCodepage = loadSavedZipCodepage();
     try {
       const result = await importArchiveEntryFromOpfs({
         opfsKey: globalArchiveChoice.opfsKey,
         relativePath: globalArchiveChoice.archivePath,
         fileName: globalArchiveChoice.archiveName,
-        zipCodepage,
+        zipCodepage: globalArchiveChoice.zipCodepage,
         archiveEntryIndex: entry.entryIndex,
         onProgress: (prog) => {
           setGlobalDropBusyLabel(

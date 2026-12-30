@@ -25,11 +25,6 @@ export const library = {
     'There are no unpinned cached books to clear. Pinned books, reading progress, bookmarks, settings, and custom fonts/backgrounds will remain untouched.',
   'library.chaptersCount': '{count} chapters',
   'library.footnotesCount': '{count} footnotes',
-  'library.codepageLabel': 'ZIP Filename Encoding',
-  'library.codepageAuto': 'Auto',
-  'library.codepageUtf8': 'UTF-8',
-  'library.codepageCp866': 'CP866',
-  'library.codepageWin1251': 'Windows-1251',
   'library.archiveMultiTitle': 'Select book from archive: {name}',
   'library.parsingProgress': 'Parsing {name} ({percent}%)...',
   'library.unreadableUpload':

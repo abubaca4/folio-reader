@@ -13,17 +13,11 @@ export function useArchiveBookOpening(
   handleIngestResult: ReturnType<typeof useLocalBookImports>['handleIngestResult']
 ) {
   const { t } = useI18n();
-  const {
-    archiveChoice,
-    beginOpen,
-    parsingProgress,
-    zipCodepage,
-    setArchiveChoice,
-    setErrorMsg,
-    setBusyLabel,
-  } = open;
+  const { archiveChoice, beginOpen, parsingProgress, setArchiveChoice, setErrorMsg, setBusyLabel } =
+    open;
   const handlePickArchiveBook = async (entry: ZipBookEntry) => {
     if (!archiveChoice) return;
+    const zipCodepage = archiveChoice.zipCodepage ?? 'auto';
     const intent = beginOpen(true);
     const onProgress = parsingProgress(intent, entry.fileName);
     onProgress({ stage: 'reading', percent: 0 });
@@ -48,7 +42,7 @@ export function useArchiveBookOpening(
           navigateTo({ name: 'reader', pathHash: result.metadata.pathHash });
         }
       } else {
-        await handleIngestResult(intent, result, true);
+        await handleIngestResult(intent, result, true, zipCodepage);
       }
     } catch (err) {
       if (intent.current()) showBookOpenError(err, t, setErrorMsg);

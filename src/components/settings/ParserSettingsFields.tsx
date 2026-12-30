@@ -1,13 +1,18 @@
 import { useId } from 'preact/hooks';
 import { useI18n } from '@/i18n';
+import type { ZipCodepage } from '@/types/book';
 import type { DeviceLocalSettings } from '@/types/reader';
 
 export function ParserSettingsFields({
   deviceSettings,
   updateDeviceSettings,
+  zipCodepage,
+  onChangeZipCodepage,
 }: {
   deviceSettings: DeviceLocalSettings;
   updateDeviceSettings: (updater: (previous: DeviceLocalSettings) => DeviceLocalSettings) => void;
+  zipCodepage: ZipCodepage;
+  onChangeZipCodepage: (value: ZipCodepage) => void;
 }) {
   const { t } = useI18n();
   const help = useId();
@@ -56,6 +61,20 @@ export function ParserSettingsFields({
         >
           <option value="show">{t('settings.brokenImagesShow')}</option>
           <option value="skip">{t('settings.brokenImagesSkip')}</option>
+        </select>
+      </label>
+      <label class="settings-field">
+        <span>{t('settings.zipCodepage')}</span>
+        <select
+          class="select-control"
+          data-testid="settings-zip-codepage"
+          value={zipCodepage}
+          onChange={(event) => onChangeZipCodepage(event.currentTarget.value as ZipCodepage)}
+        >
+          <option value="auto">{t('settings.zipCodepageAuto')}</option>
+          <option value="utf-8">UTF-8</option>
+          <option value="cp866">CP866</option>
+          <option value="windows-1251">Windows-1251</option>
         </select>
       </label>
     </div>

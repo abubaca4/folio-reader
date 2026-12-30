@@ -25,11 +25,6 @@ export const library = {
     'Нет незакреплённых кэшированных книг для очистки. Закреплённые книги, прогресс чтения, закладки, настройки и шрифты/фоны останутся нетронутыми.',
   'library.chaptersCount': 'Глав: {count}',
   'library.footnotesCount': 'Сносок: {count}',
-  'library.codepageLabel': 'Кодировка имён в ZIP',
-  'library.codepageAuto': 'Авто',
-  'library.codepageUtf8': 'UTF-8',
-  'library.codepageCp866': 'CP866',
-  'library.codepageWin1251': 'Windows-1251',
   'library.archiveMultiTitle': 'Выберите книгу из архива: {name}',
   'library.parsingProgress': 'Обработка {name} ({percent}%)...',
   'library.unreadableUpload':

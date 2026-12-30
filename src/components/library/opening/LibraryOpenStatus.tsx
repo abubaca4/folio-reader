@@ -101,7 +101,7 @@ export function LibraryOpenStatus({
                 }}
               >
                 <div class="book-row-info">
-                  <div class="book-row-title">{entry.decodedPath}</div>
+                  <div class="book-row-title">{entry.displayPath ?? entry.decodedPath}</div>
                   <div class="book-row-meta">
                     {entry.format.toUpperCase()} • {formatBytes(entry.uncompressedSize)}
                   </div>

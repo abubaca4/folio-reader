@@ -12,13 +12,6 @@
   flex-wrap: wrap;
 }
 
-.codepage-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.85rem;
-}
-
 .dropzone {
   margin-top: 14px;
   padding: 24px 16px;

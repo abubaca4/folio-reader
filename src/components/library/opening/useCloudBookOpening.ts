@@ -3,6 +3,7 @@ import { useI18n } from '@/i18n';
 import { showBookOpenError } from '@/i18n/bookOpenError';
 import { formatCloudBookOpenFallback } from '@/i18n/cloudBookOpenError';
 import { BookParseError } from '@/parsers/import/bookParseError';
+import { loadSavedZipCodepage } from '@/parsers/import/zipCodepage';
 import { navigateTo } from '@/router/hashRouter';
 import type { BookSourceProvider, CloudFileEntry } from '@/storage/providers';
 import { getCloudSyncEngine, openOrCacheCloudBook } from '@/sync';
@@ -17,7 +18,7 @@ export function useCloudBookOpening(
   showToast: (message: string) => void
 ) {
   const { t } = useI18n();
-  const { setBusyLabel, zipCodepage, setArchiveChoice, setErrorMsg, setPartialRefreshNonce } = open;
+  const { setBusyLabel, setArchiveChoice, setErrorMsg, setPartialRefreshNonce } = open;
   const finishOpening = async (
     result: Exclude<
       Awaited<ReturnType<typeof openOrCacheCloudBook>>,
@@ -54,7 +55,7 @@ export function useCloudBookOpening(
       const res = await openOrCacheCloudBook({
         sourceProvider,
         entry,
-        zipCodepage,
+        zipCodepage: loadSavedZipCodepage(),
         pinAfterCache,
         cacheOnly,
         preferredMember,

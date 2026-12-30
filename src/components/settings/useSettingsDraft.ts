@@ -1,5 +1,7 @@
 import { useLayoutEffect, useState } from 'preact/hooks';
 import type { LanguagePreference, useI18n } from '@/i18n';
+import { loadSavedZipCodepage, saveZipCodepage } from '@/parsers/import/zipCodepage';
+import type { ZipCodepage } from '@/types/book';
 import type { DeviceLocalSettings, ReaderSettings } from '@/types/reader';
 import { mergeSettingsDraft } from './SettingsEditor';
 import type { SettingsGroup } from './SettingsMenu';
@@ -24,6 +26,21 @@ export interface SettingsConfirmation {
   apply: () => void;
 }
 
+function useZipCodepageDraft(group: SettingsGroup | null) {
+  const [draft, setDraft] = useState<ZipCodepage | null>(null);
+  const saved = group === 'parser' ? loadSavedZipCodepage() : 'auto';
+  const hasChanges = group === 'parser' && draft !== null && draft !== saved;
+  useLayoutEffect(() => setDraft(null), [group]);
+  return {
+    value: draft ?? saved,
+    setDraft,
+    hasChanges,
+    apply() {
+      if (hasChanges) saveZipCodepage(draft);
+    },
+  };
+}
+
 export function useSettingsDraft(
   group: SettingsGroup | null,
   closeGroup: () => void,
@@ -38,6 +55,7 @@ export function useSettingsDraft(
     current: ReaderSettings;
   } | null>(null);
   const [draftLanguage, setDraftLanguage] = useState<LanguagePreference | null>(null);
+  const zipCodepage = useZipCodepageDraft(draftGroup);
   const activeDraft = draft?.group === draftGroup ? draft : null;
   const settings = activeDraft?.current ?? savedSettings;
   const deviceSettings = activeDraft?.current ?? savedDeviceSettings;
@@ -82,6 +100,7 @@ export function useSettingsDraft(
       );
     }
     if (hasLanguageChanges) setPreference(draftLanguage);
+    zipCodepage.apply();
     closeGroup();
   };
   return {
@@ -92,7 +111,9 @@ export function useSettingsDraft(
     updateDeviceSettings,
     language: draftLanguage ?? preference,
     setDraftLanguage,
-    hasChanges: hasSettingChanges || hasLanguageChanges,
+    zipCodepage: zipCodepage.value,
+    setDraftZipCodepage: zipCodepage.setDraft,
+    hasChanges: hasSettingChanges || hasLanguageChanges || zipCodepage.hasChanges,
     applyDraft,
   };
 }

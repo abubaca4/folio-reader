@@ -91,7 +91,7 @@ describe('Library sync', () => {
     });
   }
 
-  it('opens Library Side Drawer with Open from file/cloud, ZIP codepage, and capability badges', async () => {
+  it('opens Library Side Drawer with file, cloud and connection actions', async () => {
     const store = getConnectionStore();
     store.upsertDropboxConnection({
       sourceId: 'dropbox:default',
@@ -109,7 +109,7 @@ describe('Library sync', () => {
     expect(drawer).not.toBeNull();
     expect(drawer?.querySelector('[data-testid="drawer-open-file"]')).not.toBeNull();
     expect(drawer?.querySelector('[data-testid="drawer-open-cloud"]')).not.toBeNull();
-    expect(drawer?.querySelector('[data-testid="drawer-zip-codepage"]')).not.toBeNull();
+    expect(drawer?.querySelector('select')).toBeNull();
     const connBtn = drawer?.querySelector(
       '[data-testid="drawer-open-connections"]'
     ) as HTMLButtonElement;
