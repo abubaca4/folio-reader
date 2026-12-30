@@ -167,8 +167,8 @@ it.each([
     nextLocale: 'ru',
     cache: 'Cache Quota Limit',
     language: 'Language',
+    general: 'General',
     nextGeneral: 'Общие',
-    nextLanguage: 'Русский',
     storage: '0 B',
   },
   {
@@ -177,8 +177,8 @@ it.each([
     nextLocale: 'en',
     cache: 'Лимит локального кэша',
     language: 'Язык',
+    general: 'Общие',
     nextGeneral: 'General',
-    nextLanguage: 'English',
     storage: '0 Б',
   },
 ] as const)('edits cache and language in their parent sections at $viewport', async (entry) => {
@@ -195,6 +195,7 @@ it.each([
   const back = '[data-testid="settings-menu-back"]';
   const cache = '[data-testid="device-cache-limit"]';
   const language = '[data-testid="settings-lang-select"]';
+  const general = '#settings-section-general';
   const select = (selector: string) => find<HTMLSelectElement>(selector)!;
   const change = (selector: string, value: string) =>
     act(() => {
@@ -249,7 +250,8 @@ it.each([
       expect(select(cache).value).toBe('2gb');
     }
     expect(loadDeviceSettings().cacheLimitPreset).toBe('2gb');
-    await click('#settings-section-general');
+    expect(find(`${general} > span`)!.textContent).toBe(entry.general);
+    await click(general);
     expect(select(language).labels[0]?.querySelector('span')?.textContent).toBe(entry.language);
     expect(
       find('#settings-group-advanced')?.previousElementSibling?.contains(select(language))
@@ -275,7 +277,7 @@ it.each([
     await click(back);
     expect(document.activeElement?.id).toBe('settings-group-advanced');
     if (entry.viewport === 390) await click(back);
-    expect(find('#settings-section-general small')?.textContent).toBe(entry.nextLanguage);
+    expect(find(`${general} > span`)!.textContent).toBe(entry.nextGeneral);
   } finally {
     render(null, host);
     resizeSettingsViewport(width);

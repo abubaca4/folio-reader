@@ -77,7 +77,6 @@ export function SettingsView() {
       themeMode: t(`theme.${savedSettings.themeMode}`),
       reading: t(readingModeLabels[savedSettings.readingMode]),
       cache: formatBytes(assets.storageBreakdown.bookCacheBytes),
-      language: t(`language.${language.preference}`),
     },
     APP_VERSION
   );
