@@ -41,11 +41,12 @@ prefix as a binary signature in TXT.
 
 - Read up to 4 KiB initially. In OLE compound files, read up to 256 sectors
   for the directory, allocation tables and Word header. The Word File Information
-  Block identifies Word 1.0, 2.0, 6.0 and 95. A compound file with a `.doc`
-  suffix and a supported Word 6/95 header proceeds to the DOC parser. Raw
-  headers, unsupported variants and legacy Word documents with other suffixes
-  retain their format diagnostics. Use the shared Word 6/95 name for the
-  ambiguous FIB version `0x68`.
+  Block identifies Word 1.0, 2.0, 6.0 and 95. Flat Word 1/2 and compound Word
+  6/95 files with a `.doc` suffix and a supported header proceed to the DOC
+  parser. The compound probe reads up to 56 bytes of the Word stream. The
+  parser validates the full piece table for fast saves. Unsupported variants
+  and legacy Word documents with other suffixes retain their format diagnostics.
+  Use the shared Word 6/95 name for the ambiguous FIB version `0x68`.
   [Word binary format](https://www.loc.gov/preservation/digital/formats/digformatspecs/Word97-2007BinaryFileFormat%28doc%29Specification.pdf#page=134)
 - Use Palm database record offsets to recognize PalmDOC, eReader, Plucker,
   iSilo and zText. A MOBI header can identify KF8 and a Print Replica marker
@@ -87,22 +88,30 @@ lacks a recognizable signature yields no format name.
   to decode the main story, applies paragraph and character properties, and
   emits visible field results and inline raster pictures. It also reads embedded
   OfficeArt WMF and EMF pictures, with bounded decompression for DEFLATE records.
+- [Word 1.0 and 2.0](../src/parsers/legacyWord/doc/flatWordHeader.ts) open full-save
+  Windows files with a flat header. The reader decodes the main story in chunks,
+  treats each CRLF pair as one paragraph break and keeps visible field results.
+  This path imports text from the main story.
 - [Word 6.0 and Word 95](../src/parsers/legacyWord/doc/word6/word6Header.ts) use the
   same compound file reader and a separate fixed header for Windows FIB
   versions `0x65`, `0x66`, `0x68` and `0x69`. The reader uses
-  `fcMin`, `fcMac` and `ccpText` to validate the contiguous main story
-  and decodes it in chunks. Windows-1251 is selected for recognized Cyrillic
-  language IDs. Windows-1252 is the fallback. The DOC controls preserve
-  paragraphs, line breaks and visible field results. The
+  `fcMin`, `fcMac` and `ccpText` to validate the contiguous main story in full
+  saves. Fast saves use a [piece table](../src/parsers/legacyWord/doc/word6/word6TextPieces.ts)
+  in the Word stream to map the main story to single-byte text ranges in logical
+  order. Both paths decode text in chunks. Legacy Windows DOC selects Windows-1251
+  for recognized Cyrillic language IDs and Windows-1252 otherwise. The DOC
+  controls preserve paragraphs, line breaks and visible field results. The
   [picture lookup](../src/parsers/legacyWord/doc/word6/pictureLookup.ts) uses
   character bin tables and formatting pages to match visible picture markers
   with embedded records. It stores a BMP asset for each supported WMF picture
   containing a single uncompressed 8-bit indexed StretchDIB bitmap and passes
-  other embedded WMF pictures to the metafile renderer. Picture loading uses
-  the embedded data only and skips external links. Other
-  stories, styles and picture formats remain outside this coverage. Fast
-  saves, encrypted documents, Macintosh files and multibyte variants are
-  unsupported.
+  other embedded WMF pictures to the metafile renderer. Fast saves can also use
+  [embedded object previews](../src/parsers/legacyWord/doc/word6/objectPreview.ts)
+  from referenced `ObjectPool` storages. They import supported indexed bitmaps
+  as BMP assets. Preview lookup allows up to 48 stream attempts and 16 MiB of
+  preview stream data per document. Picture loading uses embedded data and
+  skips external links. Other stories, styles, encrypted documents,
+  Macintosh files and multibyte variants remain outside this coverage.
 - [RTF](../src/parsers/legacyWord/rtf/rtfParser.ts) reads controls from the source
   bytes and restores the parent group when each group closes. It decodes byte
   runs using font and document code pages, applies Unicode fallback skips and

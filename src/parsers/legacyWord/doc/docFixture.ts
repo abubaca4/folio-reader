@@ -139,6 +139,28 @@ function defaultPicture(): Uint8Array<ArrayBuffer> {
   return picture;
 }
 
+export function syntheticFlatWord({
+  version = 2,
+  main = 'Café\r\n',
+  footnotes = '',
+  changeHeader = (_fib: DataView) => {},
+} = {}): Blob {
+  const textStart = 384;
+  const story = iconv.encode(main + footnotes, 'windows-1252');
+  const bytes = new Uint8Array(textStart + story.length);
+  const fib = new DataView(bytes.buffer);
+  fib.setUint16(0, version === 1 ? 0xa59b : 0xa5db, true);
+  fib.setUint16(2, version === 1 ? 0x21 : 0x2d, true);
+  fib.setUint16(6, 0x0409, true);
+  fib.setUint32(24, textStart, true);
+  fib.setUint32(28, bytes.length, true);
+  fib.setUint32(52, main.length, true);
+  fib.setUint32(56, footnotes.length, true);
+  changeHeader(fib);
+  bytes.set(story, textStart);
+  return new Blob([bytes]);
+}
+
 export async function syntheticWord6({
   main = 'Книга\r',
   footnotes = '',
@@ -182,5 +204,35 @@ export async function syntheticWord6({
   fib.setUint32(56, footnotes.length, true);
   changeHeader(fib);
   bytes.set(story, wordStream + textStart);
+  return new Blob([bytes]);
+}
+
+export async function syntheticFastSavedWord6({
+  first = 'Start\r\x13hidden',
+  second = ' instruction\x14Café\x15\rEnd',
+  changeHeader = (_fib: DataView) => {},
+  changeClx = (_clx: DataView) => {},
+} = {}): Promise<Blob> {
+  const blob = await syntheticWord6({ main: 'Stale content', flags: 0x0074, lid: 0x0409 });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const doc = bytes.subarray(5 * 512);
+  const fib = new DataView(doc.buffer, doc.byteOffset, doc.length);
+  const footnote = '\rExcluded footnote';
+  doc.set(iconv.encode(first, 'windows-1252'), 1100);
+  doc.set(iconv.encode(second + footnote, 'windows-1252'), 800);
+  fib.setUint32(28, 790, true); // fcMac predates both saved pieces.
+  fib.setUint32(52, first.length + second.length, true);
+  fib.setUint32(56, footnote.length, true);
+  fib.setUint32(352, 2048, true);
+  fib.setUint32(356, 38, true);
+  const clx = new DataView(doc.buffer, doc.byteOffset + 2048, 38);
+  doc.set([1, 2, 0, 0, 0, 2], 2048); // Skip one two-byte Prc before the Pcdt.
+  clx.setUint32(6, 28, true);
+  clx.setUint32(14, first.length, true);
+  clx.setUint32(18, first.length + second.length + footnote.length, true);
+  clx.setUint32(24, 1100, true);
+  clx.setUint32(32, 800, true);
+  changeHeader(fib);
+  changeClx(clx);
   return new Blob([bytes]);
 }

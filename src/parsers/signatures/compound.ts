@@ -4,7 +4,7 @@ import {
   readCompoundSectorSize,
   readDirectory,
 } from '../legacyWord/doc/compoundFile';
-import { readWord6Fib, WORD6_TEXT_HEADER_BYTES } from '../legacyWord/doc/word6/word6Header';
+import { probeWord6Fib, WORD6_TEXT_HEADER_BYTES } from '../legacyWord/doc/word6/word6Header';
 import { byteView, readRange } from './bytes';
 import { detectEarlyWord } from './word';
 
@@ -119,7 +119,7 @@ export async function detectCompound(blob: Blob, header: Uint8Array, allowWord6:
   if (word) {
     const wordHeader = await probe.wordHeader(word.start, word.size, root);
     if (!wordHeader) return undefined;
-    const word6 = allowWord6 ? readWord6Fib(wordHeader, word.size) : undefined;
+    const word6 = allowWord6 ? probeWord6Fib(wordHeader, word.size) : undefined;
     return word6 && !('error' in word6) ? undefined : detectEarlyWord(wordHeader);
   }
   for (const [stream, format] of compoundFormats) {

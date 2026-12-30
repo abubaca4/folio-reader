@@ -5,7 +5,12 @@ import { getAsset, getBookChapters, getBookMetadata } from '@/storage/db';
 import { renderMetafile } from '../../metafile/renderMetafile';
 import type { ParseContext } from '../../registry';
 import { persistedOutput } from '../../tests/output';
-import { syntheticDoc, syntheticWord6 } from './docFixture';
+import {
+  syntheticDoc,
+  syntheticFastSavedWord6,
+  syntheticFlatWord,
+  syntheticWord6,
+} from './docFixture';
 import { DocParser } from './docParser';
 
 vi.mock('../../metafile/renderMetafile', { spy: true });
@@ -158,6 +163,50 @@ describe('Word 97–2003', () => {
   });
 });
 
+describe('Flat Word for Windows 1/2', () => {
+  it.each([1, 2])('reads the main story from Word %i', async (version) => {
+    const blob = syntheticFlatWord({
+      version,
+      main: 'Café\r\n\r\n\x13instruction\x14Result\x15\x01\r\nLast paragraph',
+      footnotes: 'Excluded footnote\r\n',
+    });
+    const book = await new DocParser().ingest(context(blob, 'Flat.doc'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toBe(
+      '<p data-block="0">Café</p><p data-block="1"><br></p>' +
+        '<p data-block="2">Result</p><p data-block="3">Last paragraph</p>'
+    );
+  });
+
+  it('treats a CRLF split between decode chunks as one paragraph break', async () => {
+    const start = 'a'.repeat(32767);
+    const blob = syntheticFlatWord({ main: start + '\r\nEnd\r\n' });
+    const book = await new DocParser().ingest(context(blob, 'Chunked.doc'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toBe(`<p data-block="0">${start}</p><p data-block="1">End</p>`);
+  });
+
+  it.each([
+    [24, 383],
+    [28, 1024],
+    [52, 0],
+    [52, 0xffffffff],
+  ])('rejects a damaged range at FIB offset %i (value %i)', async (offset, value) => {
+    const blob = syntheticFlatWord({ changeHeader: (fib) => fib.setUint32(offset, value, true) });
+    await expect(new DocParser().ingest(context(blob, 'Damaged.doc'))).rejects.toThrow(
+      'Invalid Word document structure'
+    );
+  });
+
+  it.each([
+    [0x0100, 'Encrypted DOC files are unsupported'],
+    [0x0014, 'Unsupported DOC version'],
+  ])('rejects unsupported flags %i', async (flags, message) => {
+    const blob = syntheticFlatWord({ changeHeader: (fib) => fib.setUint16(10, flags, true) });
+    await expect(new DocParser().ingest(context(blob, 'Unsupported.doc'))).rejects.toThrow(message);
+  });
+});
+
 describe('Word 6/95', () => {
   it('decodes the Cyrillic main story and retains visible field results and controls', async () => {
     const blob = await syntheticWord6({
@@ -218,11 +267,53 @@ describe('Word 6/95', () => {
   it.each([
     [0x0100, 'Encrypted DOC files are unsupported'],
     [0x8000, 'Encrypted DOC files are unsupported'],
-    [0x0004, 'Fast-saved Word 6/95 DOC files are unsupported'],
-    [0x0010, 'Fast-saved Word 6/95 DOC files are unsupported'],
+    [0x0004, 'Invalid Word document structure'],
+    [0x0010, 'Unsupported DOC version'],
     [0x1000, 'Unsupported DOC version'],
   ])('rejects unsupported flags %i', async (flags, message) => {
     const blob = await syntheticWord6({ flags });
     await expect(new DocParser().ingest(context(blob, 'Unsupported.doc'))).rejects.toThrow(message);
+  });
+});
+
+describe('Fast-saved Word 6/95', () => {
+  it('reads physical pieces in logical order and retains the field result across pieces', async () => {
+    const blob = await syntheticFastSavedWord6();
+    const book = await new DocParser().ingest(context(blob, 'Fast.doc'));
+    const [chapter] = await getBookChapters(book.pathHash);
+    expect(chapter?.html).toBe(
+      '<p data-block="0">Start</p><p data-block="1">Café</p><p data-block="2">End</p>'
+    );
+  });
+
+  it.each([
+    [352, 32],
+    [356, 37],
+    [356, 0xffffffff],
+  ])('rejects invalid CLX location at FIB offset %i (value %i)', async (offset, value) => {
+    const blob = await syntheticFastSavedWord6({
+      changeHeader: (fib) => fib.setUint32(offset, value, true),
+    });
+    await expect(new DocParser().ingest(context(blob, 'Bad CLX.doc'))).rejects.toThrow(
+      'Invalid Word document structure'
+    );
+  });
+
+  it.each([
+    ['a truncated Prc', 1, 0xffff],
+    ['a short Pcdt', 6, 27],
+    ['nonzero first CP', 10, 1],
+    ['non-increasing CPs', 14, 0],
+    ['insufficient final CP', 18, 15],
+    ['an FC inside the FIB', 24, 250],
+    ['an FC outside the stream', 24, 4095],
+    ['an FC inside the CLX', 24, 2048],
+  ])('rejects %s', async (_label, offset, value) => {
+    const blob = await syntheticFastSavedWord6({
+      changeClx: (clx) => clx.setUint32(offset, value, true),
+    });
+    await expect(new DocParser().ingest(context(blob, 'Bad PCD.doc'))).rejects.toThrow(
+      'Invalid Word document structure'
+    );
   });
 });

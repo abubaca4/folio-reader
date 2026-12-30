@@ -5,7 +5,7 @@ import { hasBytes, readRange } from './bytes';
 import { diagnosticSuffix } from './extensions';
 import { detectPalm } from './palm';
 import { detectTextDocument } from './text';
-import { detectEarlyWord } from './word';
+import { canReadFlatWord, detectEarlyWord } from './word';
 
 const HEADER_BYTES = 4096;
 
@@ -17,17 +17,19 @@ export async function detectUnsupportedFormat(
 ): Promise<string | undefined> {
   try {
     const header = await readRange(blob, 0, HEADER_BYTES);
+    const allowDoc = /\.doc$/i.test(fileName);
     if (hasBytes(header, CFB_SIGNATURE)) {
       const { detectCompound } = await import('./compound');
-      return await detectCompound(blob, header, /\.doc$/i.test(fileName));
+      return await detectCompound(blob, header, allowDoc);
     }
     const suffix = diagnosticSuffix(fileName);
     if (hasBytes(header, 'PK\x03\x04') || hasBytes(header, 'PK\x05\x06')) {
       const { detectZip } = await import('./zip');
       return await detectZip(blob, suffix);
     }
+    const word = detectEarlyWord(header);
+    if (word) return allowDoc && canReadFlatWord(header, blob.size) ? undefined : word;
     return (
-      detectEarlyWord(header) ??
       detectBinary(header, !allowTextDocuments) ??
       detectBinaryDocument(header, blob.size) ??
       detectArchive(header, suffix) ??

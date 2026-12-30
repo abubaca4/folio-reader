@@ -17,6 +17,20 @@ export function readTextPieces(
 ): TextPiece[] {
   if (textLength === 0) return [];
   if (textLength > docLength) invalidDoc();
+  const { count, cpOffset, pieceOffset, view } = readPieceTable(clx, textLength);
+  const pieces: TextPiece[] = [];
+  for (let index = 0; index < count; index++) {
+    const start = view.getUint32(cpOffset + index * 4, true);
+    if (start >= textLength) break;
+    const end = Math.min(textLength, view.getUint32(cpOffset + (index + 1) * 4, true));
+    const position = view.getUint32(pieceOffset + index * 8 + 2, true);
+    const piece = textPiece(position, start, end, docLength);
+    if (piece.length) pieces.push(piece);
+  }
+  return pieces;
+}
+
+export function readPieceTable(clx: Uint8Array, textLength: number) {
   const view = wordView(clx);
   let offset = 0;
   while (clx[offset] === 1 && offset + 3 <= clx.length)
@@ -35,16 +49,7 @@ export function readTextPieces(
   )
     invalidDoc();
 
-  const pieces: TextPiece[] = [];
-  for (let index = 0; index < count; index++) {
-    const start = view.getUint32(cpOffset + index * 4, true);
-    if (start >= textLength) break;
-    const end = Math.min(textLength, view.getUint32(cpOffset + (index + 1) * 4, true));
-    const position = view.getUint32(pieceOffset + index * 8 + 2, true);
-    const piece = textPiece(position, start, end, docLength);
-    if (piece.length) pieces.push(piece);
-  }
-  return pieces;
+  return { count, cpOffset, pieceOffset, view };
 }
 
 function textPiece(position: number, start: number, end: number, docLength: number): TextPiece {

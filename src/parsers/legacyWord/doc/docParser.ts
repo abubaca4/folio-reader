@@ -2,23 +2,36 @@ import type { ParseJob } from '../../core/abstractBookParser';
 import { AbstractLegacyWordParser } from '../abstractLegacyWordParser';
 import { invalidDoc } from './binary';
 import { WordCompoundFile } from './compoundFile';
-import { docBlocks, word6Blocks } from './blocks';
+import { docBlocks, singleByteBlocks } from './blocks';
 import { readFib } from './fileInformation';
+import { readFlatWordFib } from './flatWordHeader';
 import { readPropertyRanges } from './properties';
 import { readTextPieces } from './textPieces';
-import { readWord6Fib } from './word6/word6Header';
+import { createWord6PictureLookup } from './word6/pictureLookup';
+import { probeWord6Fib } from './word6/word6Header';
+import { readWord6TextPieces } from './word6/word6TextPieces';
 
 export class DocParser extends AbstractLegacyWordParser {
   readonly format = 'doc' as const;
 
   protected readBlocks(bytes: Uint8Array<ArrayBuffer>, job: ParseJob) {
+    const flat = readFlatWordFib(bytes, bytes.length);
+    if (flat) {
+      if ('error' in flat) throw new Error(flat.error);
+      return { blocks: singleByteBlocks(bytes, flat, job, { collapseCrLf: true }) };
+    }
     const file = new WordCompoundFile(bytes);
     const doc = file.getStream('WordDocument');
     if (!doc) invalidDoc();
-    const word6 = readWord6Fib(doc, doc.length);
+    const word6 = probeWord6Fib(doc, doc.length);
     if (word6) {
       if ('error' in word6) throw new Error(word6.error);
-      return { blocks: word6Blocks(doc, word6, job) };
+      return {
+        blocks: singleByteBlocks(doc, word6, job, {
+          pictureAt: createWord6PictureLookup(doc, word6.complex ? file : undefined),
+          pieces: word6.complex ? readWord6TextPieces(doc, word6) : undefined,
+        }),
+      };
     }
     const fib = readFib(doc);
     const table = file.getStream(fib.tableName);

@@ -3,15 +3,15 @@ import type { WordImage } from '../../wordBlocks';
 import { wordView } from '../binary';
 
 const PICF_HEADER_BYTES = 58;
-const WMF_HEADER_BYTES = 18;
-const WMF_RECORD_HEADER_BYTES = 6;
+export const WMF_HEADER_BYTES = 18;
+export const WMF_RECORD_HEADER_BYTES = 6;
 const STRETCH_DIB = 0x0f43;
 const STRETCH_DIB_PARAMETERS_END = 28;
 const BITMAP_INFO_BYTES = 40;
 const BMP_HEADER_BYTES = 14;
-const MAX_PICTURE_BYTES = 16 * 1024 * 1024;
+export const MAX_WORD6_PICTURE_BYTES = 16 * 1024 * 1024;
 const MAX_BITMAP_PIXELS = 8 * 1024 * 1024;
-const MAX_WMF_RECORDS = 64;
+export const MAX_WMF_RECORDS = 64;
 
 const WMF_SETUP_RECORD_WORDS = new Map([
   [0x020b, 5], // SetWindowOrg
@@ -28,7 +28,7 @@ export function word6Picture(doc: Uint8Array, offset: number): WordImage | undef
   const start = offset + PICF_HEADER_BYTES;
   const end = offset + size;
   if (
-    size > MAX_PICTURE_BYTES ||
+    size > MAX_WORD6_PICTURE_BYTES ||
     end > doc.length ||
     start + WMF_HEADER_BYTES + WMF_RECORD_HEADER_BYTES > end ||
     view.getUint16(offset + 4, true) !== PICF_HEADER_BYTES ||
@@ -37,12 +37,12 @@ export function word6Picture(doc: Uint8Array, offset: number): WordImage | undef
     return undefined;
   }
   const stretchDib = findStretchDib(view, start, end);
-  const dib =
+  const blob =
     stretchDib === undefined
       ? undefined
-      : readBitmap(view, stretchDib, end - WMF_RECORD_HEADER_BYTES);
+      : stretchDibBitmap(doc, view, stretchDib, end - WMF_RECORD_HEADER_BYTES);
   const assetId = `doc-picture-${offset}`;
-  if (!dib) {
+  if (!blob) {
     if (end - start > MAX_METAFILE_BYTES || !hasWmfHeader(view, start, end)) return undefined;
     return {
       kind: 'image',
@@ -50,16 +50,7 @@ export function word6Picture(doc: Uint8Array, offset: number): WordImage | undef
       blob: new Blob([new Uint8Array(doc.subarray(start, end))], { type: 'image/wmf' }),
     };
   }
-  const header = new Uint8Array(BMP_HEADER_BYTES);
-  const bmp = wordView(header);
-  bmp.setUint16(0, 0x4d42, true); // BM
-  bmp.setUint32(2, BMP_HEADER_BYTES + dib.end - dib.start, true);
-  bmp.setUint32(10, BMP_HEADER_BYTES + dib.pixelOffset - dib.start, true);
-  return {
-    kind: 'image',
-    assetId,
-    blob: new Blob([header, doc.slice(dib.start, dib.end)], { type: 'image/bmp' }),
-  };
+  return { kind: 'image', assetId, blob };
 }
 
 function hasWmfHeader(view: DataView, start: number, end: number): boolean {
@@ -99,24 +90,53 @@ function findStretchDib(view: DataView, start: number, end: number): number | un
   return undefined;
 }
 
-function isWmfEnd(view: DataView, offset: number): boolean {
+export function isWmfEnd(view: DataView, offset: number): boolean {
   return view.getUint32(offset, true) === 3 && view.getUint16(offset + 4, true) === 0;
 }
 
-function readBitmap(
+function stretchDibBitmap(
+  doc: Uint8Array,
   view: DataView,
   record: number,
   end: number
-): { start: number; pixelOffset: number; end: number } | undefined {
+): Blob | undefined {
   const start = record + STRETCH_DIB_PARAMETERS_END;
-  if (!hasSupportedDibHeader(view, record, start, end)) return undefined;
+  if (
+    start > end ||
+    view.getUint32(record + 6, true) !== 0x00cc0020 || // SRCCOPY
+    view.getUint16(record + 10, true) !== 0 || // RGB colors
+    view.getUint32(record + 16, true) !== 0 || // Full source rectangle at (0, 0)
+    view.getInt16(record + 20, true) <= 0 ||
+    view.getInt16(record + 22, true) <= 0
+  ) {
+    return undefined;
+  }
+  return indexedBitmap(
+    doc,
+    view,
+    start,
+    end,
+    view.getInt16(record + 14, true),
+    view.getInt16(record + 12, true)
+  );
+}
+
+export function indexedBitmap(
+  bytes: Uint8Array,
+  view: DataView,
+  start: number,
+  end: number,
+  sourceWidth: number,
+  sourceHeight: number
+): Blob | undefined {
+  if (!hasSupportedDibHeader(view, start, end)) return undefined;
   const width = view.getInt32(start + 4, true);
   const height = view.getInt32(start + 8, true);
   if (
     width <= 0 ||
     height <= 0 ||
-    width !== view.getInt16(record + 14, true) ||
-    height !== view.getInt16(record + 12, true) ||
+    width !== sourceWidth ||
+    height !== sourceHeight ||
     width * height > MAX_BITMAP_PIXELS
   ) {
     return undefined;
@@ -133,17 +153,17 @@ function readBitmap(
     !validPaletteIndices(view, { width, stride, pixelOffset, end, paletteSize })
   )
     return undefined;
-  return { start, pixelOffset, end };
+  const header = new Uint8Array(BMP_HEADER_BYTES);
+  const bmp = wordView(header);
+  bmp.setUint16(0, 0x4d42, true); // BM
+  bmp.setUint32(2, BMP_HEADER_BYTES + end - start, true);
+  bmp.setUint32(10, BMP_HEADER_BYTES + pixelOffset - start, true);
+  return new Blob([header, bytes.slice(start, end)], { type: 'image/bmp' });
 }
 
-function hasSupportedDibHeader(view: DataView, record: number, dib: number, end: number): boolean {
+function hasSupportedDibHeader(view: DataView, dib: number, end: number): boolean {
   return (
     dib + BITMAP_INFO_BYTES <= end &&
-    view.getUint32(record + 6, true) === 0x00cc0020 && // SRCCOPY
-    view.getUint16(record + 10, true) === 0 && // RGB colors
-    view.getUint32(record + 16, true) === 0 && // Full source rectangle at (0, 0)
-    view.getInt16(record + 20, true) > 0 &&
-    view.getInt16(record + 22, true) > 0 &&
     view.getUint32(dib, true) === BITMAP_INFO_BYTES &&
     view.getUint16(dib + 12, true) === 1 && // Planes
     view.getUint16(dib + 14, true) === 8 &&

@@ -40,39 +40,97 @@ interface DirectoryEntry {
   size: number;
 }
 
-export function readDirectory(directory: Uint8Array, version: number) {
-  if (directory.length < DIRECTORY_ENTRY_BYTES || directory[66] !== 5) invalidCompoundFile();
+interface StorageEntry {
+  index: number;
+  child: number;
+}
 
-  const directoryView = wordView(directory);
-  const entryAt = (offset: number): DirectoryEntry => {
-    const size =
-      version === 3
-        ? directoryView.getUint32(offset + 120, true)
-        : Number(directoryView.getBigUint64(offset + 120, true));
-    return { start: directoryView.getUint32(offset + 116, true), size };
-  };
-  const root = entryAt(0);
-  const entries = new Map<string, DirectoryEntry>();
-  const seen = new Set<number>();
-  const pending = [directoryView.getUint32(76, true)];
-  const utf16 = new TextDecoder('utf-16le', { ignoreBOM: true });
+const MAX_NESTED_ENTRIES = 8192;
+const UTF16 = new TextDecoder('utf-16le', { ignoreBOM: true });
+
+function streamEntry(view: DataView, offset: number, version: number): DirectoryEntry {
+  const size =
+    version === 3
+      ? view.getUint32(offset + 120, true)
+      : Number(view.getBigUint64(offset + 120, true));
+  return { start: view.getUint32(offset + 116, true), size };
+}
+
+function* directorySiblings(view: DataView, child: number, seen: Set<number>, limit: number) {
+  const pending = [child];
   while (pending.length) {
     const index = pending.pop()!;
     if (index === FREE_SECTOR) continue;
     const offset = index * DIRECTORY_ENTRY_BYTES;
-    if (index === 0 || offset >= directory.length || seen.has(index)) invalidCompoundFile();
+    if (
+      index === 0 ||
+      offset + DIRECTORY_ENTRY_BYTES > view.byteLength ||
+      seen.has(index) ||
+      seen.size >= limit
+    )
+      invalidCompoundFile();
     seen.add(index);
-    pending.push(
-      directoryView.getUint32(offset + 68, true),
-      directoryView.getUint32(offset + 72, true)
-    );
-    if (directory[offset + 66] !== 2) continue;
-    const nameLength = directoryView.getUint16(offset + 64, true);
-    if (nameLength < 2 || nameLength > 64 || nameLength % 2) invalidCompoundFile();
-    const name = utf16.decode(directory.subarray(offset, offset + nameLength - 2)).toLowerCase();
-    entries.set(name, entryAt(offset));
+    pending.push(view.getUint32(offset + 68, true), view.getUint32(offset + 72, true));
+    yield { index, offset };
   }
-  return { root, entries };
+}
+
+function directoryChildren(
+  directory: Uint8Array,
+  version: number,
+  child: number,
+  seen: Set<number>,
+  limit = Infinity
+) {
+  const view = wordView(directory);
+  const entries = new Map<string, DirectoryEntry>();
+  const storages = new Map<string, StorageEntry | undefined>();
+  for (const { index, offset } of directorySiblings(view, child, seen, limit)) {
+    const type = view.getUint8(offset + 66);
+    if (type !== 1 && type !== 2) continue;
+    const nameLength = view.getUint16(offset + 64, true);
+    if (nameLength < 2 || nameLength > 64 || nameLength % 2) {
+      if (type === 2) invalidCompoundFile();
+      continue;
+    }
+    const name = UTF16.decode(directory.subarray(offset, offset + nameLength - 2)).toLowerCase();
+    if (type === 1) {
+      storages.set(
+        name,
+        storages.has(name) ? undefined : { index, child: view.getUint32(offset + 76, true) }
+      );
+    } else {
+      if (limit !== Infinity && entries.has(name)) invalidCompoundFile();
+      entries.set(name, streamEntry(view, offset, version));
+    }
+  }
+  return { entries, storages };
+}
+
+export function readDirectory(directory: Uint8Array, version: number) {
+  if (directory.length < DIRECTORY_ENTRY_BYTES || directory[66] !== 5) invalidCompoundFile();
+  const view = wordView(directory);
+  const root = streamEntry(view, 0, version);
+  const seen = new Set<number>();
+  const rootChildren = directoryChildren(directory, version, view.getUint32(76, true), seen);
+  const limit = seen.size + MAX_NESTED_ENTRIES;
+  const cache = new Map<number, ReturnType<typeof directoryChildren> | undefined>();
+  const getChildEntry = (path: readonly string[], name: string) => {
+    let children = rootChildren;
+    for (const component of path) {
+      const storage = children.storages.get(component.toLowerCase());
+      if (!storage) return undefined;
+      if (!cache.has(storage.index)) {
+        cache.set(storage.index, undefined);
+        cache.set(storage.index, directoryChildren(directory, version, storage.child, seen, limit));
+      }
+      const nested = cache.get(storage.index);
+      if (!nested) return undefined;
+      children = nested;
+    }
+    return children.entries.get(name.toLowerCase());
+  };
+  return { root, entries: rootChildren.entries, getChildEntry };
 }
 
 export function readCompoundSectorSize(header: DataView) {
@@ -87,7 +145,7 @@ export function readCompoundSectorSize(header: DataView) {
   return 2 ** sectorShift;
 }
 
-/** Read the root streams of a Compound File Binary container (MS-CFB). */
+/** Read streams from a Compound File Binary container (MS-CFB). */
 export class WordCompoundFile {
   private readonly sectorSize: number;
   private readonly miniSectorSize: number;
@@ -100,6 +158,7 @@ export class WordCompoundFile {
   private miniFat?: Uint32Array;
   private miniStream?: Uint8Array;
   private readonly entries: Map<string, DirectoryEntry>;
+  private readonly getChildEntry: ReturnType<typeof readDirectory>['getChildEntry'];
 
   constructor(private readonly file: Uint8Array) {
     if (file.length < 512 || !CFB_SIGNATURE.every((byte, index) => file[index] === byte)) {
@@ -116,9 +175,10 @@ export class WordCompoundFile {
     this.miniFatLength = header.getUint32(64, true) * this.sectorSize;
     const directorySize = version === 4 ? header.getUint32(40, true) * this.sectorSize : undefined;
     const directory = this.regularStream(header.getUint32(48, true), directorySize);
-    const { root, entries } = readDirectory(directory, version);
+    const { root, entries, getChildEntry } = readDirectory(directory, version);
     this.miniStreamEntry = root;
     this.entries = entries;
+    this.getChildEntry = getChildEntry;
   }
 
   private readFat(header: DataView): Uint32Array {
@@ -160,7 +220,28 @@ export class WordCompoundFile {
 
   getStream(name: string): Uint8Array | undefined {
     const entry = this.entries.get(name.toLowerCase());
-    if (!entry) return undefined;
+    return entry && this.readStream(entry);
+  }
+
+  optionalStreamReader(maxReads: number, maxBytes: number) {
+    let reads = 0;
+    let remaining = maxBytes;
+    return (path: readonly string[], name: string): Uint8Array | undefined => {
+      if (reads >= maxReads || remaining <= 0) return undefined;
+      reads++;
+      try {
+        const entry = this.getChildEntry(path, name);
+        if (!entry || !entry.size || entry.size > remaining) return undefined;
+        remaining -= entry.size;
+        return this.readStream(entry);
+      } catch {
+        // Optional embedded objects are independent of the WordDocument stream.
+        return undefined;
+      }
+    };
+  }
+
+  private readStream(entry: DirectoryEntry): Uint8Array {
     if (!entry.size) return new Uint8Array();
     if (entry.size >= this.miniCutoff) return this.regularStream(entry.start, entry.size);
     if (!this.miniFat || !this.miniStream) {

@@ -1,12 +1,11 @@
 import type { ParseJob } from '../../core/abstractBookParser';
 import type { WordBlock, WordImageBlock, WordRun } from '../wordBlocks';
+import type { WordTextRange } from './binary';
 import { DocFields } from './fields';
 import { inlinePicture } from './pictures';
 import { headingAt, type PropertyRange } from './properties';
 import { readRuns, type DocRun } from './runs';
 import type { TextPiece } from './textPieces';
-import { createWord6PictureLookup } from './word6/pictureLookup';
-import type { Word6Text } from './word6/word6Header';
 
 const PARAGRAPH_ENDS = new Set(['\r', '\n', '\x07', '\x0c']);
 const TEXT_CONTROLS = new Map([
@@ -94,20 +93,51 @@ export function* docBlocks(
   yield* reader.finish();
 }
 
-export function* word6Blocks(
+export function* singleByteBlocks(
   doc: Uint8Array,
-  { offset, length, encoding }: Word6Text,
-  job: ParseJob
+  range: WordTextRange,
+  job: ParseJob,
+  {
+    collapseCrLf = false,
+    pictureAt = () => undefined,
+    pieces = [range],
+  }: {
+    collapseCrLf?: boolean;
+    pictureAt?: (position: number) => WordImageBlock | undefined;
+    pieces?: Iterable<Pick<WordTextRange, 'offset' | 'length'>>;
+  }
 ): Generator<WordBlock> {
-  const reader = new DocBlockReader([], createWord6PictureLookup(doc));
-  const decoder = new TextDecoder(encoding);
-  const textEnd = offset + length;
-  for (let position = offset; position < textEnd;) {
-    const end = Math.min(position + 32 * 1024, textEnd);
-    const text = decoder.decode(doc.subarray(position, end));
-    yield* reader.consumeRun({ text, position, style: 0, charBytes: 1, picture: undefined });
-    job.report('parsing', 20 + Math.round(((end - offset) / length) * 75));
-    position = end;
+  const reader = new DocBlockReader([], pictureAt);
+  const decoder = new TextDecoder(range.encoding);
+  let consumed = 0;
+  let previousEndedWithCr = false;
+  for (const { offset, length } of singleByteChunks(pieces)) {
+    let text = decoder.decode(doc.subarray(offset, offset + length));
+    if (collapseCrLf) {
+      if (previousEndedWithCr && text.startsWith('\n')) text = text.slice(1);
+      previousEndedWithCr = text.endsWith('\r');
+      text = text.replaceAll('\r\n', '\r');
+    }
+    yield* reader.consumeRun({
+      text,
+      position: offset,
+      style: 0,
+      charBytes: 1,
+      picture: undefined,
+    });
+    consumed += length;
+    job.report('parsing', 20 + Math.round((consumed / range.length) * 75));
   }
   yield* reader.finish();
+}
+
+function* singleByteChunks(pieces: Iterable<Pick<WordTextRange, 'offset' | 'length'>>) {
+  for (const { offset, length } of pieces) {
+    const end = offset + length;
+    for (let position = offset; position < end;) {
+      const size = Math.min(32 * 1024, end - position);
+      yield { offset: position, length: size };
+      position += size;
+    }
+  }
 }

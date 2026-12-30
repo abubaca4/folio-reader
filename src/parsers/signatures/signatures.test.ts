@@ -1,6 +1,11 @@
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { describe, expect, it, vi } from 'vitest';
-import { syntheticDoc, syntheticWord6 } from '../legacyWord/doc/docFixture';
+import {
+  syntheticDoc,
+  syntheticFastSavedWord6,
+  syntheticFlatWord,
+  syntheticWord6,
+} from '../legacyWord/doc/docFixture';
 import { detectUnsupportedFormat } from './index';
 
 function fixture(size: number, header: string) {
@@ -77,6 +82,22 @@ describe('unsupported format signatures', () => {
     ).resolves.toBe(name);
   });
 
+  it.each([1, 2])(
+    'allows flat Word %i DOC and recognizes the same file when renamed',
+    async (version) => {
+      const blob = syntheticFlatWord({ version, main: 'a'.repeat(5000) });
+      await expect(detectUnsupportedFormat(blob, 'book.DOC')).resolves.toBeUndefined();
+      await expect(detectUnsupportedFormat(blob, 'book.txt')).resolves.toBe(
+        `Microsoft Word ${version}.0`
+      );
+    }
+  );
+
+  it('identifies an unsupported flat Word DOC', async () => {
+    const blob = syntheticFlatWord({ changeHeader: (fib) => fib.setUint16(10, 4, true) });
+    await expect(detectUnsupportedFormat(blob, 'book.doc')).resolves.toBe('Microsoft Word 2.0');
+  });
+
   it.each([
     [false, 0x65, 'Microsoft Word 6.0'],
     [true, 0x69, 'Microsoft Word 95'],
@@ -102,9 +123,15 @@ describe('unsupported format signatures', () => {
     }
   });
 
-  it.each([0x0100, 0x0004])('identifies Word 6 DOC with unsupported flags %i', async (flags) => {
+  it.each([0x0100, 0x0010])('identifies Word 6 DOC with unsupported flags %i', async (flags) => {
     const blob = await syntheticWord6({ flags });
     await expect(detectUnsupportedFormat(blob, 'book.doc')).resolves.toBe('Microsoft Word 6.0');
+  });
+
+  it('allows fast-saved Word 6 DOC and identifies the same compound file when renamed', async () => {
+    const blob = await syntheticFastSavedWord6();
+    await expect(detectUnsupportedFormat(blob, 'book.DOC')).resolves.toBeUndefined();
+    await expect(detectUnsupportedFormat(blob, 'renamed.zip')).resolves.toBe('Microsoft Word 6.0');
   });
 
   it('identifies Macintosh Word stored in a compound file', async () => {

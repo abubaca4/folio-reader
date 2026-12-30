@@ -1,5 +1,11 @@
+import { flatWordVersion, readFlatWordFib } from '../legacyWord/doc/flatWordHeader';
 import { word6Version } from '../legacyWord/doc/word6/word6Header';
 import { byteView } from './bytes';
+
+export function canReadFlatWord(header: Uint8Array, size: number): boolean {
+  const flat = readFlatWordFib(header, size);
+  return !!flat && !('error' in flat);
+}
 
 /** Match documented wIdent/nFib combinations in a File Information Block. */
 export function detectEarlyWord(bytes: Uint8Array) {
@@ -7,8 +13,8 @@ export function detectEarlyWord(bytes: Uint8Array) {
   const view = byteView(bytes);
   const identifier = view.getUint16(0, true);
   const version = view.getUint16(2, true);
-  if (identifier === 0xa59b && version === 0x21) return 'Microsoft Word 1.0';
-  if (identifier === 0xa5db && version === 0x2d) return 'Microsoft Word 2.0';
+  const flatVersion = flatWordVersion(identifier, version);
+  if (flatVersion) return flatVersion;
   // Early Macintosh FIBs use big-endian fields.
   if (view.getUint32(0) === 0xfe370023) return 'Microsoft Word 5.0 for Macintosh';
   switch (word6Version(bytes)) {
