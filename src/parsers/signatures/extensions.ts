@@ -1,6 +1,5 @@
 /** File picker hints. A suffix alone does not identify a format. */
 export const diagnosticExtensions = [
-  '.fb3',
   '.dot',
   '.mcw',
   '.docm',

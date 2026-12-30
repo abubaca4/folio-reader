@@ -54,6 +54,12 @@
     "format": true
   },
   {
+    "id": "fb3",
+    "counter": 0,
+    "uses": ["xmlPackage", "xmlProlog", "language"],
+    "format": true
+  },
+  {
     "id": "epub",
     "counter": 0,
     "uses": ["xmlPackage", "language"],

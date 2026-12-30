@@ -14,7 +14,7 @@ export function hasNoSections(book: BookMetadata | null) {
 }
 
 export function interceptChapterFragment(book: BookMetadata | null, event: MouseEvent) {
-  if (book?.format !== 'docx' && book?.format !== 'md') return;
+  if (book?.format !== 'docx' && book?.format !== 'md' && book?.format !== 'fb3') return;
   if (!(event.target instanceof Element)) return;
   const attribute = `data-${book.format}-chapter`;
   const link = event.target.closest<HTMLAnchorElement>(`a[${attribute}]`);

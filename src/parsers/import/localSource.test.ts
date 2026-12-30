@@ -134,26 +134,56 @@ async function fb3Package(withTextMember = false) {
   const zip = new ZipWriter(new BlobWriter());
   await zip.add(
     'fb3/description.xml',
-    new TextReader('<fb3-description xmlns="http://www.fictionbook.org/FictionBook3/description"/>')
+    new TextReader(`
+      <fb3-description xmlns="http://www.fictionbook.org/FictionBook3/description">
+        <title><main>Example</main></title>
+        <fb3-relations><subject link="co_author"><title><main>A. Writer</main></title></subject></fb3-relations>
+        <fb3-classification><class>essay</class><subject>books</subject></fb3-classification>
+        <written><date value="2003-01-02">2003</date></written>
+        <paper-publish-info title="Example" year="2004"><sequence>Print series</sequence></paper-publish-info>
+        <annotation><p>First &amp; second.</p><p><strong>Synopsis &lt;example&gt;.</strong></p></annotation>
+      </fb3-description>`)
   );
-  await zip.add('fb3/body.xml', new TextReader('<fb3-body/>'));
+  await zip.add(
+    'fb3/body.xml',
+    new TextReader(
+      '<fb3-body xmlns="http://www.fictionbook.org/FictionBook3/body"><section id="begin"><p>Text</p></section></fb3-body>'
+    )
+  );
   if (withTextMember) await zip.add('notes.txt', new TextReader('<html>This is literal text'));
   return zip.close();
 }
 
-it.each(['old.fb3', 'old.txt', 'old.zip'])(
-  'identifies an FB3 package named %s',
-  async (fileName) => {
-    const blob = await fb3Package();
-    await expect(
-      importBookStream({
-        fileName,
-        relativePath: `local/${fileName}`,
-        stream: blob.stream(),
-      })
-    ).rejects.toMatchObject({ format: 'FictionBook 3 (FB3)' });
-  }
-);
+it('imports and publishes an FB3 package named with its supported suffix', async () => {
+  const blob = await fb3Package();
+  const result = await importBookStream({
+    fileName: 'book.FB3',
+    relativePath: 'local/book.FB3',
+    stream: blob.stream(),
+  });
+  if (result.kind !== 'book') throw new Error('Expected book');
+  expect(result.metadata).toMatchObject({
+    format: 'fb3',
+    title: 'Example',
+    authors: ['A. Writer'],
+    genres: ['essay', 'books'],
+    year: '2004',
+    series: 'Print series',
+    annotation: 'First &amp; second.<br>Synopsis &lt;example&gt;.',
+  });
+  expect((await getChapter(result.metadata.pathHash, 0))?.html).toContain('>Text</p>');
+});
+
+it.each(['old.txt', 'old.zip'])('identifies an FB3 package named %s', async (fileName) => {
+  const blob = await fb3Package();
+  await expect(
+    importBookStream({
+      fileName,
+      relativePath: `local/${fileName}`,
+      stream: blob.stream(),
+    })
+  ).rejects.toMatchObject({ format: 'FictionBook 3 (FB3)' });
+});
 
 it('preserves selected archive members containing literal HTML', async () => {
   const blob = await fb3Package(true);

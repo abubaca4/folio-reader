@@ -54,11 +54,13 @@ export async function extractCloudBookHeaderMetadata(
   const name = entry.name.trim().toLowerCase();
   const kind = name.endsWith('.fb2')
     ? 'fb2'
-    : name.endsWith('.epub')
-      ? 'epub'
-      : name.endsWith('.zip')
-        ? 'fb2.zip'
-        : null;
+    : name.endsWith('.fb3')
+      ? 'fb3'
+      : name.endsWith('.epub')
+        ? 'epub'
+        : name.endsWith('.zip')
+          ? 'fb2.zip'
+          : null;
   if (!kind)
     return {
       ...fallbackCatalogMetadata(entry.name),

@@ -25,7 +25,7 @@ export async function detectUnsupportedFormat(
     const suffix = diagnosticSuffix(fileName);
     if (hasBytes(header, 'PK\x03\x04') || hasBytes(header, 'PK\x05\x06')) {
       const { detectZip } = await import('./zip');
-      return await detectZip(blob, suffix);
+      return await detectZip(blob, suffix, /\.fb3$/i.test(fileName));
     }
     const word = detectEarlyWord(header);
     if (word) return allowDoc && canReadFlatWord(header, blob.size) ? undefined : word;

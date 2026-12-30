@@ -220,7 +220,7 @@ describe('Cloud browser write actions', () => {
       '[data-testid="cloud-upload-file-input"]'
     ) as HTMLInputElement;
     expect(uploadInput.accept).toBe(
-      '.fb2,.epub,.txt,.md,.markdown,.docx,.doc,.rtf,.pdf,.djvu,.djv,.zip,.fb2.zip'
+      '.fb2,.fb3,.epub,.txt,.md,.markdown,.docx,.doc,.rtf,.pdf,.djvu,.djv,.zip,.fb2.zip'
     );
     const uploadFile = new File([new Uint8Array([1, 2, 3])], 'Uploaded.fb2', { type: 'text/xml' });
     Object.defineProperty(uploadInput, 'files', { value: [uploadFile], configurable: true });

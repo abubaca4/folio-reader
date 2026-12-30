@@ -188,7 +188,7 @@ async function extractCoverBlobFromEpub(blob: Blob): Promise<Blob | null> {
 
 /**
  * Extracts only the raw cover image Blob directly from a local/uploaded `File` (`.fb2`,
- * `.fb2.zip`, `.zip`, `.epub`) without keeping full chapter payloads in IndexedDB or OPFS.
+ * `.fb2.zip`, `.fb3`, `.zip`, `.epub`) without keeping full chapter payloads in IndexedDB or OPFS.
  */
 export async function extractCoverBlob(
   file: Blob,
@@ -199,6 +199,13 @@ export async function extractCoverBlob(
   try {
     if (lower.endsWith('.epub')) {
       return await extractCoverBlobFromEpub(file);
+    }
+    if (lower.endsWith('.fb3')) {
+      const { readFb3Image, readFb3Package, withFb3Entries } = await import('../fb3/package');
+      return await withFb3Entries(file, async (entries) => {
+        const { cover } = await readFb3Package(entries, fileName);
+        return cover ? readFb3Image(cover) : null;
+      });
     }
     if (lower.endsWith('.zip')) {
       const entries = await inspectZipArchive(file, zipCodepage);

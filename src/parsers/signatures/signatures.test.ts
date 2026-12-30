@@ -178,10 +178,10 @@ describe('unsupported format signatures', () => {
       'fb3/body.xml': '<fb3-body/>',
     });
     const renamed = await zip({
-      'description.xml': '<description/>',
+      'description á.xml': '<description/>',
       'body.xml': '<body/>',
       '[Content_Types].xml': contentTypes({
-        'description.xml': 'application/fb3-description+xml',
+        'description%20%C3%A1.xml': 'application/fb3-description+xml',
         'body.xml': 'application/fb3-body+xml',
       }),
     });
@@ -189,6 +189,8 @@ describe('unsupported format signatures', () => {
       'FictionBook 3 (FB3)'
     );
     await expect(detectUnsupportedFormat(renamed, 'book.txt')).resolves.toBe('FictionBook 3 (FB3)');
+    await expect(detectUnsupportedFormat(canonical, 'book.FB3')).resolves.toBeUndefined();
+    await expect(detectUnsupportedFormat(renamed, 'book.fb3')).resolves.toBeUndefined();
     const ambiguous = await zip({
       'fb3/description.xml': '<description/>',
       'fb3/body.xml': '<body/>',

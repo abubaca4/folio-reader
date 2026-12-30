@@ -1,4 +1,14 @@
-export type BookFormat = 'fb2' | 'epub' | 'txt' | 'md' | 'docx' | 'doc' | 'rtf' | 'pdf' | 'djvu';
+export type BookFormat =
+  | 'fb2'
+  | 'fb3'
+  | 'epub'
+  | 'txt'
+  | 'md'
+  | 'docx'
+  | 'doc'
+  | 'rtf'
+  | 'pdf'
+  | 'djvu';
 
 export function isFixedPageFormat(format?: BookFormat): boolean {
   return format === 'pdf' || format === 'djvu';

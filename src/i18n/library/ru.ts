@@ -2,7 +2,7 @@ export const library = {
   'library.title': 'Библиотека',
   'library.dropzoneTitle': 'Открыть локальные книги',
   'library.dropzoneSubtitle':
-    'Перетащите сюда файлы FB2, EPUB, TXT, Markdown, DOCX, DOC, RTF, PDF, DjVu или ZIP либо выберите их на устройстве',
+    'Перетащите сюда файлы FB2, FB3, EPUB, TXT, Markdown, DOCX, DOC, RTF, PDF, DjVu или ZIP либо выберите их на устройстве',
   'library.chooseFiles': 'Выбрать файлы',
   'library.devTestBooks': 'Тестовые книги (test-books/)',
   'library.devLoadBook': 'Импортировать',

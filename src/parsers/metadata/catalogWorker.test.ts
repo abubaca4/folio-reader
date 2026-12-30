@@ -10,6 +10,7 @@ import type { WorkerInboundMessage, WorkerOutboundMessage } from '@/workers/pars
 import { extractCoverBlobFromFile } from './coverExtractor';
 import { extractCloudBookHeaderMetadata } from './headerMetadata';
 import { importBookFromOpfsFile, importBookStream } from '../import/client';
+import { SAMPLE_PNG } from '../tests/sampleImage';
 
 // Exercise the real dispatcher with native structured cloning (including port transfer).
 const requests: WorkerInboundMessage[] = [];
@@ -59,6 +60,83 @@ const entry = (name: string, size: number) => ({
   id: name,
   mtime: 1,
   isFolder: false,
+});
+
+it('reads FB3 descriptions by cloud range and extracts their raw package thumbnail', async () => {
+  const rels = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const fb3 = 'http://www.fictionbook.org/FictionBook3';
+  const archive = await zip({
+    '_rels/.rels': `<Relationships xmlns="${rels}">
+      <Relationship Id="book" Target="%D0%B0/META.XML" Type="${fb3}/relationships/Book"/>
+      <Relationship Id="remote" Target="https://example.test/cover.png" TargetMode="External" Type="${rels}/metadata/thumbnail"/>
+      <Relationship Id="cover" Target="/cover/./thumb.bin" Type="${rels}/metadata/thumbnail"/>
+    </Relationships>`,
+    '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+      <Override PartName="/cover/thumb.bin" ContentType="image/png"/>
+    </Types>`,
+    'а/meta.xml': `<fb3-description xmlns="${fb3}/description">
+      <title><main>Range &amp; cover</main></title>
+      <sequence number="2"><title><main>Cycle</main></title></sequence>
+      <fb3-relations>
+        <subject link="translator"><title><main>Skip</main></title></subject>
+        <subject link="author"><first-name>Alex</first-name><last-name>Writer</last-name></subject>
+      </fb3-relations>
+      <lang>en-GB</lang>
+    </fb3-description>`,
+    'а/_RELS/META.XML.RELS': `<Relationships xmlns="${rels}">
+      <Relationship Id="body" Target="../text" Type="${fb3}/relationships/body"/>
+    </Relationships>`,
+    'cover/THUMB.bin': SAMPLE_PNG,
+    text: 'Unused invalid body'.repeat(70_000),
+  });
+  let bytes = 0;
+  const provider = {
+    downloadFileRange: vi.fn(
+      async (path: string, { startByte = 0, endByte = 0 }: RangeDownloadOptions) => {
+        expect(path).toBe('books/test.FB3');
+        bytes += endByte - startByte + 1;
+        return { status: 206, stream: archive.slice(startByte, endByte + 1).stream() };
+      }
+    ),
+    downloadFileStream: vi.fn(),
+  };
+  await expect(
+    extractCloudBookHeaderMetadata(
+      provider as unknown as BookSourceProvider,
+      entry('test.FB3', archive.size)
+    )
+  ).resolves.toEqual({
+    format: 'fb3',
+    title: 'Range & cover',
+    authors: ['Alex Writer'],
+    language: 'en',
+    series: 'Cycle',
+    seriesIndex: 2,
+  });
+  expect(bytes).toBeGreaterThan(0);
+  expect(bytes).toBeLessThan(archive.size / 2);
+  expect(provider.downloadFileStream).not.toHaveBeenCalled();
+  const cover = await extractCoverBlobFromFile(new File([archive], 'test.FB3'));
+  expect(cover?.type).toBe('image/png');
+  expect(new Uint8Array(await cover!.arrayBuffer())).toEqual(SAMPLE_PNG);
+  expect(requests.map((job) => job.type)).toEqual(['catalog', 'cover']);
+});
+
+it.each([
+  ['<rect width="4" height="4"/>', 'image/svg+xml'],
+  ['<script>run()</script>', undefined],
+  ['<image href="https://example.test/cover.png"/>', undefined],
+])('checks SVG cover markup %s from an FB3 package', async (markup, mime) => {
+  const rels = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const archive = await zip({
+    '_rels/.rels': `<Relationships xmlns="${rels}"><Relationship Id="cover" Target="thumb.svg" Type="${rels}/metadata/thumbnail"/></Relationships>`,
+    'fb3/description.xml':
+      '<fb3-description xmlns="http://www.fictionbook.org/FictionBook3/description"/>',
+    'fb3/body.xml': '',
+    'thumb.svg': `<svg xmlns="http://www.w3.org/2000/svg">${markup}</svg>`,
+  });
+  const cover = await extractCoverBlobFromFile(new File([archive], 'cover.fb3'));
+  expect(cover?.type).toBe(mime);
 });
 
 it('extracts upload covers in the worker and retains the no-worker fallback', async () => {

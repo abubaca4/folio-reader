@@ -1,6 +1,6 @@
 import { Reader, type FileEntry } from '@zip.js/zip.js';
 import { SaxesParser } from 'saxes';
-import { normalizeArchiveSlashes, stripArchiveRoot } from '../archive/paths';
+import { decodeArchivePath, normalizeArchiveSlashes, stripArchiveRoot } from '../archive/paths';
 import { streamZipEntry, withZipReader } from '../archive/zipReader';
 import { createXmlDecoder } from '../xml/encoding';
 import { readRange } from './bytes';
@@ -8,6 +8,7 @@ import { readRange } from './bytes';
 const MAX_ZIP_READ_BYTES = 1024 * 1024;
 const MAX_ZIP_ENTRIES = 4096;
 const MAX_XML_MARKER_BYTES = 64 * 1024;
+const FB3_FORMAT = 'FictionBook 3 (FB3)';
 const XPS_TYPE = 'application/vnd.ms-package.xps-fixeddocumentsequence+xml';
 const OXPS_TYPE = 'application/vnd.openxps-fixeddocumentsequence+xml';
 
@@ -76,7 +77,7 @@ const partFormats = new Map([
 ]);
 
 function packagePath(name: string) {
-  return stripArchiveRoot(normalizeArchiveSlashes(name)).toLowerCase();
+  return stripArchiveRoot(normalizeArchiveSlashes(decodeArchivePath(name))).toLowerCase();
 }
 
 async function readMarker(entry: FileEntry, maxBytes: number) {
@@ -117,7 +118,7 @@ async function readContentTypes(entry: FileEntry, files: Map<string, FileEntry>)
   });
   xml.write(manifest).close();
   if (types.has('application/fb3-description+xml') && types.has('application/fb3-body+xml'))
-    return 'FictionBook 3 (FB3)';
+    return FB3_FORMAT;
   const matches = new Set(Array.from(types, (type) => partFormats.get(type)).filter(Boolean));
   return matches.size === 1 ? matches.values().next().value : undefined;
 }
@@ -149,7 +150,7 @@ function detectComic(files: Map<string, FileEntry>, suffix: string | undefined) 
   return pages > 0 ? 'Comic Book ZIP (CBZ)' : undefined;
 }
 
-export async function detectZip(blob: Blob, suffix: string | undefined) {
+export async function detectZip(blob: Blob, suffix: string | undefined, allowFb3: boolean) {
   return withZipReader(new ZipProbeReader(blob), async (reader) => {
     const files = new Map<string, FileEntry>();
     let entries = 0;
@@ -166,9 +167,9 @@ export async function detectZip(blob: Blob, suffix: string | undefined) {
     const types = files.get('[content_types].xml');
     if (types) {
       const format = await readContentTypes(types, files);
-      if (format) return format;
+      if (format) return format === FB3_FORMAT && allowFb3 ? undefined : format;
     }
-    if (await hasFb3Layout(files)) return 'FictionBook 3 (FB3)';
+    if (await hasFb3Layout(files)) return allowFb3 ? undefined : FB3_FORMAT;
     return detectComic(files, suffix);
   });
 }

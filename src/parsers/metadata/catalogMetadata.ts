@@ -8,7 +8,7 @@ export interface ExtractedCloudBookMetadata {
 }
 
 export interface HeaderInfo {
-  kind: 'epub' | 'fb2.zip' | 'fb2';
+  kind: 'epub' | 'fb2.zip' | 'fb2' | 'fb3';
   fileName: string;
   size: number;
 }
@@ -16,7 +16,7 @@ export interface HeaderInfo {
 export function stripStem(fileName: string): string {
   return (
     fileName
-      .replace(/\.(fb2\.zip|fb2|epub|txt|md|markdown|docx?|rtf|pdf|djvu?|zip|7z|rar)$/i, '')
+      .replace(/\.(fb2\.zip|fb[23]|epub|txt|md|markdown|docx?|rtf|pdf|djvu?|zip|7z|rar)$/i, '')
       .trim() || fileName
   );
 }

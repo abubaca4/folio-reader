@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
+import { hydrateChapterImages } from '@/reader/chapterLoader';
 import type { FootnoteRecord } from '@/types/book';
 
 export interface FootnoteOverlayProps {
@@ -32,15 +33,18 @@ export function FootnoteOverlay({ footnote, onClose }: FootnoteOverlayProps) {
   };
 
   useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
     measureScroll();
     const id = requestAnimationFrame(measureScroll);
-    const el = bodyRef.current;
     const ro =
-      el && typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => measureScroll())
-        : null;
-    if (el && ro) ro.observe(el);
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measureScroll()) : null;
+    ro?.observe(el);
+    const disposeImages = footnote.record
+      ? hydrateChapterImages(el, footnote.record.pathHash, measureScroll)
+      : undefined;
     return () => {
+      disposeImages?.();
       cancelAnimationFrame(id);
       ro?.disconnect();
     };

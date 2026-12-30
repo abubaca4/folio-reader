@@ -132,6 +132,11 @@
   line-height: 1.55;
 }
 
+.footnote-modal-body img {
+  max-width: 100%;
+  height: auto;
+}
+
 .toc-controls-row {
   display: flex;
   gap: 8px;

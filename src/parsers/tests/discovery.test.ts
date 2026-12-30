@@ -12,6 +12,9 @@ import { inferBookFormatFromFileName, parserRegistry } from '../registry';
 vi.mock('../fb2/fb2Parser', () => {
   throw new Error('Unexpected FB2 load');
 });
+vi.mock('../fb3/fb3Parser', () => {
+  throw new Error('Unexpected FB3 load');
+});
 vi.mock('../epub/epubParser', () => {
   throw new Error('Unexpected EPUB load');
 });
@@ -42,7 +45,18 @@ vi.mock('../txt/txtParser', async (importOriginal) => {
 
 it('discovers formats before loading a handler', async () => {
   await import('../index');
-  for (const format of ['fb2', 'epub', 'doc', 'docx', 'rtf', 'txt', 'md', 'pdf', 'djvu'] as const) {
+  for (const format of [
+    'fb2',
+    'fb3',
+    'epub',
+    'doc',
+    'docx',
+    'rtf',
+    'txt',
+    'md',
+    'pdf',
+    'djvu',
+  ] as const) {
     expect(inferBookFormatFromFileName('Book.' + format)).toBe(format);
     expect(parserRegistry.getByFormat(format)).toBeUndefined();
   }
@@ -54,7 +68,7 @@ it('separates picker, archive and provider suffixes', () => {
   expect(inferBookFormatFromFileName('NOVEL.FB2.ZIP')).toBe('fb2');
   expect(inferBookFormatFromFileName('x.DJV')).toBe('djvu');
   expect(inferBookFormatFromFileName('guide.MARKDOWN')).toBe('md');
-  for (const suffix of ['.MD', '.MARKDOWN']) {
+  for (const suffix of ['.FB3', '.MD', '.MARKDOWN']) {
     expect(isSupportedCloudBookFileName('guide' + suffix)).toBe(true);
     expect(isBrowsableCloudBookFileName('guide' + suffix)).toBe(true);
   }
@@ -62,7 +76,7 @@ it('separates picker, archive and provider suffixes', () => {
     expect(isSupportedCloudBookFileName('a' + suffix)).toBe(true);
     expect(bookAccept).not.toContain(suffix);
   }
-  for (const suffix of ['.fb3', '.azw3', '.mobi', '.odt']) {
+  for (const suffix of ['.azw3', '.mobi', '.odt']) {
     expect(bookOpenAccept.split(',')).toContain(suffix);
     expect(bookAccept.split(',')).not.toContain(suffix);
     expect(isBrowsableCloudBookFileName('BOOK' + suffix.toUpperCase())).toBe(true);

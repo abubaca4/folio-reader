@@ -64,6 +64,49 @@ describe('reader overlays', () => {
     }
   });
 
+  it('loads cached footnote images, measures them and releases their URLs on close', async () => {
+    const pathHash = 'illustrated-book';
+    const assetId = 'note-image';
+    const mimeType = 'image/png';
+    await putAssetsBatch([{ pathHash, assetId, mimeType, blob: new Blob([], { type: mimeType }) }]);
+    const objectUrl = 'blob:note-image';
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue(objectUrl);
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      render(
+        h(FootnoteOverlay, {
+          footnote: {
+            id: 'n1',
+            record: { pathHash, noteId: 'n1', html: `<img data-asset="${assetId}" alt="Figure">` },
+          },
+          onClose: vi.fn(),
+        }),
+        host
+      );
+      const body = host.querySelector<HTMLElement>('[data-testid="footnote-modal-body"]')!;
+      const counter = host.querySelector('[data-testid="footnote-scroll-counter"]')!;
+      const image = body.querySelector('img')!;
+      Object.defineProperty(body, 'clientHeight', { value: 200 });
+      let scrollHeight = 200;
+      Object.defineProperty(body, 'scrollHeight', { get: () => scrollHeight });
+      await vi.waitFor(() => expect(image.getAttribute('src')).toBe(objectUrl));
+      expect(counter.textContent).toBe('1/1');
+      scrollHeight = 600;
+      image.dispatchEvent(new Event('load'));
+      await vi.waitFor(() => expect(counter.textContent).toBe('1/3 (0%)'));
+      render(null, host);
+      await vi.waitFor(() => expect(revokeUrl).toHaveBeenCalledExactlyOnceWith(objectUrl));
+      expect(image.hasAttribute('src')).toBe(false);
+    } finally {
+      render(null, host);
+      host.remove();
+      createUrl.mockRestore();
+      revokeUrl.mockRestore();
+    }
+  });
+
   it('shows the saved WebDAV address and archive member instead of the cache key', () => {
     const book = makeMeta({
       sourceId: 'webdav:default',

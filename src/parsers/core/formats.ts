@@ -9,6 +9,7 @@ interface Descriptor {
 
 export const formats = {
   fb2: { extensions: ['.fb2'], archiveMember: true, dedicatedWorker: false },
+  fb3: { extensions: ['.fb3'], archiveMember: false, dedicatedWorker: false },
   epub: { extensions: ['.epub'], archiveMember: true, dedicatedWorker: false },
   txt: { extensions: ['.txt'], archiveMember: true, dedicatedWorker: false },
   md: { extensions: ['.md', '.markdown'], archiveMember: false, dedicatedWorker: false },

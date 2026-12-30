@@ -4,7 +4,7 @@
 
 [AbstractBookParser](../src/parsers/core/abstractBookParser.ts) supplies suffix
 matching, per-job progress and resource cleanup, and validates metadata
-candidates. TXT, FB2, EPUB and DOCX extend it directly. DOC and RTF share
+candidates. TXT, FB2, FB3, EPUB and DOCX extend it directly. DOC and RTF share
 [AbstractLegacyWordParser](../src/parsers/legacyWord/abstractLegacyWordParser.ts)
 for byte buffering and chapter building. PDF and DjVu share
 [AbstractFixedPageParser](../src/parsers/fixedPage/abstractFixedPageParser.ts)
@@ -54,7 +54,8 @@ prefix as a binary signature in TXT.
   family. Topaz, KFX, LIT and Sony BBeB have distinct binary signatures.
   [MOBI format](https://wiki.mobileread.com/wiki/MOBI)
 - Look for declared FB3 parts or a namespaced description at the canonical
-  path alongside the body in ZIP. Also recognize OpenDocument and legacy
+  path alongside the body in ZIP. An FB3 package with the `.fb3` suffix
+  proceeds to the parser. Also recognize OpenDocument and legacy
   OpenOffice packages by media type, and OOXML variants and XPS by declared
   parts. Cap the ZIP probe at 1 MiB of reads and 4,096 entries, and inspect
   only small package markers. [FB3 schemas](https://github.com/gribuser/fb3)
@@ -68,6 +69,21 @@ The [signature fixtures](../src/parsers/signatures/signatures.test.ts) exercise
 renamed files, truncated headers, ambiguous signatures and existing supported
 formats. A probe that reaches its limit, encounters malformed structure or
 lacks a recognizable signature yields no format name.
+
+## FictionBook 3
+
+[FB3 packages](../src/parsers/fb3/package.ts) resolve the description and
+body through OPC relationships, declared content types or their canonical
+paths. The [body parser](../src/parsers/fb3/body.ts) streams XML in the
+generic parser worker, builds an eager chapter cache and preserves nested
+sections in the table of contents. Internal links resolve to cached
+chapters, and referenced notes open in the reader overlay. Embedded images
+use body relationships, and the package thumbnail supplies the cover.
+The package allows up to 16,384 ZIP entries, a 16 MiB ZIP directory,
+256 MiB of body XML and 2 MiB per auxiliary XML part. Raster images are limited to 16 MiB each and
+passive SVGs to 2 MiB each. External resources and unsupported markup
+are skipped. Cloud catalog scans on range-capable providers read the package
+directory and description without inflating the body.
 
 ## Word, RTF, PDF and DjVu
 
@@ -331,10 +347,10 @@ code pages and filters common sidecar files.
   notes with their chapter. A new generation invalidates requests even when a
   repair leaves the parser version and raw file unchanged.
 - [Cover extraction](../src/parsers/metadata/coverExtraction.ts) reads the
-  referenced FB2 binary or EPUB image directly for thumbnails. It shares XML
-  prolog decoding and attribute handling with the cloud header reader. These
-  lightweight paths run in the parser worker and can run locally if workers
-  are unavailable.
+  referenced FB2 binary, EPUB image or FB3 cover directly for thumbnails.
+  The FB3 cloud catalog and cover extractor share the package reader.
+  These lightweight paths run in the parser worker and can run locally
+  if workers are unavailable.
 - [Refresh decisions](../src/parsers/refresh/decision.ts) use the live cached
   edition. A verified new source takes priority. A stored parser version below
   the installed version or a missing version can trigger an upgrade. Upgrade,

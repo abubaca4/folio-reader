@@ -44,6 +44,7 @@ export async function parseCatalogHeader(info: HeaderInfo, source: Blob | Header
   if (info.kind !== 'fb2') {
     const reader =
       typeof source === 'function' ? new PagedZipReader(info.size, source) : new BlobReader(source);
+    if (info.kind === 'fb3') return readFb3CatalogHeader(reader, info.fileName);
     return readZipEntriesMetadata(reader, info);
   }
   const limit = Math.min(info.size || FB2_HEADER_MAX_BYTES, FB2_HEADER_MAX_BYTES);
@@ -59,6 +60,25 @@ export async function parseCatalogHeader(info: HeaderInfo, source: Blob | Header
     start += bytes.length;
   }
   return header.result();
+}
+
+async function readFb3CatalogHeader(reader: Reader<unknown>, fileName: string) {
+  const { readFb3Header, withFb3Entries } = await import('../fb3/package');
+  return withFb3Entries(reader, async (entries): Promise<ExtractedCloudBookMetadata> => {
+    const { title, authors, language, series, seriesNumber } = await readFb3Header(
+      entries,
+      fileName
+    );
+    const seriesIndex = seriesNumber ? Number(seriesNumber) : undefined;
+    return {
+      format: 'fb3',
+      title,
+      authors,
+      language,
+      series,
+      seriesIndex: Number.isFinite(seriesIndex) ? seriesIndex : undefined,
+    };
+  });
 }
 
 async function readEpubMetadata(entries: FileEntry[], fileName: string) {

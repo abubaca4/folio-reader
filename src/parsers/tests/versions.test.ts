@@ -6,6 +6,7 @@ import nodes from '../core/versions.json';
 
 const installed = {
   fb2: 6,
+  fb3: 5,
   epub: 5,
   docx: 8,
   txt: 5,
@@ -18,11 +19,11 @@ const installed = {
 const formats = Object.keys(installed) as BookFormat[];
 const shared: Record<string, string[]> = {
   base: formats,
-  html: ['fb2', 'epub', 'docx', 'txt', 'md', 'doc', 'rtf'],
-  xml: ['fb2', 'epub', 'docx'],
-  xmlProlog: ['fb2', 'docx'],
-  language: ['fb2', 'epub'],
-  xmlPackage: ['epub', 'docx'],
+  html: ['fb2', 'fb3', 'epub', 'docx', 'txt', 'md', 'doc', 'rtf'],
+  xml: ['fb2', 'fb3', 'epub', 'docx'],
+  xmlProlog: ['fb2', 'fb3', 'docx'],
+  language: ['fb2', 'fb3', 'epub'],
+  xmlPackage: ['fb3', 'epub', 'docx'],
   legacyWord: ['doc', 'rtf'],
   fixedPage: ['pdf', 'djvu'],
 };
