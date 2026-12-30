@@ -1,3 +1,5 @@
+import type { TextEncodingLabel } from '@/parsers/core/textEncodingLabels';
+
 export type BookFormat =
   | 'fb2'
   | 'fb3'
@@ -14,7 +16,10 @@ export function isFixedPageFormat(format?: BookFormat): boolean {
   return format === 'pdf' || format === 'djvu';
 }
 
-export type ZipCodepage = 'auto' | 'utf-8' | 'cp866' | 'windows-1251';
+export type ZipCodepage =
+  | 'auto'
+  | 'cp866'
+  | Exclude<TextEncodingLabel, 'utf-16le' | 'utf-16be' | 'ibm866'>;
 
 export interface TocItem {
   id: string;

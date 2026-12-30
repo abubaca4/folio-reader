@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { getLanguagePreference, setLanguagePreference } from '@/i18n';
+import { loadSavedZipCodepage } from '@/parsers/import/zipCodepage';
 import {
   clearFolioDBDataForTests,
   putCoverThumbnail,
@@ -186,26 +187,34 @@ it.each([
     await act(() => render(h(SettingsView, {}), host));
     await click('#settings-section-parser');
     expect(select().labels?.[0]?.querySelector('span')?.textContent).toBe(entry.label);
-    expect(Array.from(select().options, (option) => [option.value, option.text])).toEqual([
+    const options = Array.from(select().options, (option) => [option.value, option.text] as const);
+    expect(options.slice(0, 4)).toEqual([
       ['auto', entry.auto],
       ['utf-8', 'UTF-8'],
       ['cp866', 'CP866'],
       ['windows-1251', 'Windows-1251'],
     ]);
+    expect(options).toContainEqual(['koi8-r', 'KOI8-R']);
+    expect(options).toContainEqual(['shift_jis', 'SHIFT_JIS']);
+    expect(options).toContainEqual(['windows-1252', 'Windows-1252']);
+    expect(options.every(([value]) => !/^(utf-16|ibm866)/.test(value))).toBe(true);
     expect(select().value).toBe('cp866');
     expect(apply().disabled).toBe(true);
 
-    await change('utf-8');
+    await change('koi8-r');
     expect(localStorage.getItem(key)).toBe('cp866');
     await click('[data-testid="settings-draft-cancel"]');
     await click('#settings-section-parser');
     expect(select().value).toBe('cp866');
-    await change('windows-1251');
+    await change('shift_jis');
     expect(apply().disabled).toBe(false);
     const synced = loadSyncedSettings();
     await act(() => apply().click());
-    expect(localStorage.getItem(key)).toBe('windows-1251');
+    expect(localStorage.getItem(key)).toBe('shift_jis');
     expect(loadSyncedSettings()).toEqual(synced);
+    await click('#settings-section-parser');
+    expect(select().value).toBe('shift_jis');
+    expect(apply().disabled).toBe(true);
   } finally {
     render(null, host);
     resizeSettingsViewport(width);
@@ -213,6 +222,20 @@ it.each([
     if (previous === null) localStorage.removeItem(key);
     else localStorage.setItem(key, previous);
     await setLanguagePreference(language);
+  }
+});
+
+it('falls back to Auto for invalid stored ZIP filename encodings', () => {
+  const key = 'folio-reader-zip-codepage-v1';
+  const previous = localStorage.getItem(key);
+  try {
+    for (const invalid of ['utf-16le', 'utf-16be', 'ibm866', 'unknown']) {
+      localStorage.setItem(key, invalid);
+      expect(loadSavedZipCodepage()).toBe('auto');
+    }
+  } finally {
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
   }
 });
 

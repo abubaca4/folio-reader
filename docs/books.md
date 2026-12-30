@@ -254,13 +254,15 @@ code pages and filters common sidecar files.
   random-access blobs. See [cloud sync](cloud-sync.md) for resumable transfers,
   identity matching and replacement.
 - Inspect ZIP and FB2.ZIP with [zip.js](../src/parsers/archive/zipArchive.ts).
-  Choose Auto, UTF-8, CP866 or Windows-1251 under **Settings → Parser**.
-  The ZIP filename encoding preference is stored on the current device.
-  Auto honors the ZIP UTF-8 flag and valid UTF-8, then scores the two legacy
-  decodings. When the character scores tie, common Cyrillic letter pairs can
-  improve the displayed name. Keep the original Auto path for member lookups
-  and hashes, and use it as the label if the improved name matches another
-  member's path.
+  Choose Auto or a filename encoding under **Settings → Parser**. The manual
+  list offers the browser-supported TXT encodings other than UTF-16 and lists
+  IBM866 as CP866. The preference is stored on the current device.
+  Auto honors the ZIP UTF-8 flag and valid UTF-8, then applies the TXT scoring
+  profiles to each legacy filename, including in single-book archives. The
+  profiles cover a subset of the manual choices.
+  Short or ambiguous names retain the CP866 or Windows-1251 fallback. Keep the
+  original Auto path for member lookups and hashes, and use it as the label if
+  the improved name matches another member's path.
   Report an empty or unsupported archive. Open a single supported book directly
   and report the outer file size in metadata and history. For multiple books,
   return a virtual directory, use the selected member's size and keep each
@@ -302,8 +304,8 @@ code pages and filters common sidecar files.
   [saved choice](../src/parsers/txt/textEncodingChoice.ts) before loading the
   detector. Show the [preview](../src/components/TextEncodingDialog.tsx)
   when no confirmed choice matches the bytes.
-  ZIP filename decoding shares the Cyrillic letter pair table, while TXT
-  content encoding has its own detection and saved choice.
+  ZIP filename detection reuses TXT scoring profiles. TXT content has its own
+  detection and saved choice.
   Run `node scripts/generate-encoding-fixtures.mjs`
   to recreate the multilingual samples under `test-books/encodings/`.
 - When changing a cached TXT decoder, keep the original bytes and stage new

@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { BlobReader, BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
+import iconv from 'iconv-lite';
 import { beforeEach, expect, it } from 'vitest';
 import {
   getBookMetadata,
@@ -64,33 +65,31 @@ it('preserves UTF-8 filenames in Auto with or without the ZIP UTF-8 flag', () =>
   expect(decodeZipFilename(filename, false, 'utf-8')).toBe('мама.fb2');
 });
 
-async function zipWithLegacyName(includeUtf8Name: boolean) {
-  const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
-  await writer.add('legacy.fb2', new TextReader(SAMPLE_FB2), {
+function addLegacyName(writer: ZipWriter<Blob>, name: string, filename: Uint8Array) {
+  return writer.add(name, new TextReader(SAMPLE_FB2), {
     useUnicodeFileNames: false,
-    encodeText: (_, type) =>
-      type === 'filename'
-        ? Uint8Array.of(0xec, 0xe0, 0xec, 0xe0, 0x2e, 0x66, 0x62, 0x32)
-        : undefined,
+    encodeText: (_, type) => (type === 'filename' ? filename : undefined),
   });
-  if (includeUtf8Name) {
-    await writer.add(
-      'мама.fb2',
-      new TextReader(SAMPLE_FB2.replace('Starlight Test', 'UTF-8 Book'))
-    );
+}
+
+async function zipWithLegacyName(filename: Uint8Array, utf8Name?: string) {
+  const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
+  await addLegacyName(writer, 'legacy.fb2', filename);
+  if (utf8Name) {
+    await writer.add(utf8Name, new TextReader(SAMPLE_FB2.replace('Starlight Test', 'UTF-8 Book')));
   }
   return writer.close();
 }
 
 it('displays the improved Auto name while retaining the historical member path', async () => {
-  const zip = await zipWithLegacyName(false);
+  const zip = await zipWithLegacyName(iconv.encode('мама.fb2', 'windows-1251'));
   expect(await inspectZipArchive(zip)).toMatchObject([
     { decodedPath: 'ьрьр.fb2', displayPath: 'мама.fb2', fileName: 'мама.fb2' },
   ]);
 });
 
 it('keeps distinct labels and extracts both books by their paths when Auto labels collide', async () => {
-  const zip = await zipWithLegacyName(true);
+  const zip = await zipWithLegacyName(iconv.encode('мама.fb2', 'windows-1251'), 'мама.fb2');
   const entries = await inspectZipArchive(zip);
   expect(
     entries.map(({ decodedPath, displayPath, fileName }) => [decodedPath, displayPath, fileName])
@@ -119,6 +118,108 @@ it('keeps distinct labels and extracts both books by their paths when Auto label
       metadata: { title, archiveInnerPath, relativePath: `local/mixed.zip::${archiveInnerPath}` },
     });
   }
+});
+
+it.each([
+  ['windows-1252', 'Café.fb2'],
+  ['windows-1250', 'Zażółć gęślą jaźń.fb2'],
+  ['koi8-r', 'Война и мир.fb2'],
+  ['shift_jis', 'こころ.fb2'],
+  ['gb18030', '三国演义.fb2'],
+  ['big5', '紅樓夢.fb2'],
+  ['euc-kr', '한국어.fb2'],
+  ['windows-1253', 'Ελληνικά.fb2'],
+  ['windows-1255', 'שלום עולם.fb2'],
+  ['windows-1256', 'اللغة العربية.fb2'],
+  ['windows-874', 'ภาษาไทย.fb2'],
+] as const)(
+  'decodes a single %s book name in Auto and explicit modes',
+  async (encoding, fileName) => {
+    const zip = await zipWithLegacyName(iconv.encode(fileName, encoding));
+    expect(await inspectZipArchive(zip)).toMatchObject([{ fileName, displayPath: fileName }]);
+    expect(await inspectZipArchive(zip, encoding)).toMatchObject([
+      { fileName, decodedPath: fileName },
+    ]);
+  }
+);
+
+it('decodes ISO-2022-JP filename escape sequences while keeping the saved Auto path', async () => {
+  const escapedName = '\x1b$BF|K\\8l\x1b(B.fb2';
+  const rawFilename = new TextEncoder().encode(escapedName);
+  const zip = await zipWithLegacyName(rawFilename);
+  expect(await inspectZipArchive(zip)).toMatchObject([
+    {
+      fileName: '日本語.fb2',
+      decodedPath: escapedName.replace('\\', '/'),
+      displayPath: '日本語.fb2',
+    },
+  ]);
+  expect(await inspectZipArchive(zip, 'iso-2022-jp')).toMatchObject([
+    { fileName: '日本語.fb2', decodedPath: '日本語.fb2' },
+  ]);
+  expect(decodeZipFilename(rawFilename, true)).toBe(escapedName);
+  expect(decodeZipFilename(rawFilename, true, 'iso-2022-jp')).toBe('日本語.fb2');
+});
+
+it('does not replace distinct Auto member paths with duplicate guesses', async () => {
+  const name = 'Война и мир.fb2';
+  const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
+  await addLegacyName(writer, 'first.fb2', iconv.encode(name, 'koi8-r'));
+  await addLegacyName(writer, 'second.fb2', iconv.encode(name, 'iso-8859-5'));
+  const entries = await inspectZipArchive(await writer.close());
+  expect(entries).toHaveLength(2);
+  expect(entries[0]?.decodedPath).not.toBe(entries[1]?.decodedPath);
+  for (const { decodedPath, displayPath, fileName } of entries) {
+    expect(displayPath).toBeUndefined();
+    expect(fileName).toBe(decodedPath);
+    expect(fileName).not.toBe(name);
+  }
+});
+
+it('reopens a single multilingual book by its saved Auto member path', async () => {
+  const zip = await zipWithLegacyName(iconv.encode('Café.fb2', 'windows-1252'));
+  const store = new IndexedDBFallbackFileStore();
+  await store.writeFromStream('raw_western_zip', zip.stream());
+  const archiveInnerPath = 'Cafщ.fb2';
+  const relativePath = `local/western.zip::${archiveInnerPath}`;
+  const result = await ingestFromOpfs(
+    {
+      opfsKey: 'raw_western_zip',
+      relativePath,
+      fileName: 'western.zip',
+      archiveInnerPath,
+      requireExactArchiveMember: true,
+    },
+    store
+  );
+  expect(result).toMatchObject({
+    kind: 'book',
+    metadata: { title: 'Starlight Test', fileName: 'Café.fb2', archiveInnerPath, relativePath },
+  });
+});
+
+it('does not infer an encoding from a single ambiguous byte or broken runs', () => {
+  const extension = [0x2e, 0x66, 0x62, 0x32];
+  const damaged = [0xd4, 0xab, 0xbc, 0x20, ...Array(4).fill([0xb4, 0x2b, 0xa2, 0x20]).flat()];
+  for (const [bytes, fallback] of [
+    [[0xe9], 'cp866'],
+    [damaged, 'windows-1251'],
+  ] as const) {
+    const rawFilename = Uint8Array.from([...bytes, ...extension]);
+    expect(decodeZipFilename(rawFilename, false)).toBe(
+      decodeZipFilename(rawFilename, false, fallback)
+    );
+  }
+});
+
+it('retains the old Auto name for filenames above the scoring limit', async () => {
+  const folder = 'folder/'.repeat(75);
+  const rawFilename = iconv.encode(`${folder}Café.fb2`, 'windows-1252');
+  const zip = await zipWithLegacyName(rawFilename);
+  expect(await inspectZipArchive(zip)).toMatchObject([
+    { fileName: 'Cafщ.fb2', decodedPath: `${folder}Cafщ.fb2` },
+  ]);
+  expect(await inspectZipArchive(zip, 'windows-1252')).toMatchObject([{ fileName: 'Café.fb2' }]);
 });
 
 it('handles single-book and multi-book ZIP archives', async () => {

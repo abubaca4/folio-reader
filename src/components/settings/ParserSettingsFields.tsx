@@ -1,5 +1,6 @@
 import { useId } from 'preact/hooks';
 import { useI18n } from '@/i18n';
+import { getZipCodepageOptions } from '@/parsers/import/zipCodepage';
 import type { ZipCodepage } from '@/types/book';
 import type { DeviceLocalSettings } from '@/types/reader';
 
@@ -71,10 +72,13 @@ export function ParserSettingsFields({
           value={zipCodepage}
           onChange={(event) => onChangeZipCodepage(event.currentTarget.value as ZipCodepage)}
         >
-          <option value="auto">{t('settings.zipCodepageAuto')}</option>
-          <option value="utf-8">UTF-8</option>
-          <option value="cp866">CP866</option>
-          <option value="windows-1251">Windows-1251</option>
+          {getZipCodepageOptions().map((label) => (
+            <option key={label} value={label}>
+              {label === 'auto'
+                ? t('settings.zipCodepageAuto')
+                : label.toUpperCase().replace(/^WINDOWS-/, 'Windows-')}
+            </option>
+          ))}
         </select>
       </label>
     </div>

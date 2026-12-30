@@ -2,43 +2,10 @@ import type { EncodingSample } from '@/parsers/core/prompts';
 import { render } from 'preact';
 import { useState } from 'preact/hooks';
 import { t } from '@/i18n';
+import { isSupportedTextEncoding, TEXT_ENCODING_LABELS } from '@/parsers/core/textEncodingLabels';
 import { createPromptDialog } from './prompts/createPromptDialog';
 
-const labels = [
-  'utf-8',
-  'utf-16le',
-  'utf-16be',
-  'windows-1251',
-  'koi8-r',
-  'koi8-u',
-  'ibm866',
-  'shift_jis',
-  'euc-jp',
-  'iso-2022-jp',
-  'gb18030',
-  'gbk',
-  'big5',
-  'euc-kr',
-  'windows-1256',
-  'windows-874',
-  'windows-1250',
-  'windows-1252',
-  'windows-1253',
-  'windows-1254',
-  'windows-1255',
-  'windows-1257',
-  'windows-1258',
-  'macintosh',
-  'x-mac-cyrillic',
-  'iso-8859-8-i',
-  ...[2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16].map((n) => 'iso-8859-' + n),
-].filter((label) => {
-  try {
-    return new TextDecoder(label).encoding === label;
-  } catch {
-    return false;
-  }
-});
+const labels = TEXT_ENCODING_LABELS.filter(isSupportedTextEncoding);
 
 const normalize = (s: string) => s.toLowerCase().replace(/[-_ ]/g, '');
 

@@ -51,22 +51,32 @@ interface LegacyProfile {
   encodings: readonly string[];
   letter: RegExp;
   pairs?: ReadonlySet<string>;
+  filenamePairs?: ReadonlySet<string>;
   commonLetters?: RegExp;
 }
 
+const CYRILLIC_PROFILE: LegacyProfile = {
+  encodings: ['windows-1251', 'koi8-r', 'koi8-u', 'ibm866', 'iso-8859-5', 'x-mac-cyrillic'],
+  letter: /[а-яёіїєґ]/u,
+  pairs: CYRILLIC_PAIRS,
+  filenamePairs: letterPairs('кн иг га пу ут ть ду юн вя ых ые оч чь чи ню ёж тю тс чк ша зы'),
+};
+
 const LEGACY_PROFILES: readonly LegacyProfile[] = [
-  {
-    encodings: ['windows-1251', 'koi8-r', 'koi8-u', 'ibm866', 'iso-8859-5', 'x-mac-cyrillic'],
-    letter: /[а-яёіїєґ]/u,
-    pairs: CYRILLIC_PAIRS,
-  },
+  CYRILLIC_PROFILE,
   { encodings: ['windows-1256', 'iso-8859-6'], letter: /[ء-ي]/u, pairs: ARABIC_PAIRS },
   { encodings: ['windows-1253', 'iso-8859-7'], letter: /[άέήίόύώα-ω]/u, pairs: GREEK_PAIRS },
-  { encodings: ['windows-1255', 'iso-8859-8'], letter: /[א-ת]/u, pairs: HEBREW_PAIRS },
+  {
+    encodings: ['windows-1255', 'iso-8859-8'],
+    letter: /[א-ת]/u,
+    pairs: HEBREW_PAIRS,
+    filenamePairs: letterPairs('הס ספ פר רפ לח חל כל לם'),
+  },
   {
     encodings: ['windows-874'],
     letter: /[ก-๎]/u,
     pairs: THAI_PAIRS,
+    filenamePairs: letterPairs('ภา าษ ษา าไ ไท ทย นท ทา าง ด้ ดว ดั งส สื อเ มื งา'),
     commonLetters: /[กขคงจฉชซดตถทนบ]/u,
   },
   { encodings: ['euc-kr'], letter: /[가-힣]/u },
@@ -153,16 +163,21 @@ function scoringText(text: string): string {
   return excerpts.join('\n');
 }
 
-function scoreScript(text: string, { letter, pairs, commonLetters }: LegacyProfile): number {
+function scoreScript(
+  text: string,
+  { letter, pairs, commonLetters }: LegacyProfile,
+  extraPairs?: ReadonlySet<string>
+): number {
   let score = 0;
   let previous = '';
   let adjacent = 0;
   for (const char of text.toLowerCase()) {
     if (letter.test(char)) {
-      if (commonLetters?.test(char)) score++;
+      if (!extraPairs && commonLetters?.test(char)) score++;
       if (previous) {
         adjacent++;
-        score += pairs ? (pairs.has(previous + char) ? 2 : -0.5) : 1.5;
+        const pair = previous + char;
+        score += pairs ? (pairs.has(pair) || extraPairs?.has(pair) ? 2 : -0.5) : 1.5;
       }
       previous = char;
     } else {
@@ -173,11 +188,31 @@ function scoreScript(text: string, { letter, pairs, commonLetters }: LegacyProfi
   return adjacent >= 2 ? score : 0;
 }
 
-function scoreEastAsian(text: string, japanese: boolean): number {
+function scoreScriptFilename(text: string, profile: LegacyProfile): number {
+  const score = scoreScript(text, profile, profile.filenamePairs);
+  // Legacy mojibake commonly changes case inside words or puts Hebrew
+  // end-of-word forms in the middle of a word.
+  return /\p{Ll}\p{Lu}|[ךםןףץ][א-ת]/u.test(text) ? score - 6 : score;
+}
+
+const COMMON_FILENAME_HAN = new Set(
+  '楼樓梦夢游遊记記語语小小說说傳传纪紀史詩诗話话文學学集年卷新古今世識识愛爱樂乐旅龍龙情漢汉實实夏秋冬'
+);
+
+function scoreEastAsianFilename(text: string, japanese: boolean): number {
+  let commonHan = 0;
+  for (const char of text) {
+    if (COMMON_HAN.has(char) || COMMON_FILENAME_HAN.has(char)) commonHan++;
+  }
+  if (commonHan < 2 && !(japanese && /[\u3041-\u3096\u30a1-\u30fa]{2}/u.test(text))) return 0;
+  return scoreEastAsian(text, japanese, COMMON_FILENAME_HAN);
+}
+
+function scoreEastAsian(text: string, japanese: boolean, extraHan?: ReadonlySet<string>): number {
   let score = 0;
   for (const char of text) {
     if (char <= '\x7f') continue;
-    if (COMMON_HAN.has(char)) score += 3;
+    if (COMMON_HAN.has(char) || extraHan?.has(char)) score += 3;
     else if (/[\u4e00-\u9fff]/u.test(char)) score -= 0.5;
     else if (japanese && /[\u3041-\u3096]/u.test(char)) score += 4;
     else if (japanese && /[\u30a1-\u30fa\u30fc]/u.test(char)) score += 2;
@@ -201,15 +236,43 @@ function scoreLatin(text: string, { alphabet, distinctive, pairs }: LatinProfile
   return score;
 }
 
-export function detectLegacyEncoding(decode: (encoding: string) => string | undefined): string {
+const WESTERN_FILENAME_PAIRS = letterPairs(
+  'fé té mé bé cé dé hé lé pé sé né ré ée ès èl èm nç ça çi ün üc ño ña'
+);
+
+function scoreLatinFilename(text: string, profile: LatinProfile): number {
+  // Cyrillic bytes interpreted as Western text can form plausible pairs of
+  // accented letters. Require an accented letter in a mixed Latin word.
+  if (!/[a-z][^\p{ASCII}]|[^\p{ASCII}][a-z]/iu.test(text)) return 0;
+  const score = scoreLatin(text, profile);
+  if (!profile.encodings.includes('windows-1252')) return score * 3;
+  let bonus = 0;
+  let previous = '';
+  for (const char of text.toLowerCase()) {
+    if (WESTERN_FILENAME_PAIRS.has(previous + char)) bonus++;
+    previous = char;
+  }
+  return (score + bonus) * 3;
+}
+
+type DecodeLegacySample = (encoding: string) => string | undefined;
+
+function rankLegacyEncoding(decode: DecodeLegacySample, preferred?: string): string {
   const excerpts = new Map<string, string | undefined>();
-  let best = 'windows-1252';
+  let best = preferred ?? 'windows-1252';
   let bestScore = 2;
+  if (preferred) {
+    const text = decode(preferred);
+    excerpts.set(preferred, text);
+    // Keep an established filename guess unless another interpretation has
+    // at least one additional supported letter pair's worth of evidence.
+    bestScore = Math.max(bestScore, scoreScriptFilename(text ?? '', CYRILLIC_PROFILE) + 2.5);
+  }
 
   function consider(encoding: string, scoreText: (text: string) => number) {
     if (!excerpts.has(encoding)) {
       const decoded = decode(encoding);
-      excerpts.set(encoding, decoded === undefined ? undefined : scoringText(decoded));
+      excerpts.set(encoding, preferred || decoded === undefined ? decoded : scoringText(decoded));
     }
     const text = excerpts.get(encoding);
     if (text === undefined) return;
@@ -223,20 +286,34 @@ export function detectLegacyEncoding(decode: (encoding: string) => string | unde
   // Windows-1258 encodes Vietnamese tone marks separately. Prefer this
   // interpretation only when marks follow vowels, not arbitrary high bytes.
   consider('windows-1258', (text) => {
+    if (preferred && !/[a-z][ăâêôơưàáãèéìíòóõùúý]|[ăâêôơưàáãèéìíòóõùúý][a-z]/iu.test(text))
+      return 0;
     const tones = text.match(/[aeiouyăâêôơư][\u0300\u0301\u0303\u0309\u0323]/giu)?.length ?? 0;
     return tones >= 2 ? tones * 4 : 0;
   });
   for (const profile of LATIN_PROFILES) {
-    for (const encoding of profile.encodings)
-      consider(encoding, (text) => scoreLatin(text, profile));
+    const score = preferred ? scoreLatinFilename : scoreLatin;
+    for (const encoding of profile.encodings) consider(encoding, (text) => score(text, profile));
   }
   for (const profile of LEGACY_PROFILES) {
-    for (const encoding of profile.encodings)
-      consider(encoding, (text) => scoreScript(text, profile));
+    const score = preferred ? scoreScriptFilename : scoreScript;
+    for (const encoding of profile.encodings) consider(encoding, (text) => score(text, profile));
   }
   for (const encoding of EAST_ASIAN_ENCODINGS) {
     const japanese = encoding === 'euc-jp' || encoding === 'shift_jis';
-    consider(encoding, (text) => scoreEastAsian(text, japanese));
+    const score = preferred ? scoreEastAsianFilename : scoreEastAsian;
+    consider(encoding, (text) => score(text, japanese));
   }
   return best;
+}
+
+export function detectLegacyEncoding(decode: DecodeLegacySample): string {
+  return rankLegacyEncoding(decode);
+}
+
+export function detectLegacyFilenameEncoding(
+  decode: DecodeLegacySample,
+  preferred: 'ibm866' | 'windows-1251'
+): string {
+  return rankLegacyEncoding(decode, preferred);
 }
