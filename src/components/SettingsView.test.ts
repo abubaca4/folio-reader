@@ -8,11 +8,13 @@ import { loadSavedZipCodepage } from '@/parsers/import/zipCodepage';
 import {
   clearFolioDBDataForTests,
   putCoverThumbnail,
+  putCustomAsset,
   putPersistedProgressIndex,
   putPersistedTombstones,
   resetFolioDBForTests,
 } from '@/storage/db';
 import {
+  applyRemoteSyncedSettings,
   loadDeviceSettings,
   loadReaderSettings,
   loadSyncedSettings,
@@ -727,6 +729,201 @@ it('navigates desktop sections while keeping one editor and a local preview', as
   } finally {
     render(null, host);
     resizeSettingsViewport(width);
+    host.remove();
+    resetAllSettingsToDefaults();
+  }
+});
+
+it('copies, edits, switches and deletes named presets through Apply and Cancel', async () => {
+  const width = window.innerWidth;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  const byId = <T extends HTMLElement = HTMLButtonElement>(id: string) =>
+    host.querySelector<T>(`[data-testid="${id}"]`)!;
+  const click = (id: string) => act(() => byId(id).click());
+  const open = (id: string) => act(() => host.querySelector<HTMLButtonElement>(`#${id}`)!.click());
+  const enter = (id: string, value: string) =>
+    act(() => {
+      const input = byId<HTMLInputElement>(id);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  const color = () => byId<HTMLInputElement>('profile-color-bgColor');
+  const presets = () => byId<HTMLSelectElement>('theme-preset-select');
+  const create = async (name: string) => {
+    await click('theme-preset-copy');
+    expect(document.activeElement).toBe(byId('theme-preset-name'));
+    await enter('theme-preset-name', name);
+    await click('theme-preset-create');
+    expect(document.activeElement).toBe(byId('theme-preset-copy'));
+  };
+  updateReaderSettings((settings) => ({
+    ...settings,
+    lightProfile: { ...settings.lightProfile, bgColor: '#ddeeff' },
+  }));
+  try {
+    resizeSettingsViewport(390);
+    await act(() => render(h(SettingsView, {}), host));
+    await open('settings-section-appearance');
+    await open('settings-group-light');
+    expect(color().disabled).toBe(false);
+    await create('Original');
+    expect(color().value).toBe('#ddeeff');
+    await click('settings-draft-cancel');
+    expect(loadReaderSettings().lightProfile.bgColor).toBe('#ddeeff');
+    expect(loadReaderSettings().lightPresets).toEqual([]);
+    await open('settings-group-light');
+    await click('preset-day-btn');
+    expect(color().disabled).toBe(true);
+    expect(byId<HTMLSelectElement>('profile-bg-select').disabled).toBe(true);
+    expect(byId('theme-preset-delete')).toBeNull();
+    await click('preset-sepia-btn');
+    const originalColor = color().value;
+    await create('  Paper  ');
+    expect(color().disabled).toBe(false);
+    expect(color().value).toBe(originalColor);
+    expect(presets().value).toBe('Paper');
+    expect(byId('preset-sepia-btn').getAttribute('aria-pressed')).toBe('false');
+    await enter('profile-color-bgColor', '#aabbcc');
+    await click('theme-preset-copy');
+    await enter('theme-preset-name', 'paper');
+    expect(byId('theme-preset-create').disabled).toBe(true);
+    expect(byId('theme-preset-name').getAttribute('aria-invalid')).toBe('true');
+    await enter('theme-preset-name', 'Paper copy');
+    await click('theme-preset-create');
+    expect(presets().value).toBe('Paper copy');
+    expect(color().value).toBe('#aabbcc');
+    await enter('profile-color-bgColor', '#ccbbaa');
+    await click('preset-sepia-btn');
+    expect(color().value).toBe(originalColor);
+    expect(presets().value).toBe('');
+    await act(() => {
+      presets().value = 'Paper';
+      presets().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(color().value).toBe('#aabbcc');
+    expect(loadReaderSettings().lightPresets).toEqual([]);
+    await click('settings-draft-apply');
+    expect(loadReaderSettings()).toMatchObject({
+      lightProfile: { customPresetName: 'Paper', bgColor: '#aabbcc' },
+      lightPresets: [
+        { name: 'Paper', profile: { bgColor: '#aabbcc' } },
+        { name: 'Paper copy', profile: { bgColor: '#ccbbaa' } },
+      ],
+      darkPresets: [],
+    });
+
+    await open('settings-group-light');
+    await click('theme-preset-delete');
+    expect(byId('preset-day-btn').getAttribute('aria-pressed')).toBe('true');
+    await click('settings-draft-cancel');
+    expect(loadReaderSettings().lightProfile.customPresetName).toBe('Paper');
+    await open('settings-group-light');
+    await click('theme-preset-delete');
+    await click('settings-draft-apply');
+    expect(loadReaderSettings().lightProfile.presetId).toBe('day');
+    expect(loadReaderSettings().lightPresets.map(({ name }) => name)).toEqual(['Paper copy']);
+  } finally {
+    render(null, host);
+    resizeSettingsViewport(width);
+    host.remove();
+    resetAllSettingsToDefaults();
+  }
+});
+
+it('keeps a synced preset when an open draft creates a copy with the same name', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
+  const apply = '[data-testid="settings-draft-apply"]';
+  const conflict = '[data-testid="settings-preset-conflict"]';
+  try {
+    await act(() => render(h(SettingsView, {}), host));
+    await click('#settings-section-appearance');
+    await click('#settings-group-light');
+    await click('[data-testid="theme-preset-copy"]');
+    await act(() => {
+      const input = host.querySelector<HTMLInputElement>('[data-testid="theme-preset-name"]')!;
+      input.value = 'Paper';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('[data-testid="theme-preset-create"]');
+    expect(host.querySelector<HTMLButtonElement>(apply)?.disabled).toBe(false);
+    const remoteProfile = {
+      ...loadSyncedSettings().lightProfile,
+      presetId: 'custom',
+      bgColor: '#aaaabb',
+    } as const;
+    await act(() => {
+      applyRemoteSyncedSettings({ lightPresets: [{ name: 'paper', profile: remoteProfile }] });
+    });
+    expect(host.querySelector(conflict)?.getAttribute('role')).toBe('alert');
+    expect(host.querySelector<HTMLButtonElement>(apply)?.disabled).toBe(true);
+    await click('[data-testid="settings-draft-cancel"]');
+    expect(host.querySelector(conflict)).toBeNull();
+    expect(loadSyncedSettings().lightPresets).toMatchObject([
+      { name: 'paper', profile: { bgColor: '#aaaabb' } },
+    ]);
+  } finally {
+    render(null, host);
+    host.remove();
+    resetAllSettingsToDefaults();
+  }
+});
+
+it('applies textures only to custom profiles and clears them from inactive presets on deletion', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  resetAllSettingsToDefaults();
+  const assetId = 'texture';
+  const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
+  try {
+    await putCustomAsset({
+      id: assetId,
+      kind: 'background',
+      name: 'Texture',
+      fileName: 'texture.png',
+      mimeType: 'image/png',
+      blob: new Blob(['texture']),
+      addedAt: 1,
+    });
+    updateReaderSettings((settings) => {
+      const profile = { ...settings.darkProfile, presetId: 'custom' } as const;
+      return {
+        ...settings,
+        darkProfile: { ...profile, customPresetName: 'Reading' },
+        darkPresets: [
+          { name: 'Reading', profile },
+          { name: 'Inactive', profile: { ...profile, backgroundAssetId: assetId } },
+        ],
+      };
+    });
+    await act(() => render(h(SettingsView, {}), host));
+    await click('#settings-section-appearance');
+    await click('#settings-group-assets');
+    const light = `[data-testid="apply-background-light-${assetId}"]`;
+    const dark = `[data-testid="apply-background-dark-${assetId}"]`;
+    await vi.waitFor(() => {
+      expect(host.querySelector<HTMLButtonElement>(light)?.disabled).toBe(true);
+      expect(host.querySelector<HTMLButtonElement>(dark)?.disabled).toBe(false);
+    });
+    await click(light);
+    expect(loadReaderSettings().lightProfile.backgroundAssetId).toBeUndefined();
+    await click(dark);
+    expect(loadReaderSettings().darkProfile.backgroundAssetId).toBe(assetId);
+    expect(loadReaderSettings().darkPresets[0]?.profile.backgroundAssetId).toBe(assetId);
+    await click('.custom-asset-row button:last-child');
+    await click('[data-testid="confirm-dialog-confirm"]');
+    await vi.waitFor(() => {
+      expect(loadReaderSettings().darkProfile.backgroundAssetId).toBeUndefined();
+      expect(
+        loadReaderSettings().darkPresets.map(({ profile }) => profile.backgroundAssetId)
+      ).toEqual([undefined, undefined]);
+    });
+  } finally {
+    render(null, host);
     host.remove();
     resetAllSettingsToDefaults();
   }

@@ -15,7 +15,10 @@ import {
 } from '@/storage';
 import { getCloudSyncEngine, subscribeSyncUpdated } from '@/sync';
 import type { CustomAssetRecord } from '@/types/reader';
+import { removeThemeBackground, updateCustomThemeProfile } from './themeProfileDraft';
 import type { SettingsConfirmation, SettingsUpdater } from './useSettingsDraft';
+
+type EditableProfiles = { light: boolean; dark: boolean };
 
 export function useCustomAssetList() {
   const [customFonts, setCustomFonts] = useState<CustomAssetRecord[]>([]);
@@ -118,17 +121,7 @@ function useCustomAssetActions(
     await deleteCustomAsset(asset.id);
     notifyCustomAssetsChanged();
     if (asset.kind === 'background') {
-      updateSettings((prev) => ({
-        ...prev,
-        lightProfile:
-          prev.lightProfile.backgroundAssetId === asset.id
-            ? { ...prev.lightProfile, backgroundAssetId: undefined }
-            : prev.lightProfile,
-        darkProfile:
-          prev.darkProfile.backgroundAssetId === asset.id
-            ? { ...prev.darkProfile, backgroundAssetId: undefined }
-            : prev.darkProfile,
-      }));
+      updateSettings((prev) => removeThemeBackground(prev, asset.id));
     }
     if ((asset.size ?? asset.blob?.size ?? 0) <= CUSTOM_ASSET_SYNC_MAX_BYTES) {
       await getCloudSyncEngine()?.markAssetsDirty();
@@ -154,11 +147,15 @@ function useCustomAssetActions(
 
 export function CustomAssetsSection({
   active,
+  lightEditable,
+  darkEditable,
   assets: { customFonts, customBgs, refreshCustomAssets },
   updateSettings,
   setPendingDestructiveChange,
 }: {
   active: boolean;
+  lightEditable: boolean;
+  darkEditable: boolean;
   assets: ReturnType<typeof useCustomAssetList>;
   updateSettings: SettingsUpdater;
   setPendingDestructiveChange: (confirmation: SettingsConfirmation) => void;
@@ -167,6 +164,7 @@ export function CustomAssetsSection({
     useCustomAssetActions(refreshCustomAssets, updateSettings, setPendingDestructiveChange);
   if (!active) return null;
   const warning = getCloudSyncEngine()?.getStatus().lastAssetWarning;
+  const editableProfiles = { light: lightEditable, dark: darkEditable };
   return (
     <section class="card" data-testid="custom-assets-section">
       <div class="library-header-row">
@@ -208,6 +206,7 @@ export function CustomAssetsSection({
           empty="settings.noCustomBackgrounds"
           assets={customBgs}
           {...{ requestDeleteAsset, updateSettings }}
+          editableProfiles={editableProfiles}
         />
       </div>
     </section>
@@ -256,16 +255,23 @@ function AssetList({
   assets,
   requestDeleteAsset,
   updateSettings,
+  editableProfiles,
 }: {
   title: TranslationKey;
   empty: TranslationKey;
   assets: CustomAssetRecord[];
   requestDeleteAsset: (asset: CustomAssetRecord) => void;
   updateSettings: SettingsUpdater;
+  editableProfiles?: EditableProfiles;
 }) {
   return (
     <div>
       <strong>{t(title)}</strong>
+      {assets.length > 0 &&
+        editableProfiles &&
+        (!editableProfiles.light || !editableProfiles.dark) && (
+          <p class="muted">{t('settings.textureCopyPreset')}</p>
+        )}
       {assets.length === 0 ? (
         <p class="muted" style={{ fontSize: '0.85rem' }}>
           {t(empty)}
@@ -273,7 +279,10 @@ function AssetList({
       ) : (
         <ul class="custom-asset-list">
           {assets.map((asset) => (
-            <AssetRow key={asset.id} {...{ asset, requestDeleteAsset, updateSettings }} />
+            <AssetRow
+              key={asset.id}
+              {...{ asset, requestDeleteAsset, updateSettings, editableProfiles }}
+            />
           ))}
         </ul>
       )}
@@ -285,16 +294,15 @@ function AssetRow({
   asset,
   requestDeleteAsset,
   updateSettings,
+  editableProfiles,
 }: {
   asset: CustomAssetRecord;
   requestDeleteAsset: (asset: CustomAssetRecord) => void;
   updateSettings: SettingsUpdater;
+  editableProfiles?: EditableProfiles;
 }) {
-  const applyBackground = (profile: 'lightProfile' | 'darkProfile') =>
-    updateSettings((prev) => ({
-      ...prev,
-      [profile]: { ...prev[profile], backgroundAssetId: asset.id },
-    }));
+  const applyBackground = (mode: 'light' | 'dark') =>
+    updateSettings((prev) => updateCustomThemeProfile(prev, mode, { backgroundAssetId: asset.id }));
   const deleteButton = (
     <button type="button" class="nav-btn" onClick={() => requestDeleteAsset(asset)}>
       {t('common.delete')}
@@ -313,14 +321,20 @@ function AssetRow({
           </>
         )}
       </span>
-      {asset.kind === 'background' ? (
+      {editableProfiles ? (
         <div class="search-nav-btns">
-          <button type="button" class="nav-btn" onClick={() => applyBackground('lightProfile')}>
-            {t('settings.applyLight')}
-          </button>
-          <button type="button" class="nav-btn" onClick={() => applyBackground('darkProfile')}>
-            {t('settings.applyDark')}
-          </button>
+          {(['light', 'dark'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              class="nav-btn"
+              data-testid={`apply-background-${mode}-${asset.id}`}
+              disabled={!editableProfiles[mode]}
+              onClick={() => applyBackground(mode)}
+            >
+              {t(mode === 'light' ? 'settings.applyLight' : 'settings.applyDark')}
+            </button>
+          ))}
           {deleteButton}
         </div>
       ) : (

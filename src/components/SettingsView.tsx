@@ -120,6 +120,7 @@ export function SettingsView() {
         {group && draft.draftGroup && (
           <DraftActions
             hasChanges={draft.hasChanges}
+            presetConflict={draft.presetConflict}
             onApply={draft.applyDraft}
             onCancel={draft.cancelDraft}
           />
@@ -245,6 +246,8 @@ function SettingsSections({
       />
       <CustomAssetsSection
         active={group === 'assets'}
+        lightEditable={settings.lightProfile.presetId === 'custom'}
+        darkEditable={settings.darkProfile.presetId === 'custom'}
         {...{ assets, updateSettings, setPendingDestructiveChange }}
       />
       <ReaderInteractionsSection
@@ -267,15 +270,22 @@ function SettingsSections({
 
 function DraftActions({
   hasChanges,
+  presetConflict,
   onApply,
   onCancel,
 }: {
   hasChanges: boolean;
+  presetConflict?: boolean;
   onApply: () => void;
   onCancel: () => void;
 }) {
   return (
     <div class="settings-draft-actions">
+      {presetConflict && (
+        <div class="error-banner" role="alert" data-testid="settings-preset-conflict">
+          {t('settings.presetConflict')}
+        </div>
+      )}
       <button type="button" class="nav-btn" data-testid="settings-draft-cancel" onClick={onCancel}>
         {t('common.cancel')}
       </button>
@@ -283,7 +293,7 @@ function DraftActions({
         type="button"
         class="primary-btn"
         data-testid="settings-draft-apply"
-        disabled={!hasChanges}
+        disabled={!hasChanges || presetConflict}
         onClick={onApply}
       >
         {t('settings.mobileApply')}

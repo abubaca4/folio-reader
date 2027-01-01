@@ -1,4 +1,5 @@
 import type {
+  CustomThemePreset,
   DeviceLocalSettings,
   FontStyleSettings,
   ReaderSettings,
@@ -7,6 +8,20 @@ import type {
   ThemeProfile,
   TypographySettings,
 } from '@/types/reader';
+
+export const MAX_THEME_PRESETS = 32;
+export const MAX_PRESET_NAME = 48;
+
+export function resolveNamedThemeProfile(
+  profile: ThemeProfile,
+  presets: CustomThemePreset[],
+  fallback: ThemeProfile
+): ThemeProfile {
+  if (profile.presetId !== 'custom' || !profile.customPresetName) return profile;
+  const key = profile.customPresetName.toLowerCase();
+  const selected = presets.find((preset) => preset.name.toLowerCase() === key);
+  return selected ? { ...selected.profile, customPresetName: selected.name } : fallback;
+}
 
 export interface FontFamilyOption {
   id: string;

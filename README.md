@@ -122,6 +122,21 @@ chapter changes and finish queuing them for sync before flushing on close with
 
 Drop real `.fb2` / `.epub` files into `test-books/` for local stress testing. The dev server exposes that folder at `__dev-test-books/` only outside production builds — the endpoint and the library picker entry are compiled out of production bundles, so deployed builds never request the manifest.
 
+## Customize light and dark presets
+
+In **Settings → Appearance**, open **Light Profile** or **Dark Profile**.
+Choose a preset, select **Copy preset**, and give the copy a name. You can
+edit its colors or background and switch between your saved presets in
+**Custom Presets**. To keep an existing unnamed custom profile, copy it
+before switching. The light and dark lists are separate. One preset is
+selected for each mode, and the reader uses the preset for the current mode.
+To use a texture with a built-in color scheme, copy the preset before
+applying the texture from **Custom Fonts & Background Textures**.
+
+Select **Delete preset** to remove the selected custom preset and return to
+**Day** or **Night**. **Apply** saves your selection and changes. **Cancel**
+discards them.
+
 ## Import a font family with four faces
 
 In **Settings → Appearance → Custom Fonts & Background Textures**, import a single `.font.zip` to register regular, bold, italic and bold italic as one selectable family. The archive must contain four root-level files named `regular`, `bold`, `italic` and `bold-italic` with `.ttf`, `.otf`, `.woff` or `.woff2` extensions. Folio Reader uses the archive basename as the family name; the original font files are not modified. Packages use the existing asset sync (10 MiB per asset) and work offline after import. Use a client that supports `.font.zip` to render these families on another device.

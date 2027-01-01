@@ -48,6 +48,22 @@ export const settings = {
   'settings.profileLight': 'Светлый профиль',
   'settings.profileDark': 'Тёмный профиль',
   'settings.presetsLabel': 'Встроенные пресеты',
+  'settings.customPresetsLabel': 'Пользовательские пресеты',
+  'settings.presetReadOnly': 'Скопируйте встроенный пресет, чтобы изменить его цвета или фон.',
+  'settings.presetUnnamed': 'Профиль без имени',
+  'settings.presetKeepUnnamed':
+    'Скопируйте этот профиль перед переключением, чтобы сохранить изменения.',
+  'settings.presetChoose': 'Выберите пользовательский пресет',
+  'settings.presetCopy': 'Скопировать пресет',
+  'settings.presetDelete': 'Удалить пресет',
+  'settings.presetName': 'Имя пресета',
+  'settings.presetNameDuplicate': 'Пресет с таким именем уже есть.',
+  'settings.presetLimit': 'Для каждого профиля можно сохранить до {count} пресетов.',
+  'settings.presetConflict':
+    'Синхронизированные пресеты конфликтуют с вашими изменениями. Удалите конфликтующие копии из черновика или отмените изменения и откройте профиль снова.',
+  'settings.presetCreate': 'Создать пресет',
+  'settings.textureCopyPreset':
+    'Чтобы применить текстуру к встроенному пресету, сначала скопируйте его.',
   'settings.presetDay': 'День',
   'settings.presetSepia': 'Сепия',
   'settings.presetNight': 'Ночь',

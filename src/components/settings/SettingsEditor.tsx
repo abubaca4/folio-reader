@@ -2,32 +2,155 @@ import type { CSSProperties, TargetedPointerEvent } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '@/i18n';
 import { createBackgroundObjectUrl } from '@/storage/customAssets';
-import { resolveReaderFontSizes } from '@/styles/themePresets';
-import type { FontStyleSettings, ReaderSettings, ThemeProfile } from '@/types/reader';
+import {
+  MAX_THEME_PRESETS,
+  resolveNamedThemeProfile,
+  resolveReaderFontSizes,
+  THEME_PRESETS,
+} from '@/styles/themePresets';
+import type {
+  CustomThemePreset,
+  FontStyleSettings,
+  ReaderSettings,
+  ThemeProfile,
+} from '@/types/reader';
 import type { SettingsGroup } from './SettingsMenu';
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function mergeDraftValue(before: unknown, after: unknown, current: unknown): unknown {
+  if (Object.is(before, after)) return current;
+  if (!isObject(before) || !isObject(after)) return after;
+  const currentFields = isObject(current) ? current : {};
+  let result = currentFields;
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const value = mergeDraftValue(before[key], after[key], currentFields[key]);
+    if (!Object.is(value, currentFields[key])) {
+      if (result === currentFields) result = { ...currentFields };
+      result[key] = value;
+    }
+  }
+  return result === currentFields ? current : result;
+}
+
+function presetsByName(list: CustomThemePreset[]) {
+  return new Map(list.map((preset) => [preset.name.trim().toLowerCase(), preset]));
+}
+
+function mergePresetList(
+  baseline: CustomThemePreset[],
+  draft: CustomThemePreset[],
+  latest: CustomThemePreset[]
+): CustomThemePreset[] {
+  if (baseline === draft) return latest;
+  const before = presetsByName(baseline);
+  const after = presetsByName(draft);
+  const merged = presetsByName(latest);
+  let changed = false;
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const start = before.get(key);
+    const edit = after.get(key);
+    const current = merged.get(key);
+    if (mergeDraftValue(start, edit, start) === start) continue;
+    if (!edit) {
+      changed = merged.delete(key) || changed;
+      continue;
+    }
+    const next = mergeDraftValue(start, edit, current ?? edit) as CustomThemePreset;
+    if (next === current) continue;
+    merged.set(key, next);
+    changed = true;
+  }
+  return changed ? Array.from(merged.values()) : latest;
+}
+
+export function hasThemePresetConflict(
+  baseline: ReaderSettings,
+  draft: ReaderSettings,
+  latest: ReaderSettings
+): boolean {
+  return (['lightPresets', 'darkPresets'] as const).some((key) => {
+    if (baseline[key] === draft[key]) return false;
+    const before = presetsByName(baseline[key]);
+    const saved = presetsByName(latest[key]);
+    for (const name of presetsByName(draft[key]).keys()) {
+      if (!before.has(name) && saved.has(name)) return true;
+    }
+    return mergePresetList(baseline[key], draft[key], latest[key]).length > MAX_THEME_PRESETS;
+  });
+}
+
+function sameThemeSelection(before: ThemeProfile, after: ThemeProfile): boolean {
+  return before.presetId === after.presetId && before.customPresetName === after.customPresetName;
+}
+
+function mergeActiveThemeProfile(
+  before: ThemeProfile,
+  after: ThemeProfile,
+  current: ThemeProfile
+): ThemeProfile {
+  if (!sameThemeSelection(before, after)) return after;
+  if (after.customPresetName) return current;
+  if (sameThemeSelection(before, current)) {
+    return mergeDraftValue(before, after, current) as ThemeProfile;
+  }
+  return mergeDraftValue(before, after, before) === before ? current : after;
+}
+
+function mergeThemeDraft(
+  mode: 'light' | 'dark',
+  baseline: ReaderSettings,
+  draft: ReaderSettings,
+  latest: ReaderSettings
+) {
+  const profileKey = mode === 'light' ? 'lightProfile' : 'darkProfile';
+  const presetsKey = mode === 'light' ? 'lightPresets' : 'darkPresets';
+  const before = baseline[profileKey];
+  const after = draft[profileKey];
+  const current = latest[profileKey];
+  const presets = mergePresetList(baseline[presetsKey], draft[presetsKey], latest[presetsKey]);
+  if (before === after && presets === latest[presetsKey]) return { profile: current, presets };
+
+  const selected = resolveNamedThemeProfile(
+    mergeActiveThemeProfile(before, after, current),
+    presets,
+    mode === 'light' ? THEME_PRESETS.day : THEME_PRESETS.night
+  );
+  const profile = mergeDraftValue(current, selected, current) as ThemeProfile;
+  return { profile, presets };
+}
 
 export function mergeSettingsDraft(
   baseline: ReaderSettings,
   draft: ReaderSettings,
   latest: ReaderSettings
 ): ReaderSettings {
-  const isObject = (value: unknown): value is Record<string, unknown> =>
-    Boolean(value && typeof value === 'object' && !Array.isArray(value));
-  const merge = (before: unknown, after: unknown, current: unknown): unknown => {
-    if (Object.is(before, after)) return current;
-    if (!isObject(before) || !isObject(after)) return after;
-    const currentFields = isObject(current) ? current : {};
-    let result = currentFields;
-    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-      const value = merge(before[key], after[key], currentFields[key]);
-      if (!Object.is(value, currentFields[key])) {
-        if (result === currentFields) result = { ...currentFields };
-        result[key] = value;
-      }
-    }
-    return result === currentFields ? current : result;
-  };
-  return merge(baseline, draft, latest) as ReaderSettings;
+  const light = mergeThemeDraft('light', baseline, draft, latest);
+  const dark = mergeThemeDraft('dark', baseline, draft, latest);
+  return mergeDraftValue(
+    baseline,
+    {
+      ...draft,
+      lightProfile: baseline.lightProfile,
+      darkProfile: baseline.darkProfile,
+      lightPresets: baseline.lightPresets,
+      darkPresets: baseline.darkPresets,
+    },
+    light.profile === latest.lightProfile &&
+      dark.profile === latest.darkProfile &&
+      light.presets === latest.lightPresets &&
+      dark.presets === latest.darkPresets
+      ? latest
+      : {
+          ...latest,
+          lightProfile: light.profile,
+          darkProfile: dark.profile,
+          lightPresets: light.presets,
+          darkPresets: dark.presets,
+        }
+  ) as ReaderSettings;
 }
 
 interface RangeProps {

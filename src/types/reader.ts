@@ -14,6 +14,7 @@ export type CacheLimitPreset = 'auto' | '500mb' | '1gb' | '2gb';
 
 export interface ThemeProfile {
   presetId: ThemePresetId | 'custom';
+  customPresetName?: string;
   appBgColor: string;
   bgColor: string;
   surfaceElevated: string;
@@ -25,6 +26,11 @@ export interface ThemeProfile {
   statusTextColor: string;
   backgroundAssetId?: string;
   backgroundOpacity: number;
+}
+
+export interface CustomThemePreset {
+  name: string;
+  profile: ThemeProfile;
 }
 
 export interface FontStyleSettings {
@@ -73,6 +79,8 @@ export interface SyncedReaderSettings {
   themeMode: ThemeMode;
   lightProfile: ThemeProfile;
   darkProfile: ThemeProfile;
+  lightPresets: CustomThemePreset[];
+  darkPresets: CustomThemePreset[];
   typography: SyncedTypographySettings;
   /**
    * Which book sources have the extended metadata catalog enabled, by

@@ -3,7 +3,7 @@ import type { LanguagePreference, useI18n } from '@/i18n';
 import { loadSavedZipCodepage, saveZipCodepage } from '@/parsers/import/zipCodepage';
 import type { ZipCodepage } from '@/types/book';
 import type { DeviceLocalSettings, ReaderSettings } from '@/types/reader';
-import { mergeSettingsDraft } from './SettingsEditor';
+import { hasThemePresetConflict, mergeSettingsDraft } from './SettingsEditor';
 import type { SettingsGroup, SettingsInlineGroup } from './SettingsMenu';
 
 type SettingsDraftGroup = SettingsGroup | SettingsInlineGroup;
@@ -68,6 +68,9 @@ export function useSettingsDraft(
   );
   const hasLanguageChanges =
     draftGroup === 'language' && draftLanguage !== null && draftLanguage !== preference;
+  const presetConflict =
+    !!activeDraft &&
+    hasThemePresetConflict(activeDraft.baseline, activeDraft.current, savedSettings);
   const resetDraft = () => {
     setDraft(null);
     setDraftLanguage(null);
@@ -101,10 +104,16 @@ export function useSettingsDraft(
     else closeGroup();
   };
   const applyDraft = () => {
+    if (presetConflict) return;
     if (activeDraft && hasSettingChanges) {
-      persistSettings((latest) =>
-        mergeSettingsDraft(activeDraft.baseline, activeDraft.current, latest)
-      );
+      let blocked = false;
+      persistSettings((latest) => {
+        blocked = hasThemePresetConflict(activeDraft.baseline, activeDraft.current, latest);
+        return blocked
+          ? latest
+          : mergeSettingsDraft(activeDraft.baseline, activeDraft.current, latest);
+      });
+      if (blocked) return;
     }
     if (hasLanguageChanges) setPreference(draftLanguage);
     zipCodepage.apply();
@@ -121,6 +130,7 @@ export function useSettingsDraft(
     zipCodepage: zipCodepage.value,
     setDraftZipCodepage: zipCodepage.setDraft,
     hasChanges: hasSettingChanges || hasLanguageChanges || zipCodepage.hasChanges,
+    presetConflict,
     applyDraft,
     cancelDraft,
   };

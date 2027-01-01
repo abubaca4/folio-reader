@@ -170,11 +170,17 @@
   z-index: 3;
   bottom: calc(3.6rem + env(safe-area-inset-bottom, 0px));
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 8px;
   background: var(--color-surface);
   border-radius: var(--radius-sm);
+}
+
+.settings-draft-actions .error-banner {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .settings-draft-actions button {

@@ -123,6 +123,18 @@
   flex-wrap: wrap;
 }
 
+.settings-theme-presets {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-theme-presets .select-control,
+.settings-theme-presets .text-input {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .font-style-card {
   margin-top: 10px;
   padding: 12px;

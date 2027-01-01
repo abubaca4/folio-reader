@@ -12,10 +12,10 @@ import type {
   SyncedReaderSettings,
   SyncedTypographySettings,
   TapZoneGrid,
-  ThemeProfile,
 } from '@/types/reader';
 
 import { DEFAULT_DEVICE_SETTINGS } from './devicePreferences';
+import { sanitizeThemePreferences } from './themePreferences';
 
 function nonEmptyString(value: unknown, fallback: string): string {
   return typeof value === 'string' && value ? value : fallback;
@@ -59,6 +59,8 @@ const DEFAULT_SYNCED_SETTINGS: SyncedReaderSettings = {
   themeMode: 'auto',
   lightProfile: { ...THEME_PRESETS.day },
   darkProfile: { ...THEME_PRESETS.night },
+  lightPresets: [],
+  darkPresets: [],
   typography: {
     body: syncedFont(DEFAULT_BODY_FONT),
     heading: syncedFont(DEFAULT_HEADING_FONT),
@@ -93,35 +95,6 @@ export function clampCharsPerPage(
 ): number {
   if (!Number.isFinite(value)) return fallback;
   return Math.max(MIN_CHARS_PER_PAGE, Math.min(MAX_CHARS_PER_PAGE, Math.round(value)));
-}
-
-function sanitizeProfile(
-  raw: Partial<ThemeProfile> | undefined,
-  fallback: ThemeProfile
-): ThemeProfile {
-  if (!raw) return { ...fallback };
-  return {
-    presetId: choice(
-      raw.presetId,
-      ['day', 'sepia', 'night', 'amoled', 'custom'],
-      fallback.presetId
-    ),
-    appBgColor: nonEmptyString(raw.appBgColor, fallback.appBgColor),
-    bgColor: nonEmptyString(raw.bgColor, fallback.bgColor),
-    surfaceElevated: nonEmptyString(raw.surfaceElevated, fallback.surfaceElevated),
-    borderColor: nonEmptyString(raw.borderColor, fallback.borderColor),
-    textColor: nonEmptyString(raw.textColor, fallback.textColor),
-    mutedColor: nonEmptyString(raw.mutedColor, fallback.mutedColor),
-    linkColor: nonEmptyString(raw.linkColor, fallback.linkColor),
-    statusBgColor: nonEmptyString(raw.statusBgColor, fallback.statusBgColor),
-    statusTextColor: nonEmptyString(raw.statusTextColor, fallback.statusTextColor),
-    backgroundAssetId:
-      typeof raw.backgroundAssetId === 'string' ? raw.backgroundAssetId : undefined,
-    backgroundOpacity:
-      typeof raw.backgroundOpacity === 'number' && Number.isFinite(raw.backgroundOpacity)
-        ? Math.max(0.05, Math.min(0.75, raw.backgroundOpacity))
-        : fallback.backgroundOpacity,
-  };
 }
 
 function sanitizeFontStyle(
@@ -206,11 +179,15 @@ export function sanitizeSyncedSettings(
       tapZones: { ...DEFAULT_TAP_ZONES },
       lightProfile: { ...THEME_PRESETS.day },
       darkProfile: { ...THEME_PRESETS.night },
+      lightPresets: [],
+      darkPresets: [],
       typography: sanitizeSyncedTypography(undefined),
       metadataCatalogSources: {},
     };
   }
   const typography = sanitizeSyncedTypography(raw.typography);
+  const light = sanitizeThemePreferences(raw.lightProfile, raw.lightPresets, 'day');
+  const dark = sanitizeThemePreferences(raw.darkProfile, raw.darkPresets, 'night');
   return {
     readingMode: choice(
       raw.readingMode,
@@ -244,8 +221,10 @@ export function sanitizeSyncedSettings(
       ...raw.tapZones,
     },
     themeMode: choice(raw.themeMode, ['light', 'dark', 'auto'], DEFAULT_SYNCED_SETTINGS.themeMode),
-    lightProfile: sanitizeProfile(raw.lightProfile, THEME_PRESETS.day),
-    darkProfile: sanitizeProfile(raw.darkProfile, THEME_PRESETS.night),
+    lightProfile: light.profile,
+    darkProfile: dark.profile,
+    lightPresets: light.presets,
+    darkPresets: dark.presets,
     typography,
     metadataCatalogSources: sanitizeMetadataCatalogSources(raw.metadataCatalogSources),
   };

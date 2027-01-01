@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
+import { THEME_PRESETS } from '@/styles/themePresets';
 import type {
   DesktopMaxWidthMode,
   DeviceLocalSettings,
   ReaderSettings,
   SyncedReaderSettings,
+  ThemeProfile,
 } from '@/types/reader';
 
 import {
@@ -200,6 +202,26 @@ export function recordMetadataCatalogSourceFlag(
   });
 }
 
+function mergeRemoteThemeProfile(
+  current: ThemeProfile,
+  remote: Partial<ThemeProfile> | undefined
+): ThemeProfile {
+  if (!remote) return current;
+  const id = remote.presetId;
+  if (!id) return { ...current, ...remote };
+  const builtIn =
+    typeof id === 'string' && id !== 'custom' && Object.hasOwn(THEME_PRESETS, id)
+      ? THEME_PRESETS[id]
+      : undefined;
+  // Full profiles omit optional fields when the remote selection has no name or background.
+  return {
+    ...(builtIn ?? current),
+    customPresetName: undefined,
+    backgroundAssetId: undefined,
+    ...remote,
+  };
+}
+
 /**
  * Applies settings downloaded from cloud sync (`settings.json`).
  * Device-local settings (desktop column width, cache quota limit, device margins/toggles)
@@ -214,12 +236,10 @@ export function applyRemoteSyncedSettings(
   const merged = sanitizeSyncedSettings({
     ...current,
     ...remote,
-    lightProfile: remote.lightProfile
-      ? { ...current.lightProfile, ...remote.lightProfile }
-      : current.lightProfile,
-    darkProfile: remote.darkProfile
-      ? { ...current.darkProfile, ...remote.darkProfile }
-      : current.darkProfile,
+    lightProfile: mergeRemoteThemeProfile(current.lightProfile, remote.lightProfile),
+    darkProfile: mergeRemoteThemeProfile(current.darkProfile, remote.darkProfile),
+    lightPresets: remote.lightPresets === undefined ? current.lightPresets : remote.lightPresets,
+    darkPresets: remote.darkPresets === undefined ? current.darkPresets : remote.darkPresets,
     tapZones: remote.tapZones ? { ...current.tapZones, ...remote.tapZones } : current.tapZones,
     typography: remote.typography
       ? {
@@ -316,6 +336,8 @@ export function saveReaderSettings(settings: ReaderSettings): void {
     themeMode: settings.themeMode,
     lightProfile: settings.lightProfile,
     darkProfile: settings.darkProfile,
+    lightPresets: settings.lightPresets,
+    darkPresets: settings.darkPresets,
     typography: settings.typography,
   });
 
