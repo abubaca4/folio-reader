@@ -234,6 +234,12 @@ their relative paths and use JavaScript MIME types for both `.js` and `.mjs`
 files, plus `application/wasm` for `.wasm`. The build validates the emitted
 module paths, including worker imports and lazy styles.
 
+Parser worker modules use relative, content-hashed imports. The build keeps
+shared code outside the worker entry to avoid rewriting unrelated parser
+chunks when a lazy parser changes, and checks for cycles in the emitted
+parser worker graph. The precache includes the worker entry, shared modules
+and lazy parsers for offline use.
+
 The production build injects the full offline manifest into [src/sw.ts](src/sw.ts).
 During an update the old shell stays available while four Workbox installers
 share the precache. Unchanged files are reused. All four must finish before

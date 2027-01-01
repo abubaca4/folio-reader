@@ -8,6 +8,7 @@ const modulePath = /\.m?js$/;
 const stylesheet = /\.css$/;
 const preloadPath = /\.(?:m?js|css)$/;
 const inWorker = /(?:^|\/)sw\.js$|\.worker(?:\.min)?-[^/]+\.m?js$/;
+const parserWorker = /(?:^|\/)parser\.worker-[^/]+\.js$/;
 const relativeSpecifier = /^\.\.?\//;
 
 function localUrl(url, from) {
@@ -138,6 +139,22 @@ function verifyServiceWorker(files, registrations) {
   }
 }
 
+function verifyParserWorkerCycles(files, roots, references) {
+  const checked = new Set();
+  const active = new Set();
+  function verify(file) {
+    if (active.has(file)) throw Error(`${file}: circular imports in the parser worker graph`);
+    if (checked.has(file)) return;
+    active.add(file);
+    for (const url of references.get(file).imports) {
+      verify(importedFile(files, undefined, file, url, modulePath));
+    }
+    active.delete(file);
+    checked.add(file);
+  }
+  for (const root of roots.filter((file) => parserWorker.test(file))) verify(root);
+}
+
 function verifyGraphs(api, directory, files, { map, entrypoints }) {
   const checked = { document: new Set(), worker: new Set() };
   const workerRoots = [];
@@ -185,6 +202,7 @@ function verifyGraphs(api, directory, files, { map, entrypoints }) {
   }
   // Follow worker dependencies even when a chunk was also visited in the document graph.
   for (const file of workerRoots) verify(file, 'worker');
+  verifyParserWorkerCycles(files, workerRoots, references);
 }
 
 const directory = path.resolve(process.argv[2] ?? 'dist');

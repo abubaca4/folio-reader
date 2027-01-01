@@ -67,6 +67,29 @@ it('resolves document aliases, split CSS, worker-relative imports, WASM and PDF 
   expect(result.status).toBe(0);
 });
 
+it('allows a lazy parser job and its worker entry to share a support chunk', () => {
+  const result = validate({
+    'assets/parser.worker-hash.js': 'import "./support.js"; import("./job.js");',
+    'assets/job.js': 'export * from "./support.js";',
+    'assets/support.js': 'export const shared = 1;',
+  });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+});
+
+it.each(['parser.worker-hash.js', 'job.js'])(
+  'rejects a parser worker cycle through %s',
+  (target) => {
+    const result = validate({
+      'assets/parser.worker-hash.js': 'import("./job.js");',
+      'assets/job.js': 'import "./support.js";',
+      'assets/support.js': `export * from "./${target}";`,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${target}: circular imports in the parser worker graph`);
+  }
+);
+
 it.each([
   ['missing map', entryTag, 'missing import map'],
   ['late map', entryTag + importMap, 'missing import map'],

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import preact from '@preact/preset-vite';
 import { visualizer } from 'rollup-plugin-visualizer';
-import { defineConfig, type Plugin, type PluginOption } from 'vite';
+import { defineConfig, normalizePath, type Plugin, type PluginOption } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -206,6 +206,43 @@ const chunkGroups = [
   { name: 'cloud-webdav', test: /\/src\/storage\/webdav\// },
 ];
 
+function splitParserWorker(): Plugin {
+  let parserEntry: string | undefined;
+  return {
+    name: 'folio-parser-worker-chunks',
+    options({ input }) {
+      if (typeof input !== 'string') return;
+      const entry = normalizePath(input);
+      // The performance comparison reuses this config for separate checkouts.
+      if (entry.endsWith('/src/workers/parser.worker.ts')) parserEntry = entry;
+    },
+    outputOptions(options) {
+      if (!parserEntry) return;
+      return {
+        ...options,
+        codeSplitting: {
+          groups: [
+            // Share the entry's static dependencies without sending lazy chunks back through its dispatch code.
+            {
+              name: 'parser-worker-core',
+              tags: ['$initial'],
+              test: (id) => normalizePath(id) !== parserEntry,
+              priority: 1,
+            },
+            // PDF parsing and ingest share device-local password handling.
+            { name: 'parser-worker-pdf-password', test: /\/src\/parsers\/pdfPassword\.ts$/ },
+            // The lazy compound-file probe and format detection share early Word signatures.
+            {
+              name: 'parser-worker-word-signatures',
+              test: /\/src\/parsers\/signatures\/word\.ts$/,
+            },
+          ],
+        },
+      };
+    },
+  };
+}
+
 function engineNoticesPlugin(): Plugin {
   return {
     name: 'folio-engine-notices',
@@ -308,6 +345,7 @@ export default defineConfig(({ mode }) => {
     },
     worker: {
       format: 'es',
+      plugins: () => [splitParserWorker()],
     },
     // Web API floor: OPFS + CompressionStream require Chrome/Edge 108+, Firefox 113+, Safari 16.4+.
     build: {
