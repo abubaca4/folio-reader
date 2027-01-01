@@ -1,9 +1,11 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useRef } from 'preact/hooks';
 import { useDismissibleOverlay } from '@/router/overlayHistory';
 
 export interface ConfirmDialogProps {
   title: string;
   message: string;
+  details?: ComponentChildren;
   confirmLabel: string;
   cancelLabel: string;
   confirmDanger?: boolean;
@@ -17,6 +19,7 @@ export interface ConfirmDialogProps {
 export function ConfirmDialog({
   title,
   message,
+  details,
   confirmLabel,
   cancelLabel,
   confirmDanger = false,
@@ -57,6 +60,7 @@ export function ConfirmDialog({
         <p id={messageId} class="confirm-dialog-message">
           {message}
         </p>
+        {details}
         <div class="jump-actions">
           <button
             type="button"

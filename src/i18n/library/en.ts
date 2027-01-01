@@ -203,7 +203,8 @@ export const library = {
     'Disconnect “{name}” and stop synchronization? Local reading history and cached books stay. Pending changes will remain on this device until synchronization resumes.',
   'library.replaceCloudFiles': 'Replace cloud files',
   'library.replaceCloudFilesBody':
-    'Uploading will replace files with the same name in this folder. Files affected: {names}.',
+    'Uploading will replace files with the same name in this folder.',
+  'library.replaceCloudFileSizes': '{name} ({previous} → {incoming})',
   'library.folderDownload': 'Download folder “{name}”',
   'library.folderDownloadScope': 'Folders to include',
   'library.folderDownloadNested': 'Include subfolders',

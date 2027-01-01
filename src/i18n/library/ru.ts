@@ -207,7 +207,8 @@ export const library = {
     'Отключить «{name}» и остановить синхронизацию? Локальная история и скачанные книги сохранятся. Несинхронизированные изменения останутся на устройстве до возобновления синхронизации.',
   'library.replaceCloudFiles': 'Заменить файлы в облаке',
   'library.replaceCloudFilesBody':
-    'При загрузке файлы с теми же именами в этой папке будут заменены. Затронутые файлы — {names}.',
+    'При загрузке файлы с теми же именами в этой папке будут заменены.',
+  'library.replaceCloudFileSizes': '{name} ({previous} → {incoming})',
   'library.folderDownload': 'Скачать папку «{name}»',
   'library.folderDownloadScope': 'Какие папки скачать',
   'library.folderDownloadNested': 'Включая подпапки',

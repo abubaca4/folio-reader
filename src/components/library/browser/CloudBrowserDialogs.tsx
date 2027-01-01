@@ -3,6 +3,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { PinIcon } from '@/components/icons';
 import { useI18n } from '@/i18n';
 import { type BookSourceProvider, type CloudFileEntry } from '@/storage/providers';
+import { formatBytes } from '@/utils/formatBytes';
 import { CloudFolderDownloadDialog } from '../CloudFolderDownloadDialog';
 import type { useCloudUpload } from './useCloudUpload';
 import type { useCloudFileActions } from './useCloudFileActions';
@@ -316,9 +317,28 @@ function CloudWriteConfirmations({ actions, upload }: Pick<DialogOptions, 'actio
       {uploadConfirmation && (
         <ConfirmDialog
           title={t('library.replaceCloudFiles')}
-          message={t('library.replaceCloudFilesBody', {
-            names: uploadConfirmation.names.join(', '),
-          })}
+          message={t('library.replaceCloudFilesBody')}
+          details={
+            <ul class="modal-scroll-body cloud-upload-conflicts">
+              {uploadConfirmation.conflicts.map(({ name, previousSize, incomingSize }, index) => {
+                let previous = previousSize === null ? '—' : formatBytes(previousSize);
+                let incoming = formatBytes(incomingSize);
+                if (
+                  previousSize !== null &&
+                  previousSize !== incomingSize &&
+                  previous === incoming
+                ) {
+                  previous = t('common.bytes', { value: previousSize });
+                  incoming = t('common.bytes', { value: incomingSize });
+                }
+                return (
+                  <li key={index}>
+                    {t('library.replaceCloudFileSizes', { name, previous, incoming })}
+                  </li>
+                );
+              })}
+            </ul>
+          }
           confirmLabel={t('library.replaceCloudFiles')}
           cancelLabel={t('common.cancel')}
           confirmDanger

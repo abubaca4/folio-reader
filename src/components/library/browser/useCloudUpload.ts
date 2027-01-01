@@ -191,6 +191,34 @@ async function refreshUploadedBooks({
   }
 }
 
+type UploadConflict = { name: string; previousSize: number | null; incomingSize: number };
+
+async function findUploadConflicts(
+  files: File[],
+  sourceProvider: BookSourceProvider,
+  currentPath: string,
+  isCurrent: () => boolean
+): Promise<UploadConflict[] | null> {
+  const batchSizes = new Map<string, number>();
+  const conflicts: UploadConflict[] = [];
+  for (const file of files) {
+    const name = validateCloudEntryName(file.name);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    let previousSize: number | null | undefined = batchSizes.get(key);
+    if (previousSize === undefined) {
+      const entry = await sourceProvider.getFileMeta(joinRelativePosixPath(currentPath, name));
+      if (!isCurrent()) return null;
+      if (entry) previousSize = entry.isFolder ? null : entry.size;
+    }
+    if (previousSize !== undefined) {
+      conflicts.push({ name, previousSize, incomingSize: file.size });
+    }
+    batchSizes.set(key, file.size);
+  }
+  return conflicts;
+}
+
 function useUploadConflictCheck({
   canWrite,
   sourceProvider,
@@ -210,7 +238,7 @@ function useUploadConflictCheck({
   const { currentPath, setErrorMsg, loadSeqRef } = directory;
   const [uploadConfirmation, setUploadConfirmation] = useState<{
     files: File[];
-    names: string[];
+    conflicts: UploadConflict[];
   } | null>(null);
   const uploadCheckRef = useRef(false);
   const requestUploadFiles = async (fileList: FileList | File[]) => {
@@ -229,22 +257,9 @@ function useUploadConflictCheck({
       sequence === loadSeqRef.current && sourceProvider === sourceProviderRef.current;
     uploadCheckRef.current = true;
     try {
-      const seen = new Set<string>();
-      const conflicts = new Set<string>();
-      for (const file of files) {
-        const name = validateCloudEntryName(file.name);
-        if (!name) continue;
-        const key = name.toLowerCase();
-        if (
-          seen.has(key) ||
-          (await sourceProvider.getFileMeta(joinRelativePosixPath(currentPath, name)))
-        ) {
-          conflicts.add(name);
-        }
-        if (!isCurrent()) return;
-        seen.add(key);
-      }
-      if (conflicts.size > 0) setUploadConfirmation({ files, names: [...conflicts] });
+      const conflicts = await findUploadConflicts(files, sourceProvider, currentPath, isCurrent);
+      if (!conflicts || !isCurrent()) return;
+      if (conflicts.length > 0) setUploadConfirmation({ files, conflicts });
       else void handleUploadFiles(files);
     } catch (error) {
       if (isCurrent()) setErrorMsg(formatCloudError(error, t));

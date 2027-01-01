@@ -166,6 +166,7 @@ describe('Cloud browser write actions', () => {
       expect(host.querySelector('[data-testid="cloud-new-folder-btn"]')).not.toBeNull();
       expect(host.querySelector('[data-testid="cloud-folder-OldFolder"]')).not.toBeNull();
     });
+    return rwProvider;
   }
 
   it('creates folders and uploads book files', async () => {
@@ -285,6 +286,45 @@ describe('Cloud browser write actions', () => {
     });
   });
 
+  it('shows previous and incoming sizes for each replacement in an upload batch', async () => {
+    const provider = await mountWritableDirectory();
+    const getFileMeta = vi
+      .spyOn(provider, 'getFileMeta')
+      .mockImplementation(async (path) =>
+        path === 'Book.epub'
+          ? { id: path, name: path, relativePath: path, isFolder: false, size: 0, mtime: 1000 }
+          : null
+      );
+    const uploadFile = vi.spyOn(provider, 'uploadFile');
+    const uploadInput = host.querySelector<HTMLInputElement>(
+      '[data-testid="cloud-upload-file-input"]'
+    )!;
+    const files = [
+      new File([new Uint8Array(1024)], 'Book.epub'),
+      new File([new Uint8Array(2048)], 'Book.epub'),
+      new File([], 'Book.epub'),
+      new File([], 'New.epub'),
+      new File(['abc'], 'New.epub'),
+    ];
+    Object.defineProperty(uploadInput, 'files', { value: files, configurable: true });
+    uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      const rows = host.querySelectorAll('.cloud-upload-conflicts li');
+      expect(Array.from(rows, (row) => row.textContent)).toEqual([
+        'Book.epub (0 B → 1.0 KB)',
+        'Book.epub (1.0 KB → 2.0 KB)',
+        'Book.epub (2.0 KB → 0 B)',
+        'New.epub (0 B → 3 B)',
+      ]);
+    });
+    expect(getFileMeta.mock.calls).toEqual([['Book.epub'], ['New.epub']]);
+    expect(uploadFile).not.toHaveBeenCalled();
+    host.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-cancel"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="confirm-dialog"]')).toBeNull());
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
   it('CloudBrowserView displays "Updated" badge when remote eTag/size/mtime changed and refreshes cached book on upload overwrite', async () => {
     const sampleV1 = `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><author><first-name>A</first-name><last-name>B</last-name></author><book-title>Serial</book-title></title-info></description><body><section><title><p>Ch1</p></title><p>${'X'.repeat(800)}</p></section></body></FictionBook>`;
     const sampleV2 = `<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><author><first-name>A</first-name><last-name>B</last-name></author><book-title>Serial</book-title></title-info></description><body><section><title><p>Ch1</p></title><p>${'X'.repeat(800)}</p></section><section><title><p>Ch2</p></title><p>${'Y'.repeat(800)}</p></section></body></FictionBook>`;
@@ -331,7 +371,7 @@ describe('Cloud browser write actions', () => {
       name: 'Serial.fb2',
       relativePath: 'Serial.fb2',
       isFolder: false,
-      size: v2Bytes.byteLength,
+      size: v2Bytes.byteLength - 1,
       mtime: 9000,
       eTag: 'etag-external-new',
     };
@@ -387,9 +427,11 @@ describe('Cloud browser write actions', () => {
     const v2File = new File([v2Bytes], 'Serial.fb2', { type: 'text/xml', lastModified: 12_000 });
     Object.defineProperty(uploadInput, 'files', { value: [v2File], configurable: true });
     uploadInput.dispatchEvent(new Event('change', { bubbles: true }));
-    await vi.waitFor(() =>
-      expect(host.querySelector('.confirm-dialog-message')?.textContent).toContain('Serial.fb2')
-    );
+    await vi.waitFor(() => {
+      expect(host.querySelector('.cloud-upload-conflicts li')?.textContent).toBe(
+        `Serial.fb2 (${v2Bytes.byteLength - 1} B → ${v2Bytes.byteLength} B)`
+      );
+    });
     host.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-cancel"]')!.click();
     expect((await getBookMetadata(v1Hash))?.remoteEtag).not.toBe('etag-uploaded-v2');
     Object.defineProperty(uploadInput, 'files', { value: [v2File], configurable: true });

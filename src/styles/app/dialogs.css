@@ -254,6 +254,14 @@
   color: var(--color-text);
 }
 
+.cloud-upload-conflicts {
+  margin: 0;
+  padding-inline-start: 1.25em;
+  overflow-wrap: anywhere;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
 .service-data-box {
   margin-top: 14px;
   padding-top: 12px;
