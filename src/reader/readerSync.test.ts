@@ -81,6 +81,8 @@ it('records an explicit open and keeps its date through resume, repair and page 
   const touch = vi.spyOn(CacheManager.prototype, 'touchBookOpened');
   const loadChapter = vi.spyOn(chapterLoader, 'loadBookChapter');
   const host = document.body.appendChild(document.createElement('div'));
+  const standaloneBookKey = 'folio-reader-standalone-book-v1';
+  window.localStorage.setItem(standaloneBookKey, book.pathHash);
   let releaseChapter!: () => void;
   try {
     const matchMedia = window.matchMedia.bind(window);
@@ -146,6 +148,7 @@ it('records an explicit open and keeps its date through resume, repair and page 
     releaseChapter?.();
     await act(() => render(null, host));
     host.remove();
+    window.localStorage.removeItem(standaloneBookKey);
     window.history.replaceState(null, '', originalUrl);
     resetCloudSyncEngineForTests();
     vi.restoreAllMocks();

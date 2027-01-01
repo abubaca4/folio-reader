@@ -51,8 +51,9 @@ encoding, open **Book properties → Text encoding** in the library or reader.
 **Live App**: [https://abubaca4.github.io/folio-reader/](https://abubaca4.github.io/folio-reader/)
 
 The app's base URL opens the library in a browser. Launching the installed app
-without a route resumes the most recently opened cached book. Links to specific
-views open their destination in either mode.
+without a route resumes the book you left open in the installed app on this device,
+if it is still cached. Otherwise it opens the library. Links to specific views
+open their destination in either mode.
 
 ## Key Features
 

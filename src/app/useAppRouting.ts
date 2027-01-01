@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type Dispatch,
   type StateUpdater,
@@ -8,11 +9,13 @@ import {
 import {
   type AppRoute,
   type AppViewRoute,
+  isBareAppHash,
   parseHashRoute,
   resolveHashChangeRoute,
   setScrollRestorationForRoute,
 } from '@/router/hashRouter';
 import { listBooks } from '@/storage';
+import { rememberStandaloneBook } from '@/pwa/standaloneReading';
 
 export function useCachedBook(routeName: AppRoute['name']) {
   const [hasCachedBook, setHasCachedBook] = useState(false);
@@ -33,9 +36,19 @@ export function useCachedBook(routeName: AppRoute['name']) {
 }
 
 export function useAppRouting(
+  route: AppViewRoute,
   setRoute: Dispatch<StateUpdater<AppViewRoute>>,
   handleFullscreenChange: (fullscreen: boolean) => void
 ) {
+  const initialRoute = useRef(true);
+  useLayoutEffect(() => {
+    // The library can render provisionally while a bare launch checks its saved book.
+    const provisionalLibrary = initialRoute.current && isBareAppHash(window.location.hash);
+    const startupResume = !initialRoute.current && route.name === 'reader' && route.automaticResume;
+    initialRoute.current = false;
+    if (!provisionalLibrary && !startupResume) rememberStandaloneBook();
+  }, [route]);
+
   useLayoutEffect(() => {
     const syncScrollRestoration = () =>
       setScrollRestorationForRoute(parseHashRoute(window.location.hash));

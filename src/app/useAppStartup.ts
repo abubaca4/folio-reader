@@ -1,13 +1,18 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import type { t as translate } from '@/i18n';
 import {
-  type AppViewRoute,
-  replaceStartupReaderUrl,
-  resolveStartupRoute,
-} from '@/router/hashRouter';
-import { type ConnectionStore, getConnectionStore, listBooks, loadSyncedSettings } from '@/storage';
+  isStandaloneDisplayMode,
+  readStandaloneBook,
+  rememberStandaloneBook,
+} from '@/pwa/standaloneReading';
+import { type AppViewRoute, isBareAppHash, replaceStartupReaderUrl } from '@/router/hashRouter';
+import {
+  type ConnectionStore,
+  getBookMetadata,
+  getConnectionStore,
+  loadSyncedSettings,
+} from '@/storage';
 import { type CloudSyncEngine, configureCloudSyncEngine } from '@/sync';
-import { isStandaloneDisplayMode } from './useReaderChrome';
 
 type OAuthOutcome = Awaited<ReturnType<ConnectionStore['completeOAuthRedirectCallback']>>;
 
@@ -57,24 +62,26 @@ function syncAfterOAuth(
 }
 
 async function restoreStartupReader(
-  isActive: () => boolean,
+  canRestore: () => boolean,
   setRoute: (route: AppViewRoute) => void,
   setIsReaderFullscreen: (fullscreen: boolean) => void
 ) {
-  if (!isStandaloneDisplayMode()) return;
-  const initialHash = window.location.hash;
-  if (initialHash.replace(/^#\/?/, '').trim()) return;
+  if (!canRestore()) return;
+  const pathHash = readStandaloneBook();
+  if (!pathHash) return;
 
-  const startupRoute = await resolveStartupRoute(initialHash, async () => {
-    const books = await listBooks();
-    return books.find((book) => !book.cachedWithoutReading)?.pathHash;
-  });
-  if (!isActive() || window.location.hash.replace(/^#\/?/, '').trim()) return;
-  setRoute({ ...startupRoute, automaticResume: true });
-  if (startupRoute.name === 'reader') {
-    setIsReaderFullscreen(false);
-    replaceStartupReaderUrl(startupRoute);
+  const book = await getBookMetadata(pathHash).catch(() => null);
+  if (!canRestore() || readStandaloneBook() !== pathHash) return;
+  if (book === null) return;
+  if (!book || book.cachedWithoutReading || book.relativePath.startsWith('staged-book/')) {
+    rememberStandaloneBook();
+    return;
   }
+
+  const route = { name: 'reader', pathHash, automaticResume: true } as const;
+  setRoute(route);
+  setIsReaderFullscreen(false);
+  replaceStartupReaderUrl(route);
 }
 
 export function useAppStartup(
@@ -83,9 +90,24 @@ export function useAppStartup(
   setIsReaderFullscreen: (fullscreen: boolean) => void,
   setCloudConfigNotice: (notice: string) => void
 ) {
+  const launch = useRef(typeof window === 'undefined' ? null : window.location.href);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let active = true;
+    const canRestore = () => active && launch.current === window.location.href;
+    const cancelRestore = () => {
+      launch.current = null;
+    };
+    if (isStandaloneDisplayMode() && isBareAppHash(window.location.hash)) {
+      window.addEventListener('hashchange', cancelRestore);
+      window.addEventListener('popstate', cancelRestore);
+    } else {
+      cancelRestore();
+    }
+    const stopWatchingRoute = () => {
+      window.removeEventListener('hashchange', cancelRestore);
+      window.removeEventListener('popstate', cancelRestore);
+    };
 
     const store = getConnectionStore();
     const engine = configureCloudSyncEngine({
@@ -116,11 +138,12 @@ export function useAppStartup(
         window.dispatchEvent(new HashChangeEvent('hashchange'));
         return;
       }
-      await restoreStartupReader(() => active, setRoute, setIsReaderFullscreen);
-    })();
+      await restoreStartupReader(canRestore, setRoute, setIsReaderFullscreen);
+    })().finally(stopWatchingRoute);
 
     return () => {
       active = false;
+      stopWatchingRoute();
       stopLifecycle();
     };
   }, [t, setRoute, setIsReaderFullscreen, setCloudConfigNotice]);

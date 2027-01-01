@@ -5,6 +5,10 @@ export type AppRoute =
 
 export type AppViewRoute = AppRoute & { automaticResume?: boolean };
 
+export function isBareAppHash(hash: string): boolean {
+  return !hash.replace(/^#\/?/, '').trim();
+}
+
 export function getInitialAppRoute(): AppViewRoute {
   if (typeof window === 'undefined') return { name: 'library' };
   const route = parseHashRoute(window.location.hash);
@@ -156,23 +160,4 @@ export function replaceStartupReaderUrl(route: Extract<AppRoute, { name: 'reader
     window.location.hash = targetHash;
   }
   if (window.location.hash === targetHash) setScrollRestorationForRoute(route);
-}
-
-export async function resolveStartupRoute(
-  hash: string,
-  getLastOpenedPathHash: () => Promise<string | undefined>
-): Promise<AppRoute> {
-  const cleaned = hash.replace(/^#\/?/, '').trim();
-  if (cleaned) {
-    return parseHashRoute(hash);
-  }
-  try {
-    const lastPathHash = await getLastOpenedPathHash();
-    if (lastPathHash) {
-      return { name: 'reader', pathHash: lastPathHash };
-    }
-  } catch {
-    // Ignore storage read errors on startup; fall back to library.
-  }
-  return { name: 'library' };
 }

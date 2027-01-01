@@ -4,7 +4,6 @@ import {
   formatHashRoute,
   navigateTo,
   parseHashRoute,
-  resolveStartupRoute,
   setScrollRestorationForRoute,
 } from './hashRouter';
 import {
@@ -78,26 +77,6 @@ describe('hashRouter', () => {
       if (original) Object.defineProperty(window.history, 'scrollRestoration', original);
       else Reflect.deleteProperty(window.history, 'scrollRestoration');
     }
-  });
-
-  it('resolves startup route to last opened book when hash is empty, else honors explicit route or library fallback', async () => {
-    await expect(resolveStartupRoute('', async () => 'book-99')).resolves.toEqual({
-      name: 'reader',
-      pathHash: 'book-99',
-    });
-    await expect(resolveStartupRoute('#/', async () => 'book-99')).resolves.toEqual({
-      name: 'reader',
-      pathHash: 'book-99',
-    });
-    await expect(resolveStartupRoute('', async () => undefined)).resolves.toEqual({
-      name: 'library',
-    });
-    await expect(resolveStartupRoute('#/settings', async () => 'book-99')).resolves.toEqual({
-      name: 'settings',
-    });
-    await expect(resolveStartupRoute('#/library', async () => 'book-99')).resolves.toEqual({
-      name: 'library',
-    });
   });
 });
 

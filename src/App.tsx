@@ -63,7 +63,7 @@ export function App({ needRefresh = false, onReloadPwa, availableLocales }: AppP
   const drop = useGlobalDrop(route.name, archiveChoice, setHasCachedBook, t);
   useAppStartup(t, setRoute, fullscreen.setIsReaderFullscreen, setCloudConfigNotice);
   useFullscreenTracking(route.name, fullscreen.setIsReaderFullscreen);
-  useAppRouting(setRoute, fullscreen.handleFullscreenChange);
+  useAppRouting(route, setRoute, fullscreen.handleFullscreenChange);
   useLanguageMenuDismissal(languageMenu);
   useAppTheme(settings, customAssetsRev);
 

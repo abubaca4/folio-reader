@@ -1,5 +1,6 @@
 import { getBookMetadata, listBooks } from '@/storage';
 import { getCloudSyncEngine } from '@/sync';
+import { rememberStandaloneBook } from '@/pwa/standaloneReading';
 import { readReaderEdition } from '@/reader/session/readReaderEdition';
 import type { useReaderRefresh } from '@/reader/session/useReaderRefresh';
 import type { DocumentLayout } from '@/reader/session/documentLayout';
@@ -44,6 +45,7 @@ export async function openReaderBook({
     const layout = await chooseDocumentLayoutForOpen(metadata, route, signal);
     if (!layout || !active()) return;
     const baseUpdatedAt = onOpen(opened, layout);
+    if (window.location.hash === route) rememberStandaloneBook(metadata.pathHash);
     await recordBookOpen(metadata.pathHash, savedState);
 
     void getCloudSyncEngine()?.pullOpenedBookState(metadata, baseUpdatedAt);

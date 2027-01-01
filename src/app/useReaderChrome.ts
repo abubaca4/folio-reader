@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { isStandaloneDisplayMode } from '@/pwa/standaloneReading';
 import type { AppRoute } from '@/router/hashRouter';
-
-export function isStandaloneDisplayMode(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
-    Boolean((navigator as { standalone?: boolean }).standalone)
-  );
-}
 
 export function useReaderFullscreen() {
   const [isReaderFullscreen, setIsReaderFullscreen] = useState(false);

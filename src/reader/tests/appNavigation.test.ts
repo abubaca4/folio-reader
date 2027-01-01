@@ -27,6 +27,17 @@ import {
   resetReaderTestState,
 } from './readerFixtures';
 
+async function setLaunchUrl(url: string) {
+  // Happy DOM queues hashchange for replaceState. Let it settle before mounting.
+  const hash = new URL(url, window.location.href).hash;
+  const changed =
+    hash !== window.location.hash
+      ? new Promise((resolve) => window.addEventListener('hashchange', resolve, { once: true }))
+      : undefined;
+  window.history.replaceState(null, '', url);
+  await changed;
+}
+
 describe('app navigation', () => {
   beforeEach(resetReaderTestState);
 
@@ -316,7 +327,7 @@ describe('app navigation', () => {
       hostEmpty.remove();
     }
 
-    // 2) A standalone launch with a cached book resumes in the non-fullscreen reader.
+    // 2) A standalone launch resumes a book opened through the pathless reader route.
     const meta = makeMeta({ pathHash: 'startup-book', lastOpenedAt: Date.now() });
     await putBookMetadata(meta);
     await putChaptersBatch([
@@ -332,7 +343,7 @@ describe('app navigation', () => {
       },
     ]);
     saveReaderSettings({ ...loadReaderSettings(), readingMode: 'chapter-scroll' });
-    window.location.hash = '';
+    await setLaunchUrl('#/reader');
 
     const hostWithBook = document.createElement('div');
     document.body.appendChild(hostWithBook);
@@ -346,8 +357,17 @@ describe('app navigation', () => {
       );
     try {
       render(h(App, { needRefresh: false }), hostWithBook);
+      await vi.waitFor(() => {
+        expect(hostWithBook.querySelector('.reader-prose')?.textContent).toContain('Welcome back');
+      });
+      expect(window.location.hash).toBe('#/reader');
+      expect(window.localStorage.getItem('folio-reader-standalone-book-v1')).toBe(meta.pathHash);
+      await act(() => render(null, hostWithBook));
+      await putBookMetadata(makeMeta({ pathHash: 'newer-book', lastOpenedAt: Date.now() + 1000 }));
+      await setLaunchUrl(window.location.pathname);
+      render(h(App, { needRefresh: false }), hostWithBook);
+      await vi.waitFor(() => expect(window.location.hash).toBe('#/reader/startup-book'));
       await waitForReaderLoaded(hostWithBook);
-      expect(window.location.hash).toBe('#/reader/startup-book');
       const readerEl = hostWithBook.querySelector('[data-testid="reader-view"]');
       expect(readerEl).not.toBeNull();
       expect(readerEl?.classList.contains('reader-shell-fullscreen')).toBe(false);
