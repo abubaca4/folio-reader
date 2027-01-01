@@ -166,11 +166,13 @@ function CustomPresetControls({
             disabled={presets.length === 0}
             onChange={(event) => selectCustom(event.currentTarget.value)}
           >
-            <option value="" disabled>
-              {t(
-                profile.presetId === 'custom' ? 'settings.presetUnnamed' : 'settings.presetChoose'
-              )}
-            </option>
+            {!profile.customPresetName && (
+              <option value="" disabled>
+                {t(
+                  profile.presetId === 'custom' ? 'settings.presetUnnamed' : 'settings.presetChoose'
+                )}
+              </option>
+            )}
             {presets.map(({ name }) => (
               <option key={name} value={name}>
                 {name}

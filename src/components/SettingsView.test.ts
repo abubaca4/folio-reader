@@ -751,6 +751,7 @@ it('copies, edits, switches and deletes named presets through Apply and Cancel',
     });
   const color = () => byId<HTMLInputElement>('profile-color-bgColor');
   const presets = () => byId<HTMLSelectElement>('theme-preset-select');
+  const presetOptions = () => Array.from(presets().options, (option) => option.value);
   const create = async (name: string) => {
     await click('theme-preset-copy');
     expect(document.activeElement).toBe(byId('theme-preset-name'));
@@ -768,6 +769,8 @@ it('copies, edits, switches and deletes named presets through Apply and Cancel',
     await open('settings-section-appearance');
     await open('settings-group-light');
     expect(color().disabled).toBe(false);
+    expect(presetOptions()).toEqual(['']);
+    expect(presets().options[0]?.disabled).toBe(true);
     await create('Original');
     expect(color().value).toBe('#ddeeff');
     await click('settings-draft-cancel');
@@ -784,6 +787,7 @@ it('copies, edits, switches and deletes named presets through Apply and Cancel',
     expect(color().disabled).toBe(false);
     expect(color().value).toBe(originalColor);
     expect(presets().value).toBe('Paper');
+    expect(presetOptions()).toEqual(['Paper']);
     expect(byId('preset-sepia-btn').getAttribute('aria-pressed')).toBe('false');
     await enter('profile-color-bgColor', '#aabbcc');
     await click('theme-preset-copy');
@@ -793,11 +797,14 @@ it('copies, edits, switches and deletes named presets through Apply and Cancel',
     await enter('theme-preset-name', 'Paper copy');
     await click('theme-preset-create');
     expect(presets().value).toBe('Paper copy');
+    expect(presetOptions()).toEqual(['Paper', 'Paper copy']);
     expect(color().value).toBe('#aabbcc');
     await enter('profile-color-bgColor', '#ccbbaa');
     await click('preset-sepia-btn');
     expect(color().value).toBe(originalColor);
     expect(presets().value).toBe('');
+    expect(presetOptions()).toEqual(['', 'Paper', 'Paper copy']);
+    expect(presets().options[0]?.disabled).toBe(true);
     await act(() => {
       presets().value = 'Paper';
       presets().dispatchEvent(new Event('change', { bubbles: true }));
