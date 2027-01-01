@@ -8,15 +8,16 @@ const manifest = self.__WB_MANIFEST;
 const shell = new PrecacheController();
 shell.addToCacheList(manifest);
 
-const total = shell.getURLsToCacheKeys().size;
-const completed = new Set<string>();
 const observers = new Set<MessagePort>();
+const remaining = new Set<string>();
+let total = 0;
+let completed = 0;
 let reportingStopped = false;
 let lastReportedPercent = 0;
 
 function sendProgress(port: MessagePort) {
   try {
-    port.postMessage({ completed: completed.size, total });
+    port.postMessage({ completed, total });
   } catch {
     // A disconnected observer must not interrupt installation.
     observers.delete(port);
@@ -40,24 +41,41 @@ self.addEventListener('message', (event) => {
     return;
   }
   observers.add(port);
-  sendProgress(port);
-  if (reportingStopped || completed.size === total) stopReporting();
+  if (total > 0) sendProgress(port);
+  if (reportingStopped) stopReporting();
 });
 
 const progressPlugin: WorkboxPlugin = {
   handlerDidComplete: async ({ request, response, error }) => {
-    // Workbox reaches this hook for both cache hits and completed cache writes.
-    if (reportingStopped || !response || error || completed.has(request.url)) return;
-    completed.add(request.url);
-    const percent = Math.floor((completed.size * 100) / total);
+    if (reportingStopped || !response || error || !remaining.delete(request.url)) return;
+    completed++;
+    const percent = Math.floor((completed * 100) / total);
     if (percent === lastReportedPercent) return;
     lastReportedPercent = percent;
     for (const port of observers) sendProgress(port);
-    if (completed.size === total) stopReporting();
+    if (completed === total) stopReporting();
   },
 };
 
-self.addEventListener('install', (event) => {
+async function prepareProgress() {
+  try {
+    const cache = await self.caches.open(shell.strategy.cacheName);
+    const cachedKeys = new Set((await cache.keys()).map(({ url }) => url));
+    for (const [url, key] of shell.getURLsToCacheKeys()) {
+      if (!cachedKeys.has(key)) remaining.add(url);
+    }
+  } catch {
+    // Install through Workbox even when the progress estimate is unavailable.
+    stopReporting();
+    return;
+  }
+  total = remaining.size;
+  if (!total) stopReporting();
+  else for (const port of observers) sendProgress(port);
+}
+
+async function installShell(event: ExtendableEvent) {
+  await prepareProgress();
   // Workbox installs one URL at a time per controller. Share its default cache
   // and keep at most four requests in flight, even on a cold install.
   const installers = Array.from(
@@ -67,8 +85,12 @@ self.addEventListener('install', (event) => {
   manifest.forEach((entry, index) => {
     installers[index % installers.length]!.addToCacheList([entry]);
   });
-  // Each install calls event.waitUntil. Any failed group blocks activation.
-  for (const installer of installers) void installer.install(event).catch(stopReporting);
+  await Promise.all(installers.map((installer) => installer.install(event)));
+}
+
+self.addEventListener('install', (event) => {
+  // Keep the event alive while the cache snapshot is taken and all groups install.
+  event.waitUntil(installShell(event).finally(stopReporting));
 });
 
 // Only the full manifest may prune the shared cache or serve requests.

@@ -241,8 +241,11 @@ activation and automatic reload. Only the full manifest controls cleanup and
 routing. Keep the worker URL at `sw.js` relative to the deployment directory.
 
 Controlled tabs show installation progress for replacement workers and pause
-input until automatic reload. The file count includes both newly cached and
-reused shell files. A failed installation or 30 seconds without progress
+input until automatic reload. The file count covers shell entries absent from
+the precache at the start of installation, including new files, changed
+revisions and files that were evicted. The dialog stays indeterminate when
+every entry is cached or the cache contents cannot be listed.
+A failed installation or 30 seconds without progress
 or a worker state change returns control to the current shell. On the first
 rollout of this feature, tabs still running the previous shell get the dialog
 on their next update after reloading into the new shell.
