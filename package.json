@@ -33,7 +33,7 @@
   },
   "overrides": {
     "workbox-build@7.4.1": {
-      "glob": "14.0.9"
+      "glob": "15.0.21"
     },
     "vite-prerender-plugin@0.5.14": {
       "node-html-parser": "9.0.23"
