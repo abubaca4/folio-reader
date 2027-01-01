@@ -83,6 +83,14 @@ it('records an explicit open and keeps its date through resume, repair and page 
   const host = document.body.appendChild(document.createElement('div'));
   let releaseChapter!: () => void;
   try {
+    const matchMedia = window.matchMedia.bind(window);
+    const standaloneQuery = matchMedia('(display-mode: standalone)');
+    vi.spyOn(standaloneQuery, 'matches', 'get').mockReturnValue(true);
+    const displayMode = vi
+      .spyOn(window, 'matchMedia')
+      .mockImplementation((query) =>
+        query === '(display-mode: standalone)' ? standaloneQuery : matchMedia(query)
+      );
     window.history.replaceState(null, '', '/folio/');
     render(h(App, { needRefresh: false }), host);
     await vi.waitFor(() =>
@@ -124,6 +132,7 @@ it('records an explicit open and keeps its date through resume, repair and page 
     expect((await getBookMetadata(book.pathHash))?.lastOpenedAt).toBe(explicitOpen);
 
     await act(() => render(null, host));
+    displayMode.mockRestore();
     vi.spyOn(window.performance, 'getEntriesByType').mockReturnValue([
       { type: 'reload' } as PerformanceNavigationTiming,
     ]);

@@ -286,7 +286,7 @@ describe('app navigation', () => {
     }
   });
 
-  it('opens last read book directly in non-fullscreen Reader view on startup when hash is empty, else opens Library', async () => {
+  it('opens the library with an empty cache and resumes reading on standalone startup', async () => {
     const origHash = window.location.hash;
     window.location.hash = '';
 
@@ -316,7 +316,7 @@ describe('app navigation', () => {
       hostEmpty.remove();
     }
 
-    // 2) Add a cached book and mount App with empty hash -> opens Reader non-fullscreen immediately
+    // 2) A standalone launch with a cached book resumes in the non-fullscreen reader.
     const meta = makeMeta({ pathHash: 'startup-book', lastOpenedAt: Date.now() });
     await putBookMetadata(meta);
     await putChaptersBatch([
@@ -336,9 +336,18 @@ describe('app navigation', () => {
 
     const hostWithBook = document.createElement('div');
     document.body.appendChild(hostWithBook);
+    const matchMedia = window.matchMedia.bind(window);
+    const standaloneQuery = matchMedia('(display-mode: standalone)');
+    const matches = vi.spyOn(standaloneQuery, 'matches', 'get').mockReturnValue(true);
+    const media = vi
+      .spyOn(window, 'matchMedia')
+      .mockImplementation((query) =>
+        query === '(display-mode: standalone)' ? standaloneQuery : matchMedia(query)
+      );
     try {
       render(h(App, { needRefresh: false }), hostWithBook);
-      await new Promise((r) => setTimeout(r, 70));
+      await waitForReaderLoaded(hostWithBook);
+      expect(window.location.hash).toBe('#/reader/startup-book');
       const readerEl = hostWithBook.querySelector('[data-testid="reader-view"]');
       expect(readerEl).not.toBeNull();
       expect(readerEl?.classList.contains('reader-shell-fullscreen')).toBe(false);
@@ -424,6 +433,8 @@ describe('app navigation', () => {
     } finally {
       render(null, hostWithBook);
       hostWithBook.remove();
+      media.mockRestore();
+      matches.mockRestore();
       window.history.replaceState?.(null, '', origHash || '#/');
     }
   });

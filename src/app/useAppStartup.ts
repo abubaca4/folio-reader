@@ -7,6 +7,7 @@ import {
 } from '@/router/hashRouter';
 import { type ConnectionStore, getConnectionStore, listBooks, loadSyncedSettings } from '@/storage';
 import { type CloudSyncEngine, configureCloudSyncEngine } from '@/sync';
+import { isStandaloneDisplayMode } from './useReaderChrome';
 
 type OAuthOutcome = Awaited<ReturnType<ConnectionStore['completeOAuthRedirectCallback']>>;
 
@@ -60,6 +61,7 @@ async function restoreStartupReader(
   setRoute: (route: AppViewRoute) => void,
   setIsReaderFullscreen: (fullscreen: boolean) => void
 ) {
+  if (!isStandaloneDisplayMode()) return;
   const initialHash = window.location.hash;
   if (initialHash.replace(/^#\/?/, '').trim()) return;
 

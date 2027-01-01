@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { AppRoute } from '@/router/hashRouter';
 
-function isStandaloneDisplayMode(): boolean {
+export function isStandaloneDisplayMode(): boolean {
   if (typeof window === 'undefined') return false;
   return (
     Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||

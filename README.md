@@ -50,6 +50,10 @@ encoding, open **Book properties → Text encoding** in the library or reader.
 
 **Live App**: [https://abubaca4.github.io/folio-reader/](https://abubaca4.github.io/folio-reader/)
 
+The app's base URL opens the library in a browser. Launching the installed app
+without a route resumes the most recently opened cached book. Links to specific
+views open their destination in either mode.
+
 ## Key Features
 
 - **Zero Backend & Path-Agnostic Hosting**: Static `dist/` bundle works cleanly at `/`, `/<repo>/` on GitHub Pages, or any HTTPS subpath without rebuilding (`base: './'`, hash routing `#/...`, runtime OAuth `redirectUri`).
