@@ -80,8 +80,10 @@ npm run perf        # Run synthetic reader and sync workloads
 npm run perf:compare # Compare local CPU and elapsed time before and after a change
 npm run telemetry   # Report model usage and tool output for the latest attributable commit
 npm run hooks:install # Install the documentation decision hook
-npm run build       # Build relocatable static bundle + PWA assets to dist/
-npm run build:analyze # Emit a bundle treemap to dist/stats.html (gitignored)
+npm run build       # Audit, then build the static bundle + PWA assets to dist/
+npm run build:analyze # Audit, then build with a treemap at dist/stats.html
+npm run bundle      # Build with the startup bundle budget, offline after install
+npm run bundle:analyze # Build with a treemap and the same budget, offline after install
 npm run gen:test-books # Generate synthetic large test books into test-books/ (gitignored)
 ```
 
@@ -99,9 +101,12 @@ The Preact rules check hook order and dependencies. React Compiler restrictions
 on refs and mutation are excluded. Tests can use inferred mock types and
 assertions specific to individual branches of a test matrix.
 
-CI runs the registry audit separately so any advisory, including low severity
-or dev-only findings, fails the build. Review updates and rerun the checks
-before merging. Avoid forced downgrades. The scoped `glob` and `node-html-parser`
+Local builds and Pages use the same registry audit. It checks runtime and
+development dependencies, fails on low severity or higher, and requires a
+reachable npm registry. Use the bundle commands for offline work after
+installing dependencies. After resolving advisory findings or restoring
+registry access, rerun `npm run build` or `npm run verify` before merging.
+Avoid forced downgrades. The scoped `glob` and `node-html-parser`
 overrides in [package.json](package.json) cover Workbox and the Preact
 prerender plugin. The latter brings in patched `domutils` through `css-select`.
 Recheck them when updating their parents and remove them

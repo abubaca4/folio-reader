@@ -78,7 +78,7 @@ jobs:
         env:
           VITE_DROPBOX_APP_KEY: ${{ vars.VITE_DROPBOX_APP_KEY }}
           VITE_ONEDRIVE_CLIENT_ID: ${{ vars.VITE_ONEDRIVE_CLIENT_ID }}
-        run: npm run build
+        run: npm run bundle
 
       - name: Configure GitHub Pages
         if: github.event_name != 'pull_request'

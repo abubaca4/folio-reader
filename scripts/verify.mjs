@@ -4,13 +4,13 @@ import path from 'node:path';
 import { summarize, testReportArguments, withLogFiles } from './verify/report.mjs';
 
 const checks = {
+  audit: ['run', 'audit'],
   lint: ['run', 'lint'],
   format: ['run', 'format:check'],
   quality: ['run', 'quality'],
   typecheck: ['run', 'typecheck'],
   tests: ['test'],
-  build: ['run', 'build'],
-  audit: ['run', 'audit'],
+  build: ['run', 'bundle'],
 };
 
 function select(args) {
@@ -20,9 +20,10 @@ function select(args) {
   if (unknown !== undefined) throw Error(`Unknown verification check "${unknown}".`);
   const names = Object.keys(checks).filter((name) => !requested.length || requested.includes(name));
   if (analyze && !names.includes('build')) throw Error('--analyze requires the build check.');
+  if (names.includes('build') && !names.includes('audit')) names.unshift('audit');
   return names.map((name) => [
     name,
-    analyze && name === 'build' ? ['run', 'build:analyze'] : checks[name],
+    analyze && name === 'build' ? ['run', 'bundle:analyze'] : checks[name],
   ]);
 }
 
@@ -48,13 +49,14 @@ function run(name, command, folder) {
     report: () => JSON.parse(readFileSync(reportPath, 'utf8')),
   });
   const failed = details.length > 0;
-  const label = command[1] === 'build:analyze' ? 'build:analyze' : name;
+  const label = command[1] === 'bundle:analyze' ? 'build:analyze' : name;
   console.log(`${failed ? 'FAIL' : 'PASS'} ${label}${note ? ' (' + note + ')' : ''}`);
   if (failed) {
     for (const detail of details) console.log('  ' + detail);
     console.log(`  Logs: ${path.join(folder, name)}*.log`);
     process.exitCode = 1;
   }
+  return !failed;
 }
 
 try {
@@ -62,7 +64,10 @@ try {
   if (!process.env.npm_execpath) throw Error('Run verification through npm run verify.');
   mkdirSync('test-results', { recursive: true });
   const folder = mkdtempSync(path.join('test-results', 'verify-'));
-  for (const [name, command] of selected) run(name, command, folder);
+  for (const [name, command] of selected) {
+    const passed = run(name, command, folder);
+    if (name === 'audit' && !passed) break;
+  }
 } catch (error) {
   console.error(error.message);
   console.error(

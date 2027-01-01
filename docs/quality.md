@@ -2,18 +2,31 @@
 
 ## Repository verification
 
-Run `npm run verify` for lint, formatting, architecture, typecheck,
-watchdog tests, production build with the startup bundle budget, and the
-online registry audit. The checks run sequentially and print one status
-line each. Tests include pass and fail counts when available. Any failed
-check yields a nonzero exit code and displays diagnostics and the log
-location. Build warnings, including budget warnings, fail verification.
+Run `npm run verify` for the online registry audit, lint, formatting,
+architecture, typecheck, watchdog tests and a production build with the
+startup bundle budget. The audit runs first and stops verification on
+advisory findings or registry errors. The checks run sequentially and
+print one status line each. Tests include pass and fail counts when
+available. Any failed check yields a nonzero exit code and displays
+diagnostics and the log location. Build warnings, including budget
+warnings, fail verification.
 
 Select one or more checks with `npm run verify -- quality tests`. The
 available names are `lint`, `format`, `quality`, `typecheck`, `tests`,
 `build`, and `audit`. Use `npm run verify -- --analyze` to replace the
-normal build with the bundle analysis build in the full run. Use
-`npm run verify -- build --analyze` to run the analyzed build alone.
+normal build with the bundle analysis build in the full run. Select
+`build` with `npm run verify -- build` or
+`npm run verify -- build --analyze` to run the audit and the chosen build.
+Other targeted checks can run offline after installing dependencies
+unless `audit` is selected explicitly.
+
+`npm run build` and `npm run build:analyze` run the same audit before
+bundling. The audit fails if npm is configured for offline mode. If
+the registry is unreachable or npm is offline, use `npm run bundle`
+or `npm run bundle:analyze` after installing dependencies. Both commands
+still check the startup bundle budget. Run the audited build or full
+verification once npm can reach the registry.
+
 For a focused test run, use `npm --silent test -- <file>` through the same
 watchdog. The `--silent` option suppresses npm's script banner. The watchdog
 prints one status line with the test count when available, reports empty
